@@ -290,6 +290,26 @@ void VideoItem::restart() {
     client_->stop();
     statsTimer_.stop();
     cursorTimer_.stop();
+    client_->stats.rttUs = -1;
+    client_->stats.cursorVisible = false;
+    client_->stats.videoWidth = 0;
+    client_->stats.videoHeight = 0;
+    const bool hadStreamStats = connected_ || decodedFps_ != 0 || bitrateMbps_ != 0.0 || rttMs_ != -1.0;
+    connected_ = false;
+    decodedFps_ = 0;
+    bitrateMbps_ = 0.0;
+    rttMs_ = -1.0;
+    if (hadStreamStats)
+        emit streamStatsChanged();
+    if (videoWidth_ != 0 || videoHeight_ != 0) {
+        videoWidth_ = 0;
+        videoHeight_ = 0;
+        emit videoSizeChanged();
+    }
+    if (cursorVisible_) {
+        cursorVisible_ = false;
+        emit cursorChanged();
+    }
     if (host_.isEmpty() || port_ <= 0 || port_ > 65535 || pin_.isEmpty())
         return;
     // Runs on the decode thread; update() must be called on the GUI thread.
@@ -309,6 +329,16 @@ void VideoItem::updateStats() {
     const double decodedLatMs = decoded ? double(s.decodedLatencyUs.exchange(0)) / 1000.0 / double(decoded) : 0;
     const double renderLatMs = rendered ? double(s.renderLatencyUs.exchange(0)) / 1000.0 / double(rendered) : 0;
     const qint64 rtt = s.rttUs.load();
+    const bool connected = rtt >= 0;
+    const int decodedFps = static_cast<int>(std::min<uint64_t>(decoded, 100000));
+    const double rttMs = rtt < 0 ? -1.0 : double(rtt) / 1000.0;
+    if (connected != connected_ || decodedFps != decodedFps_ || mbps != bitrateMbps_ || rttMs != rttMs_) {
+        connected_ = connected;
+        decodedFps_ = decodedFps;
+        bitrateMbps_ = mbps;
+        rttMs_ = rttMs;
+        emit streamStatsChanged();
+    }
 
     statsText_ = QStringLiteral("decoded %1 fps | rendered %2 fps | %3 Mbps | decode %4 ms\n"
                                 "capture->decoded %5 ms | capture->render %6 ms | rtt %7 ms | lost packets %8 | lost frames %9 | nacks %10 | backlog drops %11")

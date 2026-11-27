@@ -1,0 +1,64 @@
+#pragma once
+
+#include <QProcess>
+#include <QString>
+#include <QStringList>
+#include <QtQml/qqmlregistration.h>
+
+class HostProcess : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(bool running READ running NOTIFY runningChanged)
+    Q_PROPERTY(bool available READ available NOTIFY executablePathChanged)
+    Q_PROPERTY(QString executablePath READ executablePath WRITE setExecutablePath NOTIFY executablePathChanged)
+    Q_PROPERTY(QString resolvedExecutablePath READ resolvedExecutablePath NOTIFY executablePathChanged)
+    Q_PROPERTY(QString pin READ pin NOTIFY pinChanged)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
+    Q_PROPERTY(QString logText READ logText NOTIFY logTextChanged)
+    Q_PROPERTY(QString localAddresses READ localAddresses CONSTANT)
+
+public:
+    explicit HostProcess(QObject* parent = nullptr);
+    ~HostProcess() override;
+
+    bool running() const { return running_; }
+    bool available() const { return !resolveExecutable().isEmpty(); }
+    QString executablePath() const { return executableOverride_; }
+    void setExecutablePath(const QString& path);
+    QString resolvedExecutablePath() const { return resolveExecutable(); }
+    QString pin() const { return pin_; }
+    QString statusText() const { return statusText_; }
+    QString logText() const { return logText_; }
+    QString localAddresses() const { return localAddresses_; }
+
+    Q_INVOKABLE bool start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
+                           const QString& pin);
+    Q_INVOKABLE void stop();
+    Q_INVOKABLE void clearLog();
+
+signals:
+    void runningChanged();
+    void executablePathChanged();
+    void pinChanged();
+    void statusTextChanged();
+    void logTextChanged();
+
+private:
+    QString resolveExecutable() const;
+    void appendLog(const QString& line);
+    void handleOutputLine(const QString& line);
+    void readProcessOutput();
+    void setRunning(bool running);
+    void setPin(const QString& pin);
+    void setStatusText(const QString& status);
+
+    QProcess process_;
+    QString executableOverride_;
+    QString pin_;
+    QString statusText_;
+    QString logText_;
+    QString localAddresses_;
+    QStringList logLines_;
+    bool running_ = false;
+    bool expectStop_ = false;
+};

@@ -21,6 +21,10 @@ class VideoItem : public QQuickRhiItem {
     Q_PROPERTY(int port READ port WRITE setPort NOTIFY portChanged)
     Q_PROPERTY(QString pin READ pin WRITE setPin NOTIFY pinChanged)
     Q_PROPERTY(QString statsText READ statsText NOTIFY statsTextChanged)
+    Q_PROPERTY(bool connected READ connected NOTIFY streamStatsChanged)
+    Q_PROPERTY(int decodedFps READ decodedFps NOTIFY streamStatsChanged)
+    Q_PROPERTY(double bitrateMbps READ bitrateMbps NOTIFY streamStatsChanged)
+    Q_PROPERTY(double rttMs READ rttMs NOTIFY streamStatsChanged)
     Q_PROPERTY(double cursorX READ cursorX NOTIFY cursorChanged)
     Q_PROPERTY(double cursorY READ cursorY NOTIFY cursorChanged)
     Q_PROPERTY(bool cursorVisible READ cursorVisible NOTIFY cursorChanged)
@@ -39,6 +43,10 @@ public:
     QString pin() const { return pin_; }
     void setPin(const QString& pin);
     QString statsText() const { return statsText_; }
+    bool connected() const { return connected_; }
+    int decodedFps() const { return decodedFps_; }
+    double bitrateMbps() const { return bitrateMbps_; }
+    double rttMs() const { return rttMs_; }
     double cursorX() const { return cursorX_; }
     double cursorY() const { return cursorY_; }
     bool cursorVisible() const { return cursorVisible_; }
@@ -61,6 +69,7 @@ signals:
     void portChanged();
     void pinChanged();
     void statsTextChanged();
+    void streamStatsChanged();
     void cursorChanged();
     void videoSizeChanged();
 
@@ -78,6 +87,10 @@ private:
     int port_ = 0;
     QString pin_;
     QString statsText_;
+    bool connected_ = false;
+    int decodedFps_ = 0;
+    double bitrateMbps_ = 0.0;
+    double rttMs_ = -1.0;
     QTimer statsTimer_;
     QTimer cursorTimer_;
     double cursorX_ = 0.0;

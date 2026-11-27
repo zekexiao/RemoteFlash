@@ -1,6 +1,8 @@
 #include <QCommandLineParser>
 #include <QGuiApplication>
+#include <QLibraryInfo>
 #include <QQmlApplicationEngine>
+#include <QQuickStyle>
 #include <QQuickWindow>
 
 #include "tf/protocol.h"
@@ -8,6 +10,8 @@
 int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("TypeFast"));
+    QCoreApplication::setOrganizationName(QStringLiteral("TypeFast"));
+    QQuickStyle::setStyle(QStringLiteral("Material"));
 
     QCommandLineParser parser;
     parser.addHelpOption();
@@ -19,9 +23,12 @@ int main(int argc, char* argv[]) {
                                     QStringLiteral("pin"));
     parser.addOptions({hostOpt, portOpt, pinOpt});
     parser.process(app);
-    if (parser.value(pinOpt).size() != 6) {
+    const bool pinProvided = parser.isSet(pinOpt);
+    if (pinProvided && parser.value(pinOpt).size() != 6) {
         parser.showHelp(2);
     }
+    const QString initialHost =
+        (pinProvided || parser.isSet(hostOpt)) ? parser.value(hostOpt) : QString();
 
 #ifdef Q_OS_WIN
     // The decoder shares the scene graph's D3D11 device for zero-copy rendering.
@@ -29,12 +36,14 @@ int main(int argc, char* argv[]) {
 #endif
 
     QQmlApplicationEngine engine;
+    engine.addImportPath(QLibraryInfo::path(QLibraryInfo::QmlImportsPath));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.setInitialProperties({
-        {QStringLiteral("streamHost"), parser.value(hostOpt)},
-        {QStringLiteral("streamPort"), parser.value(portOpt).toInt()},
-        {QStringLiteral("streamPin"), parser.value(pinOpt)},
+        {QStringLiteral("initialHost"), initialHost},
+        {QStringLiteral("initialPort"), parser.value(portOpt).toInt()},
+        {QStringLiteral("initialPin"), parser.value(pinOpt)},
+        {QStringLiteral("autoConnect"), pinProvided},
     });
     engine.loadFromModule("TypeFast", "Main");
     return app.exec();

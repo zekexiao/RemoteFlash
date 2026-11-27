@@ -6,7 +6,7 @@ LAN remote desktop: Qt 6 + C++20, custom UDP protocol, hardware encode/decode.
 
 - `core/` - `tf_core` static library, no Qt: wire format, packetizer, reassembler, UDP socket, crypto, mailbox, clock.
 - `host/` - `tf_host` (controlled side, Windows): DXGI Desktop Duplication -> D3D11 video processor (BGRA->NV12) -> FFmpeg AMF/NVENC -> encrypted UDP.
-- `client/` - `tf_client` (Qt Quick): encrypted UDP -> reassembly -> FFmpeg D3D11VA -> `QQuickRhiItem` renderer (zero-copy, decoder shares Qt's D3D11 device).
+- `client/` - `tf_client` (Qt Quick): unified dashboard for controlling another machine and sharing this machine, plus the encrypted UDP -> reassembly -> FFmpeg D3D11VA -> `QQuickRhiItem` renderer (zero-copy, decoder shares Qt's D3D11 device). The sharing tab owns a `tf_host.exe` child process rather than embedding capture/encoding in the GUI.
 - `tests/` - `tf_core_tests`, plain executable run by CTest.
 
 ## Build (Windows)
@@ -23,19 +23,31 @@ The Qt path is hardcoded in `CMakePresets.json`.
 ## Run
 
 ```powershell
-.\build\win-release\host\tf_host.exe --fps 144 --bitrate 30 [--codec hevc|h264] [--monitor N] [--port N] [--pin 6digits] [--no-adaptive]
-$env:PATH = "C:\Qt\6.10.3\msvc2022_64\bin;$env:PATH"
+.\build\win-release\client\tf_client.exe
+```
+
+Without arguments this opens the unified dashboard. The "共享本机" tab starts/stops a `tf_host.exe` child process, shows its random or custom six-digit PIN, local IPv4 addresses, status, and newest-first log. The "远程控制" tab connects to an explicit unicast address and PIN. Closing the dashboard also terminates the child host it started.
+
+Direct-connect CLI mode is still available and skips the dashboard after loading:
+
+```powershell
 .\build\win-release\client\tf_client.exe --host 127.0.0.1 --pin 123456
 ```
 
-The host prints a random six-digit pairing PIN when `--pin` is omitted; the client requires `--pin`. With adaptive control enabled (the default), `--bitrate` and `--fps` are caps: streaming starts at no more than 8 Mbps and probes upward. Use `--no-adaptive` for the old fixed-rate behavior.
+The console host remains useful for debugging or non-GUI setups:
+
+```powershell
+.\build\win-release\host\tf_host.exe --fps 144 --bitrate 30 [--codec hevc|h264] [--monitor N] [--port N] [--pin 6digits] [--no-adaptive]
+```
+
+The host prints a random six-digit pairing PIN when `--pin` is omitted. With adaptive control enabled (the default), `--bitrate` and `--fps` are caps: streaming starts at no more than 8 Mbps and probes upward. Use `--no-adaptive` for the old fixed-rate behavior.
 Clients must be given a unicast host address explicitly; LAN broadcast auto-discovery was removed.
-Both print stats once a second. Qt warnings only reach a redirected stderr with `QT_FORCE_STDERR_LOGGING=1`.
+Both print stats once a second. Qt warnings only reach a redirected stderr with `QT_FORCE_STDERR_LOGGING=1`. The client post-build step copies `tf_host.exe` beside `tf_client.exe` and runs `windeployqt`, so the client output directory is the portable layout.
 
 ## Verification
 
 - Run `ctest --preset win-release` after touching `core/`.
-- For host/client changes, run both on loopback and check the client stats line, then look at the client window: the stats count frames even when nothing is drawn.
+- For host/client changes, run both on loopback and check the client stats line, then look at the client window: the stats count frames even when nothing is drawn. For unified-UI changes, start sharing from the dashboard, confirm that the PIN is parsed into the UI, then connect a second `tf_client.exe` instance with `--host 127.0.0.1 --pin <pin>`.
 - A loopback test mirrors the screen into itself; open any continuously animating window to get a steady update rate.
 - Test loss recovery with `TF_DROP_PERCENT=5` in the client environment. Loopback must have zero retransmits when the drop hook is unset.
 - M4 loopback smoke: the adaptive target should climb from 8 Mbps toward the `--bitrate` cap within roughly 15-20 seconds of clean traffic. With `TF_DROP_PERCENT=5`, latency should stay low and the target must not collapse merely because repairable loss exists.
@@ -54,6 +66,7 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 
 - Source files use CRLF line endings.
 - The media path uses native sockets on dedicated threads, never `QUdpSocket`.
+- The unified GUI intentionally keeps capture/encoding/input injection in the separate `tf_host.exe` child process. This isolates GUI crashes from the real-time media path, lets stdout be parsed for PIN/status/log lines, and preserves the future option of running the same backend as a service. Do not casually move the host pipeline into the Qt process.
 - Do not use `SO_RCVTIMEO` for receive timeouts on Windows: a timed-out receive can swallow a datagram. `UdpSocket` waits with `WSAPoll`.
 - Encoded P-frames must not be dropped individually. Drop before encoding, or drop everything and resync on a key frame (`Reassembler::reset`).
 - The AMF encoder is pipelined: `FfmpegEncoder::submit` never waits, `poll` collects finished packets.
@@ -70,5 +83,6 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 ## Current milestone state
 
 - M1 link, M2 loss recovery, M3 input/encryption, and M4 adaptive bitrate/frame-rate control are implemented. LAN broadcast auto-discovery was implemented in M3 but later removed; clients now require an explicit unicast host address. The M6 local remote-cursor overlay (position, visibility, common shapes) is implemented.
+- The unified Qt dashboard is implemented: remote-control and host-sharing tabs, persistent form settings, host process PIN/status/log display, in-process remote video view, CLI direct-connect compatibility, and portable post-build deployment of Qt plus a side-by-side `tf_host.exe`.
 - M4 details: the client sends encrypted Feedback every 500 ms (window packet loss, unrecoverable frames, RTT, smoothed capture-to-decode latency). The host AIMD controller starts conservatively, probes upward on clean windows, backs off on queueing delay, very high loss, or repeated unrecoverable frames, and steps fps down/up through 144/120/90/60/30-style levels. Isolated repaired loss does not by itself reduce bitrate.
 - NVENC runtime bitrate adjustment is implemented from FFmpeg's documented reconfigure path but still needs real NVIDIA-machine validation. Tailscale/DERP validation is also still needed.

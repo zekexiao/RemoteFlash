@@ -1,0 +1,210 @@
+#include "host_process.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QHostAddress>
+#include <QNetworkInterface>
+#include <QRegularExpression>
+
+#include <algorithm>
+
+namespace {
+
+int addressRank(const QString& address) {
+    if (address.startsWith(QStringLiteral("100.")))
+        return 0;
+    if (address.startsWith(QStringLiteral("10.")) || address.startsWith(QStringLiteral("192.168.")))
+        return 1;
+    return 2;
+}
+
+}  // namespace
+
+HostProcess::HostProcess(QObject* parent) : QObject(parent) {
+    QStringList addresses;
+    const auto allAddresses = QNetworkInterface::allAddresses();
+    for (const QHostAddress& address : allAddresses) {
+        if (address.protocol() != QAbstractSocket::IPv4Protocol || address.isLoopback() || address.isLinkLocal())
+            continue;
+        const QString text = address.toString();
+        if (!addresses.contains(text))
+            addresses.append(text);
+    }
+    std::sort(addresses.begin(), addresses.end(), [](const QString& a, const QString& b) {
+        const int ra = addressRank(a), rb = addressRank(b);
+        return ra == rb ? a < b : ra < rb;
+    });
+    localAddresses_ = addresses.join(QStringLiteral("  "));
+    statusText_ = available() ? QStringLiteral("后台未运行") : QStringLiteral("未找到 tf_host.exe");
+
+    connect(&process_, &QProcess::started, this, [this] {
+        setRunning(true);
+        setStatusText(QStringLiteral("后台已启动"));
+        appendLog(QStringLiteral("[界面] 后台进程已启动"));
+    });
+    connect(&process_, &QProcess::readyReadStandardOutput, this, &HostProcess::readProcessOutput);
+    connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            appendLog(QStringLiteral("[界面] 后台启动失败：%1").arg(process_.errorString()));
+            setRunning(false);
+            setStatusText(QStringLiteral("后台启动失败"));
+        }
+    });
+    connect(&process_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this](int exitCode, QProcess::ExitStatus exitStatus) {
+                readProcessOutput();
+                setRunning(false);
+                setPin(QString());
+                if (expectStop_ || (exitStatus == QProcess::NormalExit && exitCode == 0))
+                    setStatusText(QStringLiteral("后台未运行"));
+                else
+                    setStatusText(QStringLiteral("后台异常退出（代码 %1）").arg(exitCode));
+                appendLog(QStringLiteral("[界面] 后台进程已退出，代码 %1").arg(exitCode));
+                expectStop_ = false;
+            });
+}
+
+HostProcess::~HostProcess() {
+    if (process_.state() != QProcess::NotRunning) {
+        process_.kill();
+        process_.waitForFinished(1000);
+    }
+}
+
+void HostProcess::setExecutablePath(const QString& path) {
+    if (executableOverride_ == path)
+        return;
+    executableOverride_ = path;
+    emit executablePathChanged();
+    if (!running_)
+        setStatusText(available() ? QStringLiteral("后台未运行") : QStringLiteral("未找到 tf_host.exe"));
+}
+
+QString HostProcess::resolveExecutable() const {
+    if (!executableOverride_.isEmpty() && QFileInfo::exists(executableOverride_))
+        return QFileInfo(executableOverride_).absoluteFilePath();
+
+    const QDir appDir(QCoreApplication::applicationDirPath());
+    const QStringList candidates{
+        appDir.filePath(QStringLiteral("tf_host.exe")),
+        appDir.filePath(QStringLiteral("../host/tf_host.exe")),
+        appDir.filePath(QStringLiteral("../bin/tf_host.exe")),
+        appDir.filePath(QStringLiteral("../../host/tf_host.exe")),
+    };
+    for (const QString& candidate : candidates)
+        if (QFileInfo::exists(candidate))
+            return QFileInfo(candidate).absoluteFilePath();
+    return {};
+}
+
+bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
+                        const QString& pin) {
+    if (running_ || process_.state() != QProcess::NotRunning)
+        return true;
+
+    const bool pinValid = pin.isEmpty() || (pin.size() == 6 && std::all_of(pin.begin(), pin.end(), [](QChar c) {
+                                               return c.isDigit();
+                                           }));
+    if (port <= 0 || port > 65535 || fps <= 0 || fps > 1000 || bitrateMbps <= 0 || monitor < 0 || !pinValid ||
+        (codec != QStringLiteral("hevc") && codec != QStringLiteral("h264"))) {
+        appendLog(QStringLiteral("[界面] 参数无效，未启动后台"));
+        setStatusText(QStringLiteral("参数无效"));
+        return false;
+    }
+
+    const QString exe = resolveExecutable();
+    if (exe.isEmpty()) {
+        appendLog(QStringLiteral("[界面] 未找到 tf_host.exe；请确认它与界面程序一起发布"));
+        setStatusText(QStringLiteral("未找到 tf_host.exe"));
+        return false;
+    }
+
+    QStringList args{QStringLiteral("--port"), QString::number(port), QStringLiteral("--fps"), QString::number(fps),
+                     QStringLiteral("--bitrate"), QString::number(bitrateMbps), QStringLiteral("--codec"), codec,
+                     QStringLiteral("--monitor"), QString::number(monitor)};
+    if (!adaptive)
+        args << QStringLiteral("--no-adaptive");
+    if (!pin.isEmpty())
+        args << QStringLiteral("--pin") << pin;
+
+    setPin(QString());
+    expectStop_ = false;
+    process_.setProgram(exe);
+    process_.setArguments(args);
+    process_.setProcessChannelMode(QProcess::MergedChannels);
+    setStatusText(QStringLiteral("正在启动后台..."));
+    appendLog(QStringLiteral("[界面] 启动后台：%1 %2").arg(exe, args.join(QLatin1Char(' '))));
+    process_.start();
+    return true;
+}
+
+void HostProcess::stop() {
+    if (process_.state() == QProcess::NotRunning)
+        return;
+    expectStop_ = true;
+    appendLog(QStringLiteral("[界面] 停止后台进程"));
+    process_.kill();
+}
+
+void HostProcess::clearLog() {
+    logLines_.clear();
+    logText_.clear();
+    emit logTextChanged();
+}
+
+void HostProcess::readProcessOutput() {
+    while (process_.canReadLine())
+        handleOutputLine(QString::fromLocal8Bit(process_.readLine()).trimmed());
+}
+
+void HostProcess::handleOutputLine(const QString& line) {
+    if (line.isEmpty())
+        return;
+    appendLog(line);
+
+    static const QRegularExpression pinRe(QStringLiteral("pairing PIN: (\\d{6})"));
+    const auto pinMatch = pinRe.match(line);
+    if (pinMatch.hasMatch())
+        setPin(pinMatch.captured(1));
+
+    if (line.startsWith(QStringLiteral("capturing ")))
+        setStatusText(QStringLiteral("正在初始化采集"));
+    else if (line.startsWith(QStringLiteral("listening on UDP")))
+        setStatusText(QStringLiteral("等待客户端连接"));
+    else if (line.startsWith(QStringLiteral("client connected")))
+        setStatusText(QStringLiteral("客户端已连接"));
+    else if (line.startsWith(QStringLiteral("streaming ")))
+        setStatusText(QStringLiteral("正在推流"));
+    else if (line.startsWith(QStringLiteral("client timed out")))
+        setStatusText(QStringLiteral("等待客户端连接"));
+}
+
+void HostProcess::appendLog(const QString& line) {
+    logLines_.prepend(line);
+    while (logLines_.size() > 400)
+        logLines_.removeLast();
+    logText_ = logLines_.join(QLatin1Char('\n'));
+    emit logTextChanged();
+}
+
+void HostProcess::setRunning(bool running) {
+    if (running_ == running)
+        return;
+    running_ = running;
+    emit runningChanged();
+}
+
+void HostProcess::setPin(const QString& pin) {
+    if (pin_ == pin)
+        return;
+    pin_ = pin;
+    emit pinChanged();
+}
+
+void HostProcess::setStatusText(const QString& status) {
+    if (statusText_ == status)
+        return;
+    statusText_ = status;
+    emit statusTextChanged();
+}

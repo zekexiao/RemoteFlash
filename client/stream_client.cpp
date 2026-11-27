@@ -136,6 +136,9 @@ void StreamClient::netLoop() {
         videoReplay.reset();
         inputPending_.clear();
         decoderNeedsKey_ = true;
+        stats.rttUs = -1;
+        bestRttUs = std::numeric_limits<int64_t>::max();
+        pongSamples = 0;
         lastValidUs = nowUs();
     };
 

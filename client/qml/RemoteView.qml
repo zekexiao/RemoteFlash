@@ -1,0 +1,220 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import TypeFast
+
+Item {
+    id: root
+
+    property string host: ""
+    property int port: 47800
+    property string pin: ""
+    property bool sessionActive: false
+    property bool showStats: true
+    property bool connectHelpVisible: false
+
+    signal disconnectRequested()
+
+    function releaseKeys() {
+        video.releaseAllKeys();
+    }
+
+    function closeSession() {
+        releaseKeys();
+        disconnectRequested();
+    }
+
+    function videoContentRect() {
+        if (video.videoWidth <= 0 || video.videoHeight <= 0)
+            return Qt.rect(0, 0, video.width, video.height);
+        const aspect = video.videoWidth / video.videoHeight;
+        let w = video.width;
+        let h = video.height;
+        if (video.width / video.height > aspect)
+            w = video.height * aspect;
+        else
+            h = video.width / aspect;
+        return Qt.rect((video.width - w) / 2, (video.height - h) / 2, w, h);
+    }
+
+    function videoNormX(px) {
+        const r = videoContentRect();
+        return (px - r.x) / r.width;
+    }
+
+    function videoNormY(py) {
+        const r = videoContentRect();
+        return (py - r.y) / r.height;
+    }
+
+    onSessionActiveChanged: {
+        connectHelpVisible = false;
+        if (sessionActive)
+            video.forceActiveFocus();
+        else
+            video.releaseAllKeys();
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "black"
+    }
+
+    VideoItem {
+        id: video
+        anchors.fill: parent
+        host: root.sessionActive ? root.host : ""
+        port: root.port
+        pin: root.pin
+        focus: true
+
+        // System keys (Alt+Tab, the Windows key, Ctrl+Alt+Del) never reach us.
+        Keys.onPressed: function(ev) {
+            if (!ev.isAutoRepeat)
+                video.sendKey(ev.nativeScanCode, true);
+            ev.accepted = true;
+        }
+        Keys.onReleased: function(ev) {
+            if (!ev.isAutoRepeat)
+                video.sendKey(ev.nativeScanCode, false);
+            ev.accepted = true;
+        }
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: video.cursorVisible ? Qt.BlankCursor : Qt.ArrowCursor
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton | Qt.BackButton | Qt.ForwardButton
+
+        function tfButton(b) {
+            if (b === Qt.LeftButton) return 0;
+            if (b === Qt.RightButton) return 1;
+            if (b === Qt.MiddleButton) return 2;
+            if (b === Qt.BackButton) return 3;
+            return 4;
+        }
+
+        onPressed: function(m) {
+            video.forceActiveFocus();
+            video.sendMouseButton(tfButton(m.button), true, root.videoNormX(m.x), root.videoNormY(m.y));
+        }
+        onPositionChanged: function(m) { video.sendMouseMove(root.videoNormX(m.x), root.videoNormY(m.y)); }
+        onReleased: function(m) { video.sendMouseButton(tfButton(m.button), false, root.videoNormX(m.x), root.videoNormY(m.y)); }
+        onWheel: function(w) { video.sendWheel(w.angleDelta.y); }
+    }
+
+    RemoteCursor {
+        id: remoteCursor
+        z: 10
+        visible: video.cursorVisible
+        shape: video.cursorShape
+        x: root.videoContentRect().x + video.cursorX * root.videoContentRect().width - hotspotX
+        y: root.videoContentRect().y + video.cursorY * root.videoContentRect().height - hotspotY
+    }
+
+    Rectangle {
+        id: connectOverlay
+        z: 15
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 48, 430)
+        height: connectColumn.implicitHeight + 32
+        radius: 12
+        color: "#d910151c"
+        border.color: "#3b4654"
+        visible: !video.connected || video.videoWidth === 0
+
+        ColumnLayout {
+            id: connectColumn
+            anchors.centerIn: parent
+            width: parent.width - 32
+            spacing: 10
+
+            BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                running: connectOverlay.visible
+                visible: !video.connected
+            }
+
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                font.pixelSize: 17
+                font.weight: Font.DemiBold
+                text: !video.connected ? "正在连接远程主机..." : "已连接，等待视频画面..."
+            }
+
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                color: "#aeb8c5"
+                text: root.connectHelpVisible
+                      ? "仍未连接。请检查主机地址、6 位 PIN、host 是否正在运行，以及 Windows 防火墙是否允许 UDP " + root.port + "。"
+                      : "首次连接需要完成加密握手并等待关键帧。"
+            }
+        }
+    }
+
+    Rectangle {
+        z: 20
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 10
+        radius: 8
+        color: "#b0131820"
+        border.color: "#3b4654"
+        width: barRow.implicitWidth + 14
+        height: barRow.implicitHeight + 10
+
+        Row {
+            id: barRow
+            anchors.centerIn: parent
+            spacing: 8
+
+            Button {
+                text: root.showStats ? "隐藏统计" : "显示统计"
+                focusPolicy: Qt.NoFocus
+                onClicked: {
+                    root.showStats = !root.showStats;
+                    video.forceActiveFocus();
+                }
+            }
+
+            Button {
+                text: "断开连接"
+                highlighted: true
+                focusPolicy: Qt.NoFocus
+                onClicked: root.closeSession()
+            }
+        }
+    }
+
+    Rectangle {
+        z: 18
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.margins: 10
+        width: stats.implicitWidth + 14
+        height: stats.implicitHeight + 10
+        radius: 7
+        color: "#a0000000"
+        visible: root.showStats && stats.text.length > 0
+
+        Text {
+            id: stats
+            anchors.centerIn: parent
+            text: video.statsText
+            color: "#40ff40"
+            font.family: "Consolas"
+            font.pixelSize: 13
+        }
+    }
+
+    Timer {
+        interval: 8000
+        running: root.sessionActive && !video.connected && !root.connectHelpVisible
+        onTriggered: root.connectHelpVisible = true
+    }
+}
