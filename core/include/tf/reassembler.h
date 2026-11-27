@@ -1,0 +1,90 @@
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "tf/protocol.h"
+
+namespace tf {
+
+struct CompleteFrame {
+    uint32_t frameId = 0;
+    FrameType type = FrameType::Delta;
+    Codec codec = Codec::Hevc;
+    uint64_t captureTsUs = 0;
+    std::vector<uint8_t> data;
+};
+
+// One bit per fragment of an incomplete frame; set means "missing, please resend".
+struct NackRequest {
+    uint32_t frameId = 0;
+    uint16_t fragCount = 0;
+    std::vector<uint8_t> bitmap;
+};
+
+// Rebuilds frames from fragments and only releases frames whose reference
+// chain is intact: a key frame, or the direct successor of the last delivered
+// frame.
+//
+// An incomplete frame is not given up on immediately when a later frame
+// completes: fragments may still be retransmitted. It is declared lost only
+// once it is older than the timeout passed to expire(). Until then the stream
+// stalls at the last complete frame, which on a LAN is a few milliseconds.
+// Timestamps are passed in so tests control the clock.
+// Not thread-safe. Frame ids are assumed not to wrap within a session.
+class Reassembler {
+public:
+    // Completed, decodable frames are appended to `out` in decode order.
+    void push(const VideoHeader& h, std::span<const uint8_t> payload, uint64_t nowUs, std::vector<CompleteFrame>& out);
+
+    // Gives up on incomplete frames that have been waiting longer than
+    // frameTimeoutUs; afterwards only a key frame restarts the stream.
+    void expire(uint64_t nowUs, uint64_t frameTimeoutUs);
+
+    // Retransmission requests for the frames the stream is currently waiting
+    // on. Repeated calls are rate limited per frame; pass the measured RTT
+    // (0 before the first measurement).
+    void collectNacks(uint64_t nowUs, uint64_t rttUs, std::vector<NackRequest>& out);
+
+    // Drops all state; nothing is delivered until the next key frame.
+    void reset();
+
+    bool needKeyFrame() const { return needKey_; }
+    std::optional<uint32_t> lastDelivered() const { return lastDelivered_; }
+    uint64_t lossEvents() const { return lossEvents_; }
+
+private:
+    struct Slot {
+        VideoHeader meta;
+        std::vector<uint8_t> data;
+        std::vector<bool> have;
+        uint16_t received = 0;
+        uint64_t firstSeenUs = 0;
+        uint64_t lastFragmentUs = 0;
+        uint64_t arrivalEmaUs = 0;
+        uint16_t highestSeen = 0;
+        uint64_t lastNackUs = 0;
+        bool complete() const { return received == meta.fragCount; }
+    };
+
+    void deliver(std::map<uint32_t, Slot>::iterator it, std::vector<CompleteFrame>& out);
+    void drain(std::vector<CompleteFrame>& out);
+    void declareLoss();
+
+    // Bounded so memory stays small; at 120 fps this is over 100 ms of
+    // frames, enough slack for a retransmit round trip.
+    static constexpr size_t kMaxSlots = 16;
+
+    std::map<uint32_t, Slot> slots_;
+    std::optional<uint32_t> lastDelivered_;
+    bool needKey_ = true;
+    uint64_t lossEvents_ = 0;
+    uint64_t headSinceUs_ = 0;
+    uint32_t headId_ = 0;
+    uint64_t gapSinceUs_ = 0;
+};
+
+}  // namespace tf

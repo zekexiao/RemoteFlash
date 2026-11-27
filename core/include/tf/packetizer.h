@@ -1,0 +1,30 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <span>
+
+#include "tf/protocol.h"
+
+namespace tf {
+
+struct FrameInfo {
+    uint32_t frameId = 0;
+    FrameType type = FrameType::Delta;
+    Codec codec = Codec::Hevc;
+    uint64_t captureTsUs = 0;
+};
+
+// Splits one encoded frame into datagrams and hands each to `send`.
+// `seq` is the per-direction packet counter and is advanced per datagram.
+// Returns false if the frame is empty or too large.
+bool packetizeFrame(const FrameInfo& info, std::span<const uint8_t> data, uint16_t session, std::atomic<uint64_t>& seq,
+                    const std::function<void(std::span<const uint8_t>)>& send);
+
+// Serializes one fragment of a frame into `out`, exactly as packetizeFrame
+// would have produced it. Returns the datagram size, 0 on bad input.
+size_t buildFragment(std::span<uint8_t> out, const FrameInfo& info, uint32_t frameSize, uint16_t fragIndex,
+                     uint16_t fragCount, uint16_t session, uint64_t seq, std::span<const uint8_t> frameData);
+
+}  // namespace tf

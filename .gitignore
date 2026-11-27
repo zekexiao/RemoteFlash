@@ -1,0 +1,10 @@
+build/
+vcpkg_installed/
+vcpkg_install.log
+CMakeUserPresets.json
+
+# Local test/debug output
+*.log
+*.err
+*.obj
+*.tmp

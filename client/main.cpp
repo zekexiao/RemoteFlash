@@ -1,0 +1,41 @@
+#include <QCommandLineParser>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQuickWindow>
+
+#include "tf/protocol.h"
+
+int main(int argc, char* argv[]) {
+    QGuiApplication app(argc, argv);
+    QCoreApplication::setApplicationName(QStringLiteral("TypeFast"));
+
+    QCommandLineParser parser;
+    parser.addHelpOption();
+    const QCommandLineOption hostOpt(QStringLiteral("host"), QStringLiteral("Host to connect to."),
+                                     QStringLiteral("address"), QStringLiteral("127.0.0.1"));
+    const QCommandLineOption portOpt(QStringLiteral("port"), QStringLiteral("Host UDP port."), QStringLiteral("port"),
+                                     QString::number(tf::kDefaultPort));
+    const QCommandLineOption pinOpt(QStringLiteral("pin"), QStringLiteral("6-digit pairing PIN printed by the host."),
+                                    QStringLiteral("pin"));
+    parser.addOptions({hostOpt, portOpt, pinOpt});
+    parser.process(app);
+    if (parser.value(pinOpt).size() != 6) {
+        parser.showHelp(2);
+    }
+
+#ifdef Q_OS_WIN
+    // The decoder shares the scene graph's D3D11 device for zero-copy rendering.
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+#endif
+
+    QQmlApplicationEngine engine;
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
+                     [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    engine.setInitialProperties({
+        {QStringLiteral("streamHost"), parser.value(hostOpt)},
+        {QStringLiteral("streamPort"), parser.value(portOpt).toInt()},
+        {QStringLiteral("streamPin"), parser.value(pinOpt)},
+    });
+    engine.loadFromModule("TypeFast", "Main");
+    return app.exec();
+}

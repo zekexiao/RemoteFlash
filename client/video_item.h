@@ -1,0 +1,90 @@
+#pragma once
+
+#include <QQuickRhiItem>
+#include <QString>
+#include <QTimer>
+#include <QtQml/qqmlregistration.h>
+
+#include <memory>
+#include <set>
+
+namespace tf {
+class StreamClient;
+}
+
+// Displays the remote desktop. Owns the stream; the decoded pictures are drawn
+// by a QRhi renderer on the scene graph render thread.
+class VideoItem : public QQuickRhiItem {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QString host READ host WRITE setHost NOTIFY hostChanged)
+    Q_PROPERTY(int port READ port WRITE setPort NOTIFY portChanged)
+    Q_PROPERTY(QString pin READ pin WRITE setPin NOTIFY pinChanged)
+    Q_PROPERTY(QString statsText READ statsText NOTIFY statsTextChanged)
+    Q_PROPERTY(double cursorX READ cursorX NOTIFY cursorChanged)
+    Q_PROPERTY(double cursorY READ cursorY NOTIFY cursorChanged)
+    Q_PROPERTY(bool cursorVisible READ cursorVisible NOTIFY cursorChanged)
+    Q_PROPERTY(int cursorShape READ cursorShape NOTIFY cursorChanged)
+    Q_PROPERTY(int videoWidth READ videoWidth NOTIFY videoSizeChanged)
+    Q_PROPERTY(int videoHeight READ videoHeight NOTIFY videoSizeChanged)
+
+public:
+    explicit VideoItem(QQuickItem* parent = nullptr);
+    ~VideoItem() override;
+
+    QString host() const { return host_; }
+    void setHost(const QString& host);
+    int port() const { return port_; }
+    void setPort(int port);
+    QString pin() const { return pin_; }
+    void setPin(const QString& pin);
+    QString statsText() const { return statsText_; }
+    double cursorX() const { return cursorX_; }
+    double cursorY() const { return cursorY_; }
+    bool cursorVisible() const { return cursorVisible_; }
+    int cursorShape() const { return cursorShape_; }
+    int videoWidth() const { return videoWidth_; }
+    int videoHeight() const { return videoHeight_; }
+
+    QQuickRhiItemRenderer* createRenderer() override;
+
+    Q_INVOKABLE void sendMouseMove(float x, float y);
+    Q_INVOKABLE void sendMouseButton(int button, bool down, float x, float y);
+    Q_INVOKABLE void sendWheel(int deltaY);
+    Q_INVOKABLE void sendKey(int scan, bool down);
+    // Releases every key currently held down; call when the window loses focus,
+    // otherwise key-up events swallowed by the focus change stick on the host.
+    Q_INVOKABLE void releaseAllKeys();
+
+signals:
+    void hostChanged();
+    void portChanged();
+    void pinChanged();
+    void statsTextChanged();
+    void cursorChanged();
+    void videoSizeChanged();
+
+protected:
+    void componentComplete() override;
+
+private:
+    void restart();
+    void updateStats();
+    void updateCursor();
+
+    std::shared_ptr<tf::StreamClient> client_;
+    std::set<int> pressedKeys_;
+    QString host_;
+    int port_ = 0;
+    QString pin_;
+    QString statsText_;
+    QTimer statsTimer_;
+    QTimer cursorTimer_;
+    double cursorX_ = 0.0;
+    double cursorY_ = 0.0;
+    bool cursorVisible_ = false;
+    int cursorShape_ = 0;
+    int videoWidth_ = 0;
+    int videoHeight_ = 0;
+    bool complete_ = false;
+};

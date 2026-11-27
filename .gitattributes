@@ -1,0 +1,10 @@
+# Source files in this Windows project use CRLF.
+*.cpp text eol=crlf
+*.h text eol=crlf
+*.qml text eol=crlf
+*.frag text eol=crlf
+*.vert text eol=crlf
+*.txt text eol=crlf
+*.json text eol=crlf
+*.md text eol=crlf
+CMakeLists.txt text eol=crlf

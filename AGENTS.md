@@ -1,0 +1,74 @@
+# TypeFast
+
+LAN remote desktop: Qt 6 + C++20, custom UDP protocol, hardware encode/decode.
+
+## Layout
+
+- `core/` - `tf_core` static library, no Qt: wire format, packetizer, reassembler, UDP socket, crypto, mailbox, clock.
+- `host/` - `tf_host` (controlled side, Windows): DXGI Desktop Duplication -> D3D11 video processor (BGRA->NV12) -> FFmpeg AMF/NVENC -> encrypted UDP.
+- `client/` - `tf_client` (Qt Quick): encrypted UDP -> reassembly -> FFmpeg D3D11VA -> `QQuickRhiItem` renderer (zero-copy, decoder shares Qt's D3D11 device).
+- `tests/` - `tf_core_tests`, plain executable run by CTest.
+
+## Build (Windows)
+
+Needs VS 2026 (MSVC), Ninja, Qt 6.10.3 `msvc2022_64` at `C:\Qt` with the `qtshadertools` module, and `VCPKG_ROOT` set.
+FFmpeg and libsodium come from the vcpkg manifest (`vcpkg.json`); the first configure builds them.
+
+```powershell
+cmd /c '"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake --preset win-release && cmake --build --preset win-release && ctest --preset win-release'
+```
+
+The Qt path is hardcoded in `CMakePresets.json`.
+
+## Run
+
+```powershell
+.\build\win-release\host\tf_host.exe --fps 144 --bitrate 30 [--codec hevc|h264] [--monitor N] [--port N] [--pin 6digits] [--no-adaptive]
+$env:PATH = "C:\Qt\6.10.3\msvc2022_64\bin;$env:PATH"
+.\build\win-release\client\tf_client.exe --host 127.0.0.1 --pin 123456
+```
+
+The host prints a random six-digit pairing PIN when `--pin` is omitted; the client requires `--pin`. With adaptive control enabled (the default), `--bitrate` and `--fps` are caps: streaming starts at no more than 8 Mbps and probes upward. Use `--no-adaptive` for the old fixed-rate behavior.
+Clients must be given a unicast host address explicitly; LAN broadcast auto-discovery was removed.
+Both print stats once a second. Qt warnings only reach a redirected stderr with `QT_FORCE_STDERR_LOGGING=1`.
+
+## Verification
+
+- Run `ctest --preset win-release` after touching `core/`.
+- For host/client changes, run both on loopback and check the client stats line, then look at the client window: the stats count frames even when nothing is drawn.
+- A loopback test mirrors the screen into itself; open any continuously animating window to get a steady update rate.
+- Test loss recovery with `TF_DROP_PERCENT=5` in the client environment. Loopback must have zero retransmits when the drop hook is unset.
+- M4 loopback smoke: the adaptive target should climb from 8 Mbps toward the `--bitrate` cap within roughly 15-20 seconds of clean traffic. With `TF_DROP_PERCENT=5`, latency should stay low and the target must not collapse merely because repairable loss exists.
+
+## Protocol and crypto notes
+
+- All datagrams have a plaintext 12-byte packet header. After pairing, everything after that header is ChaCha20-Poly1305 ciphertext plus a 16-byte tag.
+- The header is both the AEAD additional data and the 12-byte nonce. Using the whole header (not only `packet_seq`) prevents nonce reuse across the independent control/video sequence spaces.
+- Handshake stays inside the UDP control channel: the client Hello carries an X25519 public key; the host replies with plaintext KeyReply containing the host public key and an echo of the client key. Only those two messages are plaintext.
+- Session keys use libsodium `crypto_kx_client/server_session_keys`, then are mixed with the six-digit PIN using keyed `crypto_generichash`. A wrong PIN therefore produces undecryptable traffic and never connects. This is not MITM-proof by design (LAN threat model); the PIN has only about 20 bits of entropy.
+- Inbound encrypted control/video traffic passes a 64-packet sliding replay window per channel. This is especially important for input injection.
+- If encrypted traffic cannot be authenticated for four seconds (for example after a host restart), the client generates a fresh X25519 key pair and restarts the plaintext handshake.
+- `kMaxVideoPayload` is deliberately 1348 bytes: 1400 MTU budget minus 12-byte packet header, 24-byte video header, and 16-byte AEAD tag.
+
+## Conventions and gotchas
+
+- Source files use CRLF line endings.
+- The media path uses native sockets on dedicated threads, never `QUdpSocket`.
+- Do not use `SO_RCVTIMEO` for receive timeouts on Windows: a timed-out receive can swallow a datagram. `UdpSocket` waits with `WSAPoll`.
+- Encoded P-frames must not be dropped individually. Drop before encoding, or drop everything and resync on a key frame (`Reassembler::reset`).
+- The AMF encoder is pipelined: `FfmpegEncoder::submit` never waits, `poll` collects finished packets.
+- NVENC picks up runtime `AVCodecContext` bitrate changes through its reconfigure API. FFmpeg's AMF wrapper does not, so AMF adaptation reopens only the encoder/converter (not DXGI) and forces IDR; reopening is throttled to avoid keyframe churn.
+- An SRV spanning the decoder's whole NV12 texture array fails on AMD; the renderer creates one view per slice.
+- The host paces fragments at 1.25x the current adaptive/encoder bitrate (whichever is currently higher); bursting whole frames into the socket at once overflows narrow links (Tailscale, Wi-Fi).
+- Loss recovery: the client NACKs missing fragments (parallel across frames), the host retransmits from a 64-frame ring buffer with a 5 ms per-fragment cooldown. The reassembler gives up on a frame only after it has been the chain blocker for one RTT-adaptive timeout; fully-lost frames heal via keyframe.
+- Do not NACK holes past the highest received fragment index immediately: paced serialization may simply not have sent them yet. Holes below the highest received index are provably lost; tail holes wait for a newer frame or a serialization grace period. NACKing future fragments caused a loopback retransmit storm.
+- Input: QML posts events to StreamClient, the net thread sends each key/button event 3 times (moves once, coalesced); the host dedups by event id and injects with SendInput. Keys use scan codes. Mouse coordinates use the actual DXGI output rectangle of the captured monitor. QML maps coordinates through the letterboxed video rectangle, not the whole window.
+- On client window deactivation the client releases every pressed key; otherwise key-up events swallowed by focus changes stick on the host.
+- System-wide hotkeys registered by other applications, Alt+Tab, the Windows key, Ctrl+Alt+Del, UAC, and secure desktops cannot be captured/injected by this user-mode design. Ctrl+Alt+Del/UAC need the future SYSTEM service milestone.
+- The video does not include the cursor because DXGI desktop duplication excludes it. Instead the host polls GetCursorInfo at about 30 Hz and sends encrypted CursorPos messages (normalized position, visibility, small shape vocabulary); the client hides the local cursor over the stream and draws the remote cursor as a QML overlay. Standard cursor shapes are recognized by rendering and comparing cursor pixels because GetCursorInfo cursor handles do not compare equal to LoadCursor handles. The host is explicitly Per-Monitor V2 DPI aware so cursor, DXGI, and SendInput coordinates share the same pixel space. Custom/unknown cursor shapes fall back to an arrow.
+
+## Current milestone state
+
+- M1 link, M2 loss recovery, M3 input/encryption, and M4 adaptive bitrate/frame-rate control are implemented. LAN broadcast auto-discovery was implemented in M3 but later removed; clients now require an explicit unicast host address. The M6 local remote-cursor overlay (position, visibility, common shapes) is implemented.
+- M4 details: the client sends encrypted Feedback every 500 ms (window packet loss, unrecoverable frames, RTT, smoothed capture-to-decode latency). The host AIMD controller starts conservatively, probes upward on clean windows, backs off on queueing delay, very high loss, or repeated unrecoverable frames, and steps fps down/up through 144/120/90/60/30-style levels. Isolated repaired loss does not by itself reduce bitrate.
+- NVENC runtime bitrate adjustment is implemented from FFmpeg's documented reconfigure path but still needs real NVIDIA-machine validation. Tailscale/DERP validation is also still needed.

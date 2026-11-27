@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.24)
+project(TypeFast VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+  add_compile_options(/W4 /utf-8 /permissive-)
+  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+endif()
+
+option(TF_BUILD_HOST "Build the host (controlled side)" ${WIN32})
+option(TF_BUILD_CLIENT "Build the Qt client (controlling side)" ON)
+option(TF_BUILD_TESTS "Build unit tests" ON)
+
+add_subdirectory(core)
+
+if(TF_BUILD_HOST OR TF_BUILD_CLIENT)
+  find_package(FFMPEG REQUIRED)
+  add_library(tf_ffmpeg INTERFACE)
+  target_include_directories(tf_ffmpeg SYSTEM INTERFACE ${FFMPEG_INCLUDE_DIRS})
+  target_link_directories(tf_ffmpeg INTERFACE ${FFMPEG_LIBRARY_DIRS})
+  target_link_libraries(tf_ffmpeg INTERFACE ${FFMPEG_LIBRARIES})
+endif()
+
+if(TF_BUILD_HOST)
+  add_subdirectory(host)
+endif()
+if(TF_BUILD_CLIENT)
+  add_subdirectory(client)
+endif()
+if(TF_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()

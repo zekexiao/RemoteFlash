@@ -1,0 +1,355 @@
+#include "video_item.h"
+
+#include <QFile>
+#include <QMatrix4x4>
+#include <rhi/qrhi.h>
+#include <rhi/qrhi_platform.h>
+
+#include <d3d11.h>
+#include <d3d10.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+
+extern "C" {
+#include <libavutil/frame.h>
+}
+
+#include "stream_client.h"
+#include "tf/clock.h"
+
+using Microsoft::WRL::ComPtr;
+
+namespace {
+
+QShader loadShader(const QString& path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        qFatal("missing shader %s", qPrintable(path));
+    return QShader::fromSerialized(f.readAll());
+}
+
+struct UniformBlock {
+    float mvp[16];
+    float uvScale[2];
+    float layer;
+    float pad;
+};
+
+class VideoRenderer : public QQuickRhiItemRenderer {
+public:
+    explicit VideoRenderer(std::shared_ptr<tf::StreamClient> client) : client_(std::move(client)) {}
+
+protected:
+    void initialize(QRhiCommandBuffer*) override {
+        if (rhi_ != rhi()) {
+            rhi_ = rhi();
+            srb_ = nullptr;
+            slices_.clear();
+            nativeTex_.Reset();
+            vbuf_.reset();
+            ubuf_.reset();
+            sampler_.reset();
+            frame_.reset();
+            if (rhi_->backend() != QRhi::D3D11)
+                qFatal("only the Direct3D 11 backend is supported for now");
+            const auto* h = static_cast<const QRhiD3D11NativeHandles*>(rhi_->nativeHandles());
+            // The decoder thread shares this device with the scene graph.
+            ComPtr<ID3D10Multithread> mt;
+            if (SUCCEEDED(static_cast<IUnknown*>(h->context)->QueryInterface(IID_PPV_ARGS(&mt))))
+                mt->SetMultithreadProtected(TRUE);
+            client_->setDevice(h->dev);
+        }
+        // The render target (and possibly its render pass) changed.
+        pipeline_.reset();
+    }
+
+    void synchronize(QQuickRhiItem*) override {
+        if (auto f = client_->frames.take()) {
+            frame_ = std::move(*f);
+            ++client_->stats.framesRendered;
+            const int64_t latency =
+                static_cast<int64_t>(tf::nowUs()) - static_cast<int64_t>(client_->toLocalUs(frame_->captureTsUs));
+            client_->stats.renderLatencyUs += static_cast<uint64_t>(std::max<int64_t>(latency, 0));
+        }
+    }
+
+    void render(QRhiCommandBuffer* cb) override {
+        QRhiResourceUpdateBatch* updates = rhi_->nextResourceUpdateBatch();
+        const QSize outSize = renderTarget()->pixelSize();
+        const bool draw = frame_ && prepare(updates, outSize);
+
+        cb->beginPass(renderTarget(), Qt::black, {1.0f, 0}, updates);
+        if (draw) {
+            cb->setGraphicsPipeline(pipeline_.get());
+            cb->setViewport(QRhiViewport(0, 0, float(outSize.width()), float(outSize.height())));
+            cb->setShaderResources(srb_);
+            const QRhiCommandBuffer::VertexInput vin(vbuf_.get(), 0);
+            cb->setVertexInput(0, 1, &vin);
+            cb->draw(4);
+        }
+        cb->endPass();
+    }
+
+private:
+    bool prepare(QRhiResourceUpdateBatch* updates, const QSize& outSize) {
+        const AVFrame* av = frame_->frame;
+        auto* tex = reinterpret_cast<ID3D11Texture2D*>(av->data[0]);
+        const int slice = static_cast<int>(reinterpret_cast<intptr_t>(av->data[1]));
+        D3D11_TEXTURE2D_DESC desc{};
+        tex->GetDesc(&desc);
+
+        if (!vbuf_) {
+            // Triangle strip; position (y up) + texcoord (v down).
+            static const float quad[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
+            vbuf_.reset(rhi_->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, sizeof(quad)));
+            vbuf_->create();
+            updates->uploadStaticBuffer(vbuf_.get(), quad);
+            ubuf_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(UniformBlock)));
+            ubuf_->create();
+            sampler_.reset(rhi_->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
+                                            QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+            sampler_->create();
+        }
+
+        if (nativeTex_.Get() != tex) {
+            // A new decoder pool. Holding a reference keeps the pointer
+            // comparison above meaningful.
+            nativeTex_ = tex;
+            slices_.clear();
+            slices_.resize(desc.ArraySize);
+        }
+        if (slice < 0 || slice >= int(slices_.size()))
+            return false;
+        Slice& s = slices_[size_t(slice)];
+        if (!s.srb) {
+            // Wrap this slice of the decoder's NV12 texture array as two plane
+            // views (R8 luma, RG8 chroma). A view spanning the whole array is
+            // rejected by the driver, so each slice gets its own.
+            const QSize size(int(desc.Width), int(desc.Height));
+            s.y.reset(rhi_->newTextureArray(QRhiTexture::R8, int(desc.ArraySize), size));
+            s.uv.reset(rhi_->newTextureArray(QRhiTexture::RG8, int(desc.ArraySize), size / 2));
+            s.y->setArrayRange(slice, 1);
+            s.uv->setArrayRange(slice, 1);
+            const QRhiTexture::NativeTexture native{quint64(quintptr(tex)), 0};
+            if (!s.y->createFrom(native) || !s.uv->createFrom(native)) {
+                if (!warned_)
+                    qWarning("failed to wrap the decoder texture (%ux%u, %u slices, bind flags 0x%x)", desc.Width,
+                             desc.Height, desc.ArraySize, desc.BindFlags);
+                warned_ = true;
+                s = {};
+                return false;
+            }
+            s.srb.reset(rhi_->newShaderResourceBindings());
+            s.srb->setBindings({
+                QRhiShaderResourceBinding::uniformBuffer(
+                    0, QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage, ubuf_.get()),
+                QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, s.y.get(),
+                                                          sampler_.get()),
+                QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage, s.uv.get(),
+                                                          sampler_.get()),
+            });
+            s.srb->create();
+        }
+        srb_ = s.srb.get();
+
+        if (!pipeline_) {
+            pipeline_.reset(rhi_->newGraphicsPipeline());
+            pipeline_->setTopology(QRhiGraphicsPipeline::TriangleStrip);
+            pipeline_->setShaderStages({
+                {QRhiShaderStage::Vertex, loadShader(QStringLiteral(":/shaders/nv12.vert.qsb"))},
+                {QRhiShaderStage::Fragment, loadShader(QStringLiteral(":/shaders/nv12.frag.qsb"))},
+            });
+            QRhiVertexInputLayout layout;
+            layout.setBindings({{4 * sizeof(float)}});
+            layout.setAttributes({
+                {0, 0, QRhiVertexInputAttribute::Float2, 0},
+                {0, 1, QRhiVertexInputAttribute::Float2, 2 * sizeof(float)},
+            });
+            pipeline_->setVertexInputLayout(layout);
+            pipeline_->setShaderResourceBindings(srb_);
+            pipeline_->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
+            pipeline_->setSampleCount(renderTarget()->sampleCount());
+            if (!pipeline_->create()) {
+                qWarning("failed to create the video pipeline");
+                pipeline_.reset();
+                return false;
+            }
+        }
+
+        // Letterbox: keep the picture's aspect ratio inside the item.
+        const double pictureAspect = double(av->width) / double(av->height);
+        const double targetAspect = double(outSize.width()) / double(std::max(outSize.height(), 1));
+        QMatrix4x4 mvp = rhi_->clipSpaceCorrMatrix();
+        if (targetAspect > pictureAspect)
+            mvp.scale(float(pictureAspect / targetAspect), 1.0f);
+        else
+            mvp.scale(1.0f, float(targetAspect / pictureAspect));
+
+        UniformBlock ub{};
+        std::copy_n(mvp.constData(), 16, ub.mvp);
+        // The texture is padded up to the coded size; sample only the visible part.
+        ub.uvScale[0] = float(av->width) / float(desc.Width);
+        ub.uvScale[1] = float(av->height) / float(desc.Height);
+        ub.layer = 0.0f;  // each view covers exactly one slice
+        updates->updateDynamicBuffer(ubuf_.get(), 0, sizeof(ub), &ub);
+        return true;
+    }
+
+    std::shared_ptr<tf::StreamClient> client_;
+    std::shared_ptr<tf::DecodedFrame> frame_;
+    QRhi* rhi_ = nullptr;
+    ComPtr<ID3D11Texture2D> nativeTex_;
+    std::unique_ptr<QRhiBuffer> vbuf_, ubuf_;
+    std::unique_ptr<QRhiSampler> sampler_;
+    struct Slice {
+        std::unique_ptr<QRhiTexture> y, uv;
+        std::unique_ptr<QRhiShaderResourceBindings> srb;
+    };
+    std::vector<Slice> slices_;  // indexed by array slice of nativeTex_
+    QRhiShaderResourceBindings* srb_ = nullptr;
+    bool warned_ = false;
+    std::unique_ptr<QRhiGraphicsPipeline> pipeline_;
+};
+
+}  // namespace
+
+VideoItem::VideoItem(QQuickItem* parent) : QQuickRhiItem(parent), client_(std::make_shared<tf::StreamClient>()) {
+    statsTimer_.setInterval(1000);
+    connect(&statsTimer_, &QTimer::timeout, this, &VideoItem::updateStats);
+    cursorTimer_.setInterval(33);
+    connect(&cursorTimer_, &QTimer::timeout, this, &VideoItem::updateCursor);
+}
+
+VideoItem::~VideoItem() {
+    client_->stop();
+}
+
+void VideoItem::setHost(const QString& host) {
+    if (host_ == host)
+        return;
+    host_ = host;
+    emit hostChanged();
+    restart();
+}
+
+void VideoItem::setPort(int port) {
+    if (port_ == port)
+        return;
+    port_ = port;
+    emit portChanged();
+    restart();
+}
+
+void VideoItem::setPin(const QString& pin) {
+    if (pin_ == pin)
+        return;
+    pin_ = pin;
+    emit pinChanged();
+    restart();
+}
+
+void VideoItem::componentComplete() {
+    QQuickRhiItem::componentComplete();
+    complete_ = true;
+    restart();
+}
+
+void VideoItem::sendMouseMove(float x, float y) {
+    if (client_)
+        client_->postMouseMove(x, y);
+}
+void VideoItem::sendMouseButton(int button, bool down, float x, float y) {
+    if (client_)
+        client_->postMouseButton(button, down, x, y);
+}
+void VideoItem::sendWheel(int deltaY) {
+    if (client_)
+        client_->postWheel(deltaY);
+}
+void VideoItem::sendKey(int scan, bool down) {
+    if (down)
+        pressedKeys_.insert(scan);
+    else
+        pressedKeys_.erase(scan);
+    if (client_)
+        client_->postKey(scan, down);
+}
+void VideoItem::releaseAllKeys() {
+    for (int scan : pressedKeys_)
+        if (client_)
+            client_->postKey(scan, false);
+    pressedKeys_.clear();
+}
+
+void VideoItem::restart() {
+    if (!complete_)
+        return;
+    client_->stop();
+    statsTimer_.stop();
+    cursorTimer_.stop();
+    if (host_.isEmpty() || port_ <= 0 || port_ > 65535 || pin_.isEmpty())
+        return;
+    // Runs on the decode thread; update() must be called on the GUI thread.
+    const auto onFrame = [this] { QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection); };
+    if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), pin_.toStdString(), onFrame)) {
+        statsTimer_.start();
+        cursorTimer_.start();
+    }
+}
+
+void VideoItem::updateStats() {
+    auto& s = client_->stats;
+    const uint64_t decoded = s.framesDecoded.exchange(0);
+    const uint64_t rendered = s.framesRendered.exchange(0);
+    const double mbps = double(s.bytes.exchange(0)) * 8 / 1e6;
+    const double decodeMs = decoded ? double(s.decodeTimeUs.exchange(0)) / 1000.0 / double(decoded) : 0;
+    const double decodedLatMs = decoded ? double(s.decodedLatencyUs.exchange(0)) / 1000.0 / double(decoded) : 0;
+    const double renderLatMs = rendered ? double(s.renderLatencyUs.exchange(0)) / 1000.0 / double(rendered) : 0;
+    const qint64 rtt = s.rttUs.load();
+
+    statsText_ = QStringLiteral("decoded %1 fps | rendered %2 fps | %3 Mbps | decode %4 ms\n"
+                                "capture->decoded %5 ms | capture->render %6 ms | rtt %7 ms | lost packets %8 | lost frames %9 | nacks %10 | backlog drops %11")
+                     .arg(decoded)
+                     .arg(rendered)
+                     .arg(mbps, 0, 'f', 1)
+                     .arg(decodeMs, 0, 'f', 2)
+                     .arg(decodedLatMs, 0, 'f', 2)
+                     .arg(renderLatMs, 0, 'f', 2)
+                     .arg(rtt < 0 ? QStringLiteral("-") : QString::number(double(rtt) / 1000.0, 'f', 2))
+                     .arg(s.packetsLost.load())
+                     .arg(s.lossEvents.load())
+                     .arg(s.nacksSent.load())
+                     .arg(s.backlogDrops.load());
+    emit statsTextChanged();
+    std::printf("%s\n", qPrintable(QString(statsText_).replace(QLatin1Char('\n'), QStringLiteral(" | "))));
+    std::fflush(stdout);
+}
+
+void VideoItem::updateCursor() {
+    auto& s = client_->stats;
+    const double x = static_cast<double>(s.cursorX.load()) / 65535.0;
+    const double y = static_cast<double>(s.cursorY.load()) / 65535.0;
+    const bool visible = s.cursorVisible.load();
+    const int shape = static_cast<int>(s.cursorShape.load());
+    if (x != cursorX_ || y != cursorY_ || visible != cursorVisible_ || shape != cursorShape_) {
+        cursorX_ = x;
+        cursorY_ = y;
+        cursorVisible_ = visible;
+        cursorShape_ = shape;
+        emit cursorChanged();
+    }
+    const int w = s.videoWidth.load();
+    const int h = s.videoHeight.load();
+    if (w != videoWidth_ || h != videoHeight_) {
+        videoWidth_ = w;
+        videoHeight_ = h;
+        emit videoSizeChanged();
+    }
+}
+
+QQuickRhiItemRenderer* VideoItem::createRenderer() {
+    return new VideoRenderer(client_);
+}

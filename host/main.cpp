@@ -1,0 +1,866 @@
+#include <windows.h>
+#include <timeapi.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <unordered_set>
+#include <vector>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+
+extern "C" {
+#include <libavutil/frame.h>
+}
+
+#include "dxgi_capture.h"
+#include "ffmpeg_encoder.h"
+#include "nv12_converter.h"
+#include "tf/adaptive.h"
+#include "tf/clock.h"
+#include "tf/crypto.h"
+#include "tf/packetizer.h"
+#include "tf/protocol.h"
+#include "tf/replay_window.h"
+#include "tf/udp_socket.h"
+
+using namespace tf;
+using Microsoft::WRL::ComPtr;
+
+namespace {
+
+std::atomic<bool> g_run{true};
+
+BOOL WINAPI onConsoleCtrl(DWORD) {
+    g_run = false;
+    return TRUE;
+}
+
+struct Options {
+    uint16_t port = kDefaultPort;
+    int fps = 144;
+    int bitrateMbps = 30;
+    Codec codec = Codec::Hevc;
+    int monitor = 0;
+    bool adaptive = true;
+    std::string pin;
+};
+
+bool parseArgs(int argc, char** argv, Options& o) {
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        const char* v = i + 1 < argc ? argv[i + 1] : nullptr;
+        if (a == "--port" && v)
+            o.port = static_cast<uint16_t>(std::atoi(argv[++i]));
+        else if (a == "--fps" && v)
+            o.fps = std::atoi(argv[++i]);
+        else if (a == "--bitrate" && v)
+            o.bitrateMbps = std::atoi(argv[++i]);
+        else if (a == "--monitor" && v)
+            o.monitor = std::atoi(argv[++i]);
+        else if (a == "--codec" && v) {
+            const std::string c = argv[++i];
+            if (c == "h264")
+                o.codec = Codec::H264;
+            else if (c == "hevc")
+                o.codec = Codec::Hevc;
+            else
+                return false;
+        } else if (a == "--pin" && v)
+            o.pin = argv[++i];
+        else if (a == "--no-adaptive")
+            o.adaptive = false;
+        else
+            return false;
+    }
+    if (!o.pin.empty()) {
+        if (o.pin.size() != 6)
+            return false;
+        for (char c : o.pin)
+            if (c < '0' || c > '9')
+                return false;
+    }
+    return o.fps > 0 && o.fps <= 1000 && o.bitrateMbps > 0 && o.port != 0;
+}
+
+// The last few encoded frames, kept so NACKed fragments can be retransmitted.
+struct SendStore {
+    std::atomic<uint64_t> retransmits{0};
+    std::atomic<uint64_t> nacksUnknownFrame{0};
+    struct Frame {
+        FrameInfo info;
+        uint32_t frameSize = 0;
+        uint16_t fragCount = 0;
+        std::vector<uint8_t> data;
+        std::vector<uint64_t> nackedAtUs;
+    };
+
+    std::mutex m;
+    std::deque<Frame> frames;
+
+    void push(const FrameInfo& info, std::span<const uint8_t> data) {
+        std::lock_guard lk(m);
+        auto& f = frames.emplace_back();
+        f.info = info;
+        f.frameSize = static_cast<uint32_t>(data.size());
+        f.fragCount = static_cast<uint16_t>((data.size() + kMaxVideoPayload - 1) / kMaxVideoPayload);
+        f.data.assign(data.begin(), data.end());
+        f.nackedAtUs.assign(f.fragCount, 0);
+        while (frames.size() > 64)
+            frames.pop_front();
+    }
+
+    // Retransmits every missing fragment once. Returns how many were sent.
+    int retransmit(uint32_t frameId, uint16_t fragCount, std::span<const uint8_t> bitmap, const Endpoint& to,
+                   UdpSocket& sock, uint16_t session, std::atomic<uint64_t>& seq, const CryptoKey& key) {
+        std::lock_guard lk(m);
+        for (auto& f : frames) {
+            if (f.info.frameId != frameId)
+                continue;
+            if (fragCount != f.fragCount)
+                return 0;
+            int sent = 0;
+            uint8_t buf[kMaxDatagram];
+            const uint64_t now = nowUs();
+            for (uint16_t i = 0; i < f.fragCount; ++i) {
+                if (i / 8 >= bitmap.size() || !(bitmap[i / 8] & uint8_t(1u << (i % 8))))
+                    continue;
+                // A retransmit may itself be lost; allow another one once the
+                // previous one has had time to arrive.
+                if (f.nackedAtUs[i] != 0 && now - f.nackedAtUs[i] < 5'000)
+                    continue;
+                f.nackedAtUs[i] = now;
+                const size_t n = buildFragment(buf, f.info, f.frameSize, i, f.fragCount, session, seq++, f.data);
+                uint8_t encrypted[kMaxDatagram];
+                const size_t encryptedLen = n ? encryptDatagram(encrypted, {buf, n}, key) : 0;
+                if (encryptedLen && sock.sendTo(to, {encrypted, encryptedLen}))
+                    ++sent;
+            }
+            retransmits += static_cast<uint64_t>(sent);
+            return sent;
+        }
+        ++nacksUnknownFrame;
+        return 0;
+    }
+};
+
+// Written by the network thread, read by the pipeline thread.
+struct ClientState {
+    std::mutex m;
+    std::optional<Endpoint> endpoint;
+    uint64_t lastHelloUs = 0;
+    bool keyRequested = false;
+    std::optional<uint32_t> lastFrameId;
+    bool encrypted = false;  // an authenticated encrypted control packet has arrived
+    CryptoKey txKey{};
+    Feedback feedback{};
+    uint64_t feedbackSeq = 0;
+};
+
+constexpr uint64_t kClientTimeoutUs = 3'000'000;
+
+std::atomic<uint64_t> g_inpMoves{0}, g_inpButtons{0}, g_inpKeys{0};
+
+// Injects one input event. Mouse coordinates are normalized over the captured
+// monitor whose position in the virtual desktop is `mon`.
+void injectInput(const InputEvent& e, const RECT& mon) {
+    INPUT in{};
+    switch (e.type) {
+    case InputType::MouseMove:
+    case InputType::MouseButton: {
+        const LONG vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        const LONG vw = GetSystemMetrics(SM_CXVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        const LONG mw = mon.right - mon.left, mh = mon.bottom - mon.top;
+        const LONG px = mon.left + static_cast<LONG>(static_cast<int64_t>(e.x) * mw / 65535);
+        const LONG py = mon.top + static_cast<LONG>(static_cast<int64_t>(e.y) * mh / 65535);
+        const LONG ax = static_cast<LONG>((static_cast<int64_t>(px) - vx) * 65535 / (vw - 1));
+        const LONG ay = static_cast<LONG>((static_cast<int64_t>(py) - vy) * 65535 / (vh - 1));
+        in.type = INPUT_MOUSE;
+        in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        in.mi.dx = ax;
+        in.mi.dy = ay;
+        if (e.type == InputType::MouseMove) {
+            SendInput(1, &in, sizeof(in));
+            return;
+        }
+        if (e.button > 4)
+            return;
+        static const DWORD down[] = {MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_MIDDLEDOWN,
+                                     MOUSEEVENTF_XDOWN, MOUSEEVENTF_XDOWN};
+        static const DWORD up[] = {MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_XUP,
+                                   MOUSEEVENTF_XUP};
+        INPUT seq[2];
+        seq[0] = in;
+        INPUT& click = seq[1];
+        click = INPUT{};
+        click.type = INPUT_MOUSE;
+        click.mi.dwFlags = e.down ? down[e.button] : up[e.button];
+        click.mi.mouseData = e.button >= 3 ? (e.button == 3 ? XBUTTON1 : XBUTTON2) : 0;
+        SendInput(2, seq, sizeof(INPUT));
+        return;
+    }
+    case InputType::Wheel:
+        in.type = INPUT_MOUSE;
+        in.mi.dwFlags = MOUSEEVENTF_WHEEL;
+        in.mi.mouseData = static_cast<DWORD>(static_cast<long>(e.wheel) * WHEEL_DELTA / 120);
+        SendInput(1, &in, sizeof(in));
+        return;
+    case InputType::Key:
+        in.type = INPUT_KEYBOARD;
+        in.ki.wScan = static_cast<WORD>(e.scan & 0xff);
+        in.ki.dwFlags = KEYEVENTF_SCANCODE;
+        if (e.scan & 0xff00)
+            in.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        if (!e.down)
+            in.ki.dwFlags |= KEYEVENTF_KEYUP;
+        SendInput(1, &in, sizeof(in));
+        return;
+    }
+}
+
+std::vector<uint32_t> renderCursorPixels(HCURSOR cursor) {
+    const int w = std::max(1, GetSystemMetrics(SM_CXCURSOR));
+    const int h = std::max(1, GetSystemMetrics(SM_CYCURSOR));
+    std::vector<uint32_t> pixels(size_t(w) * size_t(h));
+    HDC screen = GetDC(nullptr);
+    if (!screen)
+        return {};
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateCompatibleBitmap(screen, w, h);
+    if (!dc || !bmp) {
+        if (bmp)
+            DeleteObject(bmp);
+        if (dc)
+            DeleteDC(dc);
+        ReleaseDC(nullptr, screen);
+        return {};
+    }
+    HGDIOBJ old = SelectObject(dc, bmp);
+    PatBlt(dc, 0, 0, w, h, BLACKNESS);
+    if (!DrawIconEx(dc, 0, 0, cursor, w, h, 0, nullptr, DI_NORMAL)) {
+        SelectObject(dc, old);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        ReleaseDC(nullptr, screen);
+        return {};
+    }
+
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    if (GetDIBits(dc, bmp, 0, static_cast<UINT>(h), pixels.data(), &info, DIB_RGB_COLORS) == 0)
+        pixels.clear();
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    ReleaseDC(nullptr, screen);
+    return pixels;
+}
+
+uint8_t systemCursorShape(HCURSOR cursor) {
+    struct Entry {
+        LPCSTR resource;
+        CursorShape shape;
+        std::vector<uint32_t> pixels;
+    };
+    static Entry entries[] = {
+        {IDC_ARROW, CursorShape::Arrow, {}},
+        {IDC_IBEAM, CursorShape::IBeam, {}},
+        {IDC_WAIT, CursorShape::Wait, {}},
+        {IDC_CROSS, CursorShape::Cross, {}},
+        {IDC_HAND, CursorShape::Hand, {}},
+        {IDC_NO, CursorShape::No, {}},
+        {IDC_SIZEALL, CursorShape::SizeAll, {}},
+        {IDC_SIZENS, CursorShape::SizeNS, {}},
+        {IDC_SIZEWE, CursorShape::SizeWE, {}},
+        {IDC_SIZENWSE, CursorShape::SizeNWSE, {}},
+        {IDC_SIZENESW, CursorShape::SizeNESW, {}},
+        {IDC_APPSTARTING, CursorShape::AppStarting, {}},
+        {IDC_HELP, CursorShape::Help, {}},
+        {IDC_UPARROW, CursorShape::UpArrow, {}},
+    };
+    static HCURSOR cachedCursor = nullptr;
+    static uint8_t cachedShape = static_cast<uint8_t>(CursorShape::Arrow);
+    if (cursor == cachedCursor)
+        return cachedShape;
+
+    const std::vector<uint32_t> current = renderCursorPixels(cursor);
+    uint8_t shape = static_cast<uint8_t>(CursorShape::Arrow);
+    if (!current.empty()) {
+        for (Entry& e : entries) {
+            if (e.pixels.empty()) {
+                if (HCURSOR system = LoadCursor(nullptr, e.resource))
+                    e.pixels = renderCursorPixels(system);
+            }
+            if (!e.pixels.empty() && e.pixels == current) {
+                shape = static_cast<uint8_t>(e.shape);
+                break;
+            }
+        }
+    }
+    cachedCursor = cursor;
+    cachedShape = shape;
+    return shape;
+}
+
+void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16_t session,
+                   std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, const std::string& pin) {
+    uint8_t buf[kMaxDatagram + 64];
+    uint8_t plain[kMaxDatagram + 64];
+    uint64_t seq = 0;
+    std::deque<uint32_t> seenIds;
+    std::unordered_set<uint32_t> seenSet;
+    SessionKeys keys;
+    CryptoKey clientPublic{};
+    bool haveKeys = false;
+    ReplayWindow controlReplay;
+
+    auto sendPayload = [&](const Endpoint& to, std::span<const uint8_t> payload, bool encrypt) {
+        uint8_t plainOut[1024];
+        ByteWriter w(plainOut);
+        write(w, PacketHeader{Channel::Control, 0, 0, seq++});
+        w.putBytes(payload);
+        if (!w.ok())
+            return false;
+        if (!encrypt)
+            return sock.sendTo(to, {plainOut, w.size()});
+        if (!haveKeys)
+            return false;
+        uint8_t encryptedOut[1100];
+        const size_t n = encryptDatagram(encryptedOut, {plainOut, w.size()}, keys.tx);
+        return n != 0 && sock.sendTo(to, {encryptedOut, n});
+    };
+    auto sendMessage = [&](const Endpoint& to, const auto& msg, bool encrypt) {
+        uint8_t payload[256];
+        ByteWriter w(payload);
+        write(w, msg);
+        return w.ok() && sendPayload(to, {payload, w.size()}, encrypt);
+    };
+    auto updateHello = [&](const Hello& h, const Endpoint& from) {
+        std::lock_guard lk(state.m);
+        if (state.endpoint != from) {
+            std::printf("client connected: %s\r\n", from.toString().c_str());
+            state.endpoint = from;
+            state.keyRequested = true;
+        }
+        state.lastHelloUs = nowUs();
+        state.keyRequested |= (h.flags & kHelloRequestKeyFrame) != 0;
+        state.lastFrameId = (h.flags & kHelloHasLastFrame) ? std::optional(h.lastFrameId) : std::nullopt;
+    };
+
+    uint64_t lastCursorPollUs = 0, lastCursorSendUs = 0;
+    uint16_t lastCursorX = 0, lastCursorY = 0;
+    uint8_t lastCursorVisible = 0xff, lastCursorShape = 0xff;
+    auto pollCursor = [&] {
+        const uint64_t now = nowUs();
+        if (now - lastCursorPollUs < 33'000)
+            return;
+        lastCursorPollUs = now;
+        Endpoint target;
+        bool encrypted = false;
+        {
+            std::lock_guard lk(state.m);
+            if (state.endpoint && state.encrypted) {
+                target = *state.endpoint;
+                encrypted = true;
+            }
+        }
+        if (!encrypted)
+            return;
+        CURSORINFO cursorInfo{};
+        cursorInfo.cbSize = sizeof(cursorInfo);
+        if (!GetCursorInfo(&cursorInfo))
+            return;
+        const POINT pt = cursorInfo.ptScreenPos;
+        const LONG w = std::max<LONG>(1, monRect.right - monRect.left - 1);
+        const LONG h = std::max<LONG>(1, monRect.bottom - monRect.top - 1);
+        const bool inside = pt.x >= monRect.left && pt.x < monRect.right && pt.y >= monRect.top && pt.y < monRect.bottom;
+        const bool showing = (cursorInfo.flags & CURSOR_SHOWING) != 0;
+        const LONG lx = std::clamp<LONG>(pt.x - monRect.left, 0, w);
+        const LONG ly = std::clamp<LONG>(pt.y - monRect.top, 0, h);
+        CursorPos pos;
+        pos.x = static_cast<uint16_t>(static_cast<int64_t>(lx) * 65535 / w);
+        pos.y = static_cast<uint16_t>(static_cast<int64_t>(ly) * 65535 / h);
+        pos.visible = inside && showing ? 1 : 0;
+        pos.shape = systemCursorShape(cursorInfo.hCursor);
+        const bool changed = pos.x != lastCursorX || pos.y != lastCursorY || pos.visible != lastCursorVisible ||
+                             pos.shape != lastCursorShape;
+        if (!changed && now - lastCursorSendUs < 500'000)
+            return;
+        if (sendMessage(target, pos, true)) {
+            lastCursorX = pos.x;
+            lastCursorY = pos.y;
+            lastCursorVisible = pos.visible;
+            lastCursorShape = pos.shape;
+            lastCursorSendUs = now;
+        }
+    };
+
+    while (g_run) {
+        pollCursor();
+        Endpoint from;
+        const int n = sock.recvFrom(from, buf, 10);
+        if (n < static_cast<int>(kPacketHeaderSize) + 1)
+            continue;
+        ByteReader outer({buf, static_cast<size_t>(n)});
+        const PacketHeader outerHeader = readPacketHeader(outer);
+        if (!outer.ok() || outerHeader.channel != Channel::Control)
+            continue;
+        const auto outerPayload = outer.rest();
+        if (outerPayload.empty())
+            continue;
+
+        // The only plaintext message after startup is a key-carrying Hello.
+        // It has one exact length, so encrypted traffic cannot be mistaken for it.
+        bool plaintextHello = false;
+        Hello hello;
+        constexpr int kPlaintextHelloSize = static_cast<int>(kPacketHeaderSize) + 1 + 1 + 4 + kHandshakeKeySize;
+        if (n == kPlaintextHelloSize && outerPayload[0] == static_cast<uint8_t>(ControlType::Hello)) {
+            ByteReader probe(outerPayload);
+            probe.get<uint8_t>();
+            hello = readHello(probe);
+            plaintextHello = probe.ok() && probe.rest().empty() && (hello.flags & kHelloHasKey) != 0;
+        }
+        if (plaintextHello) {
+            bool alreadyEncrypted = false;
+            {
+                std::lock_guard lk(state.m);
+                alreadyEncrypted = state.encrypted;
+            }
+            // While an encrypted session is live, plaintext key changes are
+            // ignored; a returning client retries until the session timeout.
+            const bool newSession = !haveKeys || clientPublic != hello.publicKey;
+            if (!alreadyEncrypted && deriveServerSessionKeys(keys, hostKeys, hello.publicKey, pin)) {
+                clientPublic = hello.publicKey;
+                haveKeys = true;
+                if (newSession)
+                    controlReplay.reset();
+                {
+                    std::lock_guard lk(state.m);
+                    state.encrypted = false;
+                    state.txKey = keys.tx;
+                }
+                const KeyReply reply{hostKeys.publicKey, clientPublic};
+                sendMessage(from, reply, false);
+                updateHello(hello, from);
+            }
+            continue;
+        }
+
+        if (!haveKeys)
+            continue;
+        const size_t plainLen = decryptDatagram(plain, {buf, static_cast<size_t>(n)}, keys.rx);
+        if (!plainLen)
+            continue;
+        {
+            std::lock_guard lk(state.m);
+            if (!state.encrypted)
+                std::printf("encrypted control channel established\r\n");
+            state.encrypted = true;
+            state.txKey = keys.tx;
+        }
+
+        ByteReader r({plain, plainLen});
+        const PacketHeader ph = readPacketHeader(r);
+        if (!r.ok() || ph.channel != Channel::Control || !controlReplay.accept(ph.seq))
+            continue;
+        switch (static_cast<ControlType>(r.get<uint8_t>())) {
+        case ControlType::Hello: {
+            const Hello h = readHello(r);
+            if (!r.ok())
+                break;
+            updateHello(h, from);
+            break;
+        }
+        case ControlType::Ping: {
+            const Ping p = readPing(r);
+            if (!r.ok())
+                break;
+            sendMessage(from, Pong{p.clientTsUs, nowUs()}, true);
+            break;
+        }
+        case ControlType::Nack: {
+            const Nack nack = readNack(r);
+            if (nack.fragCount != 0)
+                store.retransmit(nack.frameId, nack.fragCount, nack.bitmap, from, sock, session, videoSeq, keys.tx);
+            break;
+        }
+        case ControlType::Feedback: {
+            const Feedback f = readFeedback(r);
+            if (!r.ok())
+                break;
+            std::lock_guard lk(state.m);
+            state.feedback = f;
+            ++state.feedbackSeq;
+            break;
+        }
+        case ControlType::Input: {
+            const unsigned count = r.get<uint8_t>();
+            for (unsigned i = 0; i < count; ++i) {
+                const InputEvent e = readEvent(r);
+                if (!r.ok())
+                    break;
+                if (seenSet.count(e.id))
+                    continue;
+                seenSet.insert(e.id);
+                seenIds.push_back(e.id);
+                if (e.type == InputType::MouseButton)
+                    ++g_inpButtons;
+                else if (e.type == InputType::Key)
+                    ++g_inpKeys;
+                else
+                    ++g_inpMoves;
+                injectInput(e, monRect);
+            }
+            while (seenIds.size() > 512) {
+                seenSet.erase(seenIds.front());
+                seenIds.pop_front();
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+}
+
+struct FrameDeleter {
+    void operator()(AVFrame* f) const { av_frame_free(&f); }
+};
+using FramePtr = std::unique_ptr<AVFrame, FrameDeleter>;
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Options opt;
+    if (!parseArgs(argc, argv, opt)) {
+        std::fprintf(stderr,
+                     "usage: tf_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin 6digits] [--no-adaptive]\n");
+        return 2;
+    }
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+        SetProcessDPIAware();
+    SetConsoleCtrlHandler(onConsoleCtrl, TRUE);
+    timeBeginPeriod(1);
+
+    KeyPair hostKeys;
+    if (!cryptoInit() || !generateKeyPair(hostKeys)) {
+        std::fprintf(stderr, "libsodium initialization failed\n");
+        return 1;
+    }
+    if (opt.pin.empty()) {
+        opt.pin = std::to_string(cryptoRandomUniform(1'000'000));
+        while (opt.pin.size() < 6)
+            opt.pin.insert(opt.pin.begin(), '0');
+    }
+    std::printf("pairing PIN: %s\n", opt.pin.c_str());
+
+    DxgiCapture capture;
+    if (!capture.init(opt.monitor))
+        return 1;
+    std::printf("capturing %s\n", capture.description().c_str());
+
+    UdpSocket sock;
+    if (!sock.open(opt.port)) {
+        std::fprintf(stderr, "cannot bind UDP port %u\n", opt.port);
+        return 1;
+    }
+    std::printf("listening on UDP %u\n", opt.port);
+
+    ClientState state;
+    SendStore store;
+    // A fresh session id per run tells the client that frame ids restarted.
+    const uint16_t session = static_cast<uint16_t>(nowUs() | 1);
+    std::atomic<uint64_t> videoSeq{0};
+    SendStore* storePtr = &store;
+    std::thread net(networkThread, std::ref(sock), std::ref(state), std::ref(store), session, std::ref(videoSeq),
+                    capture.monitorRect(), std::cref(hostKeys), std::cref(opt.pin));
+
+    Nv12Converter converter;
+    FfmpegEncoder encoder;
+    FramePtr lastFrame;
+    bool pipelineReady = false;
+    bool pendingKey = false;
+    bool hadClient = false;
+    uint32_t nextFrameId = 0;
+    std::optional<uint32_t> lastSentId;
+    uint64_t lastSendUs = 0, lastHealUs = 0, lastCaptureUs = 0, nextSendUs = 0;
+    const uint64_t maxBitrate = static_cast<uint64_t>(opt.bitrateMbps) * 1'000'000;
+    AdaptiveConfig adaptiveCfg;
+    adaptiveCfg.maxBitrate = maxBitrate;
+    adaptiveCfg.initialBitrate = std::min<uint64_t>(maxBitrate, 8'000'000);
+    adaptiveCfg.maxFps = opt.fps;
+    adaptiveCfg.minFps = std::min(30, opt.fps);
+    AdaptiveController adaptive(adaptiveCfg);
+    uint64_t targetBitrate = opt.adaptive ? adaptive.bitrate() : maxBitrate;
+    int targetFps = opt.fps;
+    uint64_t frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
+    EncoderConfig encoderCfg;
+    uint64_t encoderBitrate = 0;
+    int encoderFps = 0;
+    uint64_t lastEncoderReinitUs = 0;
+    uint64_t seenFeedbackSeq = 0;
+    uint64_t hostBytesSinceFeedback = 0;
+
+    uint64_t statFrames = 0, statBytes = 0, statEncodeUs = 0, statSendFailures = 0, statConvertUs = 0,
+             statStartUs = nowUs();
+
+    const auto reinitEncoder = [&] {
+        // FFmpeg's AMF wrapper ignores live bitrate changes. Reopening only
+        // the encoder/converter keeps the DXGI duplication session alive; the
+        // first submitted frame is forced to IDR so the decoder resynchronizes.
+        lastFrame.reset();
+        encoder.close();
+        converter.reset();
+        EncoderConfig cfg = encoderCfg;
+        cfg.bitrate = static_cast<int64_t>(targetBitrate);
+        cfg.fps = targetFps;
+        if (!converter.init(capture.device(), capture.context(), cfg.width, cfg.height, cfg.fps) ||
+            !encoder.init(capture.device(), cfg))
+            return false;
+        encoderCfg = cfg;
+        encoderBitrate = targetBitrate;
+        encoderFps = targetFps;
+        lastEncoderReinitUs = nowUs();
+        pendingKey = true;
+        std::printf("encoder adapted: %.1f Mbps @ %d fps\n", static_cast<double>(targetBitrate) / 1e6, targetFps);
+        return true;
+    };
+
+    while (g_run) {
+        Endpoint client;
+        CryptoKey clientTxKey{};
+        bool clientEncrypted = false;
+        Feedback feedback{};
+        uint64_t feedbackSeq = 0;
+        {
+            std::lock_guard lk(state.m);
+            const uint64_t now = nowUs();
+            if (state.endpoint && now - state.lastHelloUs > kClientTimeoutUs) {
+                std::printf("client timed out\n");
+                state.endpoint.reset();
+                state.encrypted = false;
+                state.txKey = {};
+            }
+            if (!state.endpoint) {
+                hadClient = false;
+            } else {
+                client = *state.endpoint;
+                clientEncrypted = state.encrypted;
+                clientTxKey = state.txKey;
+                feedback = state.feedback;
+                feedbackSeq = state.feedbackSeq;
+                hadClient = true;
+                pendingKey |= std::exchange(state.keyRequested, false);
+                // Heal a lost tail frame: the screen went static, yet a Hello
+                // sent after our last frame says the client never got it.
+                if (lastSentId && state.lastFrameId != lastSentId && state.lastHelloUs > lastSendUs + 50'000 &&
+                    now - lastHealUs > 500'000) {
+                    pendingKey = true;
+                    lastHealUs = now;
+                }
+            }
+        }
+        if (!hadClient || !clientEncrypted) {
+            Sleep(20);
+            continue;
+        }
+
+        if (opt.adaptive && feedbackSeq != seenFeedbackSeq) {
+            seenFeedbackSeq = feedbackSeq;
+            Feedback sample = feedback;
+            const uint64_t reportedTotal = static_cast<uint64_t>(sample.packetsReceived) + sample.packetsLost;
+            if (reportedTotal < 10 && hostBytesSinceFeedback > 100'000) {
+                // A static screen and a blackholed video path both look like
+                // "no packets" on the client. The host knows whether it actually
+                // emitted video; if it did, treat the silence as severe loss.
+                sample.packetsReceived = static_cast<uint32_t>(reportedTotal);
+                sample.packetsLost = static_cast<uint32_t>(reportedTotal + 100);
+            }
+            hostBytesSinceFeedback = 0;
+            adaptive.update(sample, nowUs());
+            const uint64_t newBitrate = adaptive.bitrate();
+            const int newFps = adaptive.fps();
+            if (newBitrate != targetBitrate || newFps != targetFps) {
+                const uint64_t total = static_cast<uint64_t>(sample.packetsReceived) + sample.packetsLost;
+                const double lossPct = total ? 100.0 * static_cast<double>(sample.packetsLost) / total : 0.0;
+                targetBitrate = newBitrate;
+                targetFps = newFps;
+                frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
+                std::printf("adapt target: %.1f Mbps @ %d fps (loss %.1f%%, frames lost %u, rtt %.1f ms, latency %.1f ms)\n",
+                            static_cast<double>(targetBitrate) / 1e6, targetFps, lossPct, sample.framesLost,
+                            sample.rttUs / 1000.0, sample.latencyUs / 1000.0);
+            }
+        }
+        if (pipelineReady && opt.adaptive && (targetBitrate != encoderBitrate || targetFps != encoderFps)) {
+            const uint64_t now = nowUs();
+            if (targetBitrate != encoderBitrate && encoder.setBitrate(static_cast<int64_t>(targetBitrate))) {
+                // NVENC reconfigures in place (and emits IDR itself), avoiding
+                // the keyframe churn of a full encoder reopen.
+                encoderBitrate = targetBitrate;
+                lastEncoderReinitUs = now;
+                std::printf("encoder bitrate adapted: %.1f Mbps\n", static_cast<double>(targetBitrate) / 1e6);
+            }
+            const uint64_t diff = targetBitrate > encoderBitrate ? targetBitrate - encoderBitrate : encoderBitrate - targetBitrate;
+            const bool significant = targetFps != encoderFps || diff > std::max<uint64_t>(250'000, encoderBitrate / 10);
+            const bool downward = targetBitrate < encoderBitrate;
+            const uint64_t sinceReinit = now - lastEncoderReinitUs;
+            // Reopening an AMF encoder forces a large keyframe and drops the
+            // in-flight delta chain. Batch target changes instead of following
+            // every 500 ms control update, while still reacting within a
+            // couple of seconds when the target is going down.
+            const bool due = downward ? sinceReinit > 2'000'000 : sinceReinit > 6'000'000;
+            if (significant && due && !reinitEncoder()) {
+                std::fprintf(stderr, "encoder adaptation failed, rebuilding the pipeline\n");
+                pipelineReady = false;
+                continue;
+            }
+        }
+
+        if (!pipelineReady) {
+            lastFrame.reset();
+            encoder.close();
+            converter.reset();
+            if (!capture.duplicate()) {
+                Sleep(200);
+                continue;
+            }
+            EncoderConfig cfg;
+            cfg.width = capture.width() & ~1;
+            cfg.height = capture.height() & ~1;
+            cfg.fps = targetFps;
+            cfg.bitrate = static_cast<int64_t>(targetBitrate);
+            cfg.codec = opt.codec;
+            cfg.vendorId = capture.vendorId();
+            if (!converter.init(capture.device(), capture.context(), cfg.width, cfg.height, cfg.fps) ||
+                !encoder.init(capture.device(), cfg)) {
+                std::fprintf(stderr, "failed to set up the encode pipeline, retrying\n");
+                Sleep(1000);
+                continue;
+            }
+            encoderCfg = cfg;
+            encoderBitrate = targetBitrate;
+            encoderFps = targetFps;
+            lastEncoderReinitUs = nowUs();
+            std::printf("streaming %dx%d @ %d fps, %.1f Mbps (cap %d Mbps), %s\n", cfg.width, cfg.height, cfg.fps,
+                        static_cast<double>(targetBitrate) / 1e6, opt.bitrateMbps, encoder.name().c_str());
+            pipelineReady = true;
+            pendingKey = true;
+        }
+
+        const auto onPacket = [&](std::span<const uint8_t> data, bool key, uint64_t captureTsUs) {
+            const uint32_t id = nextFrameId++;
+            const FrameInfo info{id, key ? FrameType::Key : FrameType::Delta, opt.codec, captureTsUs};
+            store.push(info, data);
+            // Pace the fragments over the frame interval instead of bursting
+            // the whole frame into the socket at once: bursts overflow the
+            // queues of anything slower than a LAN switch.
+            const uint64_t paceRate = std::max(targetBitrate, encoderBitrate) * 5 / 4;  // 25% headroom
+            packetizeFrame(info, data, session, videoSeq, [&](std::span<const uint8_t> d) {
+                uint8_t encrypted[kMaxDatagram];
+                const size_t encryptedLen = encryptDatagram(encrypted, d, clientTxKey);
+                if (!encryptedLen) {
+                    ++statSendFailures;
+                    return;
+                }
+                const uint64_t intervalUs = static_cast<uint64_t>(encryptedLen) * 8 * 1'000'000 / paceRate;
+                uint64_t now = nowUs();
+                if (nextSendUs > now) {
+                    if (nextSendUs - now > 2000)
+                        Sleep(static_cast<DWORD>((nextSendUs - now - 1000) / 1000));
+                    while ((now = nowUs()) < nextSendUs)
+                        YieldProcessor();
+                }
+                statSendFailures += !sock.sendTo(client, {encrypted, encryptedLen});
+                nextSendUs = std::max<uint64_t>(now, nextSendUs) + intervalUs;
+            });
+            lastSentId = id;
+            lastSendUs = nowUs();
+            ++statFrames;
+            statBytes += data.size();
+            hostBytesSinceFeedback += data.size();
+            statEncodeUs += lastSendUs - captureTsUs;
+        };
+
+        // Never wait for the encoder: submit frames as they are captured and
+        // collect finished packets in between, at most 1 ms after they are ready.
+        const bool busy = encoder.inFlight() > 0;
+        if (nowUs() - lastCaptureUs + 1000 < frameIntervalUs) {
+            // Frame rate cap; only hit when the display refreshes faster than the target.
+            Sleep(1);
+        } else {
+            ComPtr<ID3D11Texture2D> desktop;
+            // The duplication API coalesces updates, so however long we were
+            // busy, the next acquire returns only the newest desktop image.
+            switch (capture.acquire(busy ? 1 : 50, desktop)) {
+            case DxgiCapture::Status::Frame: {
+                const uint64_t ts = nowUs();
+                lastCaptureUs = ts;
+                FramePtr frame(encoder.acquireFrame());
+                const bool ok =
+                    frame && converter.convert(desktop.Get(), reinterpret_cast<ID3D11Texture2D*>(frame->data[0]));
+                desktop.Reset();
+                capture.release();
+                statConvertUs += nowUs() - ts;
+                if (!ok || !encoder.submit(frame.get(), std::exchange(pendingKey, false), ts)) {
+                    std::fprintf(stderr, "convert/encode failed, rebuilding the pipeline\n");
+                    pipelineReady = false;
+                    break;
+                }
+                lastFrame = std::move(frame);
+                break;
+            }
+            case DxgiCapture::Status::Timeout:
+                // Static screen: a key frame request is served from the last image.
+                if (pendingKey && lastFrame && !busy) {
+                    pendingKey = false;
+                    if (!encoder.submit(lastFrame.get(), true, nowUs()))
+                        pipelineReady = false;
+                }
+                break;
+            case DxgiCapture::Status::Lost:
+            case DxgiCapture::Status::Error:
+                pipelineReady = false;
+                break;
+            }
+        }
+        if (pipelineReady && !encoder.poll(onPacket))
+            pipelineReady = false;
+
+        if (const uint64_t now = nowUs(); now - statStartUs >= 1'000'000) {
+            if (statFrames) {
+                const double secs = static_cast<double>(now - statStartUs) / 1e6;
+                std::printf("fps %.1f  %.1f Mbps  adapt %.1f Mbps @ %d fps  convert %.2f ms  capture->sent %.2f ms  send failures %llu  rtx %llu unk %llu  inp mov/btn/key %llu/%llu/%llu\n", static_cast<double>(statFrames) / secs,
+                            static_cast<double>(statBytes) * 8 / 1e6 / secs,
+                            static_cast<double>(targetBitrate) / 1e6, targetFps,
+                            static_cast<double>(statConvertUs) / 1000.0 / static_cast<double>(statFrames),
+                            static_cast<double>(statEncodeUs) / 1000.0 / static_cast<double>(statFrames),
+                            static_cast<unsigned long long>(statSendFailures),
+                            static_cast<unsigned long long>(storePtr->retransmits.exchange(0)),
+                            static_cast<unsigned long long>(storePtr->nacksUnknownFrame.exchange(0)),
+                            static_cast<unsigned long long>(g_inpMoves.exchange(0)),
+                            static_cast<unsigned long long>(g_inpButtons.exchange(0)),
+                            static_cast<unsigned long long>(g_inpKeys.exchange(0)));
+            }
+            statFrames = statBytes = statEncodeUs = statConvertUs = 0;
+            statStartUs = now;
+        }
+    }
+
+    lastFrame.reset();
+    net.join();
+    timeEndPeriod(1);
+    return 0;
+}
