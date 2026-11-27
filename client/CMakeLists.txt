@@ -14,8 +14,6 @@ qt_add_qml_module(tf_client
   QML_FILES
     qml/Main.qml
     qml/HomePage.qml
-    qml/ControlPage.qml
-    qml/HostPage.qml
     qml/RemoteView.qml
     qml/RemoteCursor.qml
   SOURCES

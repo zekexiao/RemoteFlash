@@ -12,17 +12,17 @@ ApplicationWindow {
     required property string initialPin
     required property bool autoConnect
 
-    width: 560
-    height: 470
-    minimumWidth: 480
-    minimumHeight: 380
+    width: 720
+    height: 440
+    minimumWidth: 660
+    minimumHeight: 420
     visible: true
-    color: "#0c1117"
+    color: "#fafafa"
     title: remoteActive ? "TypeFast - " + remoteHost : "TypeFast"
 
-    Material.theme: Material.Dark
-    Material.accent: Material.Cyan
-    Material.primary: Material.BlueGrey
+    Material.theme: Material.Light
+    Material.accent: "#0070f3"
+    Material.primary: "#171717"
 
     property bool remoteActive: false
     property string remoteHost: ""
@@ -43,8 +43,8 @@ ApplicationWindow {
 
     function disconnectRemote() {
         remoteActive = false;
-        width = 560;
-        height = 470;
+        width = 720;
+        height = 440;
         const scale = Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1;
         x = Math.max(0, Screen.width / scale / 2 - width / 2);
         y = Math.max(0, Screen.height / scale / 2 - height / 2);

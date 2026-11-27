@@ -120,8 +120,8 @@ Item {
         width: Math.min(parent.width - 48, 430)
         height: connectColumn.implicitHeight + 32
         radius: 12
-        color: "#d910151c"
-        border.color: "#3b4654"
+        color: "#f2ffffff"
+        border.color: "#d1d1d6"
         visible: !video.connected || video.videoWidth === 0
 
         ColumnLayout {
@@ -149,7 +149,7 @@ Item {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                color: "#aeb8c5"
+                color: "#6e6e73"
                 text: root.connectHelpVisible
                       ? "仍未连接。请检查主机地址、6 位 PIN、host 是否正在运行，以及 Windows 防火墙是否允许 UDP " + root.port + "。"
                       : "首次连接需要完成加密握手并等待关键帧。"
@@ -163,8 +163,8 @@ Item {
         anchors.right: parent.right
         anchors.margins: 10
         radius: 8
-        color: "#b0131820"
-        border.color: "#3b4654"
+        color: "#c0ffffff"
+        border.color: "#d1d1d6"
         width: barRow.implicitWidth + 14
         height: barRow.implicitHeight + 10
 

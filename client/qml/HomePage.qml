@@ -1,6 +1,8 @@
+import QtCore
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import TypeFast
 
 Item {
     id: home
@@ -11,56 +13,504 @@ Item {
 
     signal connectRequested(string host, int port, string pin)
 
+    // Vercel Geist palette
+    readonly property color ink: "#171717"
+    readonly property color inkSecondary: "#666666"
+    readonly property color inkTertiary: "#999999"
+    readonly property color line: "#eaeaea"
+    readonly property color lineHover: "#a3a3a3"
+    readonly property color accent: "#0070f3"
+    readonly property color danger: "#ee0000"
+    readonly property color pageBg: "#fafafa"
+
+    component VButton: Button {
+        id: btn
+        property bool primary: false
+        hoverEnabled: true
+        padding: 0
+        implicitHeight: 34
+        font.pixelSize: 13
+        contentItem: Text {
+            text: btn.text
+            color: btn.enabled ? (btn.primary ? "#ffffff" : "#171717") : "#999999"
+            font.pixelSize: 13
+            font.weight: Font.Medium
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 6
+            color: !btn.enabled ? "#f5f5f5"
+                 : btn.primary ? (btn.pressed ? "#383838" : btn.hovered ? "#383838" : "#000000")
+                 : (btn.pressed ? "#ededed" : btn.hovered ? "#f7f7f7" : "#ffffff")
+            border.color: btn.primary ? "transparent" : (btn.hovered && btn.enabled ? "#a3a3a3" : "#eaeaea")
+        }
+    }
+
+    component VField: TextField {
+        id: fld
+        hoverEnabled: true
+        implicitHeight: 34
+        font.pixelSize: 13
+        color: "#171717"
+        placeholderTextColor: "#999999"
+        selectedTextColor: "#ffffff"
+        selectionColor: "#0070f3"
+        background: Rectangle {
+            radius: 6
+            color: fld.enabled ? "#ffffff" : "#fafafa"
+            border.width: fld.activeFocus ? 1 : 1
+            border.color: fld.activeFocus ? "#0070f3" : (fld.hovered ? "#a3a3a3" : "#eaeaea")
+        }
+    }
+
+    component FieldLabel: Text {
+        color: "#666666"
+        font.pixelSize: 12
+    }
+
+    Settings {
+        id: persisted
+        category: "TypeFast"
+        property string savedHost: ""
+        property int savedClientPort: 47800
+        property int savedHostPort: 47800
+        property int savedFps: 144
+        property int savedBitrate: 30
+        property int savedMonitor: 0
+        property int savedCodecIndex: 0
+        property bool savedAdaptive: true
+    }
+
+    HostProcess {
+        id: hostBackend
+    }
+
+    TextEdit {
+        id: clipboardHelper
+        visible: false
+    }
+
+    function intFrom(text, fallback) {
+        const n = parseInt(text, 10);
+        return isNaN(n) ? fallback : n;
+    }
+
+    Component.onCompleted: {
+        addressField.text = initialHost.length > 0 ? initialHost : persisted.savedHost;
+        clientPinField.text = initialPin;
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: home.pageBg
+    }
+
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 10
+        anchors.margins: 20
+        spacing: 14
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 18
 
-            ColumnLayout {
-                spacing: 2
+            Text {
+                text: "TypeFast"
+                color: home.ink
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+            }
 
-                Label {
-                    text: "TypeFast"
-                    color: "#eef4fb"
-                    font.pixelSize: 24
-                    font.weight: Font.Bold
-                }
-
-                Label {
-                    text: "低延迟远程桌面"
-                    color: "#8f9baa"
-                    font.pixelSize: 12
-                }
+            Text {
+                Layout.leftMargin: 8
+                Layout.bottomMargin: 2
+                text: "低延迟远程桌面"
+                color: home.inkTertiary
+                font.pixelSize: 12
             }
 
             Item { Layout.fillWidth: true }
 
-            TabBar {
-                id: tabs
-                Layout.preferredWidth: 260
-
-                TabButton { text: "远程控制" }
-                TabButton { text: "共享本机" }
+            VButton {
+                text: "设置"
+                implicitWidth: 64
+                implicitHeight: 30
+                onClicked: settingsDialog.open()
             }
         }
 
-        StackLayout {
+        Rectangle {
+            Layout.fillWidth: true
+            height: 1
+            color: home.line
+        }
+
+        RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: tabs.currentIndex
+            spacing: 14
 
-            ControlPage {
-                initialHost: home.initialHost
-                initialPort: home.initialPort
-                initialPin: home.initialPin
-                onConnectRequested: function(host, port, pin) { home.connectRequested(host, port, pin); }
+            // ---- Share card ----
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 8
+                color: "#ffffff"
+                border.color: home.line
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Text {
+                            text: "共享本机"
+                            color: home.ink
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Rectangle {
+                            radius: 999
+                            color: hostBackend.running ? "#dafbe1" : "#f5f5f5"
+                            border.color: hostBackend.running ? "#b4e2c1" : home.line
+                            implicitWidth: statusRow.implicitWidth + 16
+                            implicitHeight: 20
+
+                            RowLayout {
+                                id: statusRow
+                                anchors.centerIn: parent
+                                spacing: 5
+
+                                Rectangle {
+                                    width: 6
+                                    height: 6
+                                    radius: 3
+                                    color: hostBackend.running ? "#2da44e" : "#999999"
+                                }
+
+                                Text {
+                                    text: hostBackend.statusText
+                                    color: hostBackend.running ? "#1a7f37" : "#666666"
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: hostBackend.localAddresses.length > 0 ? hostBackend.localAddresses : "未检测到可用 IPv4 地址"
+                        color: home.inkSecondary
+                        font.pixelSize: 12
+                        font.family: "Consolas"
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        radius: 6
+                        color: "#fafafa"
+                        border.color: home.line
+                        implicitHeight: pinColumn.implicitHeight + 20
+                        visible: hostBackend.pin.length > 0
+
+                        ColumnLayout {
+                            id: pinColumn
+                            anchors.centerIn: parent
+                            spacing: 2
+
+                            Text {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: "配对 PIN"
+                                color: home.inkTertiary
+                                font.pixelSize: 11
+                            }
+
+                            RowLayout {
+                                Layout.alignment: Qt.AlignHCenter
+                                spacing: 10
+
+                                Text {
+                                    text: hostBackend.pin
+                                    color: home.ink
+                                    font.pixelSize: 26
+                                    font.weight: Font.Bold
+                                    font.family: "Consolas"
+                                    font.letterSpacing: 6
+                                }
+
+                                Text {
+                                    text: copyTimer.running ? "已复制" : "复制"
+                                    color: copyTimer.running ? "#1a7f37" : home.accent
+                                    font.pixelSize: 12
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            clipboardHelper.text = hostBackend.pin;
+                                            clipboardHelper.selectAll();
+                                            clipboardHelper.copy();
+                                            clipboardHelper.select(0, 0);
+                                            copyTimer.restart();
+                                        }
+                                    }
+
+                                    Timer {
+                                        id: copyTimer
+                                        interval: 1500
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillHeight: true }
+
+                    Text {
+                        id: shareError
+                        Layout.fillWidth: true
+                        color: home.danger
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                        visible: text.length > 0
+                    }
+
+                    VButton {
+                        Layout.fillWidth: true
+                        text: hostBackend.running ? "停止共享" : "开始共享"
+                        primary: !hostBackend.running
+                        onClicked: {
+                            if (hostBackend.running) {
+                                hostBackend.stop();
+                                return;
+                            }
+                            if (!hostBackend.available) {
+                                shareError.text = "未找到 tf_host.exe，请把它与界面程序放在同一目录。";
+                                return;
+                            }
+                            shareError.text = "";
+                            hostBackend.start(persisted.savedHostPort, persisted.savedFps, persisted.savedBitrate,
+                                              persisted.savedCodecIndex === 0 ? "hevc" : "h264",
+                                              persisted.savedMonitor, persisted.savedAdaptive, "");
+                        }
+                    }
+                }
             }
 
-            HostPage {
+            // ---- Connect card ----
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 8
+                color: "#ffffff"
+                border.color: home.line
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    spacing: 8
+
+                    Text {
+                        text: "远程控制"
+                        color: home.ink
+                        font.pixelSize: 14
+                        font.weight: Font.DemiBold
+                        Layout.bottomMargin: 2
+                    }
+
+                    FieldLabel { text: "主机地址" }
+                    VField {
+                        id: addressField
+                        Layout.fillWidth: true
+                        placeholderText: "100.90.84.45 或 192.168.1.20"
+                        font.family: "Consolas"
+                        selectByMouse: true
+                    }
+
+                    Item { height: 2 }
+
+                    FieldLabel { text: "配对 PIN" }
+                    VField {
+                        id: clientPinField
+                        Layout.fillWidth: true
+                        placeholderText: "6 位数字"
+                        font.family: "Consolas"
+                        maximumLength: 6
+                        inputMethodHints: Qt.ImhDigitsOnly
+                        validator: RegularExpressionValidator { regularExpression: /\d{0,6}/ }
+                        selectByMouse: true
+                    }
+
+                    Item { Layout.fillHeight: true }
+
+                    Text {
+                        id: clientError
+                        Layout.fillWidth: true
+                        color: home.danger
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                        visible: text.length > 0
+                    }
+
+                    VButton {
+                        Layout.fillWidth: true
+                        text: "连接"
+                        primary: true
+                        enabled: addressField.text.trim().length > 0 && clientPinField.text.length === 6
+                        onClicked: {
+                            clientError.text = "";
+                            persisted.savedHost = addressField.text.trim();
+                            home.connectRequested(addressField.text.trim(), persisted.savedClientPort, clientPinField.text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: settingsDialog
+        title: "设置"
+        modal: true
+        width: 420
+        x: Math.round((home.width - width) / 2)
+        y: Math.round((home.height - height) / 2)
+        closePolicy: Popup.CloseOnEscape
+        padding: 16
+
+        function loadValues() {
+            hostPortField.text = String(persisted.savedHostPort);
+            fpsField.text = String(persisted.savedFps);
+            bitrateField.text = String(persisted.savedBitrate);
+            monitorField.text = String(persisted.savedMonitor);
+            codecBox.currentIndex = persisted.savedCodecIndex;
+            adaptiveBox.checked = persisted.savedAdaptive;
+            clientPortField.text = String(persisted.savedClientPort);
+        }
+
+        onOpened: loadValues()
+
+        footer: DialogButtonBox {
+            padding: 12
+            VButton {
+                text: "完成"
+                primary: true
+                implicitWidth: 90
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+
+        onAccepted: {
+            persisted.savedHostPort = home.intFrom(hostPortField.text, 47800);
+            persisted.savedClientPort = home.intFrom(clientPortField.text, 47800);
+            persisted.savedFps = home.intFrom(fpsField.text, 144);
+            persisted.savedBitrate = home.intFrom(bitrateField.text, 30);
+            persisted.savedMonitor = home.intFrom(monitorField.text, 0);
+            persisted.savedCodecIndex = codecBox.currentIndex;
+            persisted.savedAdaptive = adaptiveBox.checked;
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 8
+
+            Text {
+                text: "共享"
+                color: home.ink
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                Layout.bottomMargin: 2
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: 10
+                rowSpacing: 8
+
+                FieldLabel { text: "端口" }
+                VField {
+                    id: hostPortField
+                    Layout.fillWidth: true
+                    enabled: !hostBackend.running
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    validator: IntValidator { bottom: 1; top: 65535 }
+                }
+
+                FieldLabel { text: "帧率上限" }
+                VField {
+                    id: fpsField
+                    Layout.fillWidth: true
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    validator: IntValidator { bottom: 1; top: 1000 }
+                }
+
+                FieldLabel { text: "码率上限 (Mbps)" }
+                VField {
+                    id: bitrateField
+                    Layout.fillWidth: true
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    validator: IntValidator { bottom: 1; top: 500 }
+                }
+
+                FieldLabel { text: "显示器编号" }
+                VField {
+                    id: monitorField
+                    Layout.fillWidth: true
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    validator: IntValidator { bottom: 0; top: 64 }
+                }
+
+                FieldLabel { text: "编码" }
+                ComboBox {
+                    id: codecBox
+                    Layout.fillWidth: true
+                    implicitHeight: 34
+                    font.pixelSize: 13
+                    model: ["HEVC（推荐）", "H.264"]
+                }
+            }
+
+            CheckBox {
+                id: adaptiveBox
+                text: "自适应码率和帧率（推荐）"
+                font.pixelSize: 12
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                Layout.bottomMargin: 4
+                height: 1
+                color: home.line
+            }
+
+            Text {
+                text: "连接"
+                color: home.ink
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                Layout.bottomMargin: 2
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: 10
+
+                FieldLabel { text: "默认端口" }
+                VField {
+                    id: clientPortField
+                    Layout.fillWidth: true
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    validator: IntValidator { bottom: 1; top: 65535 }
+                }
             }
         }
     }
