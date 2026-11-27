@@ -89,7 +89,7 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 
 ## Relay server (tf_relay)
 
-`relay/` builds `tf_relay`, an untrusted UDP rendezvous/forwarding server that is portable across Windows and Linux (BSD sockets only, no other dependencies). Design decisions confirmed with the user: direct-first with automatic relay fallback, hosts auto-register whenever a relay address is configured, and the relay must stay Linux-deployable.
+`relay/` builds `tf_relay`, an untrusted UDP rendezvous/forwarding server that is written on libuv (event loop, timers, cross-platform sockets), portable across Windows and Linux. Design decisions confirmed with the user: direct-first with automatic relay fallback, hosts auto-register whenever a relay address is configured, and the relay must stay Linux-deployable.
 
 - Control messages (`core/include/tf/relay_protocol.h`) start with magic `TFR1` so the relay can tell them apart from opaque TypeFast traffic. Hosts send `Register{pin}` every 10 s **from the same socket that receives client traffic** — a separate socket would create a NAT mapping the relay cannot use. Clients send `Lookup{pin}`; on a hit the relay pairs the two endpoints and forwards all non-control datagrams verbatim in both directions.
 - The relay is zero-knowledge: TypeFast traffic is end-to-end encrypted before it reaches the relay, so pairing is only a rendezvous hint. Registrations expire after 35 s without heartbeat, pairings after 90 s idle.
