@@ -319,7 +319,8 @@ uint8_t systemCursorShape(HCURSOR cursor) {
 }
 
 void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16_t session,
-                   std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, const std::string& pin) {
+                   std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, const std::string& pin,
+                   std::optional<Endpoint> relayEp) {
     uint8_t buf[kMaxDatagram + 64];
     uint8_t plain[kMaxDatagram + 64];
     uint64_t seq = 0;
@@ -411,8 +412,26 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         }
     };
 
+    // Relay registration heartbeats ride the same periodic-task pattern as the
+    // cursor poller, and must go out on this socket: a separate socket would
+    // create a NAT mapping the relay cannot use to reach back in.
+    uint64_t lastRegisterUs = 0;
+    auto sendRegistration = [&] {
+        if (!relayEp)
+            return;
+        const uint64_t now = nowUs();
+        if (now - lastRegisterUs < 10'000'000)
+            return;
+        lastRegisterUs = now;
+        uint8_t msg[16];
+        const size_t n = tf::relay::writeRegister(msg, pin.c_str());
+        if (!sock.sendTo(*relayEp, {msg, n}))
+            std::fprintf(stderr, "relay register send failed\n");
+    };
+
     while (g_run) {
         pollCursor();
+        sendRegistration();
         Endpoint from;
         const int n = sock.recvFrom(from, buf, 10);
         if (n < static_cast<int>(kPacketHeaderSize) + 1)
@@ -583,10 +602,7 @@ int main(int argc, char** argv) {
     }
     std::printf("listening on UDP %u\n", opt.port);
 
-    // Relay registration: heartbeats must go out on the same socket that
-    // receives client traffic, otherwise the NAT mapping the relay observes
-    // would not lead back to this socket.
-    std::thread relayThread;
+    std::optional<Endpoint> relayEp;
     if (!opt.relay.empty()) {
         std::string relayHost = opt.relay;
         uint16_t relayPort = tf::relay::kDefaultPort;
@@ -594,21 +610,11 @@ int main(int argc, char** argv) {
             relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
             relayHost.resize(colon);
         }
-        const auto relayEp = Endpoint::resolve(relayHost, relayPort);
+        relayEp = Endpoint::resolve(relayHost, relayPort);
         if (!relayEp) {
             std::fprintf(stderr, "cannot resolve relay %s\n", opt.relay.c_str());
             return 1;
         }
-        relayThread = std::thread([&sock, ep = *relayEp, pin = opt.pin] {
-            while (g_run) {
-                uint8_t buf[16];
-                const size_t n = tf::relay::writeRegister(buf, pin.c_str());
-                if (!sock.sendTo(ep, {buf, n}))
-                    std::fprintf(stderr, "relay register send failed\n");
-                for (int i = 0; i < 100 && g_run; ++i)
-                    Sleep(100);
-            }
-        });
         std::printf("registering with relay %s every 10s\n", relayEp->toString().c_str());
     }
 
@@ -619,7 +625,7 @@ int main(int argc, char** argv) {
     std::atomic<uint64_t> videoSeq{0};
     SendStore* storePtr = &store;
     std::thread net(networkThread, std::ref(sock), std::ref(state), std::ref(store), session, std::ref(videoSeq),
-                    capture.monitorRect(), std::cref(hostKeys), std::cref(opt.pin));
+                    capture.monitorRect(), std::cref(hostKeys), std::cref(opt.pin), relayEp);
 
     Nv12Converter converter;
     FfmpegEncoder encoder;
@@ -895,8 +901,6 @@ int main(int argc, char** argv) {
     lastFrame.reset();
     g_run = false;
     net.join();
-    if (relayThread.joinable())
-        relayThread.join();
     timeEndPeriod(1);
     return 0;
 }
