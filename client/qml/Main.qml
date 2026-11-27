@@ -12,10 +12,10 @@ ApplicationWindow {
     required property string initialPin
     required property bool autoConnect
 
-    width: 900
-    height: 600
-    minimumWidth: 760
-    minimumHeight: 500
+    width: 560
+    height: 470
+    minimumWidth: 480
+    minimumHeight: 380
     visible: true
     color: "#0c1117"
     title: remoteActive ? "TypeFast - " + remoteHost : "TypeFast"
@@ -34,10 +34,20 @@ ApplicationWindow {
         remotePort = port;
         remotePin = pin;
         remoteActive = true;
+        width = 1280;
+        height = 800;
+        const scale = Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1;
+        x = Math.max(0, Screen.width / scale / 2 - width / 2);
+        y = Math.max(0, Screen.height / scale / 2 - height / 2);
     }
 
     function disconnectRemote() {
         remoteActive = false;
+        width = 560;
+        height = 470;
+        const scale = Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1;
+        x = Math.max(0, Screen.width / scale / 2 - width / 2);
+        y = Math.max(0, Screen.height / scale / 2 - height / 2);
     }
 
     onActiveChanged: if (!active) remoteView.releaseKeys()

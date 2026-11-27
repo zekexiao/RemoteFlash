@@ -45,15 +45,15 @@ Item {
         ScrollView {
             id: scroll
             anchors.fill: parent
-            anchors.margins: 18
+            anchors.margins: 14
             clip: true
             contentWidth: hostColumn.implicitWidth
             contentHeight: hostColumn.implicitHeight
 
             ColumnLayout {
                 id: hostColumn
-                width: Math.max(680, scroll.availableWidth)
-                spacing: 11
+                width: scroll.availableWidth
+                spacing: 9
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -61,7 +61,7 @@ Item {
                     Label {
                         text: "共享本机"
                         color: "#eef4fb"
-                        font.pixelSize: 22
+                        font.pixelSize: 18
                         font.weight: Font.DemiBold
                     }
 
@@ -92,13 +92,13 @@ Item {
                     radius: 10
                     color: "#0f2b33"
                     border.color: "#1f5965"
-                    implicitHeight: pinRow.implicitHeight + 16
+                    implicitHeight: pinRow.implicitHeight + 12
                     visible: hostBackend.pin.length > 0
 
                     RowLayout {
                         id: pinRow
                         anchors.centerIn: parent
-                        spacing: 12
+                        spacing: 9
 
                         Label {
                             text: "配对 PIN"
@@ -107,7 +107,7 @@ Item {
                         Label {
                             text: hostBackend.pin
                             color: "#ffffff"
-                            font.pixelSize: 28
+                            font.pixelSize: 24
                             font.weight: Font.Bold
                             font.letterSpacing: 5
                         }
@@ -116,9 +116,9 @@ Item {
 
                 GridLayout {
                     Layout.fillWidth: true
-                    columns: 4
-                    columnSpacing: 8
-                    rowSpacing: 9
+                    columns: width > 560 ? 4 : 2
+                    columnSpacing: 7
+                    rowSpacing: 7
 
                     Label { text: "端口"; color: "#c8d1dc" }
                     TextField {
@@ -224,10 +224,6 @@ Item {
                         }
                     }
 
-                    Button {
-                        text: "清空日志"
-                        onClicked: hostBackend.clearLog()
-                    }
                 }
 
                 Label {
@@ -237,35 +233,6 @@ Item {
                           : "未找到 tf_host.exe。发布时请把它与界面程序放在同一目录，或保持 build/win-release 下的目录结构。"
                     color: "#8f9baa"
                     wrapMode: Text.WordWrap
-                }
-
-                Label {
-                    text: "后台日志（最新在上）"
-                    color: "#c8d1dc"
-                    font.weight: Font.DemiBold
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 145
-                    radius: 8
-                    color: "#0b0f14"
-                    border.color: "#26303d"
-
-                    ScrollView {
-                        anchors.fill: parent
-                        anchors.margins: 7
-
-                        TextArea {
-                            readOnly: true
-                            text: hostBackend.logText
-                            color: "#aeb8c5"
-                            font.family: "Consolas"
-                            font.pixelSize: 11
-                            wrapMode: TextEdit.NoWrap
-                            background: null
-                        }
-                    }
                 }
             }
         }

@@ -36,15 +36,23 @@ Item {
         color: "#151b24"
         border.color: "#2c3542"
 
+        ScrollView {
+            id: scroll
+            anchors.fill: parent
+            anchors.margins: 12
+            clip: true
+            contentWidth: formColumn.implicitWidth
+            contentHeight: formColumn.implicitHeight
+
         ColumnLayout {
-            anchors.centerIn: parent
-            width: Math.min(650, parent.width - 56)
-            spacing: 14
+            id: formColumn
+            width: scroll.availableWidth
+            spacing: 10
 
             Label {
                 text: "远程控制"
                 color: "#eef4fb"
-                font.pixelSize: 22
+                font.pixelSize: 18
                 font.weight: Font.DemiBold
             }
 
@@ -58,8 +66,8 @@ Item {
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
-                columnSpacing: 10
-                rowSpacing: 11
+                columnSpacing: 8
+                rowSpacing: 8
 
                 Label { text: "主机地址"; color: "#c8d1dc" }
                 TextField {
@@ -118,19 +126,19 @@ Item {
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.topMargin: 8
+                Layout.topMargin: 4
                 radius: 10
                 color: "#101720"
                 border.color: "#26303d"
-                implicitHeight: tipsColumn.implicitHeight + 22
+                implicitHeight: tipsColumn.implicitHeight + 16
 
                 ColumnLayout {
                     id: tipsColumn
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: 11
-                    spacing: 7
+                    anchors.margins: 9
+                    spacing: 5
 
                     Label {
                         text: "连接提示"
@@ -146,6 +154,7 @@ Item {
                     }
                 }
             }
+        }
         }
     }
 }

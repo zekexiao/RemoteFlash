@@ -13,8 +13,8 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 18
-        spacing: 13
+        anchors.margins: 12
+        spacing: 10
 
         RowLayout {
             Layout.fillWidth: true
@@ -26,14 +26,14 @@ Item {
                 Label {
                     text: "TypeFast"
                     color: "#eef4fb"
-                    font.pixelSize: 29
+                    font.pixelSize: 24
                     font.weight: Font.Bold
                 }
 
                 Label {
                     text: "低延迟远程桌面"
                     color: "#8f9baa"
-                    font.pixelSize: 13
+                    font.pixelSize: 12
                 }
             }
 
@@ -41,7 +41,7 @@ Item {
 
             TabBar {
                 id: tabs
-                Layout.preferredWidth: 300
+                Layout.preferredWidth: 260
 
                 TabButton { text: "远程控制" }
                 TabButton { text: "共享本机" }
