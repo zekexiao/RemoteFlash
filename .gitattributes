@@ -1,4 +1,6 @@
 # Source files in this Windows project use CRLF.
+.gitattributes text eol=crlf
+.gitignore text eol=crlf
 *.cpp text eol=crlf
 *.h text eol=crlf
 *.qml text eol=crlf
