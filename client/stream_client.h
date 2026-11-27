@@ -52,7 +52,7 @@ public:
     // the relay and keeps talking through it instead. Traffic stays end-to-end
     // encrypted either way; the relay only forwards opaque datagrams.
     bool start(const std::string& host, uint16_t port, std::string pin, std::function<void()> onFrame,
-               const std::string& relay = "");
+               const std::string& relay = "", const std::string& id = "");
     void stop();
 
     // Queues one input event for the host; thread-safe. Mouse positions are
@@ -87,6 +87,8 @@ private:
     Endpoint host_;
     Endpoint relayEp_;
     bool relayEnabled_ = false;
+    bool idMode_ = false;
+    std::string deviceId_;
     std::string pin_;
     std::function<void()> onFrame_;
     std::thread net_, dec_;

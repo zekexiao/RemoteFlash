@@ -13,6 +13,7 @@ class HostProcess : public QObject {
     Q_PROPERTY(QString executablePath READ executablePath WRITE setExecutablePath NOTIFY executablePathChanged)
     Q_PROPERTY(QString resolvedExecutablePath READ resolvedExecutablePath NOTIFY executablePathChanged)
     Q_PROPERTY(QString pin READ pin NOTIFY pinChanged)
+    Q_PROPERTY(QString deviceId READ deviceId NOTIFY deviceIdChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(QString logText READ logText NOTIFY logTextChanged)
     Q_PROPERTY(QString localAddresses READ localAddresses CONSTANT)
@@ -27,6 +28,7 @@ public:
     void setExecutablePath(const QString& path);
     QString resolvedExecutablePath() const { return resolveExecutable(); }
     QString pin() const { return pin_; }
+    QString deviceId() const { return deviceId_; }
     QString statusText() const { return statusText_; }
     QString logText() const { return logText_; }
     QString localAddresses() const { return localAddresses_; }
@@ -40,6 +42,7 @@ signals:
     void runningChanged();
     void executablePathChanged();
     void pinChanged();
+    void deviceIdChanged();
     void statusTextChanged();
     void logTextChanged();
 
@@ -50,11 +53,13 @@ private:
     void readProcessOutput();
     void setRunning(bool running);
     void setPin(const QString& pin);
+    void setDeviceId(const QString& id);
     void setStatusText(const QString& status);
 
     QProcess process_;
     QString executableOverride_;
     QString pin_;
+    QString deviceId_;
     QString statusText_;
     QString logText_;
     QString localAddresses_;

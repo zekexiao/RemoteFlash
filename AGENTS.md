@@ -97,4 +97,11 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 - Client fallback (`stream_client.cpp`): after 4 s without successful authentication on the direct path, the client sends a Lookup to the relay; on `LookupReply Ok` it simply retargets all traffic at the relay endpoint. No other protocol change — the host replies to whatever address packets arrive from.
 - CLI: `tf_host --relay host[:port]`, `tf_client --relay host[:port]` (default relay port 47810). GUI: relay address lives in the settings dialog (shared by both roles); the dashboard passes it to both the embedded host process and remote connections.
 - Verified on loopback with the direct path deliberately broken (wrong port): fallback kicks in after ~4 s, pairs through the relay, and the encrypted stream runs clean (0 loss / 0 nacks / 0 rtx).
+## Device ids and rendezvous
+
+Every host owns a persistent 9-digit device id: generated once with cryptoRandomUniform, stored in `%APPDATA%\TypeFast\device.id`, overridable with `--id`. The id is the public rendezvous handle at the relay; the pairing PIN stays secret keying material and is never used as a lookup key except in the IP-mode fallback path.
+
+- Register carries `{id, pin}`; the relay keeps a primary id index plus a secondary pin index. A live registration owned by a different endpoint answers `RegisterAck{IdCollision}`; after 5 consecutive collisions (~50 s, which safely covers the stale-entry window after our own reboot) the host generates and persists a fresh id. Stale entries (>10 s without heartbeat) are handed over silently, so ordinary restarts never change the id.
+- Clients connect either by IP (direct, with PIN-based relay fallback after 4 s) or by 9-digit device id. ID mode has no direct path: the first lookup goes out immediately and retries every 2 s, so rendezvous is typically sub-second.
+- The dashboard uses one unified input: 9 digits means device id, anything else is parsed as an IP/hostname. IP connectivity is preserved but no longer has dedicated UI. The share card shows the device id (grouped 3-3-3) and PIN, both copyable.
 

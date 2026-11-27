@@ -21,6 +21,7 @@ class VideoItem : public QQuickRhiItem {
     Q_PROPERTY(int port READ port WRITE setPort NOTIFY portChanged)
     Q_PROPERTY(QString pin READ pin WRITE setPin NOTIFY pinChanged)
     Q_PROPERTY(QString relay READ relay WRITE setRelay NOTIFY relayChanged)
+    Q_PROPERTY(QString remoteId READ remoteId WRITE setRemoteId NOTIFY remoteIdChanged)
     Q_PROPERTY(QString statsText READ statsText NOTIFY statsTextChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY streamStatsChanged)
     Q_PROPERTY(int decodedFps READ decodedFps NOTIFY streamStatsChanged)
@@ -45,6 +46,8 @@ public:
     void setPin(const QString& pin);
     QString relay() const { return relay_; }
     void setRelay(const QString& relay);
+    QString remoteId() const { return remoteId_; }
+    void setRemoteId(const QString& id);
     QString statsText() const { return statsText_; }
     bool connected() const { return connected_; }
     int decodedFps() const { return decodedFps_; }
@@ -72,6 +75,7 @@ signals:
     void portChanged();
     void pinChanged();
     void relayChanged();
+    void remoteIdChanged();
     void statsTextChanged();
     void streamStatsChanged();
     void cursorChanged();
@@ -91,6 +95,7 @@ private:
     int port_ = 0;
     QString pin_;
     QString relay_;
+    QString remoteId_;
     QString statsText_;
     bool connected_ = false;
     int decodedFps_ = 0;

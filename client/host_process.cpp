@@ -170,6 +170,11 @@ void HostProcess::handleOutputLine(const QString& line) {
     if (pinMatch.hasMatch())
         setPin(pinMatch.captured(1));
 
+    static const QRegularExpression idRe(QStringLiteral("device id: (\\d{9})"));
+    const auto idMatch = idRe.match(line);
+    if (idMatch.hasMatch())
+        setDeviceId(idMatch.captured(1));
+
     if (line.startsWith(QStringLiteral("capturing ")))
         setStatusText(QStringLiteral("正在初始化采集"));
     else if (line.startsWith(QStringLiteral("listening on UDP")))
@@ -202,6 +207,13 @@ void HostProcess::setPin(const QString& pin) {
         return;
     pin_ = pin;
     emit pinChanged();
+}
+
+void HostProcess::setDeviceId(const QString& id) {
+    if (deviceId_ == id)
+        return;
+    deviceId_ = id;
+    emit deviceIdChanged();
 }
 
 void HostProcess::setStatusText(const QString& status) {

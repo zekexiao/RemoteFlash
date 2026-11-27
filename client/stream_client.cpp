@@ -25,16 +25,26 @@ extern "C" {
 namespace tf {
 
 bool StreamClient::start(const std::string& host, uint16_t port, std::string pin, std::function<void()> onFrame,
-                         const std::string& relay) {
+                         const std::string& relay, const std::string& id) {
     stop();
-    const auto ep = Endpoint::resolve(host, port);
-    if (!ep || pin.empty() || !cryptoInit() || !sock_.open(0)) {
-        std::fprintf(stderr, "client: cannot reach %s:%u or invalid PIN\n", host.c_str(), port);
+    idMode_ = !id.empty();
+    deviceId_ = id;
+    if (pin.empty() || !cryptoInit() || !sock_.open(0)) {
+        std::fprintf(stderr, "client: invalid PIN or crypto/socket initialization failed\n");
         return false;
     }
-    if (ep->ip == 0xFFFFFFFFu) {
-        std::fprintf(stderr, "client: broadcast discovery was removed; specify a host address\n");
-        return false;
+    // ID mode rendezvous purely through the relay; there is no direct address.
+    std::optional<Endpoint> ep;
+    if (!idMode_) {
+        ep = Endpoint::resolve(host, port);
+        if (!ep) {
+            std::fprintf(stderr, "client: cannot resolve %s:%u\n", host.c_str(), port);
+            return false;
+        }
+        if (ep->ip == 0xFFFFFFFFu) {
+            std::fprintf(stderr, "client: broadcast discovery was removed; specify a host address\n");
+            return false;
+        }
     }
     relayEnabled_ = false;
     if (!relay.empty()) {
@@ -52,7 +62,11 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pin
         relayEp_ = *rep;
         relayEnabled_ = true;
     }
-    host_ = *ep;
+    if (idMode_ && !relayEnabled_) {
+        std::fprintf(stderr, "client: connecting by device id requires a relay server\n");
+        return false;
+    }
+    host_ = ep.value_or(Endpoint{});
     pin_ = std::move(pin);
     onFrame_ = std::move(onFrame);
     run_ = true;
@@ -145,9 +159,9 @@ void StreamClient::netLoop() {
 
     // Path selection: try the direct route first, then fall back to the relay.
     enum class PathMode { Direct, LookupWait, Relay };
-    PathMode pathMode = PathMode::Direct;
+    PathMode pathMode = idMode_ ? PathMode::LookupWait : PathMode::Direct;
     uint64_t directStartUs = nowUs();
-    uint64_t lookupSentUs = 0;
+    uint64_t lookupSentUs = 0;  // 0: a wait that has already expired, so the first lookup goes out immediately
 
     auto resetHandshake = [&] {
         encrypted = false;
@@ -210,14 +224,20 @@ void StreamClient::netLoop() {
         // seconds almost certainly cannot traverse the NAT. Look the PIN up at
         // the relay; on success every further datagram simply goes there.
         if (relayEnabled_ && !encrypted) {
-            if (pathMode == PathMode::Direct && now - directStartUs >= 4'000'000) {
-                uint8_t msg[16];
-                const size_t sz = tf::relay::writeLookup(msg, pin_.c_str());
+            const bool directExpired = pathMode == PathMode::Direct && now - directStartUs >= 4'000'000;
+            const bool lookupExpired = pathMode == PathMode::LookupWait && now - lookupSentUs >= 2'000'000;
+            if ((idMode_ && lookupExpired) || (!idMode_ && directExpired)) {
+                uint8_t msg[24];
+                const size_t sz = idMode_ ? tf::relay::writeLookupId(msg, deviceId_.c_str())
+                                          : tf::relay::writeLookupPin(msg, pin_.c_str());
                 sock_.sendTo(relayEp_, {msg, sz});
                 lookupSentUs = now;
                 pathMode = PathMode::LookupWait;
-                std::fprintf(stderr, "client: direct path silent, looking up PIN at relay\n");
-            } else if (pathMode == PathMode::LookupWait && now - lookupSentUs >= 2'000'000) {
+                if (!idMode_)
+                    std::fprintf(stderr, "client: direct path silent, looking up PIN at relay\n");
+                else
+                    std::fprintf(stderr, "client: looking up device id at relay\n");
+            } else if (!idMode_ && lookupExpired) {
                 pathMode = PathMode::Direct;
                 directStartUs = now;
             }

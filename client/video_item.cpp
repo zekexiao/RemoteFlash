@@ -259,6 +259,14 @@ void VideoItem::setRelay(const QString& relay) {
     restart();
 }
 
+void VideoItem::setRemoteId(const QString& id) {
+    if (remoteId_ == id)
+        return;
+    remoteId_ = id;
+    emit remoteIdChanged();
+    restart();
+}
+
 void VideoItem::componentComplete() {
     QQuickRhiItem::componentComplete();
     complete_ = true;
@@ -318,12 +326,12 @@ void VideoItem::restart() {
         cursorVisible_ = false;
         emit cursorChanged();
     }
-    if (host_.isEmpty() || port_ <= 0 || port_ > 65535 || pin_.isEmpty())
+    if ((host_.isEmpty() && remoteId_.isEmpty()) || port_ <= 0 || port_ > 65535 || pin_.isEmpty())
         return;
     // Runs on the decode thread; update() must be called on the GUI thread.
     const auto onFrame = [this] { QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection); };
     if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), pin_.toStdString(), onFrame,
-                   relay_.toStdString())) {
+                   relay_.toStdString(), remoteId_.toStdString())) {
         statsTimer_.start();
         cursorTimer_.start();
     }

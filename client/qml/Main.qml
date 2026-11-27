@@ -11,6 +11,7 @@ ApplicationWindow {
     required property int initialPort
     required property string initialPin
     required property string initialRelay
+    required property string initialId
     required property bool autoConnect
 
     width: 720
@@ -30,12 +31,14 @@ ApplicationWindow {
     property int remotePort: 47800
     property string remotePin: ""
     property string remoteRelay: ""
+    property string remoteId: ""
 
-    function connectTo(host, port, pin, relay) {
+    function connectTo(host, port, pin, relay, id) {
         remoteHost = host;
         remotePort = port;
         remotePin = pin;
         remoteRelay = relay === undefined ? "" : relay;
+        remoteId = id === undefined ? "" : id;
         remoteActive = true;
         width = 1280;
         height = 800;
@@ -60,7 +63,7 @@ ApplicationWindow {
         x = Math.max(0, Screen.width / scale / 2 - width / 2);
         y = Math.max(0, Screen.height / scale / 2 - height / 2);
         if (autoConnect)
-            connectTo(initialHost, initialPort, initialPin, initialRelay);
+            connectTo(initialHost, initialPort, initialPin, initialRelay, initialId);
     }
 
     StackLayout {
@@ -71,7 +74,7 @@ ApplicationWindow {
             initialHost: root.initialHost
             initialPort: root.initialPort
             initialPin: root.initialPin
-            onConnectRequested: function(host, port, pin, relay) { root.connectTo(host, port, pin, relay); }
+            onConnectRequested: function(host, port, pin, relay, id) { root.connectTo(host, port, pin, relay, id); }
         }
 
         RemoteView {
@@ -81,6 +84,7 @@ ApplicationWindow {
             port: root.remotePort
             pin: root.remotePin
             relay: root.remoteRelay
+            remoteId: root.remoteId
             onDisconnectRequested: root.disconnectRemote()
         }
     }

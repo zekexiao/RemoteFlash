@@ -53,6 +53,7 @@ struct Options {
     bool adaptive = true;
     std::string pin;
     std::string relay;
+    std::string id;
 };
 
 bool parseArgs(int argc, char** argv, Options& o) {
@@ -79,6 +80,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
             o.pin = argv[++i];
         else if (a == "--relay" && v)
             o.relay = argv[++i];
+        else if (a == "--id" && v)
+            o.id = argv[++i];
         else if (a == "--no-adaptive")
             o.adaptive = false;
         else
@@ -90,6 +93,10 @@ bool parseArgs(int argc, char** argv, Options& o) {
         for (char c : o.pin)
             if (c < '0' || c > '9')
                 return false;
+    }
+    if (!o.id.empty()) {
+        if (o.id.size() != tf::relay::kIdSize || !tf::relay::validId(o.id.c_str()))
+            return false;
     }
     return o.fps > 0 && o.fps <= 1000 && o.bitrateMbps > 0 && o.port != 0;
 }
@@ -318,9 +325,58 @@ uint8_t systemCursorShape(HCURSOR cursor) {
     return shape;
 }
 
+// The device id is the host's public rendezvous handle at the relay. It is
+// generated once and persisted, so it survives restarts; a live collision at
+// the relay is the only reason it ever changes.
+std::string deviceIdPath() {
+    const char* appdata = std::getenv("APPDATA");
+    if (!appdata)
+        return {};
+    return std::string(appdata) + "\\TypeFast\\device.id";
+}
+
+std::string generateDeviceId() {
+    // 9 digits, never starting with 0, so every value is exactly kIdSize long.
+    std::string id(tf::relay::kIdSize, '0');
+    id[0] = static_cast<char>('1' + cryptoRandomUniform(9));
+    for (size_t i = 1; i < tf::relay::kIdSize; ++i)
+        id[i] = static_cast<char>('0' + cryptoRandomUniform(10));
+    return id;
+}
+
+bool persistDeviceId(const std::string& id) {
+    const std::string path = deviceIdPath();
+    if (path.empty())
+        return false;
+    const std::string dir = path.substr(0, path.find_last_of("\\"));
+    CreateDirectoryA(dir.c_str(), nullptr);
+    if (FILE* f = std::fopen(path.c_str(), "wb")) {
+        std::fwrite(id.data(), 1, id.size(), f);
+        std::fclose(f);
+        return true;
+    }
+    return false;
+}
+
+std::string loadOrCreateDeviceId() {
+    const std::string path = deviceIdPath();
+    if (!path.empty()) {
+        if (FILE* f = std::fopen(path.c_str(), "rb")) {
+            char buf[32] = {};
+            const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+            std::fclose(f);
+            if (n >= tf::relay::kIdSize && tf::relay::validId(buf))
+                return std::string(buf, tf::relay::kIdSize);
+        }
+    }
+    std::string id = generateDeviceId();
+    persistDeviceId(id);
+    return id;
+}
+
 void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16_t session,
                    std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, const std::string& pin,
-                   std::optional<Endpoint> relayEp) {
+                   std::optional<Endpoint> relayEp, std::string deviceId) {
     uint8_t buf[kMaxDatagram + 64];
     uint8_t plain[kMaxDatagram + 64];
     uint64_t seq = 0;
@@ -416,6 +472,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
     // cursor poller, and must go out on this socket: a separate socket would
     // create a NAT mapping the relay cannot use to reach back in.
     uint64_t lastRegisterUs = 0;
+    int consecutiveCollisions = 0;
     auto sendRegistration = [&] {
         if (!relayEp)
             return;
@@ -423,10 +480,30 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         if (now - lastRegisterUs < 10'000'000)
             return;
         lastRegisterUs = now;
-        uint8_t msg[16];
-        const size_t n = tf::relay::writeRegister(msg, pin.c_str());
+        uint8_t msg[24];
+        const size_t n = tf::relay::writeRegister(msg, deviceId.c_str(), pin.c_str());
         if (!sock.sendTo(*relayEp, {msg, n}))
             std::fprintf(stderr, "relay register send failed\n");
+    };
+
+    // Relay control messages are the only non-TypeFast datagrams arriving at
+    // this socket. A collision means another live machine owns our id; brief
+    // collisions after our own reboot resolve themselves once the stale entry
+    // expires, so only a persistent conflict makes us pick a fresh id.
+    auto handleRelayControl = [&](const uint8_t* data, size_t n) {
+        if (n < tf::relay::kRegisterAckSize || static_cast<tf::relay::Type>(data[4]) != tf::relay::Type::RegisterAck)
+            return;
+        if (static_cast<tf::relay::Status>(data[5]) == tf::relay::Status::IdCollision) {
+            if (++consecutiveCollisions >= 5) {
+                deviceId = generateDeviceId();
+                persistDeviceId(deviceId);
+                consecutiveCollisions = 0;
+                lastRegisterUs = 0;  // re-register immediately with the new id
+                std::printf("device id: %s (regenerated after collision)\n", deviceId.c_str());
+            }
+        } else {
+            consecutiveCollisions = 0;
+        }
     };
 
     while (g_run) {
@@ -434,6 +511,10 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         sendRegistration();
         Endpoint from;
         const int n = sock.recvFrom(from, buf, 10);
+        if (n >= 5 && relayEp && from == *relayEp && tf::relay::isControl(buf, static_cast<size_t>(n))) {
+            handleRelayControl(buf, static_cast<size_t>(n));
+            continue;
+        }
         if (n < static_cast<int>(kPacketHeaderSize) + 1)
             continue;
         ByteReader outer({buf, static_cast<size_t>(n)});
@@ -569,7 +650,7 @@ int main(int argc, char** argv) {
     Options opt;
     if (!parseArgs(argc, argv, opt)) {
         std::fprintf(stderr,
-                     "usage: tf_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin 6digits] [--relay host[:port]] [--no-adaptive]\n");
+                     "usage: tf_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin 6digits] [--id 9digits] [--relay host[:port]] [--no-adaptive]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -589,6 +670,11 @@ int main(int argc, char** argv) {
             opt.pin.insert(opt.pin.begin(), '0');
     }
     std::printf("pairing PIN: %s\n", opt.pin.c_str());
+
+    std::string deviceId = opt.id;
+    if (deviceId.empty())
+        deviceId = loadOrCreateDeviceId();
+    std::printf("device id: %s\n", deviceId.c_str());
 
     DxgiCapture capture;
     if (!capture.init(opt.monitor))
@@ -625,7 +711,7 @@ int main(int argc, char** argv) {
     std::atomic<uint64_t> videoSeq{0};
     SendStore* storePtr = &store;
     std::thread net(networkThread, std::ref(sock), std::ref(state), std::ref(store), session, std::ref(videoSeq),
-                    capture.monitorRect(), std::cref(hostKeys), std::cref(opt.pin), relayEp);
+                    capture.monitorRect(), std::cref(hostKeys), std::cref(opt.pin), relayEp, deviceId);
 
     Nv12Converter converter;
     FfmpegEncoder encoder;

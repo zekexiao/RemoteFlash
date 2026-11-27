@@ -24,7 +24,9 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption relayOpt(QStringLiteral("relay"),
                                       QStringLiteral("Relay rendezvous server, host[:port]; direct connections fall back to it."),
                                       QStringLiteral("relay"));
-    parser.addOptions({hostOpt, portOpt, pinOpt, relayOpt});
+    const QCommandLineOption idOpt(QStringLiteral("id"), QStringLiteral("9-digit device id registered at the relay."),
+                                   QStringLiteral("id"));
+    parser.addOptions({hostOpt, portOpt, pinOpt, relayOpt, idOpt});
     parser.process(app);
     const bool pinProvided = parser.isSet(pinOpt);
     if (pinProvided && parser.value(pinOpt).size() != 6) {
@@ -47,6 +49,7 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("initialPort"), parser.value(portOpt).toInt()},
         {QStringLiteral("initialPin"), parser.value(pinOpt)},
         {QStringLiteral("initialRelay"), parser.value(relayOpt)},
+        {QStringLiteral("initialId"), parser.value(idOpt)},
         {QStringLiteral("autoConnect"), pinProvided},
     });
     engine.loadFromModule("TypeFast", "Main");

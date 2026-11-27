@@ -68,9 +68,10 @@ struct Pairing {
 struct Server {
     uv_udp_t socket{};
     uv_timer_t sweepTimer{};
-    std::map<std::string, Registration> hostsByPin;   // pin (6 chars) -> registration
-    std::map<std::string, Pairing> pairings;          // endpoint key -> peer endpoint
-    std::map<std::string, std::string> pinByHostKey;  // host endpoint key -> pin
+    std::map<std::string, Registration> hostsById;   // device id (9 digits) -> registration
+    std::map<std::string, std::string> idByPin;      // pairing pin (6 digits) -> device id, for IP-mode fallback
+    std::map<std::string, Pairing> pairings;         // endpoint key -> peer endpoint
+    std::map<std::string, std::string> idByHostKey;  // host endpoint key -> device id
 };
 
 Clock::time_point now() {
@@ -89,12 +90,12 @@ void sendTo(Server& srv, const uint8_t* data, size_t size, const sockaddr* dest)
 void sweep(uv_timer_t* timer) {
     auto& srv = *static_cast<Server*>(timer->data);
     const auto t = now();
-    for (auto it = srv.hostsByPin.begin(); it != srv.hostsByPin.end();) {
+    for (auto it = srv.hostsById.begin(); it != srv.hostsById.end();) {
         if (t - it->second.lastSeen > kRegistrationTtl) {
             sockaddr* ep = reinterpret_cast<sockaddr*>(&it->second.endpoint);
-            srv.pinByHostKey.erase(endpointKey(ep));
-            std::printf("registration expired: pin %s\n", it->first.c_str());
-            it = srv.hostsByPin.erase(it);
+            srv.idByHostKey.erase(endpointKey(ep));
+            std::printf("registration expired: id %s\n", it->first.c_str());
+            it = srv.hostsById.erase(it);
         } else {
             ++it;
         }
@@ -128,23 +129,54 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
     if (tf::relay::isControl(data, size)) {
         const auto type = static_cast<tf::relay::Type>(data[4]);
         if (type == tf::relay::Type::Register && size >= tf::relay::kRegisterSize) {
-            std::string pin(reinterpret_cast<const char*>(data) + 5, tf::relay::kPinSize);
-            if (srv.hostsByPin.size() < kMaxRegistrations || srv.hostsByPin.count(pin)) {
-                auto& reg = srv.hostsByPin[pin];
-                const bool isNew = reg.lastSeen == Clock::time_point{};
-                std::memcpy(&reg.endpoint, from, endpointLen(from));
-                reg.lastSeen = t;
-                srv.pinByHostKey[fromKey] = pin;
-                if (isNew)
-                    std::printf("registered pin %s at %s\n", pin.c_str(), endpointText(from).c_str());
+            std::string id(reinterpret_cast<const char*>(data) + 5, tf::relay::kIdSize);
+            std::string pin(reinterpret_cast<const char*>(data) + 5 + tf::relay::kIdSize, tf::relay::kPinSize);
+            if (!tf::relay::validId(id.c_str())) {
+                return;
             }
             uint8_t ack[8];
-            sendTo(srv, ack, tf::relay::writeRegisterAck(ack), from);
-        } else if (type == tf::relay::Type::Lookup && size >= tf::relay::kLookupSize) {
-            std::string pin(reinterpret_cast<const char*>(data) + 5, tf::relay::kPinSize);
+            auto it = srv.hostsById.find(id);
+            if (it != srv.hostsById.end()) {
+                // A live registration owned by a different endpoint means another
+                // machine actively uses this id: reject so the newcomer eventually
+                // picks a fresh one. A stale entry (the owner rebooted and its
+                // heartbeats stopped) is handed over silently instead.
+                sockaddr* existing = reinterpret_cast<sockaddr*>(&it->second.endpoint);
+                const bool sameEndpoint = endpointKey(existing) == fromKey;
+                if (!sameEndpoint && t - it->second.lastSeen < std::chrono::seconds(10)) {
+                    sendTo(srv, ack, tf::relay::writeRegisterAck(ack, tf::relay::Status::IdCollision), from);
+                    return;
+                }
+            }
+            if (srv.hostsById.size() < kMaxRegistrations || it != srv.hostsById.end()) {
+                auto& reg = srv.hostsById[id];
+                const bool isNew = reg.lastSeen == Clock::time_point{};
+                if (!isNew) {
+                    sockaddr* existing = reinterpret_cast<sockaddr*>(&reg.endpoint);
+                    srv.idByHostKey.erase(endpointKey(existing));
+                }
+                std::memcpy(&reg.endpoint, from, endpointLen(from));
+                reg.lastSeen = t;
+                srv.idByHostKey[fromKey] = id;
+                srv.idByPin[pin] = id;
+                if (isNew)
+                    std::printf("registered id %s at %s\n", id.c_str(), endpointText(from).c_str());
+            }
+            sendTo(srv, ack, tf::relay::writeRegisterAck(ack, tf::relay::Status::Ok), from);
+        } else if ((type == tf::relay::Type::LookupId && size >= tf::relay::kLookupIdSize) ||
+                   (type == tf::relay::Type::LookupPin && size >= tf::relay::kLookupPinSize)) {
+            std::string id;
+            if (type == tf::relay::Type::LookupId) {
+                id.assign(reinterpret_cast<const char*>(data) + 5, tf::relay::kIdSize);
+            } else {
+                const std::string pin(reinterpret_cast<const char*>(data) + 5, tf::relay::kPinSize);
+                auto pinIt = srv.idByPin.find(pin);
+                if (pinIt != srv.idByPin.end())
+                    id = pinIt->second;
+            }
             uint8_t reply[8];
-            auto it = srv.hostsByPin.find(pin);
-            if (it != srv.hostsByPin.end() && t - it->second.lastSeen <= kRegistrationTtl) {
+            auto it = srv.hostsById.find(id);
+            if (it != srv.hostsById.end() && t - it->second.lastSeen <= kRegistrationTtl) {
                 // Pair in both directions; a fresh lookup replaces any stale pairing.
                 Pairing toHost{}, toClient{};
                 toHost.peer = it->second.endpoint;
@@ -155,11 +187,11 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
                 sockaddr* hostEp = reinterpret_cast<sockaddr*>(&it->second.endpoint);
                 srv.pairings[endpointKey(hostEp)] = toClient;
                 sendTo(srv, reply, tf::relay::writeLookupReply(reply, tf::relay::Status::Ok), from);
-                std::printf("paired %s with pin %s host %s\n", endpointText(from).c_str(), pin.c_str(),
+                std::printf("paired %s with id %s host %s\n", endpointText(from).c_str(), id.c_str(),
                             endpointText(hostEp).c_str());
             } else {
                 sendTo(srv, reply, tf::relay::writeLookupReply(reply, tf::relay::Status::NotFound), from);
-                std::printf("lookup miss: pin %s from %s\n", pin.c_str(), endpointText(from).c_str());
+                std::printf("lookup miss: id %s from %s\n", id.c_str(), endpointText(from).c_str());
             }
         }
         return;

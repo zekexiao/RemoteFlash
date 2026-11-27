@@ -11,7 +11,7 @@ Item {
     property int initialPort: 47800
     property string initialPin: ""
 
-    signal connectRequested(string host, int port, string pin, string relay)
+    signal connectRequested(string host, int port, string pin, string relay, string id)
 
     // Vercel Geist palette
     readonly property color ink: "#171717"
@@ -218,16 +218,65 @@ Item {
                         radius: 6
                         color: "#fafafa"
                         border.color: home.line
-                        implicitHeight: pinColumn.implicitHeight + 20
+                        implicitHeight: idPinColumn.implicitHeight + 20
                         visible: hostBackend.pin.length > 0
 
                         ColumnLayout {
-                            id: pinColumn
+                            id: idPinColumn
                             anchors.centerIn: parent
                             spacing: 2
 
                             Text {
                                 Layout.alignment: Qt.AlignHCenter
+                                text: "设备 ID"
+                                color: home.inkTertiary
+                                font.pixelSize: 11
+                                visible: hostBackend.deviceId.length > 0
+                            }
+
+                            RowLayout {
+                                Layout.alignment: Qt.AlignHCenter
+                                spacing: 10
+                                visible: hostBackend.deviceId.length > 0
+
+                                Text {
+                                    text: hostBackend.deviceId.length === 9
+                                          ? hostBackend.deviceId.slice(0, 3) + " " + hostBackend.deviceId.slice(3, 6) + " " + hostBackend.deviceId.slice(6)
+                                          : hostBackend.deviceId
+                                    color: home.ink
+                                    font.pixelSize: 24
+                                    font.weight: Font.Bold
+                                    font.family: "Consolas"
+                                    font.letterSpacing: 3
+                                }
+
+                                Text {
+                                    text: copyIdTimer.running ? "已复制" : "复制"
+                                    color: copyIdTimer.running ? "#1a7f37" : home.accent
+                                    font.pixelSize: 12
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            clipboardHelper.text = hostBackend.deviceId;
+                                            clipboardHelper.selectAll();
+                                            clipboardHelper.copy();
+                                            clipboardHelper.select(0, 0);
+                                            copyIdTimer.restart();
+                                        }
+                                    }
+
+                                    Timer {
+                                        id: copyIdTimer
+                                        interval: 1500
+                                    }
+                                }
+                            }
+
+                            Text {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.topMargin: 6
                                 text: "配对 PIN"
                                 color: home.inkTertiary
                                 font.pixelSize: 11
@@ -240,7 +289,7 @@ Item {
                                 Text {
                                     text: hostBackend.pin
                                     color: home.ink
-                                    font.pixelSize: 26
+                                    font.pixelSize: 24
                                     font.weight: Font.Bold
                                     font.family: "Consolas"
                                     font.letterSpacing: 6
@@ -326,11 +375,11 @@ Item {
                         Layout.bottomMargin: 2
                     }
 
-                    FieldLabel { text: "主机地址" }
+                    FieldLabel { text: "设备 ID 或 IP 地址" }
                     VField {
                         id: addressField
                         Layout.fillWidth: true
-                        placeholderText: "100.90.84.45 或 192.168.1.20"
+                        placeholderText: "9 位设备 ID 或 IP 地址"
                         font.family: "Consolas"
                         selectByMouse: true
                     }
@@ -367,8 +416,15 @@ Item {
                         enabled: addressField.text.trim().length > 0 && clientPinField.text.length === 6
                         onClicked: {
                             clientError.text = "";
-                            persisted.savedHost = addressField.text.trim();
-                            home.connectRequested(addressField.text.trim(), persisted.savedClientPort, clientPinField.text, persisted.savedRelay);
+                            const target = addressField.text.trim();
+                            const isId = /^\d{9}$/.test(target);
+                            if (isId && persisted.savedRelay.length === 0) {
+                                clientError.text = "通过设备 ID 连接需要先在设置中配置中继服务器。";
+                                return;
+                            }
+                            persisted.savedHost = target;
+                            home.connectRequested(isId ? "" : target, persisted.savedClientPort, clientPinField.text,
+                                                  persisted.savedRelay, isId ? target : "");
                         }
                     }
                 }

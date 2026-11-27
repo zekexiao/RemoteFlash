@@ -10,6 +10,7 @@ Item {
     property int port: 47800
     property string pin: ""
     property string relay: ""
+    property string remoteId: ""
     property bool sessionActive: false
     property bool showStats: true
     property bool connectHelpVisible: false
@@ -68,6 +69,7 @@ Item {
         port: root.port
         pin: root.pin
         relay: root.sessionActive ? root.relay : ""
+        remoteId: root.sessionActive ? root.remoteId : ""
         focus: true
 
         // System keys (Alt+Tab, the Windows key, Ctrl+Alt+Del) never reach us.
