@@ -86,3 +86,15 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 - The unified Qt dashboard is implemented: remote-control and host-sharing tabs, persistent form settings, host process PIN/status/log display, in-process remote video view, CLI direct-connect compatibility, and portable post-build deployment of Qt plus a side-by-side `tf_host.exe`.
 - M4 details: the client sends encrypted Feedback every 500 ms (window packet loss, unrecoverable frames, RTT, smoothed capture-to-decode latency). The host AIMD controller starts conservatively, probes upward on clean windows, backs off on queueing delay, very high loss, or repeated unrecoverable frames, and steps fps down/up through 144/120/90/60/30-style levels. Isolated repaired loss does not by itself reduce bitrate.
 - NVENC runtime bitrate adjustment is implemented from FFmpeg's documented reconfigure path but still needs real NVIDIA-machine validation. Tailscale/DERP validation is also still needed.
+
+## Relay server (tf_relay)
+
+`relay/` builds `tf_relay`, an untrusted UDP rendezvous/forwarding server that is portable across Windows and Linux (BSD sockets only, no other dependencies). Design decisions confirmed with the user: direct-first with automatic relay fallback, hosts auto-register whenever a relay address is configured, and the relay must stay Linux-deployable.
+
+- Control messages (`core/include/tf/relay_protocol.h`) start with magic `TFR1` so the relay can tell them apart from opaque TypeFast traffic. Hosts send `Register{pin}` every 10 s **from the same socket that receives client traffic** — a separate socket would create a NAT mapping the relay cannot use. Clients send `Lookup{pin}`; on a hit the relay pairs the two endpoints and forwards all non-control datagrams verbatim in both directions.
+- The relay is zero-knowledge: TypeFast traffic is end-to-end encrypted before it reaches the relay, so pairing is only a rendezvous hint. Registrations expire after 35 s without heartbeat, pairings after 90 s idle.
+- The relay needs large UDP buffers (8 MB) and must drain the socket fully per select wakeup; default buffers dropped keyframe bursts even on loopback.
+- Client fallback (`stream_client.cpp`): after 4 s without successful authentication on the direct path, the client sends a Lookup to the relay; on `LookupReply Ok` it simply retargets all traffic at the relay endpoint. No other protocol change — the host replies to whatever address packets arrive from.
+- CLI: `tf_host --relay host[:port]`, `tf_client --relay host[:port]` (default relay port 47810). GUI: relay address lives in the settings dialog (shared by both roles); the dashboard passes it to both the embedded host process and remote connections.
+- Verified on loopback with the direct path deliberately broken (wrong port): fallback kicks in after ~4 s, pairs through the relay, and the encrypted stream runs clean (0 loss / 0 nacks / 0 rtx).
+

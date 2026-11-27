@@ -1,0 +1,5 @@
+add_executable(tf_relay main.cpp)
+target_include_directories(tf_relay PRIVATE ../core/include)
+if(WIN32)
+  target_link_libraries(tf_relay PRIVATE ws2_32)
+endif()

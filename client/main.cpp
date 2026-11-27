@@ -21,7 +21,10 @@ int main(int argc, char* argv[]) {
                                      QString::number(tf::kDefaultPort));
     const QCommandLineOption pinOpt(QStringLiteral("pin"), QStringLiteral("6-digit pairing PIN printed by the host."),
                                     QStringLiteral("pin"));
-    parser.addOptions({hostOpt, portOpt, pinOpt});
+    const QCommandLineOption relayOpt(QStringLiteral("relay"),
+                                      QStringLiteral("Relay rendezvous server, host[:port]; direct connections fall back to it."),
+                                      QStringLiteral("relay"));
+    parser.addOptions({hostOpt, portOpt, pinOpt, relayOpt});
     parser.process(app);
     const bool pinProvided = parser.isSet(pinOpt);
     if (pinProvided && parser.value(pinOpt).size() != 6) {
@@ -43,6 +46,7 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("initialHost"), initialHost},
         {QStringLiteral("initialPort"), parser.value(portOpt).toInt()},
         {QStringLiteral("initialPin"), parser.value(pinOpt)},
+        {QStringLiteral("initialRelay"), parser.value(relayOpt)},
         {QStringLiteral("autoConnect"), pinProvided},
     });
     engine.loadFromModule("TypeFast", "Main");

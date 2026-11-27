@@ -32,7 +32,7 @@ public:
     QString localAddresses() const { return localAddresses_; }
 
     Q_INVOKABLE bool start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                           const QString& pin);
+                           const QString& pin, const QString& relay);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void clearLog();
 

@@ -11,7 +11,7 @@ Item {
     property int initialPort: 47800
     property string initialPin: ""
 
-    signal connectRequested(string host, int port, string pin)
+    signal connectRequested(string host, int port, string pin, string relay)
 
     // Vercel Geist palette
     readonly property color ink: "#171717"
@@ -80,6 +80,7 @@ Item {
         property int savedMonitor: 0
         property int savedCodecIndex: 0
         property bool savedAdaptive: true
+        property string savedRelay: ""
     }
 
     HostProcess {
@@ -298,7 +299,7 @@ Item {
                             shareError.text = "";
                             hostBackend.start(persisted.savedHostPort, persisted.savedFps, persisted.savedBitrate,
                                               persisted.savedCodecIndex === 0 ? "hevc" : "h264",
-                                              persisted.savedMonitor, persisted.savedAdaptive, "");
+                                              persisted.savedMonitor, persisted.savedAdaptive, "", persisted.savedRelay);
                         }
                     }
                 }
@@ -367,7 +368,7 @@ Item {
                         onClicked: {
                             clientError.text = "";
                             persisted.savedHost = addressField.text.trim();
-                            home.connectRequested(addressField.text.trim(), persisted.savedClientPort, clientPinField.text);
+                            home.connectRequested(addressField.text.trim(), persisted.savedClientPort, clientPinField.text, persisted.savedRelay);
                         }
                     }
                 }
@@ -393,6 +394,7 @@ Item {
             codecBox.currentIndex = persisted.savedCodecIndex;
             adaptiveBox.checked = persisted.savedAdaptive;
             clientPortField.text = String(persisted.savedClientPort);
+            relayField.text = persisted.savedRelay;
         }
 
         onOpened: loadValues()
@@ -415,6 +417,7 @@ Item {
             persisted.savedMonitor = home.intFrom(monitorField.text, 0);
             persisted.savedCodecIndex = codecBox.currentIndex;
             persisted.savedAdaptive = adaptiveBox.checked;
+            persisted.savedRelay = relayField.text.trim();
         }
 
         contentItem: ColumnLayout {
@@ -511,6 +514,23 @@ Item {
                     inputMethodHints: Qt.ImhDigitsOnly
                     validator: IntValidator { bottom: 1; top: 65535 }
                 }
+
+                FieldLabel { text: "中继服务器" }
+                VField {
+                    id: relayField
+                    Layout.fillWidth: true
+                    placeholderText: "可选，如 relay.example.com"
+                    font.family: "Consolas"
+                    selectByMouse: true
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "填了中继地址后：共享侧自动注册，连接侧直连失败时自动走中继"
+                color: "#999999"
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
             }
         }
     }

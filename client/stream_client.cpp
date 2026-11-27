@@ -19,11 +19,13 @@ extern "C" {
 #include "tf/clock.h"
 #include "tf/crypto.h"
 #include "tf/protocol.h"
+#include "tf/relay_protocol.h"
 #include "tf/replay_window.h"
 
 namespace tf {
 
-bool StreamClient::start(const std::string& host, uint16_t port, std::string pin, std::function<void()> onFrame) {
+bool StreamClient::start(const std::string& host, uint16_t port, std::string pin, std::function<void()> onFrame,
+                         const std::string& relay) {
     stop();
     const auto ep = Endpoint::resolve(host, port);
     if (!ep || pin.empty() || !cryptoInit() || !sock_.open(0)) {
@@ -33,6 +35,22 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pin
     if (ep->ip == 0xFFFFFFFFu) {
         std::fprintf(stderr, "client: broadcast discovery was removed; specify a host address\n");
         return false;
+    }
+    relayEnabled_ = false;
+    if (!relay.empty()) {
+        std::string relayHost = relay;
+        uint16_t relayPort = tf::relay::kDefaultPort;
+        if (const auto colon = relayHost.rfind(':'); colon != std::string::npos) {
+            relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
+            relayHost.resize(colon);
+        }
+        const auto rep = Endpoint::resolve(relayHost, relayPort);
+        if (!rep) {
+            std::fprintf(stderr, "client: cannot resolve relay %s\n", relay.c_str());
+            return false;
+        }
+        relayEp_ = *rep;
+        relayEnabled_ = true;
     }
     host_ = *ep;
     pin_ = std::move(pin);
@@ -125,6 +143,12 @@ void StreamClient::netLoop() {
     ReplayWindow controlReplay, videoReplay;
     uint64_t lastValidUs = nowUs();
 
+    // Path selection: try the direct route first, then fall back to the relay.
+    enum class PathMode { Direct, LookupWait, Relay };
+    PathMode pathMode = PathMode::Direct;
+    uint64_t directStartUs = nowUs();
+    uint64_t lookupSentUs = 0;
+
     auto resetHandshake = [&] {
         encrypted = false;
         keys = {};
@@ -180,6 +204,23 @@ void StreamClient::netLoop() {
             // up; it may contain secrets typed into the wrong window.
             std::lock_guard lk(inputMutex_);
             inputIn_.clear();
+        }
+
+        // Relay fallback: a direct path that stays unauthenticated for a few
+        // seconds almost certainly cannot traverse the NAT. Look the PIN up at
+        // the relay; on success every further datagram simply goes there.
+        if (relayEnabled_ && !encrypted) {
+            if (pathMode == PathMode::Direct && now - directStartUs >= 4'000'000) {
+                uint8_t msg[16];
+                const size_t sz = tf::relay::writeLookup(msg, pin_.c_str());
+                sock_.sendTo(relayEp_, {msg, sz});
+                lookupSentUs = now;
+                pathMode = PathMode::LookupWait;
+                std::fprintf(stderr, "client: direct path silent, looking up PIN at relay\n");
+            } else if (pathMode == PathMode::LookupWait && now - lookupSentUs >= 2'000'000) {
+                pathMode = PathMode::Direct;
+                directStartUs = now;
+            }
         }
 
         const bool needKey = reassembler.needKeyFrame();
@@ -299,6 +340,24 @@ void StreamClient::netLoop() {
 
         Endpoint from;
         const int n = sock_.recvFrom(from, buf, 5);
+        // Relay control replies are plaintext pairing hints, not TypeFast
+        // traffic; intercept them before the datagram size gate.
+        if (relayEnabled_ && n >= static_cast<int>(tf::relay::kHeaderSize) + 1 && from == relayEp_ &&
+            tf::relay::isControl(buf, static_cast<size_t>(n))) {
+            if (static_cast<tf::relay::Type>(buf[4]) == tf::relay::Type::LookupReply) {
+                if (static_cast<tf::relay::Status>(buf[5]) == tf::relay::Status::Ok) {
+                    if (pathMode != PathMode::Relay) {
+                        host_ = relayEp_;
+                        pathMode = PathMode::Relay;
+                        std::fprintf(stderr, "client: paired through relay\n");
+                    }
+                } else if (pathMode == PathMode::LookupWait) {
+                    pathMode = PathMode::Direct;
+                    directStartUs = nowUs();
+                }
+            }
+            continue;
+        }
         if (n < static_cast<int>(kPacketHeaderSize))
             continue;
 

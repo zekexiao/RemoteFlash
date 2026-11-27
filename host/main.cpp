@@ -28,6 +28,7 @@ extern "C" {
 #include "tf/crypto.h"
 #include "tf/packetizer.h"
 #include "tf/protocol.h"
+#include "tf/relay_protocol.h"
 #include "tf/replay_window.h"
 #include "tf/udp_socket.h"
 
@@ -51,6 +52,7 @@ struct Options {
     int monitor = 0;
     bool adaptive = true;
     std::string pin;
+    std::string relay;
 };
 
 bool parseArgs(int argc, char** argv, Options& o) {
@@ -75,6 +77,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
                 return false;
         } else if (a == "--pin" && v)
             o.pin = argv[++i];
+        else if (a == "--relay" && v)
+            o.relay = argv[++i];
         else if (a == "--no-adaptive")
             o.adaptive = false;
         else
@@ -546,7 +550,7 @@ int main(int argc, char** argv) {
     Options opt;
     if (!parseArgs(argc, argv, opt)) {
         std::fprintf(stderr,
-                     "usage: tf_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin 6digits] [--no-adaptive]\n");
+                     "usage: tf_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin 6digits] [--relay host[:port]] [--no-adaptive]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -578,6 +582,35 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::printf("listening on UDP %u\n", opt.port);
+
+    // Relay registration: heartbeats must go out on the same socket that
+    // receives client traffic, otherwise the NAT mapping the relay observes
+    // would not lead back to this socket.
+    std::thread relayThread;
+    if (!opt.relay.empty()) {
+        std::string relayHost = opt.relay;
+        uint16_t relayPort = tf::relay::kDefaultPort;
+        if (const auto colon = relayHost.rfind(':'); colon != std::string::npos) {
+            relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
+            relayHost.resize(colon);
+        }
+        const auto relayEp = Endpoint::resolve(relayHost, relayPort);
+        if (!relayEp) {
+            std::fprintf(stderr, "cannot resolve relay %s\n", opt.relay.c_str());
+            return 1;
+        }
+        relayThread = std::thread([&sock, ep = *relayEp, pin = opt.pin] {
+            while (g_run) {
+                uint8_t buf[16];
+                const size_t n = tf::relay::writeRegister(buf, pin.c_str());
+                if (!sock.sendTo(ep, {buf, n}))
+                    std::fprintf(stderr, "relay register send failed\n");
+                for (int i = 0; i < 100 && g_run; ++i)
+                    Sleep(100);
+            }
+        });
+        std::printf("registering with relay %s every 10s\n", relayEp->toString().c_str());
+    }
 
     ClientState state;
     SendStore store;
@@ -860,7 +893,10 @@ int main(int argc, char** argv) {
     }
 
     lastFrame.reset();
+    g_run = false;
     net.join();
+    if (relayThread.joinable())
+        relayThread.join();
     timeEndPeriod(1);
     return 0;
 }

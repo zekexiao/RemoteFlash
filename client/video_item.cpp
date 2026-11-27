@@ -251,6 +251,14 @@ void VideoItem::setPin(const QString& pin) {
     restart();
 }
 
+void VideoItem::setRelay(const QString& relay) {
+    if (relay_ == relay)
+        return;
+    relay_ = relay;
+    emit relayChanged();
+    restart();
+}
+
 void VideoItem::componentComplete() {
     QQuickRhiItem::componentComplete();
     complete_ = true;
@@ -314,7 +322,8 @@ void VideoItem::restart() {
         return;
     // Runs on the decode thread; update() must be called on the GUI thread.
     const auto onFrame = [this] { QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection); };
-    if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), pin_.toStdString(), onFrame)) {
+    if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), pin_.toStdString(), onFrame,
+                   relay_.toStdString())) {
         statsTimer_.start();
         cursorTimer_.start();
     }

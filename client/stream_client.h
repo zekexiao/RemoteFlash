@@ -47,7 +47,12 @@ public:
     ~StreamClient() { stop(); }
 
     // `onFrame` is called from the decode thread whenever a new picture is ready.
-    bool start(const std::string& host, uint16_t port, std::string pin, std::function<void()> onFrame);
+    // `relay` is an optional "host[:port]" rendezvous server: if the direct path
+    // does not authenticate within a few seconds the client looks the PIN up at
+    // the relay and keeps talking through it instead. Traffic stays end-to-end
+    // encrypted either way; the relay only forwards opaque datagrams.
+    bool start(const std::string& host, uint16_t port, std::string pin, std::function<void()> onFrame,
+               const std::string& relay = "");
     void stop();
 
     // Queues one input event for the host; thread-safe. Mouse positions are
@@ -80,6 +85,8 @@ private:
 
     UdpSocket sock_;
     Endpoint host_;
+    Endpoint relayEp_;
+    bool relayEnabled_ = false;
     std::string pin_;
     std::function<void()> onFrame_;
     std::thread net_, dec_;
