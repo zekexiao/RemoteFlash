@@ -4,6 +4,9 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 import TypeFast
 
+// Control-center window: small, holds the sidebar navigation (home, history,
+// settings) and the list of active sessions. Every connection is a separate
+// top-level SessionWindow so it can be maximized/fullscreened independently.
 ApplicationWindow {
     id: root
 
@@ -21,45 +24,77 @@ ApplicationWindow {
     minimumHeight: 420
     visible: true
     color: "#fafafa"
-    title: remoteActive ? "TypeFast - " + remoteHost : "TypeFast"
+    title: "TypeFast"
 
     Material.theme: Material.Light
     Material.accent: "#0070f3"
     Material.primary: "#171717"
 
-    property bool remoteActive: false
-    property string remoteHost: ""
-    property int remotePort: 47800
-    property string remotePin: ""
-    property string remoteRelay: ""
-    property string remoteId: ""
-    property bool remoteForceRelay: false
+    property var sessionWindows: []
+
+    ListModel {
+        id: sessionModel
+    }
+
+    Component {
+        id: sessionWindowComponent
+        SessionWindow {}
+    }
 
     function connectTo(host, port, pin, relay, id, forceRelay) {
-        remoteHost = host;
-        remotePort = port;
-        remotePin = pin;
-        remoteRelay = relay === undefined ? "" : relay;
-        remoteId = id === undefined ? "" : id;
-        remoteForceRelay = forceRelay === undefined ? false : forceRelay;
-        remoteActive = true;
-        width = 1280;
-        height = 800;
-        const scale = Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1;
-        x = Math.max(0, Screen.width / scale / 2 - width / 2);
-        y = Math.max(0, Screen.height / scale / 2 - height / 2);
+        const target = id.length > 0 ? id : host;
+        const skey = (id.length > 0 ? "id:" : "ip:") + target;
+        for (let i = 0; i < sessionWindows.length; ++i) {
+            if (sessionWindows[i].skey === skey) {
+                raiseSession(i);
+                return;
+            }
+        }
+        const win = sessionWindowComponent.createObject(null, {
+            target: target,
+            skey: skey,
+            host: host,
+            port: port,
+            pin: pin,
+            relay: relay,
+            remoteId: id,
+            forceRelay: forceRelay === undefined ? false : forceRelay,
+        });
+        win.sessionClosed.connect(function() { onSessionWindowClosed(win); });
+        sessionWindows.push(win);
+        sessionModel.append({ skey: skey, target: target });
     }
 
-    function disconnectRemote() {
-        remoteActive = false;
-        width = 720;
-        height = 440;
-        const scale = Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1;
-        x = Math.max(0, Screen.width / scale / 2 - width / 2);
-        y = Math.max(0, Screen.height / scale / 2 - height / 2);
+    function onSessionWindowClosed(win) {
+        const idx = sessionWindows.indexOf(win);
+        if (idx >= 0) {
+            sessionWindows.splice(idx, 1);
+            sessionModel.remove(idx);
+        }
+        win.destroy();
     }
 
-    onActiveChanged: if (!active) remoteView.releaseKeys()
+    function raiseSession(index) {
+        if (index < 0 || index >= sessionWindows.length)
+            return;
+        const win = sessionWindows[index];
+        if (!win.visible)
+            win.show();
+        if (win.visibility === Window.Minimized)
+            win.visibility = Window.Windowed;
+        win.raise();
+        win.requestActivate();
+    }
+
+    function closeSessionAt(index) {
+        if (index >= 0 && index < sessionWindows.length)
+            sessionWindows[index].close();
+    }
+
+    onClosing: {
+        for (const win of sessionWindows)
+            win.close();
+    }
 
     Component.onCompleted: {
         const scale = Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1;
@@ -69,27 +104,14 @@ ApplicationWindow {
             connectTo(initialHost, initialPort, initialPin, initialRelay, initialId, initialForceRelay);
     }
 
-    StackLayout {
+    HomePage {
         anchors.fill: parent
-        currentIndex: root.remoteActive ? 1 : 0
-
-        HomePage {
-            initialHost: root.initialHost
-            initialPort: root.initialPort
-            initialPin: root.initialPin
-            onConnectRequested: function(host, port, pin, relay, id, forceRelay) { root.connectTo(host, port, pin, relay, id, forceRelay); }
-        }
-
-        RemoteView {
-            id: remoteView
-            sessionActive: root.remoteActive
-            host: root.remoteHost
-            port: root.remotePort
-            pin: root.remotePin
-            relay: root.remoteRelay
-            remoteId: root.remoteId
-            forceRelay: root.remoteForceRelay
-            onDisconnectRequested: root.disconnectRemote()
-        }
+        initialHost: root.initialHost
+        initialPort: root.initialPort
+        initialPin: root.initialPin
+        sessionListModel: sessionModel
+        onConnectRequested: function(host, port, pin, relay, id, forceRelay) { root.connectTo(host, port, pin, relay, id, forceRelay); }
+        onRaiseSessionRequested: function(index) { root.raiseSession(index); }
+        onCloseSessionRequested: function(index) { root.closeSessionAt(index); }
     }
 }

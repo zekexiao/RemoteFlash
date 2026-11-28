@@ -14,6 +14,10 @@ Item {
     signal connectRequested(string host, int port, string pin, string relay, string id, bool forceRelay)
 
     property string page: "home"
+    property var sessionListModel: null
+
+    signal raiseSessionRequested(int index)
+    signal closeSessionRequested(int index)
 
     // Vercel Geist palette
     readonly property color ink: "#171717"
@@ -240,7 +244,83 @@ Item {
                 }
             }
 
-            Item { Layout.fillHeight: true }
+            Text {
+                Layout.topMargin: 10
+                text: "会话"
+                color: home.inkTertiary
+                font.pixelSize: 10
+                visible: sessionListModel && sessionListModel.count > 0
+            }
+
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.topMargin: 2
+                clip: true
+                spacing: 2
+                visible: sessionListModel && sessionListModel.count > 0
+                model: sessionListModel
+
+                delegate: Rectangle {
+                    required property string target
+                    required property int index
+
+                    width: ListView.view.width
+                    height: 28
+                    radius: 6
+                    color: sessionMouse.containsMouse ? "#f0f0f0" : "transparent"
+
+                    MouseArea {
+                        id: sessionMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: home.raiseSessionRequested(index)
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 4
+                        spacing: 4
+
+                        Rectangle {
+                            width: 5
+                            height: 5
+                            radius: 2.5
+                            color: "#2da44e"
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: target
+                            color: home.ink
+                            font.pixelSize: 12
+                            font.family: "Consolas"
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            text: "×"
+                            color: home.inkTertiary
+                            font.pixelSize: 13
+                            visible: sessionMouse.containsMouse
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: function(mouse) {
+                                    mouse.accepted = true;
+                                    home.closeSessionRequested(index);
+                                }
+                            }
+                        }
+                    }
+
+                }
+            }
+
+            Item { Layout.fillHeight: true; visible: !sessionListModel || sessionListModel.count === 0 }
 
             Rectangle {
                 Layout.fillWidth: true

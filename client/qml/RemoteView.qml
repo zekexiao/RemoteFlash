@@ -17,6 +17,7 @@ Item {
     property bool connectHelpVisible: false
 
     signal disconnectRequested()
+    signal fullscreenRequested()
 
     function releaseKeys() {
         video.releaseAllKeys();
@@ -178,6 +179,15 @@ Item {
             id: barRow
             anchors.centerIn: parent
             spacing: 8
+
+            Button {
+                text: "全屏"
+                focusPolicy: Qt.NoFocus
+                onClicked: {
+                    root.fullscreenRequested();
+                    video.forceActiveFocus();
+                }
+            }
 
             Button {
                 text: root.showStats ? "隐藏统计" : "显示统计"

@@ -2,6 +2,10 @@
 
 LAN remote desktop: Qt 6 + C++20, custom UDP protocol, hardware encode/decode.
 
+## Multi-session model
+
+Connections are independent top-level windows (`client/qml/SessionWindow.qml`), Sunlogin-style: the main window is only a small control center and never embeds video. `Main.qml` keeps a parallel `ListModel` (for the sidebar session list) plus a JS array of window references; dedupe key is `id:<deviceid>` or `ip:<host>` — reconnecting the same target raises the existing window. Window lifetime IS the session lifetime; `sessionClosed` triggers removal and `destroy()`. F11 or the toolbar button toggles real fullscreen. Closing the control center closes all sessions.
+
 ## GUI structure
 
 The client is a sidebar-navigation app (`client/qml/HomePage.qml`): a `page` property ("home"/"history"/"settings") switches the content area. Connection history lives in `client/history_model.h` (QML_ELEMENT `HistoryModel`), persisted as JSON via `QStandardPaths::AppDataLocation` — note this resolves to `%APPDATA%/TypeFast/TypeFast/` because both organization and application name are "TypeFast". PowerShell here-string python scripts handle raw Chinese fine, but never mix raw non-ASCII text with `\\uXXXX` escapes and `.encode().decode('unicode_escape')` — the escape decoding mangles UTF-8 multibyte characters into latin-1 mojibake.
