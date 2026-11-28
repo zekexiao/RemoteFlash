@@ -2,54 +2,58 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Home page: the share-this-machine card and the connect-to-remote card,
-// side by side. Owns the share-start logic; connections are reported up
-// via connectRequested so the shell can record history and spawn sessions.
+// Home page: the share-this-machine card and the connect-to-remote card, side
+// by side. Layout follows the design mockup: credentials are the share card's
+// heroes (large mono numerals with icon-button actions), the connect card
+// carries the recent-history quick list inline.
 Item {
     id: view
 
     required property var backend      // HostProcess
     required property var settings     // persisted Settings object
+    required property var history      // HistoryModel
     property string clipboardText: ""  // bound by the shell's copy helper
     property string initialTarget: ""
     property string initialPassword: ""
     property bool passwordHidden: false
-    property bool permPasswordHidden: true
 
     signal connectRequested(string target, string password)
     signal copyRequested(string text)
 
-    function intFrom(text, fallback) {
-        const n = parseInt(text, 10);
-        return isNaN(n) ? fallback : n;
+    // The shell owns the "ID needs a relay" validation; it reports back here.
+    function showConnectError(message) {
+        clientError.text = message;
     }
 
-    RowLayout {
+    Row {
         anchors.fill: parent
-        anchors.margins: 16
-        anchors.leftMargin: 16 + 132
-        spacing: 14
+        anchors.margins: 22
+        anchors.leftMargin: 22 + 190
+        spacing: 18
 
         // ---- Share card ----
-        // Three left-aligned rows: the allow-remote toggle, the device id and
-        // the temporary password. Credentials render unconditionally - the
-        // host persists its temporary password (rotating only on use), so the
-        // cached copies in settings stay accurate while the backend is off.
         Rectangle {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            radius: 8
+            id: shareCard
+            // Manual proportional sizing: Qt Quick Layouts treat implicit
+            // widths as minimums, and the credential rows' large mono text
+            // makes the share card's implicit width large enough to push the
+            // connect card out of the window. Width bindings are exact.
+            width: Math.floor((parent.width - parent.spacing) * 0.55)
+            height: parent.height
+            radius: 10
             color: "#ffffff"
             border.color: Geist.line
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 16
-                spacing: 4
+                anchors.margins: 20
+                anchors.leftMargin: 22
+                anchors.rightMargin: 22
+                spacing: 0
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.bottomMargin: 6
+                    Layout.bottomMargin: 16
 
                     Text {
                         text: "共享本机"
@@ -75,7 +79,7 @@ Item {
                             StatusDot { dotColor: view.backend.running ? Geist.success : Geist.inkTertiary }
 
                             Text {
-                                text: view.backend.statusText
+                                text: view.backend.running ? "共享中" : "未共享"
                                 color: view.backend.running ? Geist.successText : Geist.inkSecondary
                                 font.pixelSize: 11
                             }
@@ -83,18 +87,29 @@ Item {
                     }
                 }
 
-                // Row 1: the toggle. It is persistent user intent - the shell
-                // auto-starts the backend at launch while it is on.
+                // Toggle row, separated from the credentials by a hairline.
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.bottomMargin: 14
                     spacing: 10
 
-                    Text {
-                        text: "允许远控"
-                        color: Geist.ink
-                        font.pixelSize: 13
-                        Layout.preferredWidth: 64
+                    ColumnLayout {
+                        spacing: 1
+
+                        Text {
+                            text: "允许远控"
+                            color: Geist.ink
+                            font.pixelSize: 13
+                        }
+
+                        Text {
+                            text: "关闭后拒绝一切新连接"
+                            color: Geist.inkTertiary
+                            font.pixelSize: 11
+                        }
                     }
+
+                    Item { Layout.fillWidth: true }
 
                     Switch {
                         id: allowSwitch
@@ -121,83 +136,90 @@ Item {
                             }
                         }
                     }
-
-                    Item { Layout.fillWidth: true }
                 }
 
-                // Row 2: device id.
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: 16
+                    height: 1
+                    color: Geist.line
+                }
+
+                // Credentials render unconditionally: the host persists its
+                // temporary password across restarts (rotating only on use),
+                // so the cached copies in settings stay accurate while the
+                // backend is off.
+                Text {
+                    text: "设备 ID"
+                    color: Geist.inkTertiary
+                    font.pixelSize: 11
+                    Layout.bottomMargin: 4
+                }
+
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 10
-
-                    Text {
-                        text: "设备 ID"
-                        color: Geist.ink
-                        font.pixelSize: 13
-                        Layout.preferredWidth: 64
-                    }
+                    Layout.bottomMargin: 14
+                    spacing: 4
 
                     Text {
                         readonly property string raw: view.backend.deviceId.length > 0 ? view.backend.deviceId : view.settings.savedDeviceId
                         text: raw.length === 9 ? raw.slice(0, 3) + " " + raw.slice(3, 6) + " " + raw.slice(6) : (raw.length > 0 ? raw : "—")
                         color: Geist.ink
-                        font.pixelSize: 18
+                        font.pixelSize: 21
                         font.weight: Font.Bold
                         font.family: "Consolas"
-                        font.letterSpacing: 2
+                        font.letterSpacing: 3
                     }
 
-                    CopyLink {
-                        copyText: view.backend.deviceId.length > 0 ? view.backend.deviceId : view.settings.savedDeviceId
-                        visible: copyText.length > 0
-                        onCopyRequested: view.copyRequested(copyText)
+                    IconButton {
+                        iconSource: "icons/icon-copy.svg"
+                        visible: (view.backend.deviceId.length > 0 ? view.backend.deviceId : view.settings.savedDeviceId).length > 0
+                        onClicked: view.copyRequested(view.backend.deviceId.length > 0 ? view.backend.deviceId : view.settings.savedDeviceId)
                     }
 
                     Item { Layout.fillWidth: true }
                 }
 
-                // Row 3: temporary password. Masking is cosmetic; copy always
-                // carries the real password.
+                Text {
+                    text: "临时密码"
+                    color: Geist.inkTertiary
+                    font.pixelSize: 11
+                    Layout.bottomMargin: 4
+                }
+
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 10
-
-                    Text {
-                        text: "临时密码"
-                        color: Geist.ink
-                        font.pixelSize: 13
-                        Layout.preferredWidth: 64
-                    }
+                    spacing: 4
 
                     Text {
                         readonly property string raw: view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword
-                        text: raw.length === 0 ? "—" : (passwordHidden ? "••••••" : raw)
+                        readonly property string grouped: raw.length === 6 ? raw.slice(0, 3) + " " + raw.slice(3) : raw
+                        text: raw.length === 0 ? "—" : (passwordHidden ? "••• •••" : grouped)
                         color: Geist.ink
-                        font.pixelSize: 18
+                        font.pixelSize: 21
                         font.weight: Font.Bold
                         font.family: "Consolas"
                         font.letterSpacing: 4
                     }
 
-                    CopyLink {
-                        copyText: view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword
-                        visible: copyText.length > 0
-                        onCopyRequested: view.copyRequested(copyText)
+                    IconButton {
+                        iconSource: "icons/icon-copy.svg"
+                        visible: (view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword).length > 0
+                        onClicked: view.copyRequested(view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword)
                     }
 
-                    GeistButton {
-                        text: passwordHidden ? "显示" : "隐藏"
-                        flat: true
+                    IconButton {
+                        iconSource: passwordHidden ? "icons/icon-eye-off.svg" : "icons/icon-eye.svg"
                         visible: (view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword).length > 0
                         onClicked: passwordHidden = !passwordHidden
                     }
 
-                    GeistButton {
+                    IconButton {
                         // Burns the current temporary password immediately:
                         // the host rotates and prints the new one.
-                        text: "刷新"
-                        flat: true
+                        iconSource: "icons/icon-refresh.svg"
                         enabled: view.backend.running
+                        opacity: enabled ? 1.0 : 0.4
                         onClicked: view.backend.rotatePassword()
                     }
 
@@ -207,7 +229,7 @@ Item {
                 Text {
                     id: shareError
                     Layout.fillWidth: true
-                    Layout.topMargin: 4
+                    Layout.topMargin: 8
                     color: Geist.danger
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
@@ -220,36 +242,38 @@ Item {
 
         // ---- Connect card ----
         Rectangle {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            radius: 8
+            width: parent.width - parent.spacing - shareCard.width
+            height: parent.height
+            radius: 10
             color: "#ffffff"
             border.color: Geist.line
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 16
-                spacing: 8
+                anchors.margins: 20
+                anchors.leftMargin: 22
+                anchors.rightMargin: 22
+                spacing: 6
 
                 Text {
                     text: "远程控制"
                     color: Geist.ink
                     font.pixelSize: 14
                     font.weight: Font.DemiBold
-                    Layout.bottomMargin: 2
+                    Layout.bottomMargin: 10
                 }
 
                 FieldLabel { text: "设备 ID 或 IP 地址" }
                 GeistField {
                     id: addressField
                     Layout.fillWidth: true
-                    hint: "9 位设备 ID 或 IP 地址"
+                    hint: "482 916 305 或 192.168.1.23"
                     font.family: "Consolas"
                     selectByMouse: true
                     text: view.initialTarget
                 }
 
-                Item { height: 2 }
+                Item { height: 4 }
 
                 FieldLabel { text: "密码" }
                 GeistField {
@@ -262,16 +286,7 @@ Item {
                     text: view.initialPassword
                 }
 
-                Item { Layout.fillHeight: true }
-
-                Text {
-                    id: clientError
-                    Layout.fillWidth: true
-                    color: Geist.danger
-                    font.pixelSize: 12
-                    wrapMode: Text.WordWrap
-                    visible: text.length > 0
-                }
+                Item { height: 6 }
 
                 GeistButton {
                     Layout.fillWidth: true
@@ -283,12 +298,89 @@ Item {
                         view.connectRequested(addressField.text.trim(), clientPasswordField.text);
                     }
                 }
+
+                Text {
+                    id: clientError
+                    Layout.fillWidth: true
+                    color: Geist.danger
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                    visible: text.length > 0
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 10
+                    height: 1
+                    color: Geist.line
+                    visible: view.history.count > 0
+                }
+
+                Text {
+                    Layout.topMargin: 8
+                    text: "最近连接"
+                    color: Geist.inkTertiary
+                    font.pixelSize: 11
+                    visible: view.history.count > 0
+                }
+
+                ListView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.topMargin: 2
+                    clip: true
+                    spacing: 1
+                    visible: view.history.count > 0
+                    model: view.history
+
+                    delegate: Rectangle {
+                        required property string target
+                        required property string password
+                        required property string time
+
+                        width: ListView.view.width
+                        height: 28
+                        radius: 6
+                        color: recentMouse.containsMouse ? "#f5f5f5" : "transparent"
+
+                        MouseArea {
+                            id: recentMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                addressField.text = target;
+                                clientPasswordField.text = password;
+                            }
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            spacing: 8
+
+                            Text {
+                                text: target
+                                color: Geist.inkSecondary
+                                font.pixelSize: 12
+                                font.family: "Consolas"
+                                elide: Text.ElideRight
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Text {
+                                text: time
+                                color: Geist.inkTertiary
+                                font.pixelSize: 11
+                            }
+                        }
+                    }
+                }
+
+                Item { Layout.fillHeight: true; visible: view.history.count === 0 }
             }
         }
-    }
-
-    // The shell owns the "ID needs a relay" validation; it reports back here.
-    function showConnectError(message) {
-        clientError.text = message;
     }
 }

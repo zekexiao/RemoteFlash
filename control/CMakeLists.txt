@@ -1,6 +1,28 @@
 find_package(Qt6 6.7 REQUIRED COMPONENTS Quick QuickControls2 Network Widgets)
 qt_standard_project_setup(REQUIRES 6.7)
+# AUTORCC is not part of qt_standard_project_setup: without it the appicon.qrc
+# sources listed in qt_add_executable are silently never compiled, and every
+# ":/icons/appicon.png" lookup (tray icon, titlebar icon) comes up empty.
+set(CMAKE_AUTORCC ON)
 qt_policy(SET QTP0004 NEW)
+
+# QWindowKit: frameless window with native Windows behavior (snap layouts,
+# resize margins, system buttons). Static quick-only build fetched from the
+# pinned release tag; not in the vcpkg registry snapshot this project uses.
+include(FetchContent)
+set(QWINDOWKIT_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(QWINDOWKIT_BUILD_QUICK ON CACHE BOOL "" FORCE)
+set(QWINDOWKIT_BUILD_WIDGETS OFF CACHE BOOL "" FORCE)
+set(QWINDOWKIT_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(QWINDOWKIT_BUILD_DOCUMENTATIONS OFF CACHE BOOL "" FORCE)
+set(QWINDOWKIT_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(QWindowKit
+  GIT_REPOSITORY https://github.com/stdware/qwindowkit.git
+  GIT_TAG 1.5.0
+  GIT_SHALLOW TRUE
+  GIT_SUBMODULES qmsetup
+)
+FetchContent_MakeAvailable(QWindowKit)
 
 # Shared QML components (Geist palette, buttons, fields, ...). The very same
 # sources are compiled into both executables' QML modules: the two processes
@@ -60,7 +82,18 @@ qt_add_qml_module(remoteflash
     qml/HomeView.qml
     qml/HistoryView.qml
     qml/SettingsView.qml
+    qml/TitleButton.qml
+    qml/IconButton.qml
+    qml/FormRow.qml
     ${REMOTEFLASH_SHARED_QML}
+  RESOURCES
+    qml/icons/nav-home.svg
+    qml/icons/nav-history.svg
+    qml/icons/nav-settings.svg
+    qml/icons/icon-copy.svg
+    qml/icons/icon-eye.svg
+    qml/icons/icon-eye-off.svg
+    qml/icons/icon-refresh.svg
   SOURCES
     host_process.h host_process.cpp
     history_model.h
@@ -69,7 +102,7 @@ qt_add_qml_module(remoteflash
 )
 
 target_include_directories(remoteflash PRIVATE ${CMAKE_SOURCE_DIR}/shared)
-target_link_libraries(remoteflash PRIVATE remoteflash_core Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Widgets)
+target_link_libraries(remoteflash PRIVATE remoteflash_core Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Widgets QWindowKit::Quick)
 
 if(WIN32)
 

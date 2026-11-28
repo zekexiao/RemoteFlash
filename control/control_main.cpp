@@ -6,6 +6,7 @@
 #include <QLibraryInfo>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
+#include <QWKQuick/qwkquickglobal.h>
 
 #include "connect_args.h"
 
@@ -33,6 +34,13 @@ private:
 // (home/history/settings, session list, relay status). It contains no video
 // pipeline at all; connections are separate remoteflash_client processes.
 int main(int argc, char* argv[]) {
+    // Frameless + fractional display scaling: without these the native window
+    // is created with logical sizes interpreted as physical pixels while the
+    // scene graph still scales rendering by devicePixelRatio - the content
+    // comes out 1.5x zoomed and clipped (see the QWindowKit QML example,
+    // which sets exactly these two).
+    qputenv("QT_QPA_DISABLE_REDIRECTION_SURFACE", "1");
+    QApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("remoteflash"));
     QCoreApplication::setOrganizationName(QStringLiteral("remoteflash"));
@@ -48,6 +56,7 @@ int main(int argc, char* argv[]) {
     const QString initialHost = (args.passwordProvided || args.hostProvided) ? args.host : QString();
 
     QQmlApplicationEngine engine;
+    QWK::registerTypes(&engine);
     engine.addImportPath(QLibraryInfo::path(QLibraryInfo::QmlImportsPath));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);

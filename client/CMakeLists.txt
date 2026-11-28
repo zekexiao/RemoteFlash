@@ -1,5 +1,9 @@
 find_package(Qt6 6.7 REQUIRED COMPONENTS Quick GuiPrivate ShaderTools QuickControls2 Network Widgets)
 qt_standard_project_setup(REQUIRES 6.7)
+# AUTORCC is not part of qt_standard_project_setup: without it the appicon.qrc
+# sources listed in qt_add_executable are silently never compiled, and every
+# ":/icons/appicon.png" lookup (tray icon, titlebar icon) comes up empty.
+set(CMAKE_AUTORCC ON)
 qt_policy(SET QTP0004 NEW)
 
 # Shared QML components (Geist palette, buttons, fields, ...). The very same

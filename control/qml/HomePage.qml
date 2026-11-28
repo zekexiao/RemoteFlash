@@ -122,6 +122,7 @@ Item {
         visible: home.page === "home"
         backend: hostBackend
         settings: persisted
+        history: historyModel
         initialTarget: home.initialHost.length > 0 ? home.initialHost : persisted.savedHost
         initialPassword: home.initialPassword
         onConnectRequested: function(target, password) { home.connectToTarget(target, password); }

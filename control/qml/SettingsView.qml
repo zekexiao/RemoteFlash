@@ -2,9 +2,10 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Settings page: two cards side by side (share / connect). Values load from
-// the persisted Settings object when the page opens and are written back by
-// applyValues(), which the shell calls when navigating away.
+// Settings page: single-column grouped row forms (share / connect) following
+// the design mockup. Values load from the persisted Settings object when the
+// page opens and are written back by applyValues(), which the shell calls
+// when navigating away.
 Item {
     id: view
 
@@ -47,102 +48,68 @@ Item {
         }
     }
 
-    ColumnLayout {
+    Flickable {
         anchors.fill: parent
-        anchors.margins: 20
-        anchors.leftMargin: 20 + 128
-        spacing: 12
+        anchors.leftMargin: 190
+        contentWidth: width
+        contentHeight: column.implicitHeight + 44
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
 
-        Text {
-            Layout.fillWidth: true
-            text: "设置"
-            color: Geist.ink
-            font.pixelSize: 16
-            font.weight: Font.DemiBold
-        }
+        ColumnLayout {
+            id: column
+            x: 22
+            y: 22
+            width: Math.min(parent ? parent.width - 44 : 560, 560)
+            spacing: 16
 
-        Rectangle {
-            Layout.fillWidth: true
-            height: 1
-            color: Geist.line
-        }
+            Text {
+                text: "设置"
+                color: Geist.ink
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+            }
 
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            spacing: 14
-
+            // ---- share section ----
             Rectangle {
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                radius: 8
+                radius: 10
                 color: "#ffffff"
                 border.color: Geist.line
+                implicitHeight: shareColumn.implicitHeight + 1
 
                 ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 8
+                    id: shareColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
 
-                    Text {
-                        text: "共享"
-                        color: Geist.ink
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
-                        Layout.bottomMargin: 2
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.margins: 18
+                        Layout.topMargin: 13
+                        Layout.bottomMargin: 10
+                        spacing: 2
+
+                        Text {
+                            text: "共享"
+                            color: Geist.ink
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+
+                        Text {
+                            text: "本机作为被控端的采集与编码参数"
+                            color: Geist.inkTertiary
+                            font.pixelSize: 11
+                        }
                     }
 
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: 2
-                        columnSpacing: 10
-                        rowSpacing: 8
+                    Rectangle { Layout.fillWidth: true; height: 1; color: Geist.line }
 
-                        FieldLabel { text: "端口" }
-                        GeistField {
-                            id: hostPortField
-                            Layout.fillWidth: true
-                            enabled: !view.backend.running
-                            inputMethodHints: Qt.ImhDigitsOnly
-                            validator: IntValidator { bottom: 1; top: 65535 }
-                        }
-
-                        FieldLabel { text: "帧率上限" }
-                        GeistField {
-                            id: fpsField
-                            Layout.fillWidth: true
-                            inputMethodHints: Qt.ImhDigitsOnly
-                            validator: IntValidator { bottom: 1; top: 1000 }
-                        }
-
-                        FieldLabel { text: "码率上限 (Mbps)" }
-                        GeistField {
-                            id: bitrateField
-                            Layout.fillWidth: true
-                            inputMethodHints: Qt.ImhDigitsOnly
-                            validator: IntValidator { bottom: 1; top: 500 }
-                        }
-
-                        FieldLabel { text: "显示器编号" }
-                        GeistField {
-                            id: monitorField
-                            Layout.fillWidth: true
-                            inputMethodHints: Qt.ImhDigitsOnly
-                            validator: IntValidator { bottom: 0; top: 64 }
-                        }
-
-                        FieldLabel { text: "编码" }
-                        GeistComboBox {
-                            id: codecBox
-                            Layout.fillWidth: true
-                            implicitHeight: 34
-                            font.pixelSize: 13
-                            model: ["HEVC（推荐）", "H.264"]
-                        }
-
-                        FieldLabel { text: "长期密码" }
+                    FormRow {
+                        label: "长期密码"
                         RowLayout {
-                            Layout.fillWidth: true
                             spacing: 6
 
                             GeistField {
@@ -153,87 +120,201 @@ Item {
                                 maximumLength: 32
                                 echoMode: view.permPasswordHidden ? TextInput.Password : TextInput.Normal
                                 selectByMouse: true
+                                implicitHeight: 30
                             }
 
-                            GeistButton {
-                                text: view.permPasswordHidden ? "显示" : "隐藏"
-                                flat: true
+                            IconButton {
+                                iconSource: view.permPasswordHidden ? "icons/icon-eye-off.svg" : "icons/icon-eye.svg"
                                 onClicked: view.permPasswordHidden = !view.permPasswordHidden
                             }
                         }
                     }
 
-                    CheckBox {
-                        id: adaptiveBox
-                        text: "自适应码率和帧率（推荐）"
-                        font.pixelSize: 12
+                    FormRow {
+                        label: "端口"
+                        GeistField {
+                            id: hostPortField
+                            Layout.preferredWidth: 88
+                            enabled: !view.backend.running
+                            inputMethodHints: Qt.ImhDigitsOnly
+                            validator: IntValidator { bottom: 1; top: 65535 }
+                            font.family: "Consolas"
+                            implicitHeight: 30
+                        }
                     }
 
-                    Item { Layout.fillHeight: true }
+                    FormRow {
+                        label: "帧率上限"
+                        RowLayout {
+                            spacing: 8
+
+                            GeistField {
+                                id: fpsField
+                                Layout.preferredWidth: 88
+                                inputMethodHints: Qt.ImhDigitsOnly
+                                validator: IntValidator { bottom: 1; top: 1000 }
+                                font.family: "Consolas"
+                                implicitHeight: 30
+                            }
+
+                            Text { text: "fps"; color: Geist.inkTertiary; font.pixelSize: 12 }
+                        }
+                    }
+
+                    FormRow {
+                        label: "码率上限"
+                        RowLayout {
+                            spacing: 8
+
+                            GeistField {
+                                id: bitrateField
+                                Layout.preferredWidth: 88
+                                inputMethodHints: Qt.ImhDigitsOnly
+                                validator: IntValidator { bottom: 1; top: 500 }
+                                font.family: "Consolas"
+                                implicitHeight: 30
+                            }
+
+                            Text { text: "Mbps"; color: Geist.inkTertiary; font.pixelSize: 12 }
+                        }
+                    }
+
+                    FormRow {
+                        label: "编码"
+                        GeistComboBox {
+                            id: codecBox
+                            Layout.fillWidth: true
+                            implicitHeight: 30
+                            font.pixelSize: 12
+                            model: ["HEVC（推荐）", "H.264"]
+                        }
+                    }
+
+                    FormRow {
+                        label: "显示器编号"
+                        GeistField {
+                            id: monitorField
+                            Layout.preferredWidth: 88
+                            inputMethodHints: Qt.ImhDigitsOnly
+                            validator: IntValidator { bottom: 0; top: 64 }
+                            font.family: "Consolas"
+                            implicitHeight: 30
+                        }
+                    }
+
+                    FormRow {
+                        label: ""
+                        last: true
+
+                        ColumnLayout {
+                            spacing: 2
+
+                            CheckBox {
+                                id: adaptiveBox
+                                text: "自适应码率和帧率"
+                                font.pixelSize: 12
+                                padding: 0
+                            }
+
+                            Text {
+                                text: "按网络状况自动调节，弱网保流畅（推荐）"
+                                color: Geist.inkTertiary
+                                font.pixelSize: 10
+                                leftPadding: 26
+                            }
+                        }
+                    }
                 }
             }
 
+            // ---- connect section ----
             Rectangle {
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                radius: 8
+                radius: 10
                 color: "#ffffff"
                 border.color: Geist.line
+                implicitHeight: connectColumn.implicitHeight + 1
 
                 ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 8
+                    id: connectColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
 
-                    Text {
-                        text: "连接"
-                        color: Geist.ink
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
-                        Layout.bottomMargin: 2
-                    }
-
-                    GridLayout {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        columns: 2
-                        columnSpacing: 10
-                        rowSpacing: 8
+                        Layout.margins: 18
+                        Layout.topMargin: 13
+                        Layout.bottomMargin: 10
+                        spacing: 2
 
-                        FieldLabel { text: "默认端口" }
-                        GeistField {
-                            id: clientPortField
-                            Layout.fillWidth: true
-                            inputMethodHints: Qt.ImhDigitsOnly
-                            validator: IntValidator { bottom: 1; top: 65535 }
+                        Text {
+                            text: "连接"
+                            color: Geist.ink
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
                         }
 
-                        FieldLabel { text: "中继服务器" }
+                        Text {
+                            text: "本机作为控制端连接其他设备"
+                            color: Geist.inkTertiary
+                            font.pixelSize: 11
+                        }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; height: 1; color: Geist.line }
+
+                    FormRow {
+                        label: "默认端口"
+                        GeistField {
+                            id: clientPortField
+                            Layout.preferredWidth: 88
+                            inputMethodHints: Qt.ImhDigitsOnly
+                            validator: IntValidator { bottom: 1; top: 65535 }
+                            font.family: "Consolas"
+                            implicitHeight: 30
+                        }
+                    }
+
+                    FormRow {
+                        label: "中继服务器"
+                        labelSub: "跨网络时需要"
                         GeistField {
                             id: relayField
                             Layout.fillWidth: true
                             hint: "可选，主机名或 IP"
                             font.family: "Consolas"
                             selectByMouse: true
+                            implicitHeight: 30
                         }
                     }
 
-                    CheckBox {
-                        id: forceRelayBox
-                        text: "强制中继模式"
-                        font.pixelSize: 12
-                    }
+                    FormRow {
+                        label: ""
+                        last: true
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: "填了中继地址后：共享侧自动注册，连接侧直连失败时自动走中继，打洞成功后自动升级为直连。强制中继模式下所有流量经过中继，不尝试直连和打洞。"
-                        color: Geist.inkTertiary
-                        font.pixelSize: 11
-                        wrapMode: Text.WordWrap
-                    }
+                        ColumnLayout {
+                            spacing: 2
 
-                    Item { Layout.fillHeight: true }
+                            CheckBox {
+                                id: forceRelayBox
+                                text: "强制中继模式"
+                                font.pixelSize: 12
+                                padding: 0
+                            }
+
+                            Text {
+                                text: "所有流量经中继转发，不尝试直连和打洞"
+                                color: Geist.inkTertiary
+                                font.pixelSize: 10
+                                leftPadding: 26
+                            }
+                        }
+                    }
                 }
             }
+
+            Item { height: 4 }
         }
     }
 }
