@@ -8,3 +8,5 @@ CMakeUserPresets.json
 *.err
 *.obj
 *.tmp
+
+build_log.txt

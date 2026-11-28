@@ -1,6 +1,0 @@
-[1/6] Running qmlimportscanner for remoteflash
-[2/6] Copying remoteflash qml sources into build dir
-[3/6] Running rcc for resource remoteflash_raw_qml_0
-[4/6] Building CXX object control\CMakeFiles\remoteflash.dir\.qt\rcc\qrc_remoteflash_raw_qml_0.cpp.obj
-[5/6] Linking CXX executable bin\remoteflash.exe
-[6/6] C:\WINDOWS\system32\cmd.exe /C "cd /D C:\Sources\TypeFast\build\win-release\control && C:\Users\root\scoop\apps\cmake\current\bin\cmake.exe -E copy_if_different C:/Sources/TypeFast/build/win-release/bin/remoteflash_host.exe C:/Sources/TypeFast/build/win-release/bin/remoteflash_host.exe"
