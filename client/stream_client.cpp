@@ -143,11 +143,24 @@ void StreamClient::postKey(int scan, bool down) {
 void StreamClient::postClipboardText(std::string text) {
     if (text.empty() || text.size() > kClipboardMaxBytes)
         return;
+    {
+        std::lock_guard lk(cfgMutex_);
+        if (!cfgClipboard_)
+            return;  // user disabled clipboard sync for this session
+    }
     std::lock_guard lk(clipMutex_);
     if (clipOut_.empty() || clipOut_.back() != text)
         clipOut_.push_back(std::move(text));
     while (clipOut_.size() > 4)
         clipOut_.pop_front();
+}
+
+void StreamClient::setSessionConfig(uint32_t bitrateCapMbps, int fpsCap, bool clipboardSync) {
+    std::lock_guard lk(cfgMutex_);
+    cfgBitrateMbps_ = bitrateCapMbps;
+    cfgFps_ = fpsCap;
+    cfgClipboard_ = clipboardSync;
+    ++cfgGeneration_;
 }
 
 void StreamClient::sendFile(std::string path) {
@@ -201,6 +214,7 @@ void StreamClient::netLoop() {
     ReliableRx rrx;
     uint64_t lastReliableSweepUs = 0;
     bool reliableWasEncrypted = false;
+    uint64_t cfgSentGeneration = 0;
 
     // File upload state machine, net thread only. Files go one at a time;
     // the meta message must be acked before chunks flow because reliable
@@ -377,9 +391,11 @@ void StreamClient::netLoop() {
 
         if (encrypted && !reliableWasEncrypted) {
             // A fresh session must not inherit retransmissions or
-            // half-received messages from the previous one.
+            // half-received messages from the previous one. The host loses
+            // any session config along with the session, so force a resend.
             rtx.reset();
             rrx.reset();
+            cfgSentGeneration = 0;
         }
         reliableWasEncrypted = encrypted;
         if (encrypted) {
@@ -399,6 +415,31 @@ void StreamClient::netLoop() {
                         clipOut_.clear();  // layer full or oversized: drop rather than stall input
                 }
             }
+            // Session configuration: send when it changed since the last send.
+            {
+                uint32_t mbps;
+                int fps;
+                bool clip;
+                uint64_t gen;
+                {
+                    std::lock_guard lk(cfgMutex_);
+                    mbps = cfgBitrateMbps_;
+                    fps = cfgFps_;
+                    clip = cfgClipboard_;
+                    gen = cfgGeneration_;
+                }
+                if (gen != cfgSentGeneration && gen != 0) {
+                    std::vector<uint8_t> msg(8);
+                    msg[0] = static_cast<uint8_t>(ReliableApp::SessionConfig);
+                    std::memcpy(msg.data() + 1, &mbps, 4);
+                    const uint16_t f16 = static_cast<uint16_t>(fps);
+                    std::memcpy(msg.data() + 5, &f16, 2);
+                    msg[7] = clip ? 1 : 0;
+                    if (rtx.queue(msg))
+                        cfgSentGeneration = gen;
+                }
+            }
+
             // File transfer pump.
             if (!fileSend) {
                 std::string next;

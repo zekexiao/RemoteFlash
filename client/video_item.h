@@ -34,6 +34,9 @@ class VideoItem : public QQuickRhiItem {
     Q_PROPERTY(int cursorShape READ cursorShape NOTIFY cursorChanged)
     Q_PROPERTY(int videoWidth READ videoWidth NOTIFY videoSizeChanged)
     Q_PROPERTY(int videoHeight READ videoHeight NOTIFY videoSizeChanged)
+    Q_PROPERTY(int cfgBitrateMbps READ cfgBitrateMbps WRITE setCfgBitrateMbps NOTIFY sessionConfigChanged)
+    Q_PROPERTY(int cfgFps READ cfgFps WRITE setCfgFps NOTIFY sessionConfigChanged)
+    Q_PROPERTY(bool cfgClipboardSync READ cfgClipboardSync WRITE setCfgClipboardSync NOTIFY sessionConfigChanged)
     Q_PROPERTY(bool fileTransferActive READ fileTransferActive NOTIFY fileTransferChanged)
     Q_PROPERTY(QString fileTransferName READ fileTransferName NOTIFY fileTransferChanged)
     Q_PROPERTY(double fileTransferProgress READ fileTransferProgress NOTIFY fileTransferChanged)
@@ -79,6 +82,12 @@ public:
 
     // Queues a local file for upload to the host (Downloads/remoteflash there).
     Q_INVOKABLE void sendFile(const QString& path);
+    int cfgBitrateMbps() const { return cfgBitrateMbps_; }
+    void setCfgBitrateMbps(int v);
+    int cfgFps() const { return cfgFps_; }
+    void setCfgFps(int v);
+    bool cfgClipboardSync() const { return cfgClipboardSync_; }
+    void setCfgClipboardSync(bool v);
     bool fileTransferActive() const { return fileActive_; }
     QString fileTransferName() const { return fileName_; }
     double fileTransferProgress() const { return fileProgress_; }
@@ -96,6 +105,7 @@ signals:
     void cursorChanged();
     void videoSizeChanged();
     void fileTransferChanged();
+    void sessionConfigChanged();
 
 protected:
     void componentComplete() override;
@@ -107,6 +117,9 @@ private:
     void pollClipboard();
     void pollFileTransfer();
 
+    int cfgBitrateMbps_ = 8;
+    int cfgFps_ = 144;
+    bool cfgClipboardSync_ = true;
     bool fileActive_ = false;
     QString fileName_;
     double fileProgress_ = 0.0;

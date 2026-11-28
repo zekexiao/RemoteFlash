@@ -179,3 +179,14 @@ eset(); both endpoints reset Tx/Rx on the rising edge of session encryption so n
 - Everything runnable lands in uild/win-release/bin: all six executables plus the trimmed runtime DLL set and Qt plugin layout - the directory is directly usable and shippable as-is (~69 MB). Debug symbols go to uild/win-release/symbols.
 - windeployqt is trimmed to what the app actually uses: Material is the forced style so all other Controls styles (Fusion/Imagine/Universal/Windows/FluentWinUI3) are excluded, plus qmltooling debugger plugins, TLS backends (plain UDP throughout) and the DXC shader compiler (custom shaders are precompiled .qsb). The style QML module dirs need manual removal because windeployqt cannot know the C++-forced style.
 - Incremental linking is off (/INCREMENTAL:NO); --no-compiler-runtime keeps the vcredist installer out - machines need the MSVC runtime installed (practically universal).
+
+
+## Per-session connection settings (2026)
+
+Client-pushed, host-adaptive session configuration:
+
+- **Protocol**: SessionConfig reliable message (ReliableApp tag + bitrateCapMbps u32 + fpsCap u16 + flags u8, bit0=clipboard). Sent by the client right after encryption is established and re-pushed on every change.
+- **Host** (host/main.cpp): g_clientCapBitrateMbps / g_clientCapFps / g_clipEnabled atomics. Caps act as a ceiling on the adaptive controller (screen/encoder capability stays the upper bound); clamped each adaptation tick. g_clipEnabled **defaults to false** until the first config arrives - otherwise clipboard content copied in the ~2s window before config delivery would leak even when the user disabled sync.
+- **Client**: session process reads/writes QSettings category sessioncfg, key per target (ip:<addr> or id:<deviceId>) with values bitrate/fps/clipboard. Same store shared with the control-center process (org/app both remoteflash).
+- **UI**: settings panel in the session window (RemoteView.qml) - bitrate presets (high def 8M / ultra 14M etc.), fps 30/60/100/120/144, clipboard sync toggle.
+- Verified: caps applied live (8M clamp observed while adaptation wanted 13.8M), registry-seeded per-target values pushed on connect, clipboard off blocks sync, on allows it. Same-machine clipboard tests are degenerate (shared physical clipboard, client monitor usually wins the race) - direction-level verification needs two real machines.

@@ -102,8 +102,6 @@ if(WIN32)
               "$<TARGET_FILE_DIR:${deploy_target}>/qml/QtQuick/Controls/Fusion"
               "$<TARGET_FILE_DIR:${deploy_target}>/qml/QtQuick/Controls/Imagine"
               "$<TARGET_FILE_DIR:${deploy_target}>/qml/QtQuick/Controls/Universal"
-              "$<TARGET_FILE_DIR:${deploy_target}>/qml/QtQuick/Controls/Windows"
-              "$<TARGET_FILE_DIR:${deploy_target}>/qml/QtQuick/Controls/FluentWinUI3"
               # QML debugger plugins are development infrastructure.
               "$<TARGET_FILE_DIR:${deploy_target}>/qmltooling"
               # Plain UDP throughout; no TLS backend is ever loaded.

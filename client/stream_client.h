@@ -77,6 +77,11 @@ public:
     // through the atomics below plus currentFileName().
     void sendFile(std::string path);
     std::string currentFileName();
+
+    // Client-driven session configuration. Thread-safe; the net thread sends
+    // it reliably after the encrypted session comes up and again whenever it
+    // changes. The host clamps its adaptive ceilings to these values.
+    void setSessionConfig(uint32_t bitrateCapMbps, int fpsCap, bool clipboardSync);
     std::atomic<uint64_t> fileBytesDone{0};
     std::atomic<uint64_t> fileBytesTotal{0};
     std::atomic<uint32_t> fileQueueCount{0};  // files waiting behind the active one
@@ -125,6 +130,12 @@ private:
     std::mutex clipMutex_;
     std::deque<std::string> clipOut_;       // written by the UI thread
     std::optional<std::string> clipIn_;     // written by the net thread
+
+    std::mutex cfgMutex_;
+    uint32_t cfgBitrateMbps_ = 0;
+    int cfgFps_ = 0;
+    bool cfgClipboard_ = true;
+    uint64_t cfgGeneration_ = 0;  // bumped on every change; net thread re-sends
 
     std::mutex fileMutex_;
     std::deque<std::string> fileQueue_;   // paths written by the UI thread

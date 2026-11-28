@@ -220,6 +220,7 @@ private:
 }  // namespace
 
 VideoItem::VideoItem(QQuickItem* parent) : QQuickRhiItem(parent), client_(std::make_shared<remoteflash::StreamClient>()) {
+    client_->setSessionConfig(static_cast<uint32_t>(cfgBitrateMbps_), cfgFps_, cfgClipboardSync_);
     statsTimer_.setInterval(1000);
     connect(&statsTimer_, &QTimer::timeout, this, &VideoItem::updateStats);
     cursorTimer_.setInterval(33);
@@ -293,6 +294,33 @@ void VideoItem::componentComplete() {
     restart();
 }
 
+void VideoItem::setCfgBitrateMbps(int v) {
+    if (v == cfgBitrateMbps_)
+        return;
+    cfgBitrateMbps_ = v;
+    if (client_)
+        client_->setSessionConfig(static_cast<uint32_t>(v), cfgFps_, cfgClipboardSync_);
+    emit sessionConfigChanged();
+}
+
+void VideoItem::setCfgFps(int v) {
+    if (v == cfgFps_)
+        return;
+    cfgFps_ = v;
+    if (client_)
+        client_->setSessionConfig(static_cast<uint32_t>(cfgBitrateMbps_), v, cfgClipboardSync_);
+    emit sessionConfigChanged();
+}
+
+void VideoItem::setCfgClipboardSync(bool v) {
+    if (v == cfgClipboardSync_)
+        return;
+    cfgClipboardSync_ = v;
+    if (client_)
+        client_->setSessionConfig(static_cast<uint32_t>(cfgBitrateMbps_), cfgFps_, v);
+    emit sessionConfigChanged();
+}
+
 void VideoItem::sendFile(const QString& path) {
     if (client_ && !path.isEmpty())
         client_->sendFile(path.toStdString());
@@ -320,6 +348,8 @@ void VideoItem::pollClipboard() {
     if (!client_)
         return;
     if (auto text = client_->fetchClipboardText()) {
+        if (!cfgClipboardSync_)
+            return;
         lastClipSet_ = QString::fromStdString(*text);
         lastClipSent_.clear();
         QGuiApplication::clipboard()->setText(lastClipSet_);

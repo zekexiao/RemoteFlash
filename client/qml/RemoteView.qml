@@ -1,3 +1,4 @@
+import QtCore
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -22,6 +23,35 @@ Item {
     function releaseKeys() {
         video.releaseAllKeys();
     }
+
+    // Per-target session configuration. The Qt Settings store is shared by
+    // every remoteflash process, so the panel state survives both window
+    // closing and full restarts, keyed by device id (or IP for direct
+    // connections). Changes apply live and persist immediately.
+    function cfgKey() {
+        return (root.remoteId ? "id:" + root.remoteId : "ip:" + root.host);
+    }
+
+    Settings {
+        id: sessCfg
+        category: "sessioncfg"
+    }
+
+    function loadSessionConfig() {
+        const key = root.cfgKey();
+        video.cfgBitrateMbps = Number(sessCfg.value(key + "/bitrate", 8));
+        video.cfgFps = Number(sessCfg.value(key + "/fps", 144));
+        video.cfgClipboardSync = Number(sessCfg.value(key + "/clipboard", 1)) !== 0;
+    }
+
+    function saveSessionConfig() {
+        const key = root.cfgKey();
+        sessCfg.setValue(key + "/bitrate", video.cfgBitrateMbps);
+        sessCfg.setValue(key + "/fps", video.cfgFps);
+        sessCfg.setValue(key + "/clipboard", video.cfgClipboardSync ? 1 : 0);
+    }
+
+    Component.onCompleted: loadSessionConfig()
 
     function closeSession() {
         releaseKeys();
@@ -190,6 +220,15 @@ Item {
             }
 
             GeistButton {
+                text: "设置"
+                focusPolicy: Qt.NoFocus
+                onClicked: {
+                    cfgPanel.visible = !cfgPanel.visible;
+                    video.forceActiveFocus();
+                }
+            }
+
+            GeistButton {
                 text: root.showStats ? "隐藏统计" : "显示统计"
                 focusPolicy: Qt.NoFocus
                 onClicked: {
@@ -308,6 +347,83 @@ Item {
                 color: "#6e6e73"
                 text: Math.round(video.fileTransferProgress * 100) + "%"
             }
+        }
+    }
+
+    Rectangle {
+        id: cfgPanel
+        z: 25
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.topMargin: 56
+        anchors.rightMargin: 10
+        width: 250
+        height: cfgColumn.implicitHeight + 24
+        radius: 10
+        color: "#f5ffffff"
+        border.color: "#d1d1d6"
+        visible: false
+
+        Column {
+            id: cfgColumn
+            anchors.centerIn: parent
+            width: parent.width - 24
+            spacing: 10
+
+            Label {
+                text: "码率"
+                font.pixelSize: 12
+                color: "#6e6e73"
+            }
+
+            ComboBox {
+                id: bitrateBox
+                width: parent.width
+                model: ["流畅 (4M)", "高清 (8M)", "超清 (14M)", "极致 (20M)"]
+                readonly property var values: [4, 8, 14, 20]
+                currentIndex: Math.max(0, values.indexOf(video.cfgBitrateMbps))
+                onActivated: {
+                    video.cfgBitrateMbps = values[currentIndex];
+                    root.saveSessionConfig();
+                    video.forceActiveFocus();
+                }
+            }
+
+            Label {
+                text: "帧率"
+                font.pixelSize: 12
+                color: "#6e6e73"
+            }
+
+            ComboBox {
+                id: fpsBox
+                width: parent.width
+                model: ["30", "60", "100", "120", "144"]
+                readonly property var values: [30, 60, 100, 120, 144]
+                currentIndex: Math.max(0, values.indexOf(video.cfgFps))
+                onActivated: {
+                    video.cfgFps = values[currentIndex];
+                    root.saveSessionConfig();
+                    video.forceActiveFocus();
+                }
+            }
+
+            CheckBox {
+                id: clipBox
+                text: "同步剪贴板"
+                checked: video.cfgClipboardSync
+                onToggled: {
+                    video.cfgClipboardSync = checked;
+                    root.saveSessionConfig();
+                    video.forceActiveFocus();
+                }
+            }
+        }
+
+        MouseArea {
+            // swallow clicks so the panel never reaches the video input area
+            anchors.fill: parent
+            z: -1
         }
     }
 

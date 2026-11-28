@@ -44,6 +44,13 @@ namespace {
 
 std::atomic<bool> g_run{true};
 
+// Client-driven session configuration (SessionConfig reliable message). Zero
+// means "no client preference"; the host's own configured limits always stay
+// the upper bound. Clipboard sync can be disabled per session.
+std::atomic<uint32_t> g_clientCapBitrateMbps{0};
+std::atomic<int> g_clientCapFps{0};
+std::atomic<bool> g_clipEnabled{false};  // until client config arrives
+
 BOOL WINAPI onConsoleCtrl(DWORD) {
     g_run = false;
     return TRUE;
@@ -608,6 +615,8 @@ void clipboardThread(ClipboardState& clip) {
             while (!clip.incoming.empty()) {
                 const std::string text = std::move(clip.incoming.front());
                 clip.incoming.pop_front();
+                if (!g_clipEnabled.load())
+                    continue;
                 clip.lastKnown = text;
                 writeClipboardUtf8(text);
             }
@@ -617,7 +626,9 @@ void clipboardThread(ClipboardState& clip) {
             lastSeq = seq;
             if (const auto text = readClipboardUtf8()) {
                 std::lock_guard lk(clip.m);
-                if (*text != clip.lastKnown && !text->empty() && text->size() <= remoteflash::kClipboardMaxBytes) {
+                if (!g_clipEnabled.load()) {
+                    clip.lastKnown = *text;  // track silently: no sync, but no backlog when re-enabled
+                } else if (*text != clip.lastKnown && !text->empty() && text->size() <= remoteflash::kClipboardMaxBytes) {
                     clip.lastKnown = *text;
                     clip.outgoing.push_back(*text);
                     while (clip.outgoing.size() > 4)
@@ -1032,6 +1043,22 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
             const size_t an = writeReliableAck(ack, chunk.messageId, rrx.ackMask(chunk.messageId));
             if (an)
                 sendPayload(from, {ack, an}, true);
+            if (complete && complete->size() >= 8 &&
+                static_cast<ReliableApp>((*complete)[0]) == ReliableApp::SessionConfig) {
+                // bitrateCapMbps(4) fpsCap(2) flags(1) after the tag
+                uint32_t capMbps;
+                uint16_t capFps;
+                std::memcpy(&capMbps, complete->data() + 1, 4);
+                std::memcpy(&capFps, complete->data() + 5, 2);
+                const bool clipOn = ((*complete)[7] & 1) != 0;
+                if (capMbps >= 1 && capMbps <= 100)
+                    g_clientCapBitrateMbps.store(capMbps);
+                if (capFps >= 1 && capFps <= 240)
+                    g_clientCapFps.store(static_cast<int>(capFps));
+                g_clipEnabled.store(clipOn);
+                std::fprintf(stderr, "session config: bitrate cap %u Mbps, fps cap %u, clipboard %s\n", capMbps,
+                             static_cast<unsigned>(capFps), clipOn ? "on" : "off");
+            }
             if (complete && !complete->empty() &&
                 static_cast<ReliableApp>((*complete)[0]) == ReliableApp::FileMeta)
                 handleFileMeta(files, std::span<const uint8_t>(complete->data() + 1, complete->size() - 1));
@@ -1282,7 +1309,22 @@ int main(int argc, char** argv) {
                             sample.rttUs / 1000.0, sample.latencyUs / 1000.0);
             }
         }
-        if (pipelineReady && opt.adaptive && (targetBitrate != encoderBitrate || targetFps != encoderFps)) {
+        // Client caps clamp whatever the adaptive controller (or the static
+        // configuration) demands. The host's own limits were the ceiling when
+        // the targets were produced, so the client can only tighten further.
+        if (const uint32_t capMbps = g_clientCapBitrateMbps.load()) {
+            const uint64_t cap = std::min<uint64_t>(maxBitrate, static_cast<uint64_t>(capMbps) * 1'000'000);
+            if (targetBitrate > cap)
+                targetBitrate = cap;
+        }
+        if (const int capFps = g_clientCapFps.load()) {
+            const int cap = std::min(opt.fps, capFps);
+            if (targetFps > cap) {
+                targetFps = cap;
+                frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
+            }
+        }
+        if (pipelineReady && (targetBitrate != encoderBitrate || targetFps != encoderFps)) {
             const uint64_t now = nowUs();
             if (targetBitrate != encoderBitrate && encoder.setBitrate(static_cast<int64_t>(targetBitrate))) {
                 // NVENC reconfigures in place (and emits IDR itself), avoiding
