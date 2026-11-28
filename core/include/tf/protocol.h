@@ -24,7 +24,16 @@ inline constexpr size_t kMaxFrameSize = 64u * 1024 * 1024;
 enum class Channel : uint8_t { Control = 0, Video = 1, Audio = 2, Input = 3 };
 enum class FrameType : uint8_t { Delta = 0, Key = 1 };
 enum class Codec : uint8_t { H264 = 0, Hevc = 1 };
-enum class ControlType : uint8_t { Hello = 1, Ping = 2, Pong = 3, Nack = 4, Input = 5, KeyReply = 6, Feedback = 7, CursorPos = 8 };
+enum class ControlType : uint8_t { Hello = 1, Ping = 2, Pong = 3, Nack = 4, Input = 5, KeyReply = 6, Feedback = 7, CursorPos = 8,
+                                   ReliableChunk = 9, ReliableAck = 10 };
+
+// Application payloads carried inside ReliableChunk messages: the first byte
+// of the reassembled message selects the consumer.
+enum class ReliableApp : uint8_t { ClipboardText = 1 };
+
+// Clipboard texts larger than this are not synchronized (images and other
+// rich clipboard formats are a separate feature).
+inline constexpr size_t kClipboardMaxBytes = 56 * 1024;
 
 enum class InputType : uint8_t { MouseMove = 1, MouseButton = 2, Wheel = 3, Key = 4 };
 
@@ -379,6 +388,45 @@ inline Nack readNack(ByteReader& r) {
         return {};
     m.bitmap = rest.first(bytes);
     return m;
+}
+
+// One fragment of a reliable message. The payload span refers into the
+// reader's buffer on the receive path.
+struct ReliableChunk {
+    uint32_t messageId = 0;
+    uint16_t fragIndex = 0;
+    uint16_t fragCount = 0;
+    std::span<const uint8_t> payload;
+};
+
+inline size_t writeReliableChunk(std::span<uint8_t> out, uint32_t messageId, uint16_t fragIndex, uint16_t fragCount,
+                                 std::span<const uint8_t> payload) {
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ControlType::ReliableChunk));
+    w.put(messageId);
+    w.put(fragIndex);
+    w.put(fragCount);
+    w.putBytes(payload);
+    return w.ok() ? w.size() : 0;
+}
+
+inline ReliableChunk readReliableChunk(ByteReader& r) {
+    ReliableChunk m;
+    m.messageId = r.get<uint32_t>();
+    m.fragIndex = r.get<uint16_t>();
+    m.fragCount = r.get<uint16_t>();
+    m.payload = r.rest();
+    if (m.payload.empty())
+        r.fail();
+    return m;
+}
+
+inline size_t writeReliableAck(std::span<uint8_t> out, uint32_t messageId, uint64_t bitmap) {
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ControlType::ReliableAck));
+    w.put(messageId);
+    w.put(bitmap);
+    return w.ok() ? w.size() : 0;
 }
 
 // Builds a control datagram into buf, returns its size (0 on overflow).

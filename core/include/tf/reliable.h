@@ -1,0 +1,194 @@
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <optional>
+#include <span>
+#include <vector>
+
+// Reliable message layer for the encrypted control channel.
+//
+// The control channel itself is best-effort UDP: input events get away with
+// send-three-times redundancy, but clipboard contents (and later file
+// transfer) cannot tolerate loss. This layer fragments a message of up to
+// 64 * 960 bytes into control-sized chunks, retransmits unacknowledged
+// fragments until the peer's bitmap ack covers them, and reassembles on the
+// other side. Message ids are per-sender, so both directions are independent.
+//
+// Wire format (inside the encrypted control channel):
+//   ReliableChunk: type(1) messageId(4) fragIndex(2) fragCount(2) payload(...)
+//   ReliableAck:   type(1) messageId(4) bitmap(8)   - bit i set = fragment i received
+namespace tf {
+
+inline constexpr size_t kReliableFragPayload = 960;  // chunk total stays within the 1024-byte control budget
+inline constexpr size_t kReliableMaxFrags = 64;
+inline constexpr size_t kReliableMaxMessage = kReliableFragPayload * kReliableMaxFrags;  // 61440
+
+// Sender side. queue() fragments a message; poll() emits fragments that are
+// due (initial burst, then retransmissions of whatever the acks still miss);
+// onAck() applies the peer's bitmap. Everything is single-threaded: call it
+// all from the network loop.
+class ReliableTx {
+public:
+    // Returns false when the message exceeds the size cap or too many messages
+    // are still in flight (the caller should drop rather than queue unbounded
+    // clipboard spam).
+    bool queue(std::span<const uint8_t> data) {
+        if (data.empty() || data.size() > kReliableMaxMessage || msgs_.size() >= 8)
+            return false;
+        Msg m;
+        m.id = nextId_++;
+        m.fragCount = static_cast<uint16_t>((data.size() + kReliableFragPayload - 1) / kReliableFragPayload);
+        for (uint16_t i = 0; i < m.fragCount; ++i) {
+            const size_t off = static_cast<size_t>(i) * kReliableFragPayload;
+            const size_t len = std::min(kReliableFragPayload, data.size() - off);
+            m.frags.emplace_back(data.data() + off, data.data() + off + len);
+        }
+        m.pendingMask = m.fragCount == 64 ? ~0ull : ((1ull << m.fragCount) - 1);
+        msgs_.push_back(std::move(m));
+        return true;
+    }
+
+    // Emits every due fragment through fn(messageId, fragIndex, fragCount,
+    // payload). `rttUs` scales the retransmission interval (clamped to a sane
+    // range for both LAN and relayed internet paths).
+    template <typename Fn>
+    void poll(uint64_t nowUs, int64_t rttUs, Fn&& fn) {
+        const uint64_t interval = static_cast<uint64_t>(
+            std::clamp<int64_t>(rttUs > 0 ? 2 * rttUs : 700'000, 500'000, 2'000'000));
+        for (auto& m : msgs_) {
+            if (m.nextTxUs > nowUs)
+                continue;
+            m.nextTxUs = nowUs + interval;
+            for (uint16_t i = 0; i < m.fragCount; ++i) {
+                if (m.pendingMask & (1ull << i))
+                    fn(m.id, i, m.fragCount, std::span<const uint8_t>(m.frags[i]));
+            }
+        }
+    }
+
+    void onAck(uint32_t messageId, uint64_t bitmap) {
+        for (auto it = msgs_.begin(); it != msgs_.end(); ++it) {
+            if (it->id != messageId)
+                continue;
+            it->pendingMask &= ~bitmap;
+            if (it->pendingMask == 0)
+                msgs_.erase(it);
+            return;
+        }
+    }
+
+    size_t inFlight() const { return msgs_.size(); }
+
+    // Drops all in-flight messages (new session). Message ids keep climbing:
+    // the peer may reset its receiver a moment later than we reset here, and
+    // monotonic ids make that overlap harmless instead of silently dropping
+    // a reused id as a duplicate.
+    void reset() { msgs_.clear(); }
+
+private:
+    struct Msg {
+        uint32_t id = 0;
+        uint16_t fragCount = 0;
+        uint64_t pendingMask = 0;
+        uint64_t nextTxUs = 0;
+        std::vector<std::vector<uint8_t>> frags;
+    };
+    std::deque<Msg> msgs_;
+    uint32_t nextId_ = 1;
+};
+
+// Receiver side. onChunk() feeds fragments and returns the complete message
+// once the bitmap fills. ackMask() backs the acks, including for recently
+// completed messages: the sender only stops retransmitting when its final
+// fragments are acked, and those acks can themselves be lost, so duplicates
+// must keep being acknowledged for a while.
+class ReliableRx {
+public:
+    std::optional<std::vector<uint8_t>> onChunk(uint32_t messageId, uint16_t fragIndex, uint16_t fragCount,
+                                                std::span<const uint8_t> payload, uint64_t nowUs) {
+        if (fragCount == 0 || fragCount > kReliableMaxFrags || fragIndex >= fragCount)
+            return std::nullopt;
+        if (doneMasks_.count(messageId))
+            return std::nullopt;  // duplicate of an already delivered message; the ack still goes out
+
+        auto& inc = incoming_[messageId];
+        if (inc.fragCount == 0) {
+            inc.fragCount = fragCount;
+            inc.buf.resize(static_cast<size_t>(fragCount) * kReliableFragPayload);
+            inc.firstSeenUs = nowUs;
+        }
+        if (inc.fragCount != fragCount)
+            return std::nullopt;
+        if (!(inc.mask & (1ull << fragIndex))) {
+            inc.mask |= 1ull << fragIndex;
+            std::memcpy(inc.buf.data() + static_cast<size_t>(fragIndex) * kReliableFragPayload, payload.data(),
+                        payload.size());
+            if (fragIndex == fragCount - 1)
+                inc.lastLen = payload.size();
+            else if (payload.size() != kReliableFragPayload)
+                return std::nullopt;  // a non-final fragment must be full; malformed sender
+        }
+
+        const uint64_t full = fragCount == 64 ? ~0ull : ((1ull << fragCount) - 1);
+        if ((inc.mask & full) != full)
+            return std::nullopt;
+        std::vector<uint8_t> out(inc.buf.begin(),
+                                 inc.buf.begin() + static_cast<size_t>(fragCount - 1) * kReliableFragPayload + inc.lastLen);
+        incoming_.erase(messageId);
+        doneMasks_[messageId] = full;
+        doneOrder_.push_back(messageId);
+        if (doneOrder_.size() > 32) {
+            doneMasks_.erase(doneOrder_.front());
+            doneOrder_.pop_front();
+        }
+        return out;
+    }
+
+    // Bitmap of received fragments for acking. Covers both in-progress and
+    // recently completed messages; unknown ids yield zero, which the sender
+    // treats as "nothing received yet".
+    uint64_t ackMask(uint32_t messageId) const {
+        if (const auto it = doneMasks_.find(messageId); it != doneMasks_.end())
+            return it->second;
+        if (const auto it = incoming_.find(messageId); it != incoming_.end())
+            return it->second.mask;
+        return 0;
+    }
+
+    // New session: forget both half-received and recently completed messages.
+    void reset() {
+        incoming_.clear();
+        doneMasks_.clear();
+        doneOrder_.clear();
+    }
+
+    // Drops incomplete messages that never finished (sender gave up or the
+    // fragments rotted). Call occasionally; ten seconds is far beyond any
+    // retransmission schedule.
+    void sweep(uint64_t nowUs) {
+        for (auto it = incoming_.begin(); it != incoming_.end();) {
+            if (nowUs - it->second.firstSeenUs > 10'000'000)
+                it = incoming_.erase(it);
+            else
+                ++it;
+        }
+    }
+
+private:
+    struct Incoming {
+        uint16_t fragCount = 0;
+        uint64_t mask = 0;
+        uint64_t firstSeenUs = 0;
+        size_t lastLen = 0;
+        std::vector<uint8_t> buf;
+    };
+    std::map<uint32_t, Incoming> incoming_;
+    std::map<uint32_t, uint64_t> doneMasks_;
+    std::deque<uint32_t> doneOrder_;
+};
+
+}  // namespace tf

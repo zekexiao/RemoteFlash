@@ -13,6 +13,7 @@
 #include "tf/packetizer.h"
 #include "tf/protocol.h"
 #include "tf/reassembler.h"
+#include "tf/reliable.h"
 #include "tf/replay_window.h"
 #include "tf/udp_socket.h"
 
@@ -429,6 +430,114 @@ static void testAdaptiveController() {
     CHECK(q.bitrate() == reduced);  // too little traffic: static screen, hold
 }
 
+// ---------------------------------------------------------------------------
+// Reliable layer: fragment loss, reordering and duplication must all still
+// deliver the complete message exactly once.
+// ---------------------------------------------------------------------------
+
+struct Wire {
+    // Captured fragments in flight; tests drop/reorder/duplicate at will.
+    struct Frag {
+        uint32_t id;
+        uint16_t idx, count;
+        std::vector<uint8_t> payload;
+    };
+    std::vector<Frag> frags;
+
+    static void capture(void* self, uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
+        auto* w = static_cast<Wire*>(self);
+        w->frags.push_back({id, idx, count, std::vector<uint8_t>(payload.begin(), payload.end())});
+    }
+};
+
+static void drainTx(ReliableTx& tx, Wire& wire, uint64_t now) {
+    tx.poll(now, 0, [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
+        Wire::capture(&wire, id, idx, count, payload);
+    });
+}
+
+static void testReliableSimpleRoundTrip() {
+    ReliableTx tx;
+    ReliableRx rx;
+    std::vector<uint8_t> msg(3000);
+    for (size_t i = 0; i < msg.size(); ++i)
+        msg[i] = static_cast<uint8_t>(i * 7 + 1);
+    CHECK(tx.queue(msg));
+    Wire wire;
+    drainTx(tx, wire, 0);
+    CHECK(wire.frags.size() == 4);  // 3000 bytes / 960 -> 4 fragments
+
+    std::optional<std::vector<uint8_t>> complete;
+    for (const auto& f : wire.frags) {
+        auto got = rx.onChunk(f.id, f.idx, f.count, f.payload, 0);
+        if (got)
+            complete = std::move(got);
+    }
+    CHECK(complete.has_value());
+    CHECK(complete && *complete == msg);
+    // Full bitmap ack frees the sender state.
+    tx.onAck(wire.frags[0].id, ~0ull);
+    CHECK(tx.inFlight() == 0);
+}
+
+static void testReliableLossReorderDuplicate() {
+    ReliableTx tx;
+    ReliableRx rx;
+    std::vector<uint8_t> msg(5000, 0xAB);
+    CHECK(tx.queue(msg));
+    Wire wire;
+    drainTx(tx, wire, 0);
+    CHECK(wire.frags.size() == 6);
+
+    std::optional<std::vector<uint8_t>> complete;
+    auto feed = [&](const Wire::Frag& f) {
+        if (auto got = rx.onChunk(f.id, f.idx, f.count, f.payload, 0))
+            complete = std::move(got);
+    };
+    // Drop fragment 2, reverse the order, duplicate fragment 0.
+    feed(wire.frags[5]);
+    feed(wire.frags[4]);
+    feed(wire.frags[3]);
+    feed(wire.frags[1]);
+    feed(wire.frags[0]);
+    feed(wire.frags[0]);
+    CHECK(!complete.has_value());
+
+    // Bitmap reflects exactly what arrived.
+    const uint64_t mask = rx.ackMask(wire.frags[0].id);
+    CHECK((mask & (1ull << 2)) == 0);
+    CHECK((mask & (1ull << 0)) != 0);
+
+    // Sender retransmits what the ack says is missing; feeding fragment 2 completes it.
+    tx.onAck(wire.frags[0].id, mask);
+    Wire wire2;
+    drainTx(tx, wire2, 1'000'000);
+    CHECK(wire2.frags.size() == 1);
+    CHECK(wire2.frags[0].idx == 2);
+    feed(wire2.frags[0]);
+    CHECK(complete.has_value());
+    CHECK(complete && *complete == msg);
+
+    // A duplicate of the completed message must not deliver twice.
+    auto dupe = rx.onChunk(wire.frags[0].id, wire.frags[0].idx, wire.frags[0].count, wire.frags[0].payload, 0);
+    CHECK(!dupe.has_value());
+    // ...but its ack mask is still complete so retransmissions stop.
+    CHECK(rx.ackMask(wire.frags[0].id) == ((1ull << 6) - 1));
+}
+
+static void testReliableCaps() {
+    ReliableTx tx;
+    std::vector<uint8_t> tooBig(kReliableMaxMessage + 1, 1);
+    CHECK(!tx.queue(tooBig));
+    std::vector<uint8_t> empty;
+    CHECK(!tx.queue(empty));
+    std::vector<uint8_t> ok(100, 1);
+    for (int i = 0; i < 8; ++i)
+        CHECK(tx.queue(ok));
+    CHECK(!tx.queue(ok));  // in-flight cap reached
+}
+
+
 int main() {
     testHeaderRoundTrip();
     testPacketizeSizes();
@@ -447,6 +556,9 @@ int main() {
     testCursorRoundTrip();
     testAdaptiveController();
     testUdpLoopback();
+    testReliableSimpleRoundTrip();
+    testReliableLossReorderDuplicate();
+    testReliableCaps();
     if (g_failures == 0)
         std::printf("all core tests passed\n");
     return g_failures == 0 ? 0 : 1;

@@ -1,6 +1,8 @@
 #include "video_item.h"
 
+#include <QClipboard>
 #include <QFile>
+#include <QGuiApplication>
 #include <QMatrix4x4>
 #include <rhi/qrhi.h>
 #include <rhi/qrhi_platform.h>
@@ -221,6 +223,22 @@ VideoItem::VideoItem(QQuickItem* parent) : QQuickRhiItem(parent), client_(std::m
     connect(&statsTimer_, &QTimer::timeout, this, &VideoItem::updateStats);
     cursorTimer_.setInterval(33);
     connect(&cursorTimer_, &QTimer::timeout, this, &VideoItem::updateCursor);
+    clipTimer_.setInterval(250);
+    connect(&clipTimer_, &QTimer::timeout, this, &VideoItem::pollClipboard);
+    clipTimer_.start();
+
+    // Outgoing direction: local copies travel to the host. Suppression is
+    // content-based - an echo of a text we applied or already sent is not
+    // worth a retransmission, and identical content never needs one anyway.
+    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
+        const QString text = QGuiApplication::clipboard()->text();
+        if (text.isEmpty() || text == lastClipSet_ || text == lastClipSent_)
+            return;
+        lastClipSet_.clear();
+        lastClipSent_ = text;
+        if (client_)
+            client_->postClipboardText(text.toUtf8().toStdString());
+    });
 }
 
 VideoItem::~VideoItem() {
@@ -271,6 +289,16 @@ void VideoItem::componentComplete() {
     QQuickRhiItem::componentComplete();
     complete_ = true;
     restart();
+}
+
+void VideoItem::pollClipboard() {
+    if (!client_)
+        return;
+    if (auto text = client_->fetchClipboardText()) {
+        lastClipSet_ = QString::fromStdString(*text);
+        lastClipSent_.clear();
+        QGuiApplication::clipboard()->setText(lastClipSet_);
+    }
 }
 
 void VideoItem::sendMouseMove(float x, float y) {

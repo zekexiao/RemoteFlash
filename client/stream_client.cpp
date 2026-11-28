@@ -20,6 +20,7 @@ extern "C" {
 #include "tf/crypto.h"
 #include "tf/protocol.h"
 #include "tf/relay_protocol.h"
+#include "tf/reliable.h"
 #include "tf/replay_window.h"
 
 namespace tf {
@@ -136,6 +137,23 @@ void StreamClient::postKey(int scan, bool down) {
     inputIn_.push_back(e);
 }
 
+void StreamClient::postClipboardText(std::string text) {
+    if (text.empty() || text.size() > kClipboardMaxBytes)
+        return;
+    std::lock_guard lk(clipMutex_);
+    if (clipOut_.empty() || clipOut_.back() != text)
+        clipOut_.push_back(std::move(text));
+    while (clipOut_.size() > 4)
+        clipOut_.pop_front();
+}
+
+std::optional<std::string> StreamClient::fetchClipboardText() {
+    std::lock_guard lk(clipMutex_);
+    auto out = std::move(clipIn_);
+    clipIn_.reset();
+    return out;
+}
+
 void StreamClient::netLoop() {
     // Test hook: TF_DROP_PERCENT=5 drops 5% of video packets.
     const int dropPercent = [] {
@@ -161,6 +179,14 @@ void StreamClient::netLoop() {
     bool encrypted = false;
     ReplayWindow controlReplay, videoReplay;
     uint64_t lastValidUs = nowUs();
+
+    // Reliable control layer: carries clipboard text today, file transfer
+    // later. Tx/Rx live on the net thread; the UI thread hands clipboard
+    // texts in and out through mutex-protected queues.
+    ReliableTx rtx;
+    ReliableRx rrx;
+    uint64_t lastReliableSweepUs = 0;
+    bool reliableWasEncrypted = false;
 
     // Path selection: try the direct route first, then fall back to the relay.
     enum class PathMode { Direct, LookupWait, Relay };
@@ -311,7 +337,41 @@ void StreamClient::netLoop() {
             feedbackLossBase = losses;
         }
 
+        if (encrypted && !reliableWasEncrypted) {
+            // A fresh session must not inherit retransmissions or
+            // half-received messages from the previous one.
+            rtx.reset();
+            rrx.reset();
+        }
+        reliableWasEncrypted = encrypted;
         if (encrypted) {
+            // Reliable control traffic: drain queued clipboard texts into the
+            // layer, then emit whatever fragments are due (initial bursts and
+            // retransmissions of what the peer has not acked yet).
+            {
+                std::lock_guard lk(clipMutex_);
+                while (!clipOut_.empty()) {
+                    const std::string& text = clipOut_.front();
+                    std::vector<uint8_t> blob(1 + text.size());
+                    blob[0] = static_cast<uint8_t>(ReliableApp::ClipboardText);
+                    std::memcpy(blob.data() + 1, text.data(), text.size());
+                    if (rtx.queue(blob))
+                        clipOut_.pop_front();
+                    else
+                        clipOut_.clear();  // layer full or oversized: drop rather than stall input
+                }
+            }
+            rtx.poll(now, stats.rttUs.load(), [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
+                uint8_t frag[1024];
+                const size_t fn = writeReliableChunk(frag, id, idx, count, payload);
+                if (fn)
+                    sendPayload({frag, fn});
+            });
+            if (now - lastReliableSweepUs > 5'000'000) {
+                lastReliableSweepUs = now;
+                rrx.sweep(now);
+            }
+
             // Give up on frames that even a retransmit cannot save anymore, and
             // ask for the missing fragments of the frames we are waiting for.
             {
@@ -545,6 +605,36 @@ void StreamClient::netLoop() {
                 stats.cursorY = pos.y;
                 stats.cursorVisible = pos.visible != 0;
                 stats.cursorShape = pos.shape;
+                break;
+            }
+            case ControlType::ReliableChunk: {
+                const ReliableChunk chunk = readReliableChunk(r);
+                if (!r.ok())
+                    break;
+                auto complete = rrx.onChunk(chunk.messageId, chunk.fragIndex, chunk.fragCount, chunk.payload, nowUs());
+                // Ack immediately with the updated bitmap - even for duplicates
+                // of completed messages, whose final acks may have been lost.
+                uint8_t ack[32];
+                const size_t an = writeReliableAck(ack, chunk.messageId, rrx.ackMask(chunk.messageId));
+                if (an)
+                    sendPayload({ack, an});
+                if (complete && !complete->empty() &&
+                    static_cast<ReliableApp>((*complete)[0]) == ReliableApp::ClipboardText) {
+                    std::string text(reinterpret_cast<const char*>(complete->data() + 1), complete->size() - 1);
+                    if (text.size() <= kClipboardMaxBytes) {
+                        std::fprintf(stderr, "client: clipboard received %zu bytes from host\n", text.size());
+                        std::lock_guard lk(clipMutex_);
+                        clipIn_ = std::move(text);
+                    }
+                }
+                break;
+            }
+            case ControlType::ReliableAck: {
+                const uint32_t messageId = r.get<uint32_t>();
+                const uint64_t bitmap = r.get<uint64_t>();
+                if (!r.ok())
+                    break;
+                rtx.onAck(messageId, bitmap);
                 break;
             }
             default:

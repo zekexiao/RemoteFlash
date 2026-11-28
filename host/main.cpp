@@ -29,6 +29,7 @@ extern "C" {
 #include "tf/packetizer.h"
 #include "tf/protocol.h"
 #include "tf/relay_protocol.h"
+#include "tf/reliable.h"
 #include "tf/replay_window.h"
 #include "tf/udp_socket.h"
 
@@ -379,9 +380,113 @@ std::string loadOrCreateDeviceId() {
     return id;
 }
 
+// Clipboard sync shared between the clipboard thread (which owns all user32
+// clipboard interaction) and the network thread (which owns the reliable
+// transport). Texts on the wire are UTF-8; lastKnown echoes are suppressed by
+// content comparison, which covers both directions with one mechanism.
+struct ClipboardState {
+    std::mutex m;
+    std::deque<std::string> outgoing;  // local copies awaiting transmission
+    std::deque<std::string> incoming;  // remote texts awaiting local application
+    std::string lastKnown;             // utf8 of the newest known content, either direction
+};
+
+std::string wideToUtf8(const std::wstring& w) {
+    if (w.empty())
+        return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+std::wstring utf8ToWide(const std::string& s) {
+    if (s.empty())
+        return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
+    return out;
+}
+
+std::optional<std::string> readClipboardUtf8() {
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (!OpenClipboard(nullptr)) {
+            Sleep(50);
+            continue;
+        }
+        HANDLE h = GetClipboardData(CF_UNICODETEXT);
+        if (!h) {
+            CloseClipboard();
+            return std::string();  // no text on the clipboard right now
+        }
+        const auto* w = static_cast<const wchar_t*>(GlobalLock(h));
+        std::string out = w ? wideToUtf8(w) : std::string();
+        if (w)
+            GlobalUnlock(h);
+        CloseClipboard();
+        return out;
+    }
+    return std::nullopt;  // clipboard stayed busy; skip this round
+}
+
+void writeClipboardUtf8(const std::string& utf8) {
+    const std::wstring w = utf8ToWide(utf8);
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (!OpenClipboard(nullptr)) {
+            Sleep(50);
+            continue;
+        }
+        EmptyClipboard();
+        const size_t bytes = (w.size() + 1) * sizeof(wchar_t);
+        HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if (mem) {
+            void* p = GlobalLock(mem);
+            std::memcpy(p, w.c_str(), bytes);
+            GlobalUnlock(mem);
+            SetClipboardData(CF_UNICODETEXT, mem);  // ownership passes to the clipboard
+        }
+        CloseClipboard();
+        return;
+    }
+}
+
+void clipboardThread(ClipboardState& clip) {
+    DWORD lastSeq = 0;
+    while (g_run) {
+        // Apply incoming remote texts first, so the echo they cause is
+        // suppressed by lastKnown when the sequence number moves.
+        {
+            std::lock_guard lk(clip.m);
+            while (!clip.incoming.empty()) {
+                const std::string text = std::move(clip.incoming.front());
+                clip.incoming.pop_front();
+                clip.lastKnown = text;
+                writeClipboardUtf8(text);
+            }
+        }
+        const DWORD seq = GetClipboardSequenceNumber();
+        if (seq != lastSeq) {
+            lastSeq = seq;
+            if (const auto text = readClipboardUtf8()) {
+                std::lock_guard lk(clip.m);
+                if (*text != clip.lastKnown && !text->empty() && text->size() <= tf::kClipboardMaxBytes) {
+                    clip.lastKnown = *text;
+                    clip.outgoing.push_back(*text);
+                    while (clip.outgoing.size() > 4)
+                        clip.outgoing.pop_front();
+                } else {
+                    clip.lastKnown = *text;  // still track it, or every unrelated change re-triggers
+                }
+            }
+        }
+        Sleep(400);
+    }
+}
+
 void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16_t session,
                    std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, const std::string& pin,
-                   std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay) {
+                   std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip) {
     uint8_t buf[kMaxDatagram + 64];
     uint8_t plain[kMaxDatagram + 64];
     uint64_t seq = 0;
@@ -590,11 +695,72 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         sock.sendTo(*forwarderEp, {msg, n});
     };
 
+    // Reliable control layer: clipboard texts today, file transfer later.
+    ReliableTx rtx;
+    ReliableRx rrx;
+    uint64_t lastReliableSweepUs = 0;
+
+    bool wasEncrypted = false;
+    auto pumpReliable = [&] {
+        bool encrypted = false;
+        {
+            std::lock_guard lk(state.m);
+            encrypted = state.encrypted;
+        }
+        if (!encrypted) {
+            wasEncrypted = false;
+            return;
+        }
+        if (!wasEncrypted) {
+            // A fresh session must not inherit retransmissions or half-received
+            // messages from the previous one.
+            wasEncrypted = true;
+            rtx.reset();
+            rrx.reset();
+        }
+        const uint64_t now = nowUs();
+        {
+            std::lock_guard lk(clip.m);
+            while (!clip.outgoing.empty()) {
+                const std::string& text = clip.outgoing.front();
+                std::vector<uint8_t> blob(1 + text.size());
+                blob[0] = static_cast<uint8_t>(ReliableApp::ClipboardText);
+                std::memcpy(blob.data() + 1, text.data(), text.size());
+                if (rtx.queue(blob)) {
+                    std::fprintf(stderr, "clipboard: sending %zu bytes to client\n", text.size());
+                    clip.outgoing.pop_front();
+                }
+                else {
+                    clip.outgoing.clear();
+                }
+            }
+        }
+        Endpoint target;
+        {
+            std::lock_guard lk(state.m);
+            if (state.endpoint)
+                target = *state.endpoint;
+        }
+        if (!target.ip)
+            return;
+        rtx.poll(now, 0, [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
+            uint8_t frag[1024];
+            const size_t fn = writeReliableChunk(frag, id, idx, count, payload);
+            if (fn)
+                sendPayload(target, {frag, fn}, true);
+        });
+        if (now - lastReliableSweepUs > 5'000'000) {
+            lastReliableSweepUs = now;
+            rrx.sweep(now);
+        }
+    };
+
     while (g_run) {
         pollCursor();
         sendRegistration();
         sendPunch();
         sendBind();
+        pumpReliable();
         Endpoint from;
         const int n = sock.recvFrom(from, buf, 10);
         if (n >= 5 && relayEp && from == *relayEp && tf::relay::isControl(buf, static_cast<size_t>(n))) {
@@ -700,6 +866,36 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
             ++state.feedbackSeq;
             break;
         }
+        case ControlType::ReliableChunk: {
+            const ReliableChunk chunk = readReliableChunk(r);
+            if (!r.ok())
+                break;
+            auto complete = rrx.onChunk(chunk.messageId, chunk.fragIndex, chunk.fragCount, chunk.payload, nowUs());
+            uint8_t ack[32];
+            const size_t an = writeReliableAck(ack, chunk.messageId, rrx.ackMask(chunk.messageId));
+            if (an)
+                sendPayload(from, {ack, an}, true);
+            if (complete && !complete->empty() &&
+                static_cast<ReliableApp>((*complete)[0]) == ReliableApp::ClipboardText) {
+                std::string text(reinterpret_cast<const char*>(complete->data() + 1), complete->size() - 1);
+                if (text.size() <= tf::kClipboardMaxBytes) {
+                    std::fprintf(stderr, "clipboard: received %zu bytes from client\n", text.size());
+                    std::lock_guard lk(clip.m);
+                    clip.incoming.push_back(std::move(text));
+                    while (clip.incoming.size() > 4)
+                        clip.incoming.pop_front();
+                }
+            }
+            break;
+        }
+        case ControlType::ReliableAck: {
+            const uint32_t messageId = r.get<uint32_t>();
+            const uint64_t bitmap = r.get<uint64_t>();
+            if (!r.ok())
+                break;
+            rtx.onAck(messageId, bitmap);
+            break;
+        }
         case ControlType::Input: {
             const unsigned count = r.get<uint8_t>();
             for (unsigned i = 0; i < count; ++i) {
@@ -797,12 +993,15 @@ int main(int argc, char** argv) {
 
     ClientState state;
     SendStore store;
+    ClipboardState clipState;
+    std::thread clipThread(clipboardThread, std::ref(clipState));
     // A fresh session id per run tells the client that frame ids restarted.
     const uint16_t session = static_cast<uint16_t>(nowUs() | 1);
     std::atomic<uint64_t> videoSeq{0};
     SendStore* storePtr = &store;
     std::thread net(networkThread, std::ref(sock), std::ref(state), std::ref(store), session, std::ref(videoSeq),
-                    capture.monitorRect(), std::cref(hostKeys), std::cref(opt.pin), relayEp, deviceId, opt.forceRelay);
+                    capture.monitorRect(), std::cref(hostKeys), std::cref(opt.pin), relayEp, deviceId, opt.forceRelay,
+                    std::ref(clipState));
 
     Nv12Converter converter;
     FfmpegEncoder encoder;
@@ -1078,6 +1277,7 @@ int main(int argc, char** argv) {
     lastFrame.reset();
     g_run = false;
     net.join();
+    clipThread.join();
     timeEndPeriod(1);
     return 0;
 }

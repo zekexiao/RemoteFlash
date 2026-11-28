@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -65,6 +66,12 @@ public:
     void postWheel(int deltaY);
     void postKey(int scan, bool down);
 
+    // Clipboard sync, thread-safe. postClipboardText queues local clipboard
+    // text for reliable delivery to the host; fetchClipboardText drains a
+    // text the host sent us (empty optional = nothing new).
+    void postClipboardText(std::string text);
+    std::optional<std::string> fetchClipboardText();
+
     // Called from the render thread once its ID3D11Device exists; decoding
     // starts after that. The device must have multithread protection enabled.
     void setDevice(void* d3d11Device);
@@ -106,6 +113,10 @@ private:
         InputEvent ev;
         int sends = 0;
     };
+    std::mutex clipMutex_;
+    std::deque<std::string> clipOut_;       // written by the UI thread
+    std::optional<std::string> clipIn_;     // written by the net thread
+
     std::mutex inputMutex_;
     std::deque<InputEvent> inputIn_;  // written by the UI thread
     std::deque<PendingInput> inputPending_;  // net thread only

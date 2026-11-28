@@ -92,6 +92,7 @@ private:
     void restart();
     void updateStats();
     void updateCursor();
+    void pollClipboard();
 
     std::shared_ptr<tf::StreamClient> client_;
     std::set<int> pressedKeys_;
@@ -108,6 +109,11 @@ private:
     double rttMs_ = -1.0;
     QTimer statsTimer_;
     QTimer cursorTimer_;
+    QTimer clipTimer_;
+    // Content-based echo suppression, both directions: a text is only ever
+    // transmitted when it differs from what we last sent or last applied.
+    QString lastClipSent_;
+    QString lastClipSet_;
     double cursorX_ = 0.0;
     double cursorY_ = 0.0;
     bool cursorVisible_ = false;

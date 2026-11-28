@@ -138,3 +138,10 @@ Every host owns a persistent 9-digit device id: generated once with cryptoRandom
 - Clients connect either by IP (direct, with PIN-based relay fallback after 4 s) or by 9-digit device id. ID mode has no direct path: the first lookup goes out immediately and retries every 2 s, so rendezvous is typically sub-second.
 - The dashboard uses one unified input: 9 digits means device id, anything else is parsed as an IP/hostname. IP connectivity is preserved but no longer has dedicated UI. The share card shows the device id (grouped 3-3-3) and PIN, both copyable.
 
+
+## Reliable control layer + clipboard sync
+
+- core/include/tf/reliable.h is a header-only reliable message layer inside the encrypted control channel: fragmentation (960-byte payloads, max 64 fragments = 61440 bytes per message), bitmap acks, retransmission at clamped RTT-scaled intervals, duplicate suppression with late-ack memory. The first byte of each message is a ReliableApp tag (protocol.h) so file transfer can share the layer later. Message ids are per-sender and monotonic across 
+eset(); both endpoints reset Tx/Rx on the rising edge of session encryption so no stale retransmission or half-message leaks into a new session.
+- Text clipboard syncs bidirectionally over this layer, capped at kClipboardMaxBytes (256 KB, protocol.h). Host side: a polling thread watches GetClipboardSequenceNumber (no message-only window needed) and owns all user32 clipboard interaction; UTF-8 on the wire. Client side: QClipboard::dataChanged in VideoItem. Echo suppression is content-based on both ends (compare against last applied/sent text) - no tokens, no loops. Everything is gated on the encrypted session; clipboard content never travels before the handshake completes.
+- Verified on loopback: both directions end-to-end (host detects/sends, client receives/applies and vice versa), echo suppression, and retransmission unit tests covering loss/reorder/duplication in tests/core_tests.cpp. Note that same-machine testing is degenerate (one physical clipboard shared by both ends) - content-level directionality should be re-verified on two real machines.
