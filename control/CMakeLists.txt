@@ -1,4 +1,4 @@
-find_package(Qt6 6.7 REQUIRED COMPONENTS Quick QuickControls2 Network)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Quick QuickControls2 Network Widgets)
 qt_standard_project_setup(REQUIRES 6.7)
 qt_policy(SET QTP0004 NEW)
 
@@ -38,7 +38,12 @@ endforeach()
 # ---------------------------------------------------------------------------
 qt_add_executable(remoteflash
   control_main.cpp
+  appicon.qrc
 )
+if(WIN32)
+  set_target_properties(remoteflash PROPERTIES WIN32_EXECUTABLE TRUE)
+  target_sources(remoteflash PRIVATE resources.rc)
+endif()
 
 qt_add_qml_module(remoteflash
   URI remoteflashmain
@@ -63,7 +68,7 @@ qt_add_qml_module(remoteflash
 )
 
 target_include_directories(remoteflash PRIVATE ${CMAKE_SOURCE_DIR}/shared)
-target_link_libraries(remoteflash PRIVATE remoteflash_core Qt6::Quick Qt6::QuickControls2 Qt6::Network)
+target_link_libraries(remoteflash PRIVATE remoteflash_core Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Widgets)
 
 if(WIN32)
 
