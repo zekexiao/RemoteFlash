@@ -376,7 +376,7 @@ Item {
                 color: "#6e6e73"
             }
 
-            ComboBox {
+            GeistComboBox {
                 id: bitrateBox
                 width: parent.width
                 model: ["流畅 (4M)", "高清 (8M)", "超清 (14M)", "极致 (20M)"]
@@ -395,7 +395,7 @@ Item {
                 color: "#6e6e73"
             }
 
-            ComboBox {
+            GeistComboBox {
                 id: fpsBox
                 width: parent.width
                 model: ["30", "60", "100", "120", "144"]

@@ -13,6 +13,7 @@ set(REMOTEFLASH_SHARED_QML_NAMES
   Geist.qml
   GeistButton.qml
   GeistField.qml
+  GeistComboBox.qml
   NavItem.qml
   FieldLabel.qml
   StatusDot.qml

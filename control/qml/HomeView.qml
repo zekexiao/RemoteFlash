@@ -193,7 +193,7 @@ Item {
                             GeistField {
                                 id: permPasswordField
                                 Layout.fillWidth: true
-                                placeholderText: "4-32 个字符，留空则不启用"
+                                hint: "4-32 个字符，留空则不启用"
                                 font.family: "Consolas"
                                 maximumLength: 32
                                 echoMode: permPasswordHidden ? TextInput.Password : TextInput.Normal
@@ -280,7 +280,7 @@ Item {
                 GeistField {
                     id: addressField
                     Layout.fillWidth: true
-                    placeholderText: "9 位设备 ID 或 IP 地址"
+                    hint: "9 位设备 ID 或 IP 地址"
                     font.family: "Consolas"
                     selectByMouse: true
                     text: view.initialTarget
@@ -292,7 +292,7 @@ Item {
                 GeistField {
                     id: clientPasswordField
                     Layout.fillWidth: true
-                    placeholderText: "临时或长期密码"
+                    hint: "临时或长期密码"
                     font.family: "Consolas"
                     maximumLength: 32
                     selectByMouse: true

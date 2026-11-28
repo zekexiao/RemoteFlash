@@ -125,7 +125,7 @@ Item {
                         }
 
                         FieldLabel { text: "编码" }
-                        ComboBox {
+                        GeistComboBox {
                             id: codecBox
                             Layout.fillWidth: true
                             implicitHeight: 34
@@ -182,7 +182,7 @@ Item {
                         GeistField {
                             id: relayField
                             Layout.fillWidth: true
-                            placeholderText: "可选，主机名或 IP"
+                            hint: "可选，主机名或 IP"
                             font.family: "Consolas"
                             selectByMouse: true
                         }
