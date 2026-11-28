@@ -124,7 +124,7 @@ Item {
                         Text {
                             Layout.alignment: Qt.AlignHCenter
                             Layout.topMargin: 6
-                            text: "配对 PIN"
+                            text: "临时密码"
                             color: Geist.inkTertiary
                             font.pixelSize: 11
                         }
@@ -292,7 +292,7 @@ Item {
                 GeistField {
                     id: clientPinField
                     Layout.fillWidth: true
-                    placeholderText: "临时 PIN 或长期密码"
+                    placeholderText: "临时或长期密码"
                     font.family: "Consolas"
                     maximumLength: 32
                     selectByMouse: true

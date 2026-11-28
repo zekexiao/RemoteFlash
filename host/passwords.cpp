@@ -31,9 +31,13 @@ std::string Passwords::todayString() {
 }
 
 std::string Passwords::generatePin() {
-    std::string pin = std::to_string(remoteflash::cryptoRandomUniform(1'000'000));
-    while (pin.size() < kPinLength)
-        pin.insert(pin.begin(), '0');
+    // Unambiguous alphanumeric: no 0/o, 1/l/i lookalikes - these passwords get
+    // read aloud and typed by hand. 31^6 is ~890M combinations, and the
+    // rotation policy means each one is short-lived anyway.
+    static constexpr char kAlphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";
+    std::string pin(kPinLength, 'a');
+    for (char& c : pin)
+        c = kAlphabet[remoteflash::cryptoRandomUniform(sizeof(kAlphabet) - 1)];
     return pin;
 }
 
@@ -51,7 +55,7 @@ void Passwords::init(const std::string& fixedPin) {
         std::ifstream in(p);
         std::string pin, date;
         if (in && std::getline(in, pin) && std::getline(in, date) && pin.size() == kPinLength &&
-            pin.find_first_not_of("0123456789") == std::string::npos && !date.empty()) {
+            pin.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") == std::string::npos && !date.empty()) {
             temp_ = pin;
             createdDate_ = date;
             return;

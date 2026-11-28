@@ -234,19 +234,22 @@ upgrade, encryption handshake, reassembly) are untouched single-threaded code.
 
 ## Passwords: temporary + permanent
 
+Terminology note: there is no separate "PIN" concept - everything is a
+password. The temporary one is just the rotating password.
+
 Two password kinds authenticate sessions (the password is a key-derivation
 input, not a verifier - see the crypto section):
 
-- **Temporary PIN** (always 6 digits): owned by the host, persisted in
+- **Temporary password** (6 lowercase alphanumeric chars, no 0/o/1/l/i lookalikes): owned by the host, persisted in
   %APPDATA%/remoteflash/pin.dat, rotates after its first successful use
   (one-time-use), when the local date changes, or on manual refresh. Rotations
-  print `pairing PIN: xxxxxx` on stdout in the same format as startup, so the
+  print `access password: xxxxxx` on stdout in the same format as startup, so the
   control center picks them up with zero extra plumbing. `--pin` overrides the
   whole lifecycle (fixed value, no rotation - standalone/testing).
 - **Permanent password** (4-32 chars, optional): owned by the control center
   (QSettings), never rotates. Passed to the host as `--pin2` at launch and
   updatable live. It never reaches the relay master - the rendezvous
-  registration always uses the 6-digit temp PIN (kPinSize is a fixed wire
+  registration always uses the temporary password (kPinSize is a fixed 6-byte wire
   field). Direct and ID-mode connections authenticate with it fine.
 
 Host control channel: the control center talks to its host child over stdin,

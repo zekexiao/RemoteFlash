@@ -188,7 +188,7 @@ Item {
                 wrapMode: Text.WordWrap
                 color: "#6e6e73"
                 text: root.connectHelpVisible
-                      ? "仍未连接。请检查主机地址、6 位 PIN、host 是否正在运行，以及 Windows 防火墙是否允许 UDP " + root.port + "。"
+                      ? "仍未连接。请检查主机地址、密码、host 是否正在运行，以及 Windows 防火墙是否允许 UDP " + root.port + "。"
                       : "首次连接需要完成加密握手并等待关键帧。"
             }
         }

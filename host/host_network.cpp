@@ -157,7 +157,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
         if (now - lastDailyCheckUs >= 60'000'000) {
             lastDailyCheckUs = now;
             if (const std::string rotated = passwords.rotateTempIfStale(); !rotated.empty())
-                std::printf("pairing PIN: %s\n", rotated.c_str());
+                std::printf("access password: %s\n", rotated.c_str());
         }
         if (!relayEp)
             return;
@@ -436,7 +436,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             sessionUsedTempPin = false;
             altKeys.clear();
             if (const std::string rotated = passwords.rotateTempAfterUse(); !rotated.empty())
-                std::printf("pairing PIN: %s\n", rotated.c_str());
+                std::printf("access password: %s\n", rotated.c_str());
         }
 
         ByteReader r({plain, plainLen});

@@ -61,7 +61,7 @@ enum class Status : uint8_t {
     NoForwarder = 3,  // host exists but no live forwarder can carry the traffic
 };
 
-inline constexpr size_t kPinSize = 6;  // ASCII digits; rendezvous handle for IP-mode fallback only
+inline constexpr size_t kPinSize = 6;  // lowercase alphanumeric; rendezvous handle for IP-mode fallback only
 inline constexpr size_t kHeaderSize = 5;  // magic + type
 inline constexpr size_t kRegisterSize = kHeaderSize + kIdSize + kPinSize;
 inline constexpr size_t kRegisterAckSize = kHeaderSize + 1;

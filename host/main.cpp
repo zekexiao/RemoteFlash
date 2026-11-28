@@ -110,7 +110,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
         if (o.pin.size() != 6)
             return false;
         for (char c : o.pin)
-            if (c < '0' || c > '9')
+            if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z'))
                 return false;
     }
     if (!o.id.empty()) {
@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
     Options opt;
     if (!parseArgs(argc, argv, opt)) {
         std::fprintf(stderr,
-                     "usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin 6digits] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
+                     "usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin xxxxxx] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -156,7 +156,7 @@ int main(int argc, char** argv) {
     const auto initialPins = passwords.validPins();
     for (const auto& p : initialPins) {
         if (p.isTemp)
-            std::printf("pairing PIN: %s\n", p.value.c_str());
+            std::printf("access password: %s\n", p.value.c_str());
     }
     // The control center talks to us over stdin: "rotate" hands out a fresh
     // temp PIN, "pin2 <password>" sets or clears the permanent one live.
@@ -165,7 +165,7 @@ int main(int argc, char** argv) {
         while (std::getline(std::cin, line)) {
             if (line == "rotate") {
                 if (const std::string rotated = passwords.rotateTemp(); !rotated.empty())
-                    std::printf("pairing PIN: %s\n", rotated.c_str());
+                    std::printf("access password: %s\n", rotated.c_str());
             } else if (line.rfind("pin2 ", 0) == 0) {
                 passwords.setPermanentPin(line.substr(5));
             } else if (line == "pin2") {

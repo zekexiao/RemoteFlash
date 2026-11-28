@@ -28,7 +28,7 @@ inline void addConnectOptions(QCommandLineParser& parser) {
          QStringLiteral("127.0.0.1")},
         {QStringLiteral("port"), QStringLiteral("Host UDP port."), QStringLiteral("port"),
          QString::number(remoteflash::kDefaultPort)},
-        {QStringLiteral("pin"), QStringLiteral("Pairing password: the temporary 6-digit PIN or the permanent password."), QStringLiteral("pin")},
+        {QStringLiteral("pin"), QStringLiteral("Access password of the host (temporary or permanent)."), QStringLiteral("pin")},
         {QStringLiteral("relay"),
          QStringLiteral("Relay rendezvous server, host[:port]; direct connections fall back to it."),
          QStringLiteral("relay")},

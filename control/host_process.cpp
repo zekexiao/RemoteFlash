@@ -187,7 +187,7 @@ void HostProcess::handleOutputLine(const QString& line) {
         return;
     appendLog(line);
 
-    static const QRegularExpression pinRe(QStringLiteral("pairing PIN: (\\d{6})"));
+    static const QRegularExpression pinRe(QStringLiteral("access password: ([a-z0-9]{6})"));
     const auto pinMatch = pinRe.match(line);
     if (pinMatch.hasMatch())
         setPin(pinMatch.captured(1));
