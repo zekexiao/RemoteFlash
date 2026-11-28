@@ -122,6 +122,11 @@ Item {
         id: historyModel
     }
 
+    RelayProbe {
+        id: relayProbe
+        server: persisted.savedRelay
+    }
+
     TextEdit {
         id: clipboardHelper
         visible: false
@@ -252,16 +257,18 @@ Item {
                     width: 6
                     height: 6
                     radius: 3
-                    color: hostBackend.relayState === 2 ? "#2da44e"
-                         : hostBackend.relayState === 1 ? "#e8a33d" : "#999999"
+                    color: relayProbe.state === 2 ? "#2da44e"
+                         : relayProbe.state === 1 ? "#e8a33d"
+                         : relayProbe.state === 3 ? "#ee0000" : "#999999"
                 }
 
                 Text {
                     Layout.fillWidth: true
-                    text: hostBackend.relayState === 2 ? "中继已连接"
-                        : hostBackend.relayState === 1 ? "正在连接中继"
-                        : "未连接中继"
-                    color: hostBackend.relayState === 2 ? "#1a7f37" : home.inkSecondary
+                    text: relayProbe.state === 2 ? "中继已连接"
+                        : relayProbe.state === 1 ? "正在连接中继"
+                        : relayProbe.state === 3 ? "中继不可达"
+                        : "未配置中继"
+                    color: relayProbe.state === 2 ? "#1a7f37" : home.inkSecondary
                     font.pixelSize: 11
                     elide: Text.ElideRight
                 }
