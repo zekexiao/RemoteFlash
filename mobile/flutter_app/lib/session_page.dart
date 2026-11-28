@@ -42,7 +42,8 @@ const qualityPresets = [
 class SessionPage extends StatefulWidget {
   final SessionController controller;
   final VoidCallback onDisconnect;
-  const SessionPage({super.key, required this.controller, required this.onDisconnect});
+  final int initialQuality;
+  const SessionPage({super.key, required this.controller, required this.onDisconnect, this.initialQuality = 1});
 
   @override
   State<SessionPage> createState() => _SessionPageState();
@@ -51,7 +52,7 @@ class SessionPage extends StatefulWidget {
 class _SessionPageState extends State<SessionPage> {
   InputMode _mode = InputMode.touch;
   bool _keyboardOn = false;
-  QualityPreset _quality = qualityPresets[1];
+  late QualityPreset _quality = qualityPresets[widget.initialQuality.clamp(0, qualityPresets.length - 1)];
 
   // Virtual cursor for mouse mode, normalized over the video area. Seeded at
   // the center and steered by relative drags; local tracking is what makes
@@ -59,6 +60,16 @@ class _SessionPageState extends State<SessionPage> {
   // position is invisible in practice.
   double _cursorX = 0.5;
   double _cursorY = 0.5;
+
+  @override
+  void initState() {
+    super.initState();
+    // Apply the configured default quality once the session is up. start()
+    // is awaited before navigation, so the control channel is already live.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      c.setQuality(_quality.bitrateMbps, _quality.fps);
+    });
+  }
 
   final _keysFocus = FocusNode();
   final _keysController = TextEditingController();
