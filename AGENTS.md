@@ -205,3 +205,18 @@ Testing weak networks: REMOTEFLASH_DROP_PERCENT hooks client-side video drops, b
 ## Planned
 
 - libuv migration of the client/server networking loops (user decision: after the weak-network fixes; motivated by relay code unification and a future TCP fallback transport, not performance - libuv is not zero-copy and the socket layer is not a bottleneck).
+
+
+## Networking: shared libuv transport (core/uv_socket)
+
+Both endpoints run their networking on UvSocket (core/include/remoteflash/uv_socket.h):
+a libuv loop on its own thread per socket. Receives are dispatched to a callback
+on the loop thread; sends are thread-safe queue + async wakeup, fire-and-forget
+(congestion drops rather than building queue delay, same philosophy as the relay
+servers). Periodic work (hello/keyreq throttles, ping, feedback, reliable pump,
+nacks, input flush, relay path state machine) runs in one repeating 2 ms
+housekeeping timer - the logic is exactly what the manual poll loop did, just
+moved, not restructured. The netLoop/networkThread functions still run on their
+own threads but only set up the callbacks and park: their frames hold the session
+state the callbacks close over, so the state machines (hole punching, relay
+upgrade, encryption handshake, reassembly) are untouched single-threaded code.

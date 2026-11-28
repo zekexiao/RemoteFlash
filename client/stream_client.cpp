@@ -34,7 +34,7 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pin
     stop();
     idMode_ = !id.empty();
     deviceId_ = id;
-    if (pin.empty() || !cryptoInit() || !sock_.open(0)) {
+    if (pin.empty() || !cryptoInit()) {
         std::fprintf(stderr, "client: invalid PIN or crypto/socket initialization failed\n");
         return false;
     }
@@ -192,7 +192,6 @@ void StreamClient::netLoop() {
     std::vector<CompleteFrame> complete;
     std::optional<uint16_t> session;
     uint64_t nextVideoSeq = 0;
-    uint8_t buf[kMaxDatagram + 64];
     uint8_t plain[kMaxDatagram + 64];
     uint64_t seq = 0, lastHelloUs = 0, lastKeyReqUs = 0, lastPingUs = 0;
     int64_t bestRttUs = std::numeric_limits<int64_t>::max();
@@ -281,11 +280,16 @@ void StreamClient::netLoop() {
         w.putBytes(payload);
         if (!w.ok())
             return false;
-        if (!encrypted)
-            return sock_.sendTo(target, {plainOut, w.size()});
+        if (!encrypted) {
+            sock_.send(target, {plainOut, w.size()});
+            return true;
+        }
         uint8_t encryptedOut[1100];
         const size_t n = encryptDatagram(encryptedOut, {plainOut, w.size()}, keys.tx);
-        return n != 0 && sock_.sendTo(target, {encryptedOut, n});
+        if (n == 0)
+            return false;
+        sock_.send(target, {encryptedOut, n});
+        return true;
     };
     auto sendMessage = [&](const auto& msg, std::optional<Endpoint> to = std::nullopt) {
         uint8_t payload[256];
@@ -300,532 +304,550 @@ void StreamClient::netLoop() {
         fileQueue_.push_back(testFile);
     }
 
-    while (run_) {
-        if (decoderNeedsKey_.exchange(false)) {
-            // Whatever is still queued continues a chain the decoder has lost.
-            std::lock_guard lk(queueMutex_);
-            queue_.clear();
-            reassembler.reset();
-        }
-
-        const uint64_t now = nowUs();
-        // A host restart means a new key pair. If authenticated traffic stops
-        // authenticating/decrypting entirely, fall back to the plaintext Hello.
-        if (encrypted && now - lastValidUs > 4'000'000)
-            resetHandshake();
-        if (!encrypted) {
-            // Never replay pre-connection input after the secure channel comes
-            // up; it may contain secrets typed into the wrong window.
-            std::lock_guard lk(inputMutex_);
-            inputIn_.clear();
-        }
-
-        // Relay fallback: a direct path that stays unauthenticated for a few
-        // seconds almost certainly cannot traverse the NAT. Look the PIN up at
-        // the relay; on success every further datagram simply goes there.
-        if (relayEnabled_ && !encrypted) {
-            const bool directExpired = pathMode == PathMode::Direct && now - directStartUs >= 4'000'000;
-            const bool lookupExpired = pathMode == PathMode::LookupWait && now - lookupSentUs >= 2'000'000;
-            if ((idMode_ && lookupExpired) || (!idMode_ && directExpired)) {
-                uint8_t msg[24];
-                const size_t sz = idMode_ ? remoteflash::relay::writeLookupId(msg, deviceId_.c_str())
-                                          : remoteflash::relay::writeLookupPin(msg, pin_.c_str());
-                sock_.sendTo(relayEp_, {msg, sz});
-                lookupSentUs = now;
-                pathMode = PathMode::LookupWait;
-                if (!idMode_)
-                    std::fprintf(stderr, "client: direct path silent, looking up PIN at master\n");
-                else
-                    std::fprintf(stderr, "client: looking up device id at master\n");
-            } else if (!idMode_ && lookupExpired) {
+    // Packet processing runs on the socket's loop thread; everything it
+    // touches (keys, reassembler, path state) is single-threaded there,
+    // exactly as it was on the manual poll thread. This function itself only
+    // parks: the frame keeps the state alive for the callbacks.
+    auto handlePacket = [&](const Endpoint& from, const uint8_t* buf, size_t n) {
+    // Relay control replies are plaintext pairing hints, not remoteflash
+    // traffic; intercept them before the datagram size gate.
+    if (relayEnabled_ && n >= remoteflash::relay::kHeaderSize + 1 && from == relayEp_ &&
+        remoteflash::relay::isControl(buf, n)) {
+        if (!forceRelay_ && static_cast<remoteflash::relay::Type>(buf[4]) == remoteflash::relay::Type::PeerInfo &&
+            n >= remoteflash::relay::kPeerInfoSize) {
+            Endpoint ep;
+            std::memcpy(&ep.ip, buf + 5, 4);
+            ep.port = static_cast<uint16_t>((buf[9] << 8) | buf[10]);
+            hostDirectEp = ep;
+            punchUntilUs = nowUs() + 15'000'000;
+            std::fprintf(stderr, "client: hole punching towards %s\n", ep.toString().c_str());
+        } else if (static_cast<remoteflash::relay::Type>(buf[4]) == remoteflash::relay::Type::LookupReply) {
+            const auto status = static_cast<remoteflash::relay::Status>(buf[5]);
+            if (status == remoteflash::relay::Status::Ok && n >= remoteflash::relay::kLookupReplyOkSize) {
+                Endpoint fwd;
+                std::memcpy(&fwd.ip, buf + 6 + remoteflash::relay::kTokenSize, 4);
+                fwd.port = static_cast<uint16_t>((buf[6 + remoteflash::relay::kTokenSize + 4] << 8) |
+                                                 buf[6 + remoteflash::relay::kTokenSize + 5]);
+                std::memcpy(pairToken, buf + 6, remoteflash::relay::kTokenSize);
+                forwarderEp = fwd;
+                lastBindUs = 0;  // bind immediately on the next hello
+                if (pathMode != PathMode::Relay || host_ != fwd) {
+                    host_ = fwd;
+                    pathMode = PathMode::Relay;
+                    std::fprintf(stderr, "client: paired through forwarder %s\n", fwd.toString().c_str());
+                }
+            } else if (pathMode == PathMode::LookupWait) {
                 pathMode = PathMode::Direct;
-                directStartUs = now;
+                directStartUs = nowUs();
             }
         }
+        return;
+    }
+    if (n < kPacketHeaderSize)
+        return;
 
-        const bool needKey = reassembler.needKeyFrame();
-        // Key frame requests are throttled to the larger of 250 ms and two
-        // RTTs: asking faster only multiplies the key frame flood on links
-        // that are already congested, which is what created the stall in the
-        // first place. The host applies its own cooldown on top of this.
-        const int64_t rttForKey = stats.rttUs.load();
-        const uint64_t keyReqIntervalUs =
-            static_cast<uint64_t>(std::max<int64_t>(250'000, rttForKey > 0 ? 2 * rttForKey : 250'000));
-        if (now - lastHelloUs >= 500'000 || (needKey && now - lastKeyReqUs >= keyReqIntervalUs)) {
-            Hello h;
-            h.flags |= kHelloHasKey;
-            h.publicKey = keyPair.publicKey;
-            if (needKey)
-                h.flags |= kHelloRequestKeyFrame;
-            if (const auto last = reassembler.lastDelivered()) {
-                h.flags |= kHelloHasLastFrame;
-                h.lastFrameId = *last;
-            }
-            sendMessage(h);
-            if (hostDirectEp && now < punchUntilUs && *hostDirectEp != host_)
-                sendMessage(h, *hostDirectEp);
-            if (forwarderEp && host_ == *forwarderEp && now - lastBindUs >= 1'000'000) {
-                uint8_t bind[24];
-                const size_t bn = remoteflash::relay::writeBind(bind, pairToken);
-                sock_.sendTo(*forwarderEp, {bind, bn});
-                lastBindUs = now;
-            }
-            lastHelloUs = now;
-            if (needKey)
-                lastKeyReqUs = now;
-        }
-        if (encrypted && now - lastPingUs >= 1'000'000) {
-            sendMessage(Ping{now});
-            lastPingUs = now;
-        }
-        if (encrypted && now - feedbackWindowStartUs >= 500'000) {
-            Feedback f;
-            f.windowMs = static_cast<uint32_t>((now - feedbackWindowStartUs) / 1000);
-            f.packetsReceived = static_cast<uint32_t>(feedbackReceived);
-            f.packetsLost = static_cast<uint32_t>(feedbackLost);
-            const uint64_t losses = reassembler.lossEvents();
-            f.framesLost = static_cast<uint32_t>(losses - feedbackLossBase);
-            const int64_t rtt = stats.rttUs.load();
-            f.rttUs = rtt > 0 ? static_cast<uint32_t>(rtt) : 0;
-            // Clock-offset estimation needs a few low-noise RTT samples. Until
-            // then report latency as unknown rather than as a fake congestion spike.
-            f.latencyUs = pongSamples >= 3 ? static_cast<uint32_t>(stats.currentDecodedLatencyUs.load()) : 0;
-            sendMessage(f);
-            feedbackWindowStartUs = now;
-            feedbackReceived = feedbackLost = 0;
-            feedbackLossBase = losses;
-        }
-
-        if (encrypted && !reliableWasEncrypted) {
-            // A fresh session must not inherit retransmissions or
-            // half-received messages from the previous one. The host loses
-            // any session config along with the session, so force a resend.
-            rtx.reset();
-            rrx.reset();
-            cfgSentGeneration = 0;
-        }
-        reliableWasEncrypted = encrypted;
-        if (encrypted) {
-            // Reliable control traffic: drain queued clipboard texts into the
-            // layer, then emit whatever fragments are due (initial bursts and
-            // retransmissions of what the peer has not acked yet).
-            {
-                std::lock_guard lk(clipMutex_);
-                while (!clipOut_.empty()) {
-                    const std::string& text = clipOut_.front();
-                    std::vector<uint8_t> blob(1 + text.size());
-                    blob[0] = static_cast<uint8_t>(ReliableApp::ClipboardText);
-                    std::memcpy(blob.data() + 1, text.data(), text.size());
-                    if (rtx.queue(blob))
-                        clipOut_.pop_front();
-                    else
-                        clipOut_.clear();  // layer full or oversized: drop rather than stall input
-                }
-            }
-            // Session configuration: send when it changed since the last send.
-            {
-                uint32_t mbps;
-                int fps;
-                bool clip;
-                uint64_t gen;
-                {
-                    std::lock_guard lk(cfgMutex_);
-                    mbps = cfgBitrateMbps_;
-                    fps = cfgFps_;
-                    clip = cfgClipboard_;
-                    gen = cfgGeneration_;
-                }
-                if (gen != cfgSentGeneration && gen != 0) {
-                    std::vector<uint8_t> msg(8);
-                    msg[0] = static_cast<uint8_t>(ReliableApp::SessionConfig);
-                    std::memcpy(msg.data() + 1, &mbps, 4);
-                    const uint16_t f16 = static_cast<uint16_t>(fps);
-                    std::memcpy(msg.data() + 5, &f16, 2);
-                    msg[7] = clip ? 1 : 0;
-                    if (rtx.queue(msg))
-                        cfgSentGeneration = gen;
-                }
-            }
-
-            // File transfer pump.
-            if (!fileSend) {
-                std::string next;
-                {
-                    std::lock_guard lk(fileMutex_);
-                    if (!fileQueue_.empty()) {
-                        next = std::move(fileQueue_.front());
-                        fileQueue_.pop_front();
-                        fileQueueCount.store(static_cast<uint32_t>(fileQueue_.size()));
-                    }
-                }
-                if (!next.empty()) {
-                    std::ifstream in(next, std::ios::binary | std::ios::ate);
-                    if (in) {
-                        const uint64_t size = static_cast<uint64_t>(in.tellg());
-                        FileSend fs;
-                        fs.in = std::move(in);
-                        fs.in.seekg(0);
-                        fs.fileId = nextFileId++;
-                        fs.size = size;
-                        fs.chunkCount = size == 0 ? 0 : static_cast<uint32_t>((size + kFileChunkSize - 1) / kFileChunkSize);
-                        // FileMeta: tag fileId(4) chunkCount(4) fileSize(8) nameLen(2) name
-                        const std::string name = std::filesystem::path(next).filename().string();
-                        const uint16_t nameLen = static_cast<uint16_t>(std::min(name.size(), kFileMetaMaxName));
-                        std::vector<uint8_t> meta(1 + 18 + nameLen);
-                        meta[0] = static_cast<uint8_t>(ReliableApp::FileMeta);
-                        std::memcpy(meta.data() + 1, &fs.fileId, 4);
-                        std::memcpy(meta.data() + 5, &fs.chunkCount, 4);
-                        std::memcpy(meta.data() + 9, &fs.size, 8);
-                        std::memcpy(meta.data() + 17, &nameLen, 2);
-                        std::memcpy(meta.data() + 19, name.data(), nameLen);
-                        if (const auto id = rtx.queue(meta)) {
-                            fs.metaMsgId = *id;
-                            {
-                                std::lock_guard lk(fileMutex_);
-                                fileActiveName_ = name;
-                            }
-                            fileBytesDone.store(0);
-                            fileBytesTotal.store(size);
-                            std::fprintf(stderr, "file transfer: sending %s (%llu bytes, %u chunks)\n", name.c_str(),
-                                         static_cast<unsigned long long>(size), fs.chunkCount);
-                            fileSend = std::move(fs);
-                        }
-                    } else
-                        std::fprintf(stderr, "file transfer: cannot open %s, skipped\n", next.c_str());
-                }
-            }
-            if (fileSend && fileSend->metaAcked) {
-                while (fileSend->nextChunk < fileSend->chunkCount && rtx.inFlight() < 6) {
-                    const uint32_t idx = fileSend->nextChunk;
-                    const size_t len = idx == fileSend->chunkCount - 1
-                                           ? static_cast<size_t>(fileSend->size - static_cast<uint64_t>(idx) * kFileChunkSize)
-                                           : kFileChunkSize;
-                    std::vector<uint8_t> msg(1 + 8 + len);
-                    msg[0] = static_cast<uint8_t>(ReliableApp::FileChunk);
-                    std::memcpy(msg.data() + 1, &fileSend->fileId, 4);
-                    std::memcpy(msg.data() + 5, &idx, 4);
-                    fileSend->in.seekg(static_cast<std::streamoff>(static_cast<uint64_t>(idx) * kFileChunkSize));
-                    fileSend->in.read(reinterpret_cast<char*>(msg.data() + 9), static_cast<std::streamsize>(len));
-                    if (static_cast<size_t>(fileSend->in.gcount()) != len)
-                        break;  // file shrank under us; completion never fires and the transfer stalls out
-                    if (const auto id = rtx.queue(msg)) {
-                        fileSend->msgChunk[*id] = idx;
-                        ++fileSend->nextChunk;
-                    } else
-                        break;
-                }
-                if (fileSend->nextChunk == fileSend->chunkCount && fileSend->msgChunk.empty()) {
-                    std::fprintf(stderr, "file transfer: upload complete\n");
-                    fileSend.reset();
-                    {
-                        std::lock_guard lk(fileMutex_);
-                        fileActiveName_.clear();
-                    }
-                    fileBytesDone.store(0);
-                    fileBytesTotal.store(0);
-                }
-            }
-            rtx.poll(now, stats.rttUs.load(), [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
-                uint8_t frag[1024];
-                const size_t fn = writeReliableChunk(frag, id, idx, count, payload);
-                if (fn)
-                    sendPayload({frag, fn});
-            });
-            if (now - lastReliableSweepUs > 5'000'000) {
-                lastReliableSweepUs = now;
-                rrx.sweep(now);
-            }
-
-            // Give up on frames that even a retransmit cannot save anymore, and
-            // ask for the missing fragments of the frames we are waiting for.
-            {
-                const int64_t rtt = stats.rttUs.load();
-                const uint64_t rttHint = rtt > 0 ? static_cast<uint64_t>(rtt) : 10'000;
-                const uint64_t frameTimeoutUs = std::clamp<uint64_t>(rttHint + 15'000, 20'000, 80'000);
-                const uint64_t t = nowUs();
-                reassembler.expire(t, frameTimeoutUs);
-                stats.lossEvents = reassembler.lossEvents();
-                std::vector<NackRequest> nacks;
-                reassembler.collectNacks(t, rttHint, nacks);
-                for (const auto& req : nacks) {
-                    uint8_t payload[256];
-                    ByteWriter w(payload);
-                    write(w, Nack{req.frameId, req.fragCount, req.bitmap});
-                    if (w.ok() && sendPayload({payload, w.size()}))
-                        ++stats.nacksSent;
-                }
-            }
-
-            // Input events: mouse moves go out once (a newer one replaces them),
-            // everything else rides along three times instead of waiting for a
-            // retransmit round trip.
-            {
-                {
-                    std::lock_guard lk(inputMutex_);
-                    while (!inputIn_.empty()) {
-                        InputEvent e = inputIn_.front();
-                        inputIn_.pop_front();
-                        e.id = nextInputId_++;
-                        bool merged = false;
-                        if (e.type == InputType::MouseMove) {
-                            for (auto it = inputPending_.rbegin(); it != inputPending_.rend(); ++it) {
-                                if (it->ev.type == InputType::MouseMove && it->sends == 0) {
-                                    it->ev = e;
-                                    merged = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if (!merged)
-                            inputPending_.push_back({e, 0});
-                    }
-                }
-                uint8_t payload[640];
-                ByteWriter w(payload);
-                w.put(static_cast<uint8_t>(ControlType::Input));
-                const size_t countPos = w.size();
-                w.put(static_cast<uint8_t>(0));
-                size_t count = 0;
-                for (auto& p : inputPending_) {
-                    const int limit = p.ev.type == InputType::MouseMove ? 1 : 3;
-                    if (p.sends >= limit)
-                        continue;
-                    if (count >= 40)
-                        break;
-                    writeEvent(w, p.ev);
-                    ++p.sends;
-                    ++count;
-                }
-                if (count) {
-                    payload[countPos] = static_cast<uint8_t>(count);
-                    if (w.ok())
-                        sendPayload({payload, w.size()});
-                }
-                while (!inputPending_.empty()) {
-                    const auto& p = inputPending_.front();
-                    if (p.sends < (p.ev.type == InputType::MouseMove ? 1 : 3))
-                        break;
-                    inputPending_.pop_front();
-                }
-                if (inputPending_.size() > 64)
-                    inputPending_.erase(inputPending_.begin(), inputPending_.end() - 64);
-            }
-        }
-
-        Endpoint from;
-        const int n = sock_.recvFrom(from, buf, 5);
-        // Relay control replies are plaintext pairing hints, not remoteflash
-        // traffic; intercept them before the datagram size gate.
-        if (relayEnabled_ && n >= static_cast<int>(remoteflash::relay::kHeaderSize) + 1 && from == relayEp_ &&
-            remoteflash::relay::isControl(buf, static_cast<size_t>(n))) {
-            if (!forceRelay_ && static_cast<remoteflash::relay::Type>(buf[4]) == remoteflash::relay::Type::PeerInfo &&
-                n >= static_cast<int>(remoteflash::relay::kPeerInfoSize)) {
-                Endpoint ep;
-                std::memcpy(&ep.ip, buf + 5, 4);
-                ep.port = static_cast<uint16_t>((buf[9] << 8) | buf[10]);
-                hostDirectEp = ep;
-                punchUntilUs = nowUs() + 15'000'000;
-                std::fprintf(stderr, "client: hole punching towards %s\n", ep.toString().c_str());
-            } else if (static_cast<remoteflash::relay::Type>(buf[4]) == remoteflash::relay::Type::LookupReply) {
-                const auto status = static_cast<remoteflash::relay::Status>(buf[5]);
-                if (status == remoteflash::relay::Status::Ok && n >= static_cast<int>(remoteflash::relay::kLookupReplyOkSize)) {
-                    Endpoint fwd;
-                    std::memcpy(&fwd.ip, buf + 6 + remoteflash::relay::kTokenSize, 4);
-                    fwd.port = static_cast<uint16_t>((buf[6 + remoteflash::relay::kTokenSize + 4] << 8) |
-                                                     buf[6 + remoteflash::relay::kTokenSize + 5]);
-                    std::memcpy(pairToken, buf + 6, remoteflash::relay::kTokenSize);
-                    forwarderEp = fwd;
-                    lastBindUs = 0;  // bind immediately on the next hello
-                    if (pathMode != PathMode::Relay || host_ != fwd) {
-                        host_ = fwd;
-                        pathMode = PathMode::Relay;
-                        std::fprintf(stderr, "client: paired through forwarder %s\n", fwd.toString().c_str());
-                    }
-                } else if (pathMode == PathMode::LookupWait) {
-                    pathMode = PathMode::Direct;
-                    directStartUs = nowUs();
-                }
-            }
-            continue;
-        }
-        if (n < static_cast<int>(kPacketHeaderSize))
-            continue;
-
-        if (!encrypted) {
-            constexpr int kKeyReplySize = static_cast<int>(kPacketHeaderSize) + 1 + 2 * kHandshakeKeySize;
-            const bool fromKnown = from == host_ || (hostDirectEp && from == *hostDirectEp);
-            if (!fromKnown || n != kKeyReplySize)
-                continue;
-            ByteReader r({buf, static_cast<size_t>(n)});
-            const PacketHeader ph = readPacketHeader(r);
-            if (!r.ok() || ph.channel != Channel::Control ||
-                static_cast<ControlType>(r.get<uint8_t>()) != ControlType::KeyReply)
-                continue;
-            const KeyReply reply = readKeyReply(r);
-            if (!r.ok() || !r.rest().empty() || reply.clientPublicKey != keyPair.publicKey)
-                continue;
-            if (!deriveClientSessionKeys(keys, keyPair, reply.serverPublicKey, pin_))
-                continue;
-            if (hostDirectEp && from == *hostDirectEp && host_ != from) {
-                host_ = from;
-                std::fprintf(stderr, "client: upgraded to direct P2P path\n");
-            }
-            encrypted = true;
-            lastValidUs = nowUs();
-            reassembler = Reassembler();
-            session.reset();
-            nextVideoSeq = 0;
-            controlReplay.reset();
-            videoReplay.reset();
-            decoderNeedsKey_ = true;
-            continue;
-        }
-
-        if (from != host_ && !(hostDirectEp && from == *hostDirectEp))
-            continue;
-        const size_t plainLen = decryptDatagram(plain, {buf, static_cast<size_t>(n)}, keys.rx);
-        if (!plainLen)
-            continue;
-        if (from != host_) {
-            // AEAD-valid traffic on the punched path proves the direct route:
-            // only the real host can produce it, so adopt the endpoint.
+    if (!encrypted) {
+        constexpr size_t kKeyReplySize = static_cast<int>(kPacketHeaderSize) + 1 + 2 * kHandshakeKeySize;
+        const bool fromKnown = from == host_ || (hostDirectEp && from == *hostDirectEp);
+        if (!fromKnown || n != static_cast<size_t>(kKeyReplySize))
+            return;
+        ByteReader r({buf, n});
+        const PacketHeader ph = readPacketHeader(r);
+        if (!r.ok() || ph.channel != Channel::Control ||
+            static_cast<ControlType>(r.get<uint8_t>()) != ControlType::KeyReply)
+            return;
+        const KeyReply reply = readKeyReply(r);
+        if (!r.ok() || !r.rest().empty() || reply.clientPublicKey != keyPair.publicKey)
+            return;
+        if (!deriveClientSessionKeys(keys, keyPair, reply.serverPublicKey, pin_))
+            return;
+        if (hostDirectEp && from == *hostDirectEp && host_ != from) {
             host_ = from;
             std::fprintf(stderr, "client: upgraded to direct P2P path\n");
         }
+        encrypted = true;
         lastValidUs = nowUs();
+        reassembler = Reassembler();
+        session.reset();
+        nextVideoSeq = 0;
+        controlReplay.reset();
+        videoReplay.reset();
+        decoderNeedsKey_ = true;
+        return;
+    }
 
-        ByteReader r({plain, plainLen});
-        const PacketHeader ph = readPacketHeader(r);
+    if (from != host_ && !(hostDirectEp && from == *hostDirectEp))
+        return;
+    const size_t plainLen = decryptDatagram(plain, {buf, n}, keys.rx);
+    if (!plainLen)
+        return;
+    if (from != host_) {
+        // AEAD-valid traffic on the punched path proves the direct route:
+        // only the real host can produce it, so adopt the endpoint.
+        host_ = from;
+        std::fprintf(stderr, "client: upgraded to direct P2P path\n");
+    }
+    lastValidUs = nowUs();
+
+    ByteReader r({plain, plainLen});
+    const PacketHeader ph = readPacketHeader(r);
+    if (!r.ok())
+        return;
+    if ((ph.channel == Channel::Control && !controlReplay.accept(ph.seq)) ||
+        (ph.channel == Channel::Video && !videoReplay.accept(ph.seq)))
+        return;
+
+    if (ph.channel == Channel::Video) {
+        const VideoHeader vh = readVideoHeader(r);
         if (!r.ok())
-            continue;
-        if ((ph.channel == Channel::Control && !controlReplay.accept(ph.seq)) ||
-            (ph.channel == Channel::Video && !videoReplay.accept(ph.seq)))
-            continue;
-
-        if (ph.channel == Channel::Video) {
-            const VideoHeader vh = readVideoHeader(r);
-            if (!r.ok())
-                continue;
-            if (session != ph.session) {
-                // The host restarted: its frame ids start over.
-                session = ph.session;
-                reassembler = Reassembler();
-                nextVideoSeq = ph.seq;
-            }
-            if (ph.seq > nextVideoSeq) {
-                const uint64_t gap = ph.seq - nextVideoSeq;
-                stats.packetsLost += gap;
-                feedbackLost += gap;
-            }
-            nextVideoSeq = std::max(nextVideoSeq, ph.seq + 1);
-            dropState = dropState * 1103515245 + 12345;
-            if (dropPercent && int((dropState >> 16) % 100) < dropPercent)
-                continue;
-            ++feedbackReceived;
-            stats.bytes += static_cast<uint64_t>(n);
-            reassembler.push(vh, r.rest(), nowUs(), complete);
-            stats.lossEvents = reassembler.lossEvents();
-            if (complete.empty())
-                continue;
-            {
-                std::lock_guard lk(queueMutex_);
-                for (auto& f : complete) {
-                    if (queue_.size() >= kMaxBacklog) {
-                        queue_.clear();
-                        reassembler.reset();
-                        ++stats.backlogDrops;
-                        break;
-                    }
-                    queue_.push_back(std::move(f));
-                }
-            }
-            complete.clear();
-            queueCv_.notify_one();
-        } else if (ph.channel == Channel::Control) {
-            switch (static_cast<ControlType>(r.get<uint8_t>())) {
-            case ControlType::Pong: {
-                const Pong p = readPong(r);
-                if (!r.ok())
+            return;
+        if (session != ph.session) {
+            // The host restarted: its frame ids start over.
+            session = ph.session;
+            reassembler = Reassembler();
+            nextVideoSeq = ph.seq;
+        }
+        if (ph.seq > nextVideoSeq) {
+            const uint64_t gap = ph.seq - nextVideoSeq;
+            stats.packetsLost += gap;
+            feedbackLost += gap;
+        }
+        nextVideoSeq = std::max(nextVideoSeq, ph.seq + 1);
+        dropState = dropState * 1103515245 + 12345;
+        if (dropPercent && int((dropState >> 16) % 100) < dropPercent)
+            return;
+        ++feedbackReceived;
+        stats.bytes += static_cast<uint64_t>(n);
+        reassembler.push(vh, r.rest(), nowUs(), complete);
+        stats.lossEvents = reassembler.lossEvents();
+        if (complete.empty())
+            return;
+        {
+            std::lock_guard lk(queueMutex_);
+            for (auto& f : complete) {
+                if (queue_.size() >= kMaxBacklog) {
+                    queue_.clear();
+                    reassembler.reset();
+                    ++stats.backlogDrops;
                     break;
-                const uint64_t t = nowUs();
-                const int64_t rtt = static_cast<int64_t>(t - p.clientTsUs);
-                stats.rttUs = rtt;
-                ++pongSamples;
-                // Only samples near the minimum RTT give a trustworthy offset.
-                // Unlike the previous slowly-rising acceptance bar, this does not
-                // eventually accept congested samples and misinterpret queueing as
-                // clock error; genuinely clean samples still track clock drift.
-                bestRttUs = std::min(bestRttUs, rtt);
-                if (rtt <= bestRttUs + std::max<int64_t>(1'000, bestRttUs / 4)) {
-                    clockOffsetUs_ = static_cast<int64_t>(p.hostTsUs) - static_cast<int64_t>(p.clientTsUs + rtt / 2);
                 }
-                break;
-            }
-            case ControlType::CursorPos: {
-                const CursorPos pos = readCursorPos(r);
-                if (!r.ok())
-                    break;
-                stats.cursorX = pos.x;
-                stats.cursorY = pos.y;
-                stats.cursorVisible = pos.visible != 0;
-                stats.cursorShape = pos.shape;
-                break;
-            }
-            case ControlType::ReliableChunk: {
-                const ReliableChunk chunk = readReliableChunk(r);
-                if (!r.ok())
-                    break;
-                auto complete = rrx.onChunk(chunk.messageId, chunk.fragIndex, chunk.fragCount, chunk.payload, nowUs());
-                // Ack immediately with the updated bitmap - even for duplicates
-                // of completed messages, whose final acks may have been lost.
-                uint8_t ack[32];
-                const size_t an = writeReliableAck(ack, chunk.messageId, rrx.ackMask(chunk.messageId));
-                if (an)
-                    sendPayload({ack, an});
-                if (complete && !complete->empty() &&
-                    static_cast<ReliableApp>((*complete)[0]) == ReliableApp::ClipboardText) {
-                    std::string text(reinterpret_cast<const char*>(complete->data() + 1), complete->size() - 1);
-                    if (text.size() <= kClipboardMaxBytes) {
-                        std::fprintf(stderr, "client: clipboard received %zu bytes from host\n", text.size());
-                        std::lock_guard lk(clipMutex_);
-                        clipIn_ = std::move(text);
-                    }
-                }
-                break;
-            }
-            case ControlType::ReliableAck: {
-                const uint32_t messageId = r.get<uint32_t>();
-                const uint64_t bitmap = r.get<uint64_t>();
-                if (!r.ok())
-                    break;
-                if (const auto done = rtx.onAck(messageId, bitmap); done && fileSend) {
-                if (*done == fileSend->metaMsgId && !fileSend->metaAcked)
-                    fileSend->metaAcked = true;
-                else if (const auto it = fileSend->msgChunk.find(*done); it != fileSend->msgChunk.end()) {
-                    const uint32_t idx = it->second;
-                    const size_t len = idx == fileSend->chunkCount - 1
-                                           ? static_cast<size_t>(fileSend->size - static_cast<uint64_t>(idx) * kFileChunkSize)
-                                           : kFileChunkSize;
-                    fileSend->bytesAcked += len;
-                    fileBytesDone.store(fileSend->bytesAcked);
-                    fileSend->msgChunk.erase(it);
-                }
-            }
-                break;
-            }
-            default:
-                break;
+                queue_.push_back(std::move(f));
             }
         }
+        complete.clear();
+        queueCv_.notify_one();
+    } else if (ph.channel == Channel::Control) {
+        switch (static_cast<ControlType>(r.get<uint8_t>())) {
+        case ControlType::Pong: {
+            const Pong p = readPong(r);
+            if (!r.ok())
+                break;
+            const uint64_t t = nowUs();
+            const int64_t rtt = static_cast<int64_t>(t - p.clientTsUs);
+            stats.rttUs = rtt;
+            ++pongSamples;
+            // Only samples near the minimum RTT give a trustworthy offset.
+            // Unlike the previous slowly-rising acceptance bar, this does not
+            // eventually accept congested samples and misinterpret queueing as
+            // clock error; genuinely clean samples still track clock drift.
+            bestRttUs = std::min(bestRttUs, rtt);
+            if (rtt <= bestRttUs + std::max<int64_t>(1'000, bestRttUs / 4)) {
+                clockOffsetUs_ = static_cast<int64_t>(p.hostTsUs) - static_cast<int64_t>(p.clientTsUs + rtt / 2);
+            }
+            break;
+        }
+        case ControlType::CursorPos: {
+            const CursorPos pos = readCursorPos(r);
+            if (!r.ok())
+                break;
+            stats.cursorX = pos.x;
+            stats.cursorY = pos.y;
+            stats.cursorVisible = pos.visible != 0;
+            stats.cursorShape = pos.shape;
+            break;
+        }
+        case ControlType::ReliableChunk: {
+            const ReliableChunk chunk = readReliableChunk(r);
+            if (!r.ok())
+                break;
+            auto complete = rrx.onChunk(chunk.messageId, chunk.fragIndex, chunk.fragCount, chunk.payload, nowUs());
+            // Ack immediately with the updated bitmap - even for duplicates
+            // of completed messages, whose final acks may have been lost.
+            uint8_t ack[32];
+            const size_t an = writeReliableAck(ack, chunk.messageId, rrx.ackMask(chunk.messageId));
+            if (an)
+                sendPayload({ack, an});
+            if (complete && !complete->empty() &&
+                static_cast<ReliableApp>((*complete)[0]) == ReliableApp::ClipboardText) {
+                std::string text(reinterpret_cast<const char*>(complete->data() + 1), complete->size() - 1);
+                if (text.size() <= kClipboardMaxBytes) {
+                    std::fprintf(stderr, "client: clipboard received %zu bytes from host\n", text.size());
+                    std::lock_guard lk(clipMutex_);
+                    clipIn_ = std::move(text);
+                }
+            }
+            break;
+        }
+        case ControlType::ReliableAck: {
+            const uint32_t messageId = r.get<uint32_t>();
+            const uint64_t bitmap = r.get<uint64_t>();
+            if (!r.ok())
+                break;
+            if (const auto done = rtx.onAck(messageId, bitmap); done && fileSend) {
+            if (*done == fileSend->metaMsgId && !fileSend->metaAcked)
+                fileSend->metaAcked = true;
+            else if (const auto it = fileSend->msgChunk.find(*done); it != fileSend->msgChunk.end()) {
+                const uint32_t idx = it->second;
+                const size_t len = idx == fileSend->chunkCount - 1
+                                       ? static_cast<size_t>(fileSend->size - static_cast<uint64_t>(idx) * kFileChunkSize)
+                                       : kFileChunkSize;
+                fileSend->bytesAcked += len;
+                fileBytesDone.store(fileSend->bytesAcked);
+                fileSend->msgChunk.erase(it);
+            }
+        }
+            break;
+        }
+        default:
+            break;
+        }
     }
+    };
+
+    // The poll loop's housekeeping pass becomes a repeating loop-timer: same
+    // logic, same order, finer cadence than the 5 ms receive timeout allowed.
+    sock_.setHousekeeping([&] {
+    if (decoderNeedsKey_.exchange(false)) {
+        // Whatever is still queued continues a chain the decoder has lost.
+        std::lock_guard lk(queueMutex_);
+        queue_.clear();
+        reassembler.reset();
+    }
+
+    const uint64_t now = nowUs();
+    // A host restart means a new key pair. If authenticated traffic stops
+    // authenticating/decrypting entirely, fall back to the plaintext Hello.
+    if (encrypted && now - lastValidUs > 4'000'000)
+        resetHandshake();
+    if (!encrypted) {
+        // Never replay pre-connection input after the secure channel comes
+        // up; it may contain secrets typed into the wrong window.
+        std::lock_guard lk(inputMutex_);
+        inputIn_.clear();
+    }
+
+    // Relay fallback: a direct path that stays unauthenticated for a few
+    // seconds almost certainly cannot traverse the NAT. Look the PIN up at
+    // the relay; on success every further datagram simply goes there.
+    if (relayEnabled_ && !encrypted) {
+        const bool directExpired = pathMode == PathMode::Direct && now - directStartUs >= 4'000'000;
+        const bool lookupExpired = pathMode == PathMode::LookupWait && now - lookupSentUs >= 2'000'000;
+        if ((idMode_ && lookupExpired) || (!idMode_ && directExpired)) {
+            uint8_t msg[24];
+            const size_t sz = idMode_ ? remoteflash::relay::writeLookupId(msg, deviceId_.c_str())
+                                      : remoteflash::relay::writeLookupPin(msg, pin_.c_str());
+            sock_.send(relayEp_, {msg, sz});
+            lookupSentUs = now;
+            pathMode = PathMode::LookupWait;
+            if (!idMode_)
+                std::fprintf(stderr, "client: direct path silent, looking up PIN at master\n");
+            else
+                std::fprintf(stderr, "client: looking up device id at master\n");
+        } else if (!idMode_ && lookupExpired) {
+            pathMode = PathMode::Direct;
+            directStartUs = now;
+        }
+    }
+
+    const bool needKey = reassembler.needKeyFrame();
+    // Key frame requests are throttled to the larger of 250 ms and two
+    // RTTs: asking faster only multiplies the key frame flood on links
+    // that are already congested, which is what created the stall in the
+    // first place. The host applies its own cooldown on top of this.
+    const int64_t rttForKey = stats.rttUs.load();
+    const uint64_t keyReqIntervalUs =
+        static_cast<uint64_t>(std::max<int64_t>(250'000, rttForKey > 0 ? 2 * rttForKey : 250'000));
+    if (now - lastHelloUs >= 500'000 || (needKey && now - lastKeyReqUs >= keyReqIntervalUs)) {
+        Hello h;
+        h.flags |= kHelloHasKey;
+        h.publicKey = keyPair.publicKey;
+        if (needKey)
+            h.flags |= kHelloRequestKeyFrame;
+        if (const auto last = reassembler.lastDelivered()) {
+            h.flags |= kHelloHasLastFrame;
+            h.lastFrameId = *last;
+        }
+        sendMessage(h);
+        if (hostDirectEp && now < punchUntilUs && *hostDirectEp != host_)
+            sendMessage(h, *hostDirectEp);
+        if (forwarderEp && host_ == *forwarderEp && now - lastBindUs >= 1'000'000) {
+            uint8_t bind[24];
+            const size_t bn = remoteflash::relay::writeBind(bind, pairToken);
+            sock_.send(*forwarderEp, {bind, bn});
+            lastBindUs = now;
+        }
+        lastHelloUs = now;
+        if (needKey)
+            lastKeyReqUs = now;
+    }
+    if (encrypted && now - lastPingUs >= 1'000'000) {
+        sendMessage(Ping{now});
+        lastPingUs = now;
+    }
+    if (encrypted && now - feedbackWindowStartUs >= 500'000) {
+        Feedback f;
+        f.windowMs = static_cast<uint32_t>((now - feedbackWindowStartUs) / 1000);
+        f.packetsReceived = static_cast<uint32_t>(feedbackReceived);
+        f.packetsLost = static_cast<uint32_t>(feedbackLost);
+        const uint64_t losses = reassembler.lossEvents();
+        f.framesLost = static_cast<uint32_t>(losses - feedbackLossBase);
+        const int64_t rtt = stats.rttUs.load();
+        f.rttUs = rtt > 0 ? static_cast<uint32_t>(rtt) : 0;
+        // Clock-offset estimation needs a few low-noise RTT samples. Until
+        // then report latency as unknown rather than as a fake congestion spike.
+        f.latencyUs = pongSamples >= 3 ? static_cast<uint32_t>(stats.currentDecodedLatencyUs.load()) : 0;
+        sendMessage(f);
+        feedbackWindowStartUs = now;
+        feedbackReceived = feedbackLost = 0;
+        feedbackLossBase = losses;
+    }
+
+    if (encrypted && !reliableWasEncrypted) {
+        // A fresh session must not inherit retransmissions or
+        // half-received messages from the previous one. The host loses
+        // any session config along with the session, so force a resend.
+        rtx.reset();
+        rrx.reset();
+        cfgSentGeneration = 0;
+    }
+    reliableWasEncrypted = encrypted;
+    if (encrypted) {
+        // Reliable control traffic: drain queued clipboard texts into the
+        // layer, then emit whatever fragments are due (initial bursts and
+        // retransmissions of what the peer has not acked yet).
+        {
+            std::lock_guard lk(clipMutex_);
+            while (!clipOut_.empty()) {
+                const std::string& text = clipOut_.front();
+                std::vector<uint8_t> blob(1 + text.size());
+                blob[0] = static_cast<uint8_t>(ReliableApp::ClipboardText);
+                std::memcpy(blob.data() + 1, text.data(), text.size());
+                if (rtx.queue(blob))
+                    clipOut_.pop_front();
+                else
+                    clipOut_.clear();  // layer full or oversized: drop rather than stall input
+            }
+        }
+        // Session configuration: send when it changed since the last send.
+        {
+            uint32_t mbps;
+            int fps;
+            bool clip;
+            uint64_t gen;
+            {
+                std::lock_guard lk(cfgMutex_);
+                mbps = cfgBitrateMbps_;
+                fps = cfgFps_;
+                clip = cfgClipboard_;
+                gen = cfgGeneration_;
+            }
+            if (gen != cfgSentGeneration && gen != 0) {
+                std::vector<uint8_t> msg(8);
+                msg[0] = static_cast<uint8_t>(ReliableApp::SessionConfig);
+                std::memcpy(msg.data() + 1, &mbps, 4);
+                const uint16_t f16 = static_cast<uint16_t>(fps);
+                std::memcpy(msg.data() + 5, &f16, 2);
+                msg[7] = clip ? 1 : 0;
+                if (rtx.queue(msg))
+                    cfgSentGeneration = gen;
+            }
+        }
+
+        // File transfer pump.
+        if (!fileSend) {
+            std::string next;
+            {
+                std::lock_guard lk(fileMutex_);
+                if (!fileQueue_.empty()) {
+                    next = std::move(fileQueue_.front());
+                    fileQueue_.pop_front();
+                    fileQueueCount.store(static_cast<uint32_t>(fileQueue_.size()));
+                }
+            }
+            if (!next.empty()) {
+                std::ifstream in(next, std::ios::binary | std::ios::ate);
+                if (in) {
+                    const uint64_t size = static_cast<uint64_t>(in.tellg());
+                    FileSend fs;
+                    fs.in = std::move(in);
+                    fs.in.seekg(0);
+                    fs.fileId = nextFileId++;
+                    fs.size = size;
+                    fs.chunkCount = size == 0 ? 0 : static_cast<uint32_t>((size + kFileChunkSize - 1) / kFileChunkSize);
+                    // FileMeta: tag fileId(4) chunkCount(4) fileSize(8) nameLen(2) name
+                    const std::string name = std::filesystem::path(next).filename().string();
+                    const uint16_t nameLen = static_cast<uint16_t>(std::min(name.size(), kFileMetaMaxName));
+                    std::vector<uint8_t> meta(1 + 18 + nameLen);
+                    meta[0] = static_cast<uint8_t>(ReliableApp::FileMeta);
+                    std::memcpy(meta.data() + 1, &fs.fileId, 4);
+                    std::memcpy(meta.data() + 5, &fs.chunkCount, 4);
+                    std::memcpy(meta.data() + 9, &fs.size, 8);
+                    std::memcpy(meta.data() + 17, &nameLen, 2);
+                    std::memcpy(meta.data() + 19, name.data(), nameLen);
+                    if (const auto id = rtx.queue(meta)) {
+                        fs.metaMsgId = *id;
+                        {
+                            std::lock_guard lk(fileMutex_);
+                            fileActiveName_ = name;
+                        }
+                        fileBytesDone.store(0);
+                        fileBytesTotal.store(size);
+                        std::fprintf(stderr, "file transfer: sending %s (%llu bytes, %u chunks)\n", name.c_str(),
+                                     static_cast<unsigned long long>(size), fs.chunkCount);
+                        fileSend = std::move(fs);
+                    }
+                } else
+                    std::fprintf(stderr, "file transfer: cannot open %s, skipped\n", next.c_str());
+            }
+        }
+        if (fileSend && fileSend->metaAcked) {
+            while (fileSend->nextChunk < fileSend->chunkCount && rtx.inFlight() < 6) {
+                const uint32_t idx = fileSend->nextChunk;
+                const size_t len = idx == fileSend->chunkCount - 1
+                                       ? static_cast<size_t>(fileSend->size - static_cast<uint64_t>(idx) * kFileChunkSize)
+                                       : kFileChunkSize;
+                std::vector<uint8_t> msg(1 + 8 + len);
+                msg[0] = static_cast<uint8_t>(ReliableApp::FileChunk);
+                std::memcpy(msg.data() + 1, &fileSend->fileId, 4);
+                std::memcpy(msg.data() + 5, &idx, 4);
+                fileSend->in.seekg(static_cast<std::streamoff>(static_cast<uint64_t>(idx) * kFileChunkSize));
+                fileSend->in.read(reinterpret_cast<char*>(msg.data() + 9), static_cast<std::streamsize>(len));
+                if (static_cast<size_t>(fileSend->in.gcount()) != len)
+                    break;  // file shrank under us; completion never fires and the transfer stalls out
+                if (const auto id = rtx.queue(msg)) {
+                    fileSend->msgChunk[*id] = idx;
+                    ++fileSend->nextChunk;
+                } else
+                    break;
+            }
+            if (fileSend->nextChunk == fileSend->chunkCount && fileSend->msgChunk.empty()) {
+                std::fprintf(stderr, "file transfer: upload complete\n");
+                fileSend.reset();
+                {
+                    std::lock_guard lk(fileMutex_);
+                    fileActiveName_.clear();
+                }
+                fileBytesDone.store(0);
+                fileBytesTotal.store(0);
+            }
+        }
+        rtx.poll(now, stats.rttUs.load(), [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
+            uint8_t frag[1024];
+            const size_t fn = writeReliableChunk(frag, id, idx, count, payload);
+            if (fn)
+                sendPayload({frag, fn});
+        });
+        if (now - lastReliableSweepUs > 5'000'000) {
+            lastReliableSweepUs = now;
+            rrx.sweep(now);
+        }
+
+        // Give up on frames that even a retransmit cannot save anymore, and
+        // ask for the missing fragments of the frames we are waiting for.
+        {
+            const int64_t rtt = stats.rttUs.load();
+            const uint64_t rttHint = rtt > 0 ? static_cast<uint64_t>(rtt) : 10'000;
+            const uint64_t frameTimeoutUs = std::clamp<uint64_t>(rttHint + 15'000, 20'000, 80'000);
+            const uint64_t t = nowUs();
+            reassembler.expire(t, frameTimeoutUs);
+            stats.lossEvents = reassembler.lossEvents();
+            std::vector<NackRequest> nacks;
+            reassembler.collectNacks(t, rttHint, nacks);
+            for (const auto& req : nacks) {
+                uint8_t payload[256];
+                ByteWriter w(payload);
+                write(w, Nack{req.frameId, req.fragCount, req.bitmap});
+                if (w.ok() && sendPayload({payload, w.size()}))
+                    ++stats.nacksSent;
+            }
+        }
+
+        // Input events: mouse moves go out once (a newer one replaces them),
+        // everything else rides along three times instead of waiting for a
+        // retransmit round trip.
+        {
+            {
+                std::lock_guard lk(inputMutex_);
+                while (!inputIn_.empty()) {
+                    InputEvent e = inputIn_.front();
+                    inputIn_.pop_front();
+                    e.id = nextInputId_++;
+                    bool merged = false;
+                    if (e.type == InputType::MouseMove) {
+                        for (auto it = inputPending_.rbegin(); it != inputPending_.rend(); ++it) {
+                            if (it->ev.type == InputType::MouseMove && it->sends == 0) {
+                                it->ev = e;
+                                merged = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!merged)
+                        inputPending_.push_back({e, 0});
+                }
+            }
+            uint8_t payload[640];
+            ByteWriter w(payload);
+            w.put(static_cast<uint8_t>(ControlType::Input));
+            const size_t countPos = w.size();
+            w.put(static_cast<uint8_t>(0));
+            size_t count = 0;
+            for (auto& p : inputPending_) {
+                const int limit = p.ev.type == InputType::MouseMove ? 1 : 3;
+                if (p.sends >= limit)
+                    continue;
+                if (count >= 40)
+                    break;
+                writeEvent(w, p.ev);
+                ++p.sends;
+                ++count;
+            }
+            if (count) {
+                payload[countPos] = static_cast<uint8_t>(count);
+                if (w.ok())
+                    sendPayload({payload, w.size()});
+            }
+            while (!inputPending_.empty()) {
+                const auto& p = inputPending_.front();
+                if (p.sends < (p.ev.type == InputType::MouseMove ? 1 : 3))
+                    break;
+                inputPending_.pop_front();
+            }
+            if (inputPending_.size() > 64)
+                inputPending_.erase(inputPending_.begin(), inputPending_.end() - 64);
+        }
+    }
+
+    }, 2);
+
+    if (!sock_.open(0, handlePacket)) {
+        std::fprintf(stderr, "client: cannot open UDP socket\n");
+        run_ = false;
+        return;
+    }
+    while (run_)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
     // Graceful disconnect: the host drops the session immediately instead of
     // waiting out the keepalive timeout, and - importantly - a reconnecting
     // client is not locked out by the previous session's encrypted state.
+    // The socket close flushes queued sends before tearing down, so the Bye
+    // copies still go out.
     if (encrypted) {
         for (int i = 0; i < 3; ++i)
             sendMessage(Bye{});
     }
+    sock_.close();
 }
 
 

@@ -13,7 +13,7 @@
 
 #include "remoteflash/mailbox.h"
 #include "remoteflash/reassembler.h"
-#include "remoteflash/udp_socket.h"
+#include "remoteflash/uv_socket.h"
 #include "video_decoder.h"
 
 namespace remoteflash {
@@ -99,6 +99,9 @@ public:
     ClientStats stats;
 
 private:
+    // netLoop sets up the socket callbacks on its own thread, then parks:
+    // the frame keeps the session state alive while libuv's loop thread runs
+    // the actual networking (same pattern as the host).
     void netLoop();
     void decodeLoop();
 
@@ -106,7 +109,7 @@ private:
     // behind: drop them all and resync on a key frame instead of adding delay.
     static constexpr size_t kMaxBacklog = 3;
 
-    UdpSocket sock_;
+    UvSocket sock_;
     Endpoint host_;
     Endpoint relayEp_;  // remoteflash_master: control channel (lookup/pairing)
     bool relayEnabled_ = false;
@@ -115,7 +118,8 @@ private:
     std::string deviceId_;
     std::string pin_;
     std::function<void()> onFrame_;
-    std::thread net_, dec_;
+    std::thread net_;
+    std::thread dec_;
     std::atomic<bool> run_{false};
 
     std::mutex queueMutex_;

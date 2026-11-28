@@ -16,6 +16,7 @@
 #include "remoteflash/reliable.h"
 #include "remoteflash/replay_window.h"
 #include "remoteflash/udp_socket.h"
+#include "remoteflash/uv_socket.h"
 
 using namespace remoteflash;
 
@@ -367,6 +368,43 @@ static void testUdpLoopback() {
     CHECK(nowUs() - t0 < 1'000'000);
 }
 
+
+static void testUvSocket() {
+    // Loopback echo through the threaded libuv transport, including a
+    // cross-thread send and a clean close.
+    std::atomic<int> echoReceived{0};
+    std::atomic<int> housekeepingTicks{0};
+    UvSocket server;
+    server.setHousekeeping([&] { ++housekeepingTicks; }, 2);
+    Endpoint clientEp;
+    std::mutex epMutex;
+    CHECK(server.open(47992, [&](const Endpoint& from, const uint8_t* data, size_t size) {
+        {
+            std::lock_guard lk(epMutex);
+            clientEp = from;
+        }
+        server.send(from, std::span<const uint8_t>(data, size));  // echo back
+    }));
+    UvSocket client;
+    CHECK(client.open(0, [&](const Endpoint&, const uint8_t* data, size_t size) {
+        if (size == 4 && data[3] == 4)
+            ++echoReceived;
+    }));
+    const auto to = Endpoint::resolve("127.0.0.1", 47992);
+    CHECK(to.has_value());
+    const uint8_t msg[] = {1, 2, 3, 4};
+    client.send(*to, msg);
+    for (int i = 0; i < 100 && echoReceived.load() == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(echoReceived.load() >= 1);
+    CHECK(housekeepingTicks.load() > 0);
+    client.close();
+    server.close();
+    // Reopen after close: the session UI restarts transports on property edits.
+    CHECK(client.open(0, [](const Endpoint&, const uint8_t*, size_t) {}));
+    client.close();
+}
+
 static void testFeedbackRoundTrip() {
     Feedback in{500, 900, 25, 2, 111'000, 142'000};
     uint8_t msg[64];
@@ -556,6 +594,7 @@ int main() {
     testCursorRoundTrip();
     testAdaptiveController();
     testUdpLoopback();
+    testUvSocket();
     testReliableSimpleRoundTrip();
     testReliableLossReorderDuplicate();
     testReliableCaps();

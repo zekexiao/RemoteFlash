@@ -35,7 +35,7 @@ extern "C" {
 #include "remoteflash/relay_protocol.h"
 #include "remoteflash/reliable.h"
 #include "remoteflash/replay_window.h"
-#include "remoteflash/udp_socket.h"
+#include "remoteflash/uv_socket.h"
 
 using namespace remoteflash;
 using Microsoft::WRL::ComPtr;
@@ -147,7 +147,7 @@ struct SendStore {
 
     // Retransmits every missing fragment once. Returns how many were sent.
     int retransmit(uint32_t frameId, uint16_t fragCount, std::span<const uint8_t> bitmap, const Endpoint& to,
-                   UdpSocket& sock, uint16_t session, std::atomic<uint64_t>& seq, const CryptoKey& key) {
+                   UvSocket& sock, uint16_t session, std::atomic<uint64_t>& seq, const CryptoKey& key) {
         std::lock_guard lk(m);
         for (auto& f : frames) {
             if (f.info.frameId != frameId)
@@ -168,8 +168,10 @@ struct SendStore {
                 const size_t n = buildFragment(buf, f.info, f.frameSize, i, f.fragCount, session, seq++, f.data);
                 uint8_t encrypted[kMaxDatagram];
                 const size_t encryptedLen = n ? encryptDatagram(encrypted, {buf, n}, key) : 0;
-                if (encryptedLen && sock.sendTo(to, {encrypted, encryptedLen}))
+                if (encryptedLen) {
+                    sock.send(to, {encrypted, encryptedLen});
                     ++sent;
+                }
             }
             retransmits += static_cast<uint64_t>(sent);
             return sent;
@@ -642,10 +644,9 @@ void clipboardThread(ClipboardState& clip) {
     }
 }
 
-void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16_t session,
+void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
                    std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, const std::string& pin,
                    std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip) {
-    uint8_t buf[kMaxDatagram + 64];
     uint8_t plain[kMaxDatagram + 64];
     uint64_t seq = 0;
     std::deque<uint32_t> seenIds;
@@ -662,13 +663,18 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         w.putBytes(payload);
         if (!w.ok())
             return false;
-        if (!encrypt)
-            return sock.sendTo(to, {plainOut, w.size()});
+        if (!encrypt) {
+            sock.send(to, {plainOut, w.size()});
+            return true;
+        }
         if (!haveKeys)
             return false;
         uint8_t encryptedOut[1100];
         const size_t n = encryptDatagram(encryptedOut, {plainOut, w.size()}, keys.tx);
-        return n != 0 && sock.sendTo(to, {encryptedOut, n});
+        if (n == 0)
+            return false;
+        sock.send(to, {encryptedOut, n});
+        return true;
     };
     auto sendMessage = [&](const Endpoint& to, const auto& msg, bool encrypt) {
         uint8_t payload[256];
@@ -765,8 +771,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         lastRegisterUs = now;
         uint8_t msg[24];
         const size_t n = remoteflash::relay::writeRegister(msg, deviceId.c_str(), pin.c_str());
-        if (!sock.sendTo(*relayEp, {msg, n}))
-            std::fprintf(stderr, "relay register send failed\n");
+        sock.send(*relayEp, {msg, n});
     };
 
     // Relay control messages are the only non-remoteflash datagrams arriving at
@@ -828,7 +833,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         lastPunchUs = now;
         uint8_t msg[8];
         const size_t n = remoteflash::relay::writePunch(msg);
-        sock.sendTo(*punchEp, {msg, n});
+        sock.send(*punchEp, {msg, n});
     };
 
     // Bind rides the same periodic-task pattern: fresh for 30 s after each
@@ -850,7 +855,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         lastBindUs = now;
         uint8_t msg[24];
         const size_t n = remoteflash::relay::writeBind(msg, pairToken);
-        sock.sendTo(*forwarderEp, {msg, n});
+        sock.send(*forwarderEp, {msg, n});
     };
 
     // Reliable control layer: clipboard texts today, file transfer later.
@@ -923,32 +928,28 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         }
     };
 
-    while (g_run) {
-        pollCursor();
-        sendRegistration();
-        sendPunch();
-        sendBind();
-        pumpReliable();
-        Endpoint from;
-        const int n = sock.recvFrom(from, buf, 10);
-        if (n >= 5 && relayEp && from == *relayEp && remoteflash::relay::isControl(buf, static_cast<size_t>(n))) {
-            handleRelayControl(buf, static_cast<size_t>(n));
-            continue;
+    // Packet processing runs on the socket's loop thread; everything it
+    // touches (keys, replay window, forwarder pairing, reliable pump state)
+    // is single-threaded there, exactly as it was on the manual poll thread.
+    auto handlePacket = [&](const Endpoint& from, const uint8_t* buf, size_t n) {
+        if (n >= 5 && relayEp && from == *relayEp && remoteflash::relay::isControl(buf, n)) {
+            handleRelayControl(buf, n);
+            return;
         }
         // Forced relay mode: never answer direct traffic, so no direct path
         // can ever form even if the peer tries to punch through. Relayed
         // traffic arrives from the forwarder, which pairing teaches us.
         if (forceRelay && relayEp && !(forwarderEp && from == *forwarderEp))
-            continue;
-        if (n < static_cast<int>(kPacketHeaderSize) + 1)
-            continue;
-        ByteReader outer({buf, static_cast<size_t>(n)});
+            return;
+        if (n < kPacketHeaderSize + 1)
+            return;
+        ByteReader outer({buf, n});
         const PacketHeader outerHeader = readPacketHeader(outer);
         if (!outer.ok() || outerHeader.channel != Channel::Control)
-            continue;
+            return;
         const auto outerPayload = outer.rest();
         if (outerPayload.empty())
-            continue;
+            return;
 
         // The only plaintext message after startup is a key-carrying Hello.
         // It has one exact length, so encrypted traffic cannot be mistaken for it.
@@ -984,14 +985,14 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
                 sendMessage(from, reply, false);
                 updateHello(hello, from);
             }
-            continue;
+            return;
         }
 
         if (!haveKeys)
-            continue;
-        const size_t plainLen = decryptDatagram(plain, {buf, static_cast<size_t>(n)}, keys.rx);
+            return;
+        const size_t plainLen = decryptDatagram(plain, {buf, n}, keys.rx);
         if (!plainLen)
-            continue;
+            return;
         {
             std::lock_guard lk(state.m);
             if (!state.encrypted)
@@ -1003,7 +1004,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         ByteReader r({plain, plainLen});
         const PacketHeader ph = readPacketHeader(r);
         if (!r.ok() || ph.channel != Channel::Control || !controlReplay.accept(ph.seq))
-            continue;
+            return;
         switch (static_cast<ControlType>(r.get<uint8_t>())) {
         case ControlType::Hello: {
             const Hello h = readHello(r);
@@ -1115,7 +1116,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
                 if (!r.ok())
                     break;
                 if (seenSet.count(e.id))
-                    continue;
+                    return;
                 seenSet.insert(e.id);
                 seenIds.push_back(e.id);
                 if (e.type == InputType::MouseButton)
@@ -1135,7 +1136,28 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         default:
             break;
         }
+    };
+
+    // The poll loop's housekeeping pass becomes a repeating loop-timer: same
+    // functions, same order, finer cadence than the 10 ms receive timeout
+    // used to allow.
+    sock.setHousekeeping([&] {
+        pollCursor();
+        sendRegistration();
+        sendPunch();
+        sendBind();
+        pumpReliable();
+    }, 2);
+
+    if (!sock.open(hostPort, handlePacket)) {
+        std::fprintf(stderr, "cannot bind UDP port %u\n", hostPort);
+        g_run = false;
+        return;
     }
+    std::printf("listening on UDP %u\n", hostPort);
+    while (g_run)
+        Sleep(50);
+    sock.close();
 }
 
 struct FrameDeleter {
@@ -1180,12 +1202,7 @@ int main(int argc, char** argv) {
         return 1;
     std::printf("capturing %s\n", capture.description().c_str());
 
-    UdpSocket sock;
-    if (!sock.open(opt.port)) {
-        std::fprintf(stderr, "cannot bind UDP port %u\n", opt.port);
-        return 1;
-    }
-    std::printf("listening on UDP %u\n", opt.port);
+    UvSocket sock;
 
     std::optional<Endpoint> relayEp;
     if (!opt.relay.empty()) {
@@ -1211,7 +1228,7 @@ int main(int argc, char** argv) {
     const uint16_t session = static_cast<uint16_t>(nowUs() | 1);
     std::atomic<uint64_t> videoSeq{0};
     SendStore* storePtr = &store;
-    std::thread net(networkThread, std::ref(sock), std::ref(state), std::ref(store), session, std::ref(videoSeq),
+    std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session, std::ref(videoSeq),
                     capture.monitorRect(), std::cref(hostKeys), std::cref(opt.pin), relayEp, deviceId, opt.forceRelay,
                     std::ref(clipState));
 
@@ -1444,7 +1461,7 @@ int main(int argc, char** argv) {
                     while ((now = nowUs()) < nextSendUs)
                         YieldProcessor();
                 }
-                statSendFailures += !sock.sendTo(client, {encrypted, encryptedLen});
+                sock.send(client, {encrypted, encryptedLen});
                 nextSendUs = std::max<uint64_t>(now, nextSendUs) + intervalUs;
             });
             lastSentId = id;
