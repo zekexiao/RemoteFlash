@@ -275,3 +275,26 @@ key material came from the temporary password.
 
 The client neither knows nor cares which kind it was given - 4-32 chars are
 accepted everywhere (was: exactly 6 digits).
+
+## Mobile (Android)
+
+- `mobile/android/`: Kotlin/Compose control-end client. Native core reuses
+  core/ + session/ sources cross-compiled via NDK. Decode: MediaCodec zero-copy
+  to SurfaceView. Deps: libsodium/libuv prebuilt in `mobile/android/vcpkg_installed`
+  (vcpkg arm64-android triplet), linked by direct archive path in CMakeLists
+  (find_package breaks under NDK find-root rules; vcpkg toolchain conflicts
+  with AGP's forced toolchain).
+- Build: gradle 9.3.1 dist cached in ~/.gradle/wrapper/dists (no wrapper in repo);
+  JAVA_HOME must point to jdk 17 in ~/.gradle/jdks; local.properties carries sdk.dir.
+- Emulator testing is fully automatable: adb install, am start, input tap/text
+  (coordinates at 1080x2400: target field 535,941; password 535,1140; connect 535,1644
+  after keyevent 4 dismisses keyboard), screencap+pull for visual state.
+- Host loopback from emulator is 10.0.2.2. Password rotation races: use
+  --permanent-password on host when testing multiple clients.
+- KNOWN ARTIFACT: emulator software codec renders green-shifted video (luma fine,
+  chroma zeroed) in both HEVC and H264 - proven to be the emulator's arm64-translation
+  codec defect, NOT the stream: desktop client shows correct colors on the same
+  stream, and AMF writes correct BT.709 VUI (verified with ffprobe). Confirm on
+  real hardware before treating any color issue as a product bug.
+- PowerShell reads files as GBK by default: UTF-8 Kotlin/C++ sources display as
+  mojibake in Get-Content but are fine on disk. Verify with python -X utf8 instead.

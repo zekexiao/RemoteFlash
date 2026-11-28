@@ -24,6 +24,11 @@ bool MediaCodecDecoder::init(Codec codec, ANativeWindow* window) {
     AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, 3840);
     AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, 2160);
     // Low-latency decode is the whole point of this application.
+    // NOTE: this flag was removed once as a discrimination test on the
+    // emulator; the green-shift artifact persisted without it, and desktop
+    // client verification proved the stream carries correct chroma - the
+    // artifact is the emulator software codec under arm64 translation,
+    // not this pipeline. Reconfirm colors on real hardware.
     AMediaFormat_setInt32(format, "low-latency", 1);
     const media_status_t st = AMediaCodec_configure(codec_, format, window, nullptr, 0);
     AMediaFormat_delete(format);
