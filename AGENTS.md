@@ -204,7 +204,14 @@ Testing weak networks: REMOTEFLASH_DROP_PERCENT hooks client-side video drops, b
 
 ## Planned
 
-- libuv migration of the client/server networking loops (user decision: after the weak-network fixes; motivated by relay code unification and a future TCP fallback transport, not performance - libuv is not zero-copy and the socket layer is not a bottleneck).
+- Relay servers (master/forwarder) could embed UvSocket too; they have their
+  own loops today and work fine, so this is optional cleanup. DONE for the
+  host and client endpoints - see the uv_socket section below.
+- TCP fallback transport for networks that block or badly shape UDP. Now that
+  both endpoints sit on libuv this is much easier than before: the transport
+  abstraction point exists; what is missing is stream framing and adaptation
+  of the loss/recovery logic (NACKs become unnecessary; keyframe requests and
+  the reliable control layer stay).
 
 
 ## Networking: shared libuv transport (core/uv_socket)
