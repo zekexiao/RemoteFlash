@@ -10,6 +10,7 @@
 
 namespace remoteflash {
 class StreamClient;
+class DesktopDecoder;
 }
 
 // Displays the remote desktop. Owns the stream; the decoded pictures are drawn
@@ -126,6 +127,9 @@ private:
     int fileQueued_ = 0;
 
     std::shared_ptr<remoteflash::StreamClient> client_;
+    // Declared after client_ so it destructs first: the decode thread must be
+    // stopped before the session it consumes from goes away.
+    std::shared_ptr<remoteflash::DesktopDecoder> decoder_;
     std::set<int> pressedKeys_;
     QString host_;
     int port_ = 0;

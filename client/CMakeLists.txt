@@ -38,7 +38,7 @@ endforeach()
 # ---------------------------------------------------------------------------
 qt_add_executable(remoteflash_client
   main.cpp
-  stream_client.h stream_client.cpp stream_net.cpp stream_decode.cpp
+  desktop_decoder.h desktop_decoder.cpp
   video_decoder.h video_decoder.cpp
 )
 
@@ -66,7 +66,7 @@ qt6_add_shaders(remoteflash_client "remoteflash_client_shaders"
 )
 
 target_include_directories(remoteflash_client PRIVATE ${CMAKE_SOURCE_DIR}/shared)
-target_link_libraries(remoteflash_client PRIVATE remoteflash_core remoteflash_ffmpeg Qt6::Quick Qt6::GuiPrivate Qt6::QuickControls2 Qt6::Network)
+target_link_libraries(remoteflash_client PRIVATE remoteflash_core remoteflash_session remoteflash_ffmpeg Qt6::Quick Qt6::GuiPrivate Qt6::QuickControls2 Qt6::Network)
 
 if(WIN32)
   target_link_libraries(remoteflash_client PRIVATE d3d11 dxguid)

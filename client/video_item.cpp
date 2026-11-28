@@ -20,6 +20,7 @@ extern "C" {
 #include <libavutil/frame.h>
 }
 
+#include "desktop_decoder.h"
 #include "stream_client.h"
 #include "remoteflash/clock.h"
 
@@ -43,7 +44,9 @@ struct UniformBlock {
 
 class VideoRenderer : public QQuickRhiItemRenderer {
 public:
-    explicit VideoRenderer(std::shared_ptr<remoteflash::StreamClient> client) : client_(std::move(client)) {}
+    explicit VideoRenderer(std::shared_ptr<remoteflash::StreamClient> client,
+                           std::shared_ptr<remoteflash::DesktopDecoder> decoder)
+        : client_(std::move(client)), decoder_(std::move(decoder)) {}
 
 protected:
     void initialize(QRhiCommandBuffer*) override {
@@ -63,14 +66,14 @@ protected:
             ComPtr<ID3D10Multithread> mt;
             if (SUCCEEDED(static_cast<IUnknown*>(h->context)->QueryInterface(IID_PPV_ARGS(&mt))))
                 mt->SetMultithreadProtected(TRUE);
-            client_->setDevice(h->dev);
+            decoder_->setDevice(h->dev);
         }
         // The render target (and possibly its render pass) changed.
         pipeline_.reset();
     }
 
     void synchronize(QQuickRhiItem*) override {
-        if (auto f = client_->frames.take()) {
+        if (auto f = decoder_->frames.take()) {
             frame_ = std::move(*f);
             ++client_->stats.framesRendered;
             const int64_t latency =
@@ -202,6 +205,7 @@ private:
     }
 
     std::shared_ptr<remoteflash::StreamClient> client_;
+    std::shared_ptr<remoteflash::DesktopDecoder> decoder_;
     std::shared_ptr<remoteflash::DecodedFrame> frame_;
     QRhi* rhi_ = nullptr;
     ComPtr<ID3D11Texture2D> nativeTex_;
@@ -219,7 +223,10 @@ private:
 
 }  // namespace
 
-VideoItem::VideoItem(QQuickItem* parent) : QQuickRhiItem(parent), client_(std::make_shared<remoteflash::StreamClient>()) {
+VideoItem::VideoItem(QQuickItem* parent)
+    : QQuickRhiItem(parent),
+      client_(std::make_shared<remoteflash::StreamClient>()),
+      decoder_(std::make_shared<remoteflash::DesktopDecoder>(*client_)) {
     client_->setSessionConfig(static_cast<uint32_t>(cfgBitrateMbps_), cfgFps_, cfgClipboardSync_);
     statsTimer_.setInterval(1000);
     connect(&statsTimer_, &QTimer::timeout, this, &VideoItem::updateStats);
@@ -245,6 +252,7 @@ VideoItem::VideoItem(QQuickItem* parent) : QQuickRhiItem(parent), client_(std::m
 }
 
 VideoItem::~VideoItem() {
+    decoder_->stop();
     client_->stop();
 }
 
@@ -394,6 +402,7 @@ void VideoItem::setForceRelay(bool force) {
 void VideoItem::restart() {
     if (!complete_)
         return;
+    decoder_->stop();
     client_->stop();
     statsTimer_.stop();
     cursorTimer_.stop();
@@ -421,8 +430,9 @@ void VideoItem::restart() {
         return;
     // Runs on the decode thread; update() must be called on the GUI thread.
     const auto onFrame = [this] { QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection); };
-    if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), password_.toStdString(), onFrame,
+    if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), password_.toStdString(),
                    relay_.toStdString(), remoteId_.toStdString(), forceRelay_)) {
+        decoder_->start(onFrame);
         statsTimer_.start();
         cursorTimer_.start();
     }
@@ -489,5 +499,5 @@ void VideoItem::updateCursor() {
 }
 
 QQuickRhiItemRenderer* VideoItem::createRenderer() {
-    return new VideoRenderer(client_);
+    return new VideoRenderer(client_, decoder_);
 }

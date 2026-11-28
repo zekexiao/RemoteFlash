@@ -26,6 +26,7 @@ option(REMOTEFLASH_BUILD_TESTS "Build unit tests" ON)
 # dependency - that is what makes the small Docker image possible.
 if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_CLIENT OR REMOTEFLASH_BUILD_TESTS)
   add_subdirectory(core)
+  add_subdirectory(session)
 endif()
 
 if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_CLIENT)

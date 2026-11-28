@@ -1,10 +1,9 @@
 #include "stream_client.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
-
-#include <unknwn.h>
 
 #include "remoteflash/crypto.h"
 #include "remoteflash/protocol.h"
@@ -12,7 +11,7 @@
 
 namespace remoteflash {
 
-bool StreamClient::start(const std::string& host, uint16_t port, std::string password, std::function<void()> onFrame,
+bool StreamClient::start(const std::string& host, uint16_t port, std::string password,
                          const std::string& relay, const std::string& id, bool forceRelay) {
     forceRelay_ = forceRelay;
     stop();
@@ -61,10 +60,8 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     }
     host_ = ep.value_or(Endpoint{});
     password_ = std::move(password);
-    onFrame_ = std::move(onFrame);
     run_ = true;
     net_ = std::thread(&StreamClient::netLoop, this);
-    dec_ = std::thread(&StreamClient::decodeLoop, this);
     return true;
 }
 
@@ -73,18 +70,18 @@ void StreamClient::stop() {
         return;
     queueCv_.notify_all();
     net_.join();
-    dec_.join();
     sock_.close();
     queue_.clear();
-    frames.take();
 }
 
-void StreamClient::setDevice(void* d3d11Device) {
-    auto* unk = static_cast<IUnknown*>(d3d11Device);
-    unk->AddRef();
-    if (auto* old = static_cast<IUnknown*>(device_.exchange(d3d11Device)))
-        old->Release();
-    decoderNeedsKey_ = true;
+bool StreamClient::popCompressedFrame(CompleteFrame& out, int timeoutMs) {
+    std::unique_lock lk(queueMutex_);
+    queueCv_.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] { return !queue_.empty() || !run_; });
+    if (!run_ || queue_.empty())
+        return false;
+    out = std::move(queue_.front());
+    queue_.pop_front();
+    return true;
 }
 
 void StreamClient::postMouseMove(float x, float y) {

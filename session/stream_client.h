@@ -11,10 +11,8 @@
 #include <string>
 #include <thread>
 
-#include "remoteflash/mailbox.h"
 #include "remoteflash/reassembler.h"
 #include "remoteflash/uv_socket.h"
-#include "video_decoder.h"
 
 namespace remoteflash {
 
@@ -40,27 +38,40 @@ struct ClientStats {
     std::atomic<int> videoHeight{0};
 };
 
-// Receives the video stream and decodes it. Network I/O and decoding run on
-// their own threads; the renderer picks up the newest picture from `frames`.
+// Platform-neutral remote session: receives the encrypted video stream,
+// reassembles compressed frames and handles input/clipboard/file traffic in
+// the other direction. Decoding is NOT part of this class - it is inherently
+// platform-specific (D3D11VA on Windows, MediaCodec on Android), so the
+// platform layer runs its own decode loop consuming compressed frames through
+// popCompressedFrame() and publishing them however the platform renders.
+//
+// Network I/O runs on libuv's loop thread; this class spawns no threads of
+// its own beyond the parked netLoop frame.
 class StreamClient {
 public:
     StreamClient() = default;
     ~StreamClient() { stop(); }
 
-    // `onFrame` is called from the decode thread whenever a new picture is ready.
-    // `relay` is an optional "host[:port]" discovery server (remoteflash_master): if the direct path
-    // does not authenticate within a few seconds the client looks the id up at
-    // the relay and keeps talking through it instead. Traffic stays end-to-end
-    // encrypted either way; the relay only forwards opaque datagrams.
+    // `relay` is an optional "host[:port]" discovery server (remoteflash_master): in id mode
+    // the client looks the id up at the relay and keeps talking through it. Traffic stays
+    // end-to-end encrypted either way; the relay only forwards opaque datagrams.
     // `forceRelay` requires `relay` and disables the direct path entirely: no direct
     // handshake attempt, no hole punching, no endpoint upgrade.
-    bool start(const std::string& host, uint16_t port, std::string password, std::function<void()> onFrame,
+    bool start(const std::string& host, uint16_t port, std::string password,
                const std::string& relay = "", const std::string& id = "", bool forceRelay = false);
     void stop();
 
+    // Platform decode-loop interface. popCompressedFrame blocks up to
+    // timeoutMs for the next reassembled compressed frame; returns false on
+    // timeout or shutdown. requestKeyFrame drops everything queued and asks
+    // the host for a key frame - call it whenever the platform decoder loses
+    // its reference chain (init, reset, decode error).
+    bool popCompressedFrame(CompleteFrame& out, int timeoutMs);
+    void requestKeyFrame() { decoderNeedsKey_ = true; }
+
     // Queues one input event for the host; thread-safe. Mouse positions are
     // normalized to 0..1 over the video area, wheel in angles, scan is the
-    // Windows scan code.
+    // host-platform scan code.
     void postMouseMove(float x, float y);
     void postMouseButton(int button, bool down, float x, float y);
     void postWheel(int deltaY);
@@ -86,16 +97,11 @@ public:
     std::atomic<uint64_t> fileBytesTotal{0};
     std::atomic<uint32_t> fileQueueCount{0};  // files waiting behind the active one
 
-    // Called from the render thread once its ID3D11Device exists; decoding
-    // starts after that. The device must have multithread protection enabled.
-    void setDevice(void* d3d11Device);
-
     // Converts a host timestamp to the local clock.
     uint64_t toLocalUs(uint64_t hostTsUs) const {
         return static_cast<uint64_t>(static_cast<int64_t>(hostTsUs) - clockOffsetUs_.load());
     }
 
-    Mailbox<std::shared_ptr<DecodedFrame>> frames;
     ClientStats stats;
 
 private:
@@ -103,7 +109,6 @@ private:
     // the frame keeps the session state alive while libuv's loop thread runs
     // the actual networking (same pattern as the host).
     void netLoop();
-    void decodeLoop();
 
     // More than this many frames waiting for the decoder means we are falling
     // behind: drop them all and resync on a key frame instead of adding delay.
@@ -117,9 +122,7 @@ private:
     bool idMode_ = false;
     std::string deviceId_;
     std::string password_;
-    std::function<void()> onFrame_;
     std::thread net_;
-    std::thread dec_;
     std::atomic<bool> run_{false};
 
     std::mutex queueMutex_;
@@ -150,7 +153,6 @@ private:
     std::deque<PendingInput> inputPending_;  // net thread only
     uint32_t nextInputId_ = 1;
 
-    std::atomic<void*> device_{nullptr};
     std::atomic<int64_t> clockOffsetUs_{0};  // host clock - local clock
 };
 
