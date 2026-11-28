@@ -153,3 +153,23 @@ eset(); both endpoints reset Tx/Rx on the rising edge of session encryption so n
 - The sender streams from disk chunk by chunk as the 6-message window frees (never loads whole files into memory); the network thread does the small reads/writes directly (~56 KB each, sub-millisecond).
 - Incomplete files: if chunks stop arriving for 60 s the receiver closes the handle and keeps the partial file (no resume yet).
 - Verified end-to-end on loopback: 2 MB random payload SHA-256-identical, empty-file edge case, video streaming unaffected during transfer. Test hook: TF_TEST_SEND_FILE=path queues an upload at client startup. QML drag-drop wiring itself is thin but only visually verified.
+
+## File transfer roadmap (deferred, in priority order)
+
+1. host -> client download direction. The protocol is symmetric in
+   principle, but the receiver logic currently lives only on the host and
+   the sender only on the client; both sides need both roles, plus a UI
+   concept for requesting a file from the remote machine.
+2. Resume for interrupted transfers: keep partial files keyed by
+   (name, size) plus their received-chunk bitmap, and let FileMeta carry
+   a content hash or chunk bitmap so the sender skips chunks the receiver
+   already has.
+3. Remote file browser (large QML effort): directory listing/navigating
+   over the reliable layer, replacing drag-only sending with a two-pane
+   transfer UI.
+4. Image/rich clipboard sync (beyond the current 56 KB text cap, which is
+   tied to the reliable message cap of 60 KB - images need the chunked
+   file machinery reused as a clipboard pipe).
+5. Transfer cancellation and pause; per-transfer speed in the progress UI.
+6. Multi-file parallelism (the wire format already carries fileId; the
+   sender serializes strictly for simplicity).
