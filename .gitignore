@@ -21,3 +21,7 @@ mobile/android/app/.cxx/
 mobile/android/local.properties
 
 mobile/*.png
+hostout.txt
+hosterr.txt
+cliout.txt
+clierr.txt
