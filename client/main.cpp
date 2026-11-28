@@ -5,7 +5,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 
-#include "tf/protocol.h"
+#include "connect_args.h"
 
 // tf_client is a pure session process: one process per remote connection,
 // spawned by the tf_main control center (or by hand for scripting). The
@@ -19,22 +19,10 @@ int main(int argc, char* argv[]) {
 
     QCommandLineParser parser;
     parser.addHelpOption();
-    const QCommandLineOption hostOpt(QStringLiteral("host"), QStringLiteral("Host to connect to."),
-                                     QStringLiteral("address"), QStringLiteral("127.0.0.1"));
-    const QCommandLineOption portOpt(QStringLiteral("port"), QStringLiteral("Host UDP port."), QStringLiteral("port"),
-                                     QString::number(tf::kDefaultPort));
-    const QCommandLineOption pinOpt(QStringLiteral("pin"), QStringLiteral("6-digit pairing PIN printed by the host."),
-                                    QStringLiteral("pin"));
-    const QCommandLineOption relayOpt(QStringLiteral("relay"),
-                                      QStringLiteral("Relay rendezvous server, host[:port]; direct connections fall back to it."),
-                                      QStringLiteral("relay"));
-    const QCommandLineOption idOpt(QStringLiteral("id"), QStringLiteral("9-digit device id registered at the relay."),
-                                   QStringLiteral("id"));
-    const QCommandLineOption forceRelayOpt(QStringLiteral("force-relay"),
-                                           QStringLiteral("Never use the direct path; all traffic goes through the relay."));
-    parser.addOptions({hostOpt, portOpt, pinOpt, relayOpt, idOpt, forceRelayOpt});
+    tfcli::addConnectOptions(parser);
     parser.process(app);
-    if (!parser.isSet(pinOpt) || parser.value(pinOpt).size() != 6)
+    const tfcli::ConnectArgs args = tfcli::connectArgsFrom(parser);
+    if (!args.pinProvided || args.pin.size() != 6)
         parser.showHelp(2);
 
 #ifdef Q_OS_WIN
@@ -42,8 +30,8 @@ int main(int argc, char* argv[]) {
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
 #endif
 
-    const QString id = parser.value(idOpt);
-    const QString target = !id.isEmpty() ? id : parser.value(hostOpt);
+    const bool byId = !args.id.isEmpty();
+    const QString target = byId ? args.id : args.host;
 
     QQmlApplicationEngine engine;
     engine.addImportPath(QLibraryInfo::path(QLibraryInfo::QmlImportsPath));
@@ -51,13 +39,13 @@ int main(int argc, char* argv[]) {
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.setInitialProperties({
         {QStringLiteral("target"), target},
-        {QStringLiteral("skey"), (!id.isEmpty() ? QStringLiteral("id:") : QStringLiteral("ip:")) + target},
-        {QStringLiteral("host"), id.isEmpty() ? parser.value(hostOpt) : QString()},
-        {QStringLiteral("port"), parser.value(portOpt).toInt()},
-        {QStringLiteral("pin"), parser.value(pinOpt)},
-        {QStringLiteral("relay"), parser.value(relayOpt)},
-        {QStringLiteral("remoteId"), id},
-        {QStringLiteral("forceRelay"), parser.isSet(forceRelayOpt)},
+        {QStringLiteral("skey"), (byId ? QStringLiteral("id:") : QStringLiteral("ip:")) + target},
+        {QStringLiteral("host"), byId ? QString() : args.host},
+        {QStringLiteral("port"), args.port},
+        {QStringLiteral("pin"), args.pin},
+        {QStringLiteral("relay"), args.relay},
+        {QStringLiteral("remoteId"), args.id},
+        {QStringLiteral("forceRelay"), args.forceRelay},
     });
     engine.loadFromModule("TypeFast", "SessionWindow");
     return app.exec();

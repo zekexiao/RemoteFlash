@@ -180,7 +180,7 @@ Item {
             anchors.centerIn: parent
             spacing: 8
 
-            Button {
+            GeistButton {
                 text: "全屏"
                 focusPolicy: Qt.NoFocus
                 onClicked: {
@@ -189,7 +189,7 @@ Item {
                 }
             }
 
-            Button {
+            GeistButton {
                 text: root.showStats ? "隐藏统计" : "显示统计"
                 focusPolicy: Qt.NoFocus
                 onClicked: {
@@ -198,7 +198,7 @@ Item {
                 }
             }
 
-            Button {
+            GeistButton {
                 text: "断开连接"
                 highlighted: true
                 focusPolicy: Qt.NoFocus
