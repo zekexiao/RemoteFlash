@@ -66,6 +66,34 @@ Item {
         }
     }
 
+    component NavItem: Rectangle {
+        id: nav
+        property string text: ""
+        property bool active: false
+        signal clicked()
+        implicitHeight: 32
+        radius: 6
+        color: nav.active ? "#f0f0f0" : (navMouse.containsMouse ? "#f7f7f7" : "transparent")
+
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.leftMargin: 10
+            text: nav.text
+            color: nav.active ? "#171717" : "#666666"
+            font.pixelSize: 13
+            font.weight: nav.active ? Font.Medium : Font.Normal
+        }
+
+        MouseArea {
+            id: navMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: nav.clicked()
+        }
+    }
+
     component FieldLabel: Text {
         color: "#666666"
         font.pixelSize: 12
@@ -135,45 +163,74 @@ Item {
         color: home.pageBg
     }
 
-    ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 20
-        spacing: 14
-        visible: !home.showSettings
+    Rectangle {
+        id: sidebar
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: 128
+        color: "#ffffff"
 
-        RowLayout {
-            Layout.fillWidth: true
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 12
+            spacing: 4
 
             Text {
                 text: "TypeFast"
                 color: home.ink
-                font.pixelSize: 16
+                font.pixelSize: 15
                 font.weight: Font.DemiBold
+                Layout.bottomMargin: 10
             }
+
+            NavItem {
+                Layout.fillWidth: true
+                text: "主页"
+                active: !home.showSettings
+                onClicked: {
+                    if (home.showSettings)
+                        home.applySettingsValues();
+                }
+            }
+
+            NavItem {
+                Layout.fillWidth: true
+                text: "设置"
+                active: home.showSettings
+                onClicked: {
+                    home.loadSettingsValues();
+                    home.showSettings = true;
+                }
+            }
+
+            Item { Layout.fillHeight: true }
 
             Text {
-                Layout.leftMargin: 8
-                Layout.bottomMargin: 2
+                Layout.fillWidth: true
                 text: "低延迟远程桌面"
                 color: home.inkTertiary
-                font.pixelSize: 12
-            }
-
-            Item { Layout.fillWidth: true }
-
-            VButton {
-                text: "设置"
-                implicitWidth: 64
-                implicitHeight: 30
-                onClicked: { home.loadSettingsValues(); home.showSettings = true; }
+                font.pixelSize: 10
             }
         }
 
         Rectangle {
-            Layout.fillWidth: true
-            height: 1
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 1
             color: home.line
         }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.topMargin: 16
+        anchors.rightMargin: 16
+        anchors.bottomMargin: 16
+        anchors.leftMargin: 148
+        spacing: 14
+        visible: !home.showSettings
 
         RowLayout {
             Layout.fillWidth: true
@@ -477,6 +534,7 @@ Item {
     Item {
         id: settingsView
         anchors.fill: parent
+        anchors.leftMargin: 128
         visible: home.showSettings
 
         ColumnLayout {
@@ -484,25 +542,12 @@ Item {
             anchors.margins: 20
             spacing: 12
 
-            RowLayout {
+            Text {
                 Layout.fillWidth: true
-                spacing: 10
-
-                VButton {
-                    text: "← 返回"
-                    implicitWidth: 76
-                    implicitHeight: 30
-                    onClicked: home.applySettingsValues()
-                }
-
-                Text {
-                    text: "设置"
-                    color: home.ink
-                    font.pixelSize: 16
-                    font.weight: Font.DemiBold
-                }
-
-                Item { Layout.fillWidth: true }
+                text: "设置"
+                color: home.ink
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
             }
 
             Rectangle {
@@ -633,7 +678,7 @@ Item {
                             VField {
                                 id: relayField
                                 Layout.fillWidth: true
-                                placeholderText: "可选，如 relay.example.com"
+                                placeholderText: "可选，主机名或 IP"
                                 font.family: "Consolas"
                                 selectByMouse: true
                             }
