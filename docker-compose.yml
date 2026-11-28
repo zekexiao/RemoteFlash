@@ -14,7 +14,11 @@ services:
     build:
       context: .
       dockerfile: relay/Dockerfile
-    command: ["tf_master"]
+    # TF_FORWARDER_SECRET authenticates forwarder registration: without it any
+    # machine that can reach the master may join the forwarding pool. The
+    # default below is a development convenience - set a real secret in
+    # production.
+    command: ["tf_master", "--forwarder-secret", "${TF_FORWARDER_SECRET:-typefast-dev-secret}"]
     ports:
       - "47810:47810/udp"
     restart: unless-stopped
@@ -27,6 +31,8 @@ services:
       - tf_forwarder
       - --master
       - master
+      - --master-secret
+      - ${TF_FORWARDER_SECRET:-typefast-dev-secret}
       - --advertise-ip
       - ${TF_PUBLIC_IP:-127.0.0.1}
       - --advertise-port
@@ -45,6 +51,8 @@ services:
       - tf_forwarder
       - --master
       - master
+      - --master-secret
+      - ${TF_FORWARDER_SECRET:-typefast-dev-secret}
       - --advertise-ip
       - ${TF_PUBLIC_IP:-127.0.0.1}
       - --advertise-port

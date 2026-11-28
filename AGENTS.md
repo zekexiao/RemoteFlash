@@ -11,6 +11,10 @@ The rendezvous/relay infrastructure splits into two independent programs sharing
 
 Endpoints send `Bind` every 1-2 s while the session uses the forwarder (cheap insurance against forwarder restarts). Everything else - hole punching, direct upgrade, force-relay - is unchanged: the forwarder endpoint simply replaces what used to be "the relay endpoint" in client/host data-plane logic. If no forwarder is registered the lookup fails with `NoForwarder` and the client retries.
 
+## Forwarder registration authentication
+
+Forwarder hellos carry a unix timestamp + HMAC-SHA256 (libsodium) over the hello body, keyed with a shared deployment secret: master `--forwarder-secret`, forwarder `--master-secret`. Open mode (no secret configured on the master) accepts everything. Replay window ±300 s. Without this, anyone who can reach a public master could insert their server into the forwarding pool - they could not decrypt (end-to-end), but they would see traffic metadata and could deny service. Note host/client rendezvous registration is still open by design (device ids are the identity); a private-deployment access gate for endpoints would be a separate feature.
+
 ## Docker deployment (relay infrastructure)
 
 `relay/Dockerfile` builds both server binaries in one small Debian image (system libuv, no vcpkg/Qt/FFmpeg/libsodium - the relay only needs the header-only protocol, so the top-level CMake gates `add_subdirectory(core)` on host/client/tests being enabled). Build context is the repo root; `.dockerignore` excludes `build/`.

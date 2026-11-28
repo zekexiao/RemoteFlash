@@ -46,6 +46,7 @@ struct Server {
     uv_timer_t heartbeatTimer{};
     sockaddr_in master{};
     bool hasMaster = false;
+    std::string masterSecret;  // registration credential, must match the master's --forwarder-secret
     uint16_t listenPort = tf::relay::kDefaultForwarderPort;
     uint16_t advertisePort = 0;  // 0 = advertise the listen port; override when published/NATed elsewhere
     uint32_t advertiseNbo = 0;  // 0 = master uses the source address of the hello
@@ -90,6 +91,7 @@ void heartbeat(uv_timer_t* timer) {
     uint8_t adv[4];
     std::memcpy(adv, &srv.advertiseNbo, 4);
     const size_t n = tf::relay::writeForwarderHello(msg, portNbo, adv);
+    relayd::signForwarderHello(msg, srv.masterSecret);
     relayd::sendTo(srv.socket, msg, n, reinterpret_cast<const sockaddr*>(&srv.master));
 }
 
@@ -178,6 +180,8 @@ int main(int argc, char** argv) {
                 srv.advertiseNbo = tmp.sin_addr.s_addr;
         } else if (std::strcmp(argv[i], "--advertise-port") == 0 && i + 1 < argc)
             srv.advertisePort = static_cast<uint16_t>(std::atoi(argv[++i]));
+        else if (std::strcmp(argv[i], "--master-secret") == 0 && i + 1 < argc)
+            srv.masterSecret = argv[++i];
     }
     if (masterSpec.empty()) {
         std::fprintf(stderr, "usage: tf_forwarder --master host[:port] [--port N] [--advertise-ip A.B.C.D] [--advertise-port N]\n");

@@ -1,6 +1,11 @@
 #include "common.h"
 
+#include <tf/relay_protocol.h>
+
+#include <sodium.h>
+
 #include <array>
+#include <chrono>
 #include <cstring>
 
 namespace relayd {
@@ -82,6 +87,43 @@ bool resolveEndpoint(const char* spec, uint16_t defaultPort, sockaddr_in* out) {
 
 bool randomBytes(uint8_t* out, size_t size) {
     return uv_random(nullptr, nullptr, out, size, 0, nullptr) == 0;
+}
+
+void signForwarderHello(uint8_t* msg, const std::string& secret) {
+    const auto ts = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    for (int i = 0; i < 8; ++i)
+        msg[tf::relay::kForwarderHelloTsOffset + i] = static_cast<uint8_t>(ts >> (8 * i));
+    if (secret.empty())
+        return;
+    crypto_auth_hmacsha256_state st;
+    crypto_auth_hmacsha256_init(&st, reinterpret_cast<const unsigned char*>(secret.data()), secret.size());
+    // Everything after the type byte: port, advertise-ip, timestamp.
+    crypto_auth_hmacsha256_update(&st, msg + tf::relay::kHeaderSize,
+                                  tf::relay::kForwarderHelloHmacOffset - tf::relay::kHeaderSize);
+    crypto_auth_hmacsha256_final(&st, msg + tf::relay::kForwarderHelloHmacOffset);
+}
+
+bool verifyForwarderHello(const uint8_t* msg, size_t size, const std::string& secret) {
+    if (secret.empty())
+        return true;  // open infrastructure: registration is unauthenticated by choice
+    if (size < tf::relay::kForwarderHelloSize)
+        return false;
+    uint64_t ts = 0;
+    for (int i = 0; i < 8; ++i)
+        ts |= static_cast<uint64_t>(msg[tf::relay::kForwarderHelloTsOffset + i]) << (8 * i);
+    const auto nowSec = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    const uint64_t skew = nowSec > ts ? nowSec - ts : ts - nowSec;
+    if (skew > 300)
+        return false;
+    uint8_t expect[32];
+    crypto_auth_hmacsha256_state st;
+    crypto_auth_hmacsha256_init(&st, reinterpret_cast<const unsigned char*>(secret.data()), secret.size());
+    crypto_auth_hmacsha256_update(&st, msg + tf::relay::kHeaderSize,
+                                  tf::relay::kForwarderHelloHmacOffset - tf::relay::kHeaderSize);
+    crypto_auth_hmacsha256_final(&st, expect);
+    return sodium_memcmp(expect, msg + tf::relay::kForwarderHelloHmacOffset, 32) == 0;
 }
 
 }  // namespace relayd

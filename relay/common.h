@@ -38,4 +38,11 @@ bool resolveEndpoint(const char* spec, uint16_t defaultPort, sockaddr_in* out);
 // Cryptographically secure random bytes via libuv (BCrypt/uv_random).
 bool randomBytes(uint8_t* out, size_t size);
 
+// Registration authentication. The shared secret is a deployment credential
+// for forwarder operators, not a per-session key: hellos carry a unix
+// timestamp and an HMAC-SHA256 over the whole hello body, so a leaked secret
+// is the only way in and replays expire after five minutes.
+void signForwarderHello(uint8_t* msg, const std::string& secret);
+bool verifyForwarderHello(const uint8_t* msg, size_t size, const std::string& secret);
+
 }  // namespace relayd

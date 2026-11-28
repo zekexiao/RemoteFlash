@@ -49,6 +49,7 @@ struct Forwarder {
 struct Server {
     uv_udp_t socket{};
     uv_timer_t sweepTimer{};
+    std::string forwarderSecret;                     // empty: open registration
     std::map<std::string, Registration> hostsById;   // device id (9 digits) -> registration
     std::map<std::string, std::string> idByPin;      // pairing pin (6 digits) -> device id, for IP-mode fallback
     std::map<std::string, Forwarder> forwarders;     // endpoint key -> forwarder
@@ -83,6 +84,10 @@ void sweep(uv_timer_t* timer) {
 void onForwarderHello(Server& srv, const uint8_t* data, size_t size, const sockaddr* from) {
     if (from->sa_family != AF_INET || size < tf::relay::kForwarderHelloSize)
         return;
+    if (!relayd::verifyForwarderHello(data, size, srv.forwarderSecret)) {
+        std::printf("rejected unauthenticated forwarder hello from %s\n", endpointText(from).c_str());
+        return;
+    }
     const auto* a = reinterpret_cast<const sockaddr_in*>(from);
     uint32_t advertiseNbo = 0;
     std::memcpy(&advertiseNbo, data + 7, 4);
@@ -251,12 +256,14 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     uint16_t port = tf::relay::kDefaultPort;
+    Server srv;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--port") == 0 && i + 1 < argc)
             port = static_cast<uint16_t>(std::atoi(argv[++i]));
+        else if (std::strcmp(argv[i], "--forwarder-secret") == 0 && i + 1 < argc)
+            srv.forwarderSecret = argv[++i];
     }
 
-    Server srv;
     uv_udp_init(uv_default_loop(), &srv.socket);
     srv.socket.data = &srv;
     if (!relayd::startSocket(srv.socket, port, onRecv)) {

@@ -71,7 +71,10 @@ inline constexpr size_t kLookupReplySize = kHeaderSize + 1;  // failure form
 // Successful lookup: status plus the pairing token and the forwarder endpoint
 // (IPv4 address + port, both network order).
 inline constexpr size_t kLookupReplyOkSize = kHeaderSize + 1 + kTokenSize + 6;
-inline constexpr size_t kForwarderHelloSize = kHeaderSize + 2 + 4;
+// Authenticated registration: port + advertise-ip + unix timestamp (8 LE) +
+// HMAC-SHA256 over everything after the type byte, keyed with the shared
+// forwarder secret. Masters configured without a secret accept any hello.
+inline constexpr size_t kForwarderHelloSize = kHeaderSize + 2 + 4 + 8 + 32;
 inline constexpr size_t kPairOfferSize = kHeaderSize + kTokenSize + 6;
 inline constexpr size_t kBindSize = kHeaderSize + kTokenSize;
 
@@ -173,12 +176,19 @@ inline size_t writeBind(uint8_t* out, const uint8_t token[kTokenSize]) {
 
 // listenPortNbo: the forwarder's data-plane port. advertiseIpNbo: all-zero to
 // mean "use the source address of this datagram", otherwise an explicit public
-// IPv4 for deployments behind 1:1 NAT.
+// IPv4 for deployments behind 1:1 NAT. The caller fills the trailing timestamp
+// (8 bytes LE unix seconds at kForwarderHelloTsOffset) and HMAC-SHA256 keyed
+// with the shared secret (32 bytes at kForwarderHelloHmacOffset); with no
+// secret configured the trailing bytes stay zeroed.
+inline constexpr size_t kForwarderHelloTsOffset = kHeaderSize + 6;
+inline constexpr size_t kForwarderHelloHmacOffset = kForwarderHelloTsOffset + 8;
+
 inline size_t writeForwarderHello(uint8_t* out, const uint8_t listenPortNbo[2], const uint8_t advertiseIpNbo[4]) {
     std::memcpy(out, kMagic, 4);
     out[4] = static_cast<uint8_t>(Type::ForwarderHello);
     std::memcpy(out + 5, listenPortNbo, 2);
     std::memcpy(out + 7, advertiseIpNbo, 4);
+    std::memset(out + kForwarderHelloTsOffset, 0, 8 + 32);
     return kForwarderHelloSize;
 }
 

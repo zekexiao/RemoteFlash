@@ -36,6 +36,14 @@ TF_PUBLIC_IP=<VPS公网IP> docker compose up -d
 
 这会启动一个 master（UDP 47810）+ 两个 forwarder（UDP 47811/47812）。小规模用也可以只保留一个 forwarder；大规模时把 forwarder 分散到多台 VPS，各自 `tf_forwarder --master <master地址>` 即可，master 自动轮询分配。
 
+**生产部署务必设置注册密钥**，否则任何能连到 master 的机器都能加入你的转发池：
+
+```bash
+TF_PUBLIC_IP=<VPS公网IP> TF_FORWARDER_SECRET=<随机长字符串> docker compose up -d
+```
+
+手工运行时对应 `tf_master --forwarder-secret <密钥>` 和 `tf_forwarder --master-secret <密钥>`。
+
 ### 2. 构建 Windows 端
 
 依赖：Windows + MSVC + Qt 6.7+ + vcpkg（ffmpeg/libsodium/libuv，见 `vcpkg.json`）。

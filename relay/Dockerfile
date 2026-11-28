@@ -7,7 +7,7 @@
 
 FROM debian:bookworm-slim AS build
 RUN apt-get update \
- && apt-get install -y --no-install-recommends g++ cmake make libuv1-dev ca-certificates \
+ && apt-get install -y --no-install-recommends g++ cmake make libuv1-dev libsodium-dev ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -24,7 +24,7 @@ RUN cmake -B build \
 
 FROM debian:bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libuv1 \
+ && apt-get install -y --no-install-recommends libuv1 libsodium23 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/build/relay/tf_master /usr/local/bin/tf_master
 COPY --from=build /src/build/relay/tf_forwarder /usr/local/bin/tf_forwarder
