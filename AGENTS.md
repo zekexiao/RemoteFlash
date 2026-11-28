@@ -190,3 +190,18 @@ Client-pushed, host-adaptive session configuration:
 - **Client**: session process reads/writes QSettings category sessioncfg, key per target (ip:<addr> or id:<deviceId>) with values bitrate/fps/clipboard. Same store shared with the control-center process (org/app both remoteflash).
 - **UI**: settings panel in the session window (RemoteView.qml) - bitrate presets (high def 8M / ultra 14M etc.), fps 30/60/100/120/144, clipboard sync toggle.
 - Verified: caps applied live (8M clamp observed while adaptation wanted 13.8M), registry-seeded per-target values pushed on connect, clipboard off blocks sync, on allows it. Same-machine clipboard tests are degenerate (shared physical clipboard, client monitor usually wins the race) - direction-level verification needs two real machines.
+
+
+## Weak-network hardening (2026)
+
+Three fixes, all verified with a delay/loss UDP proxy harness:
+
+- **Key frame storm throttle**: a stalled client re-asks for key frames constantly; each key frame is tens of times larger than a delta frame, so answering every request floods the exact link whose congestion caused the stall (self-sustaining collapse). Host now applies a 400 ms production cooldown (consumeKeyRequest in host/main.cpp, referenced against lastEncoderReinitUs since a reinit already implies a key frame); client scales its request interval to max(250ms, 2*RTT) instead of a fixed 100ms.
+- **Graceful disconnect (Bye message)**: client sends 3 copies on shutdown; host tears the session down immediately instead of after the 3s keepalive timeout, which also locked out a fast-reconnecting client.
+- **Bye session-teardown bug (the "close does not stop" report)**: the redundant Bye copies 2/3 still decrypted after copy 1 had torn down the endpoint; the generic pre-switch path then re-armed state.encrypted, but the reset inside the Bye case no longer ran (endpoint already null). encrypted=true was orphaned permanently - the timeout requires an endpoint so it never fired - and every future plaintext hello was ignored: the host rejected new clients forever. Fix: Bye kills the session keys in the network thread (copies can no longer decrypt), reset no longer depends on endpoint state, plus defensive sweep for encrypted-without-endpoint.
+
+Testing weak networks: REMOTEFLASH_DROP_PERCENT hooks client-side video drops, but loopback RTT is too low to reproduce congestion collapse - use a delaying UDP proxy (client --port <proxy>) with realistic RTT (150-200ms) and loss (15-25%). stdout on the host is unbuffered via setvbuf; use stderr for diagnostics anyway.
+
+## Planned
+
+- libuv migration of the client/server networking loops (user decision: after the weak-network fixes; motivated by relay code unification and a future TCP fallback transport, not performance - libuv is not zero-copy and the socket layer is not a bottleneck).
