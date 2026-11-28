@@ -10,3 +10,10 @@ CMakeUserPresets.json
 *.tmp
 
 build_log.txt
+
+# Android
+mobile/android/build*/
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/app/build/
+*.iml
