@@ -25,7 +25,7 @@ enum class Channel : uint8_t { Control = 0, Video = 1, Audio = 2, Input = 3 };
 enum class FrameType : uint8_t { Delta = 0, Key = 1 };
 enum class Codec : uint8_t { H264 = 0, Hevc = 1 };
 enum class ControlType : uint8_t { Hello = 1, Ping = 2, Pong = 3, Nack = 4, Input = 5, KeyReply = 6, Feedback = 7, CursorPos = 8,
-                                   ReliableChunk = 9, ReliableAck = 10 };
+                                   ReliableChunk = 9, ReliableAck = 10, Bye = 11 };
 
 // Application payloads carried inside ReliableChunk messages: the first byte
 // of the reassembled message selects the consumer.
@@ -273,6 +273,15 @@ inline void write(ByteWriter& w, const KeyReply& m) {
     w.put(static_cast<uint8_t>(ControlType::KeyReply));
     w.putBytes({m.serverPublicKey.data(), m.serverPublicKey.size()});
     w.putBytes({m.clientPublicKey.data(), m.clientPublicKey.size()});
+}
+
+// Client -> host graceful disconnect. No payload; three copies are sent so
+// the host tears the session down at once instead of after the keepalive
+// timeout (which would also reject the client's own reconnect until then).
+struct Bye {};
+
+inline void write(ByteWriter& w, const Bye&) {
+    w.put(static_cast<uint8_t>(ControlType::Bye));
 }
 
 inline void write(ByteWriter& w, const Ping& m) {

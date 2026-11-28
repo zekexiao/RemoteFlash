@@ -344,7 +344,14 @@ void StreamClient::netLoop() {
         }
 
         const bool needKey = reassembler.needKeyFrame();
-        if (now - lastHelloUs >= 500'000 || (needKey && now - lastKeyReqUs >= 100'000)) {
+        // Key frame requests are throttled to the larger of 250 ms and two
+        // RTTs: asking faster only multiplies the key frame flood on links
+        // that are already congested, which is what created the stall in the
+        // first place. The host applies its own cooldown on top of this.
+        const int64_t rttForKey = stats.rttUs.load();
+        const uint64_t keyReqIntervalUs =
+            static_cast<uint64_t>(std::max<int64_t>(250'000, rttForKey > 0 ? 2 * rttForKey : 250'000));
+        if (now - lastHelloUs >= 500'000 || (needKey && now - lastKeyReqUs >= keyReqIntervalUs)) {
             Hello h;
             h.flags |= kHelloHasKey;
             h.publicKey = keyPair.publicKey;
@@ -810,6 +817,14 @@ void StreamClient::netLoop() {
                 break;
             }
         }
+    }
+
+    // Graceful disconnect: the host drops the session immediately instead of
+    // waiting out the keepalive timeout, and - importantly - a reconnecting
+    // client is not locked out by the previous session's encrypted state.
+    if (encrypted) {
+        for (int i = 0; i < 3; ++i)
+            sendMessage(Bye{});
     }
 }
 

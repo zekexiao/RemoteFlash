@@ -1019,6 +1019,28 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
             sendMessage(from, Pong{p.clientTsUs, nowUs()}, true);
             break;
         }
+        case ControlType::Bye: {
+            {
+                std::lock_guard lk(state.m);
+                if (state.endpoint) {
+                    std::printf("client disconnected\n");
+                    state.endpoint.reset();
+                }
+                state.encrypted = false;
+                state.txKey = {};
+            }
+            // Kill the session keys so the redundant copies of this very Bye
+            // cannot resurrect the encrypted state: without this, copies 2/3
+            // still decrypt, the generic pre-switch path re-arms
+            // state.encrypted, and the reset above no longer runs because the
+            // endpoint is already gone - an orphaned encrypted=true rejects
+            // every future plaintext hello while the client timeout (which
+            // requires an endpoint) never fires.
+            haveKeys = false;
+            keys = {};
+            clientPublic = {};
+            break;
+        }
         case ControlType::Nack: {
             const Nack nack = readNack(r);
             if (nack.fragCount != 0)
@@ -1198,6 +1220,22 @@ int main(int argc, char** argv) {
     FramePtr lastFrame;
     bool pipelineReady = false;
     bool pendingKey = false;
+    // Key frame production cooldown. A stalled client re-asks constantly; each
+    // key frame is tens of times larger than a delta frame, so answering every
+    // request floods the exact link whose congestion caused the stall - a
+    // self-sustaining collapse. Requests arriving inside the cooldown are
+    // dropped; the client re-asks on its own schedule.
+    uint64_t lastKeyProducedUs = 0;
+    uint64_t lastEncoderReinitUs = 0;
+    const auto consumeKeyRequest = [&](uint64_t ts) {
+        if (!std::exchange(pendingKey, false))
+            return false;
+        const uint64_t ref = std::max(lastKeyProducedUs, lastEncoderReinitUs);
+        if (ref != 0 && ts - ref < 400'000)
+            return false;
+        lastKeyProducedUs = ts;
+        return true;
+    };
     bool hadClient = false;
     uint32_t nextFrameId = 0;
     std::optional<uint32_t> lastSentId;
@@ -1215,7 +1253,6 @@ int main(int argc, char** argv) {
     EncoderConfig encoderCfg;
     uint64_t encoderBitrate = 0;
     int encoderFps = 0;
-    uint64_t lastEncoderReinitUs = 0;
     uint64_t seenFeedbackSeq = 0;
     uint64_t hostBytesSinceFeedback = 0;
 
@@ -1259,6 +1296,10 @@ int main(int argc, char** argv) {
                 state.encrypted = false;
                 state.txKey = {};
             }
+            // encrypted without an endpoint is a torn session; never let it
+            // block plaintext handshakes.
+            if (!state.endpoint && state.encrypted)
+                state.encrypted = false;
             if (!state.endpoint) {
                 hadClient = false;
             } else {
@@ -1434,7 +1475,7 @@ int main(int argc, char** argv) {
                 desktop.Reset();
                 capture.release();
                 statConvertUs += nowUs() - ts;
-                if (!ok || !encoder.submit(frame.get(), std::exchange(pendingKey, false), ts)) {
+                if (!ok || !encoder.submit(frame.get(), consumeKeyRequest(ts), ts)) {
                     std::fprintf(stderr, "convert/encode failed, rebuilding the pipeline\n");
                     pipelineReady = false;
                     break;
@@ -1445,8 +1486,9 @@ int main(int argc, char** argv) {
             case DxgiCapture::Status::Timeout:
                 // Static screen: a key frame request is served from the last image.
                 if (pendingKey && lastFrame && !busy) {
-                    pendingKey = false;
-                    if (!encoder.submit(lastFrame.get(), true, nowUs()))
+                    // Throttled requests produce nothing here: resubmitting the
+                    // same image as a delta frame would be a pointless encode.
+                    if (consumeKeyRequest(nowUs()) && !encoder.submit(lastFrame.get(), true, nowUs()))
                         pipelineReady = false;
                 }
                 break;
