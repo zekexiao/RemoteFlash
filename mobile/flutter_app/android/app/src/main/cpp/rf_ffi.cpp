@@ -1,0 +1,131 @@
+// C ABI for dart:ffi - everything the Flutter UI drives except surface
+// passing (which must cross JNI because a Surface jobject cannot travel
+// through ffi). Mirrors the JNI binding surface of the Kotlin client.
+//
+// Memory rule: strings returned by rf_* are malloc'ed; Dart must release
+// them with rf_free_string.
+
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+
+#include "session_holder.h"
+
+extern "C" {
+
+__attribute__((visibility("default"))) void* rf_create() {
+    return new SessionHolder();
+}
+
+__attribute__((visibility("default"))) void rf_destroy(void* h) {
+    auto* s = static_cast<SessionHolder*>(h);
+    if (s) {
+        s->shutdown();
+        delete s;
+    }
+}
+
+__attribute__((visibility("default"))) int rf_start(void* h, const char* host, int port, const char* password,
+                                                    const char* relay, const char* id, int forceRelay,
+                                                    int codecCaps) {
+    auto* s = static_cast<SessionHolder*>(h);
+    if (!s)
+        return 0;
+    if (codecCaps != 0)
+        s->client.setCodecCaps(static_cast<uint8_t>(codecCaps));
+    const bool ok = s->client.start(host ? host : "", static_cast<uint16_t>(port), password ? password : "",
+                                    relay ? relay : "", id ? id : "", forceRelay != 0);
+    if (ok)
+        s->startDecode();
+    return ok ? 1 : 0;
+}
+
+__attribute__((visibility("default"))) void rf_stop(void* h) {
+    if (auto* s = static_cast<SessionHolder*>(h)) {
+        s->stopDecode();
+        s->client.stop();
+    }
+}
+
+__attribute__((visibility("default"))) void rf_mouse_move(void* h, double x, double y) {
+    if (auto* s = static_cast<SessionHolder*>(h))
+        s->client.postMouseMove(static_cast<float>(x), static_cast<float>(y));
+}
+
+__attribute__((visibility("default"))) void rf_mouse_button(void* h, int button, int down, double x, double y) {
+    if (auto* s = static_cast<SessionHolder*>(h))
+        s->client.postMouseButton(button, down != 0, static_cast<float>(x), static_cast<float>(y));
+}
+
+__attribute__((visibility("default"))) void rf_wheel(void* h, int deltaY) {
+    if (auto* s = static_cast<SessionHolder*>(h))
+        s->client.postWheel(deltaY);
+}
+
+__attribute__((visibility("default"))) void rf_key(void* h, int scan, int down) {
+    if (auto* s = static_cast<SessionHolder*>(h))
+        s->client.postKey(scan, down != 0);
+}
+
+__attribute__((visibility("default"))) void rf_post_text(void* h, const char* utf8) {
+    if (auto* s = static_cast<SessionHolder*>(h); s && utf8)
+        s->client.postText(utf8);
+}
+
+__attribute__((visibility("default"))) void rf_set_config(void* h, int bitrateMbps, int fps) {
+    if (auto* s = static_cast<SessionHolder*>(h))
+        s->client.setSessionConfig(static_cast<uint32_t>(bitrateMbps), fps, true);
+}
+
+__attribute__((visibility("default"))) void rf_post_clipboard(void* h, const char* utf8) {
+    if (auto* s = static_cast<SessionHolder*>(h); s && utf8)
+        s->client.postClipboardText(utf8);
+}
+
+__attribute__((visibility("default"))) char* rf_fetch_clipboard(void* h) {
+    auto* s = static_cast<SessionHolder*>(h);
+    if (!s)
+        return nullptr;
+    const auto text = s->client.fetchClipboardText();
+    if (!text)
+        return nullptr;
+    char* out = static_cast<char*>(std::malloc(text->size() + 1));
+    if (out)
+        std::memcpy(out, text->c_str(), text->size() + 1);
+    return out;
+}
+
+__attribute__((visibility("default"))) void rf_free_string(char* p) {
+    std::free(p);
+}
+
+// Stats snapshot, same layout as the JNI fillStats:
+//   0 framesDecoded/s  1 framesRendered/s  2 bytes/s  3 rttUs
+//   4 videoWidth  5 videoHeight  6 decodeTimeUs(sum)  7 decodedLatencyUs(sum)
+//   8 packetsLost  9 lossEvents  10 backlogDrops  11 nacksSent
+//   12 cursorX  13 cursorY  14 cursorVisible  15 cursorShape
+__attribute__((visibility("default"))) int rf_fill_stats(void* h, int64_t* out) {
+    auto* s = static_cast<SessionHolder*>(h);
+    if (!s || !out)
+        return 0;
+    auto& st = s->client.stats;
+    out[0] = static_cast<int64_t>(st.framesDecoded.exchange(0));
+    out[1] = static_cast<int64_t>(st.framesRendered.exchange(0));
+    out[2] = static_cast<int64_t>(st.bytes.exchange(0));
+    out[3] = static_cast<int64_t>(st.rttUs.load());
+    out[4] = st.videoWidth.load();
+    out[5] = st.videoHeight.load();
+    out[6] = static_cast<int64_t>(st.decodeTimeUs.exchange(0));
+    out[7] = static_cast<int64_t>(st.decodedLatencyUs.exchange(0));
+    out[8] = static_cast<int64_t>(st.packetsLost.load());
+    out[9] = static_cast<int64_t>(st.lossEvents.load());
+    out[10] = static_cast<int64_t>(st.backlogDrops.load());
+    out[11] = static_cast<int64_t>(st.nacksSent.load());
+    out[12] = st.cursorX.load();
+    out[13] = st.cursorY.load();
+    out[14] = st.cursorVisible.load() ? 1 : 0;
+    out[15] = st.cursorShape.load();
+    return 1;
+}
+
+}  // extern "C"
