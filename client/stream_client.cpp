@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <unordered_map>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -147,6 +150,17 @@ void StreamClient::postClipboardText(std::string text) {
         clipOut_.pop_front();
 }
 
+void StreamClient::sendFile(std::string path) {
+    std::lock_guard lk(fileMutex_);
+    fileQueue_.push_back(std::move(path));
+    fileQueueCount.store(static_cast<uint32_t>(fileQueue_.size()));
+}
+
+std::string StreamClient::currentFileName() {
+    std::lock_guard lk(fileMutex_);
+    return fileActiveName_;
+}
+
 std::optional<std::string> StreamClient::fetchClipboardText() {
     std::lock_guard lk(clipMutex_);
     auto out = std::move(clipIn_);
@@ -187,6 +201,24 @@ void StreamClient::netLoop() {
     ReliableRx rrx;
     uint64_t lastReliableSweepUs = 0;
     bool reliableWasEncrypted = false;
+
+    // File upload state machine, net thread only. Files go one at a time;
+    // the meta message must be acked before chunks flow because reliable
+    // messages complete out of order and the receiver would have nowhere to
+    // put a chunk whose file it does not know yet.
+    struct FileSend {
+        std::ifstream in;
+        uint32_t fileId = 0;
+        uint64_t size = 0;
+        uint32_t chunkCount = 0;
+        uint32_t nextChunk = 0;
+        uint32_t metaMsgId = 0;
+        bool metaAcked = false;
+        uint64_t bytesAcked = 0;
+        std::unordered_map<uint32_t, uint32_t> msgChunk;  // reliable msg id -> chunk index
+    };
+    std::optional<FileSend> fileSend;
+    uint32_t nextFileId = 1;
 
     // Path selection: try the direct route first, then fall back to the relay.
     enum class PathMode { Direct, LookupWait, Relay };
@@ -247,6 +279,12 @@ void StreamClient::netLoop() {
         write(w, msg);
         return w.ok() && sendPayload({payload, w.size()}, to);
     };
+
+    // Test hook: TF_TEST_SEND_FILE=path queues one upload at startup.
+    if (const char* testFile = std::getenv("TF_TEST_SEND_FILE")) {
+        std::lock_guard lk(fileMutex_);
+        fileQueue_.push_back(testFile);
+    }
 
     while (run_) {
         if (decoderNeedsKey_.exchange(false)) {
@@ -359,6 +397,84 @@ void StreamClient::netLoop() {
                         clipOut_.pop_front();
                     else
                         clipOut_.clear();  // layer full or oversized: drop rather than stall input
+                }
+            }
+            // File transfer pump.
+            if (!fileSend) {
+                std::string next;
+                {
+                    std::lock_guard lk(fileMutex_);
+                    if (!fileQueue_.empty()) {
+                        next = std::move(fileQueue_.front());
+                        fileQueue_.pop_front();
+                        fileQueueCount.store(static_cast<uint32_t>(fileQueue_.size()));
+                    }
+                }
+                if (!next.empty()) {
+                    std::ifstream in(next, std::ios::binary | std::ios::ate);
+                    if (in) {
+                        const uint64_t size = static_cast<uint64_t>(in.tellg());
+                        FileSend fs;
+                        fs.in = std::move(in);
+                        fs.in.seekg(0);
+                        fs.fileId = nextFileId++;
+                        fs.size = size;
+                        fs.chunkCount = size == 0 ? 0 : static_cast<uint32_t>((size + kFileChunkSize - 1) / kFileChunkSize);
+                        // FileMeta: tag fileId(4) chunkCount(4) fileSize(8) nameLen(2) name
+                        const std::string name = std::filesystem::path(next).filename().string();
+                        const uint16_t nameLen = static_cast<uint16_t>(std::min(name.size(), kFileMetaMaxName));
+                        std::vector<uint8_t> meta(1 + 18 + nameLen);
+                        meta[0] = static_cast<uint8_t>(ReliableApp::FileMeta);
+                        std::memcpy(meta.data() + 1, &fs.fileId, 4);
+                        std::memcpy(meta.data() + 5, &fs.chunkCount, 4);
+                        std::memcpy(meta.data() + 9, &fs.size, 8);
+                        std::memcpy(meta.data() + 17, &nameLen, 2);
+                        std::memcpy(meta.data() + 19, name.data(), nameLen);
+                        if (const auto id = rtx.queue(meta)) {
+                            fs.metaMsgId = *id;
+                            {
+                                std::lock_guard lk(fileMutex_);
+                                fileActiveName_ = name;
+                            }
+                            fileBytesDone.store(0);
+                            fileBytesTotal.store(size);
+                            std::fprintf(stderr, "file transfer: sending %s (%llu bytes, %u chunks)\n", name.c_str(),
+                                         static_cast<unsigned long long>(size), fs.chunkCount);
+                            fileSend = std::move(fs);
+                        }
+                    } else
+                        std::fprintf(stderr, "file transfer: cannot open %s, skipped\n", next.c_str());
+                }
+            }
+            if (fileSend && fileSend->metaAcked) {
+                while (fileSend->nextChunk < fileSend->chunkCount && rtx.inFlight() < 6) {
+                    const uint32_t idx = fileSend->nextChunk;
+                    const size_t len = idx == fileSend->chunkCount - 1
+                                           ? static_cast<size_t>(fileSend->size - static_cast<uint64_t>(idx) * kFileChunkSize)
+                                           : kFileChunkSize;
+                    std::vector<uint8_t> msg(1 + 8 + len);
+                    msg[0] = static_cast<uint8_t>(ReliableApp::FileChunk);
+                    std::memcpy(msg.data() + 1, &fileSend->fileId, 4);
+                    std::memcpy(msg.data() + 5, &idx, 4);
+                    fileSend->in.seekg(static_cast<std::streamoff>(static_cast<uint64_t>(idx) * kFileChunkSize));
+                    fileSend->in.read(reinterpret_cast<char*>(msg.data() + 9), static_cast<std::streamsize>(len));
+                    if (static_cast<size_t>(fileSend->in.gcount()) != len)
+                        break;  // file shrank under us; completion never fires and the transfer stalls out
+                    if (const auto id = rtx.queue(msg)) {
+                        fileSend->msgChunk[*id] = idx;
+                        ++fileSend->nextChunk;
+                    } else
+                        break;
+                }
+                if (fileSend->nextChunk == fileSend->chunkCount && fileSend->msgChunk.empty()) {
+                    std::fprintf(stderr, "file transfer: upload complete\n");
+                    fileSend.reset();
+                    {
+                        std::lock_guard lk(fileMutex_);
+                        fileActiveName_.clear();
+                    }
+                    fileBytesDone.store(0);
+                    fileBytesTotal.store(0);
                 }
             }
             rtx.poll(now, stats.rttUs.load(), [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
@@ -634,7 +750,19 @@ void StreamClient::netLoop() {
                 const uint64_t bitmap = r.get<uint64_t>();
                 if (!r.ok())
                     break;
-                rtx.onAck(messageId, bitmap);
+                if (const auto done = rtx.onAck(messageId, bitmap); done && fileSend) {
+                if (*done == fileSend->metaMsgId && !fileSend->metaAcked)
+                    fileSend->metaAcked = true;
+                else if (const auto it = fileSend->msgChunk.find(*done); it != fileSend->msgChunk.end()) {
+                    const uint32_t idx = it->second;
+                    const size_t len = idx == fileSend->chunkCount - 1
+                                           ? static_cast<size_t>(fileSend->size - static_cast<uint64_t>(idx) * kFileChunkSize)
+                                           : kFileChunkSize;
+                    fileSend->bytesAcked += len;
+                    fileBytesDone.store(fileSend->bytesAcked);
+                    fileSend->msgChunk.erase(it);
+                }
+            }
                 break;
             }
             default:

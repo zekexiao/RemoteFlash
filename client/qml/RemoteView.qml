@@ -228,6 +228,89 @@ Item {
         }
     }
 
+    DropArea {
+        id: fileDrop
+        anchors.fill: parent
+        z: 5
+        onDropped: function(drop) {
+            if (!drop.hasUrls)
+                return;
+            for (const u of drop.urls) {
+                let p = String(u);
+                if (p.startsWith("file:///"))
+                    p = decodeURIComponent(p.substring(8));
+                else
+                    continue;
+                video.sendFile(p);
+            }
+            drop.accepted = true;
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: fileDrop.containsDrag
+            color: "#40000000"
+            border.color: "#ffffff"
+            border.width: 2
+
+            Label {
+                anchors.centerIn: parent
+                text: "松开以发送文件到远程主机"
+                color: "white"
+                font.pixelSize: 20
+                font.weight: Font.DemiBold
+            }
+        }
+    }
+
+    Rectangle {
+        z: 19
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 12
+        radius: 8
+        color: "#e0ffffff"
+        border.color: "#d1d1d6"
+        width: 260
+        height: transferColumn.implicitHeight + 18
+        visible: video.fileTransferActive
+
+        Column {
+            id: transferColumn
+            anchors.centerIn: parent
+            width: parent.width - 18
+            spacing: 6
+
+            Label {
+                width: parent.width
+                elide: Text.ElideMiddle
+                font.pixelSize: 12
+                text: "发送 " + video.fileTransferName
+                      + (video.fileQueueCount > 0 ? "（队列 +" + video.fileQueueCount + "）" : "")
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 6
+                radius: 3
+                color: "#e5e5ea"
+
+                Rectangle {
+                    width: parent.width * video.fileTransferProgress
+                    height: parent.height
+                    radius: 3
+                    color: "#007aff"
+                }
+            }
+
+            Label {
+                font.pixelSize: 11
+                color: "#6e6e73"
+                text: Math.round(video.fileTransferProgress * 100) + "%"
+            }
+        }
+    }
+
     Timer {
         interval: 8000
         running: root.sessionActive && !video.connected && !root.connectHelpVisible

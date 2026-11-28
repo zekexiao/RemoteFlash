@@ -29,7 +29,18 @@ enum class ControlType : uint8_t { Hello = 1, Ping = 2, Pong = 3, Nack = 4, Inpu
 
 // Application payloads carried inside ReliableChunk messages: the first byte
 // of the reassembled message selects the consumer.
-enum class ReliableApp : uint8_t { ClipboardText = 1 };
+enum class ReliableApp : uint8_t { ClipboardText = 1, FileMeta = 2, FileChunk = 3 };
+
+// File transfer over the reliable layer. Each file chunk is its own reliable
+// message, so per-message loss recovery comes from the layer and the file
+// protocol only adds indexing - chunks may complete out of order and are
+// written by offset. The sender derives exact progress for free: a chunk has
+// arrived precisely when its reliable message is fully acked.
+//
+// FileMeta payload after the app tag: fileId(4) chunkCount(4) fileSize(8) nameLen(2) name(utf8)
+// FileChunk payload after the app tag: fileId(4) chunkIndex(4) data(...)
+inline constexpr size_t kFileChunkSize = 56 * 1024;  // data bytes per chunk, inside the 61440-byte message cap
+inline constexpr size_t kFileMetaMaxName = 512;
 
 // Clipboard texts larger than this are not synchronized (images and other
 // rich clipboard formats are a separate feature).

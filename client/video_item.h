@@ -34,6 +34,10 @@ class VideoItem : public QQuickRhiItem {
     Q_PROPERTY(int cursorShape READ cursorShape NOTIFY cursorChanged)
     Q_PROPERTY(int videoWidth READ videoWidth NOTIFY videoSizeChanged)
     Q_PROPERTY(int videoHeight READ videoHeight NOTIFY videoSizeChanged)
+    Q_PROPERTY(bool fileTransferActive READ fileTransferActive NOTIFY fileTransferChanged)
+    Q_PROPERTY(QString fileTransferName READ fileTransferName NOTIFY fileTransferChanged)
+    Q_PROPERTY(double fileTransferProgress READ fileTransferProgress NOTIFY fileTransferChanged)
+    Q_PROPERTY(int fileQueueCount READ fileQueueCount NOTIFY fileTransferChanged)
 
 public:
     explicit VideoItem(QQuickItem* parent = nullptr);
@@ -73,6 +77,13 @@ public:
     // otherwise key-up events swallowed by the focus change stick on the host.
     Q_INVOKABLE void releaseAllKeys();
 
+    // Queues a local file for upload to the host (Downloads/TypeFast there).
+    Q_INVOKABLE void sendFile(const QString& path);
+    bool fileTransferActive() const { return fileActive_; }
+    QString fileTransferName() const { return fileName_; }
+    double fileTransferProgress() const { return fileProgress_; }
+    int fileQueueCount() const { return fileQueued_; }
+
 signals:
     void hostChanged();
     void portChanged();
@@ -84,6 +95,7 @@ signals:
     void streamStatsChanged();
     void cursorChanged();
     void videoSizeChanged();
+    void fileTransferChanged();
 
 protected:
     void componentComplete() override;
@@ -93,6 +105,12 @@ private:
     void updateStats();
     void updateCursor();
     void pollClipboard();
+    void pollFileTransfer();
+
+    bool fileActive_ = false;
+    QString fileName_;
+    double fileProgress_ = 0.0;
+    int fileQueued_ = 0;
 
     std::shared_ptr<tf::StreamClient> client_;
     std::set<int> pressedKeys_;

@@ -33,12 +33,13 @@ inline constexpr size_t kReliableMaxMessage = kReliableFragPayload * kReliableMa
 // all from the network loop.
 class ReliableTx {
 public:
-    // Returns false when the message exceeds the size cap or too many messages
-    // are still in flight (the caller should drop rather than queue unbounded
-    // clipboard spam).
-    bool queue(std::span<const uint8_t> data) {
+    // Returns the assigned message id, or nullopt when the message exceeds
+    // the size cap or too many messages are still in flight (the caller
+    // should drop rather than queue unbounded clipboard spam). The id lets
+    // senders correlate onAck completions with what they sent.
+    std::optional<uint32_t> queue(std::span<const uint8_t> data) {
         if (data.empty() || data.size() > kReliableMaxMessage || msgs_.size() >= 8)
-            return false;
+            return std::nullopt;
         Msg m;
         m.id = nextId_++;
         m.fragCount = static_cast<uint16_t>((data.size() + kReliableFragPayload - 1) / kReliableFragPayload);
@@ -48,8 +49,9 @@ public:
             m.frags.emplace_back(data.data() + off, data.data() + off + len);
         }
         m.pendingMask = m.fragCount == 64 ? ~0ull : ((1ull << m.fragCount) - 1);
+        const uint32_t id = m.id;
         msgs_.push_back(std::move(m));
-        return true;
+        return id;
     }
 
     // Emits every due fragment through fn(messageId, fragIndex, fragCount,
@@ -70,15 +72,21 @@ public:
         }
     }
 
-    void onAck(uint32_t messageId, uint64_t bitmap) {
+    // Applies the peer's bitmap. Returns the message id when this ack
+    // completed the message - senders use it as a free, exact delivery
+    // confirmation (file transfer progress needs no extra traffic).
+    std::optional<uint32_t> onAck(uint32_t messageId, uint64_t bitmap) {
         for (auto it = msgs_.begin(); it != msgs_.end(); ++it) {
             if (it->id != messageId)
                 continue;
             it->pendingMask &= ~bitmap;
-            if (it->pendingMask == 0)
+            if (it->pendingMask == 0) {
                 msgs_.erase(it);
-            return;
+                return messageId;
+            }
+            return std::nullopt;
         }
+        return std::nullopt;
     }
 
     size_t inFlight() const { return msgs_.size(); }

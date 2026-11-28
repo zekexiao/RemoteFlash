@@ -72,6 +72,15 @@ public:
     void postClipboardText(std::string text);
     std::optional<std::string> fetchClipboardText();
 
+    // File transfer, thread-safe. sendFile queues a local file for upload;
+    // files are sent one at a time in queue order. The UI polls progress
+    // through the atomics below plus currentFileName().
+    void sendFile(std::string path);
+    std::string currentFileName();
+    std::atomic<uint64_t> fileBytesDone{0};
+    std::atomic<uint64_t> fileBytesTotal{0};
+    std::atomic<uint32_t> fileQueueCount{0};  // files waiting behind the active one
+
     // Called from the render thread once its ID3D11Device exists; decoding
     // starts after that. The device must have multithread protection enabled.
     void setDevice(void* d3d11Device);
@@ -116,6 +125,10 @@ private:
     std::mutex clipMutex_;
     std::deque<std::string> clipOut_;       // written by the UI thread
     std::optional<std::string> clipIn_;     // written by the net thread
+
+    std::mutex fileMutex_;
+    std::deque<std::string> fileQueue_;   // paths written by the UI thread
+    std::string fileActiveName_;          // written by the net thread
 
     std::mutex inputMutex_;
     std::deque<InputEvent> inputIn_;  // written by the UI thread

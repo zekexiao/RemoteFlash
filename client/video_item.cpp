@@ -1,3 +1,4 @@
+#include <cmath>
 #include "video_item.h"
 
 #include <QClipboard>
@@ -225,6 +226,7 @@ VideoItem::VideoItem(QQuickItem* parent) : QQuickRhiItem(parent), client_(std::m
     connect(&cursorTimer_, &QTimer::timeout, this, &VideoItem::updateCursor);
     clipTimer_.setInterval(250);
     connect(&clipTimer_, &QTimer::timeout, this, &VideoItem::pollClipboard);
+    connect(&clipTimer_, &QTimer::timeout, this, &VideoItem::pollFileTransfer);
     clipTimer_.start();
 
     // Outgoing direction: local copies travel to the host. Suppression is
@@ -289,6 +291,29 @@ void VideoItem::componentComplete() {
     QQuickRhiItem::componentComplete();
     complete_ = true;
     restart();
+}
+
+void VideoItem::sendFile(const QString& path) {
+    if (client_ && !path.isEmpty())
+        client_->sendFile(path.toStdString());
+}
+
+void VideoItem::pollFileTransfer() {
+    if (!client_)
+        return;
+    const uint64_t total = client_->fileBytesTotal.load();
+    const uint64_t done = client_->fileBytesDone.load();
+    const QString name = QString::fromStdString(client_->currentFileName());
+    const bool active = !name.isEmpty();
+    const double progress = total > 0 ? static_cast<double>(done) / static_cast<double>(total) : 0.0;
+    const int queued = static_cast<int>(client_->fileQueueCount.load());
+    if (active != fileActive_ || name != fileName_ || std::abs(progress - fileProgress_) > 0.001 || queued != fileQueued_) {
+        fileActive_ = active;
+        fileName_ = name;
+        fileProgress_ = progress;
+        fileQueued_ = queued;
+        emit fileTransferChanged();
+    }
 }
 
 void VideoItem::pollClipboard() {
