@@ -1,5 +1,11 @@
 add_executable(remoteflash_host
   main.cpp
+  host_network.cpp
+  input_inject.cpp
+  cursor_shape.cpp
+  device_id.cpp
+  clipboard_sync.cpp
+  file_receiver.cpp
   dxgi_capture.cpp
   nv12_converter.cpp
   ffmpeg_encoder.cpp

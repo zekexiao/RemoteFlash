@@ -25,7 +25,7 @@ set_source_files_properties(qml/shared/Geist.qml PROPERTIES QT_QML_SINGLETON_TYP
 qt_add_executable(remoteflash_client
   main.cpp
   connect_args.h
-  stream_client.h stream_client.cpp
+  stream_client.h stream_client.cpp stream_net.cpp stream_decode.cpp
   video_decoder.h video_decoder.cpp
 )
 
