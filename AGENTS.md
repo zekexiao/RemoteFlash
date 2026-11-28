@@ -2,6 +2,10 @@
 
 LAN remote desktop: Qt 6 + C++20, custom UDP protocol, hardware encode/decode.
 
+## NAT hole punching
+
+Relay pairing is only the rendezvous: `tf_relay` sends `PeerInfo` (magic `TFR1`, type 4) with each peer public endpoint to the other side. The client then dual-sends its hellos (relayed + direct at the host public endpoint, 500 ms cadence for 15 s), and the host sends tiny punch datagrams (`TFR1` type 5) towards the client public endpoint for 10 s — required because the host otherwise never sends first, so its NAT would drop inbound direct traffic. Hello processing on the host prefers direct-sourced hellos over relayed ones so the endpoint cannot flap back and forth during the transition; even after encryption is up via the relay, any AEAD-valid datagram arriving on the direct path upgrades the session endpoint (`upgraded to direct P2P path`), which is safe because only the real host can produce valid ciphertext. Symmetric NATs where the punch never lands simply stay on the relay silently. On loopback the punch always succeeds, which makes the upgrade path testable with the standard three-process loopback setup but says nothing about real NAT behaviour — that still needs two machines behind separate NATs.
+
 ## Layout
 
 - `core/` - `tf_core` static library, no Qt: wire format, packetizer, reassembler, UDP socket, crypto, mailbox, clock.

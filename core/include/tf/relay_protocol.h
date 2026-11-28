@@ -30,6 +30,8 @@ enum class Type : uint8_t {
     LookupId = 3,
     LookupReply = 4,
     LookupPin = 5,
+    PeerInfo = 6,
+    Punch = 7,
 };
 
 enum class Status : uint8_t {
@@ -84,6 +86,27 @@ inline size_t writeRegisterAck(uint8_t* out, Status status) {
     out[4] = static_cast<uint8_t>(Type::RegisterAck);
     out[5] = static_cast<uint8_t>(status);
     return kRegisterAckSize;
+}
+
+// IPv4 endpoint as observed by the relay: 4 address bytes (network order) +
+// 2 port bytes (network order). Sent to both sides of a fresh pairing so they
+// can attempt UDP hole punching; traffic falls back to relay forwarding when
+// the direct path never materializes (e.g. symmetric NAT).
+inline constexpr size_t kPeerInfoSize = kHeaderSize + 6;
+inline constexpr size_t kPunchSize = kHeaderSize;
+
+inline size_t writePeerInfo(uint8_t* out, const uint8_t ipNbo[4], const uint8_t portNbo[2]) {
+    std::memcpy(out, kMagic, 4);
+    out[4] = static_cast<uint8_t>(Type::PeerInfo);
+    std::memcpy(out + 5, ipNbo, 4);
+    std::memcpy(out + 9, portNbo, 2);
+    return kPeerInfoSize;
+}
+
+inline size_t writePunch(uint8_t* out) {
+    std::memcpy(out, kMagic, 4);
+    out[4] = static_cast<uint8_t>(Type::Punch);
+    return kPunchSize;
 }
 
 inline size_t writeLookupReply(uint8_t* out, Status status) {

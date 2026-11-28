@@ -411,9 +411,16 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
     auto updateHello = [&](const Hello& h, const Endpoint& from) {
         std::lock_guard lk(state.m);
         if (state.endpoint != from) {
-            std::printf("client connected: %s\r\n", from.toString().c_str());
-            state.endpoint = from;
-            state.keyRequested = true;
+            // Hole punching: during the transition hellos arrive both relayed
+            // and direct. The direct path always wins; relayed hellos must not
+            // steal the endpoint back.
+            const bool fromRelay = relayEp && from == *relayEp;
+            const bool haveDirect = state.endpoint && !(relayEp && *state.endpoint == *relayEp);
+            if (!(fromRelay && haveDirect)) {
+                std::printf("client connected: %s\r\n", from.toString().c_str());
+                state.endpoint = from;
+                state.keyRequested = true;
+            }
         }
         state.lastHelloUs = nowUs();
         state.keyRequested |= (h.flags & kHelloRequestKeyFrame) != 0;
@@ -490,7 +497,21 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
     // this socket. A collision means another live machine owns our id; brief
     // collisions after our own reboot resolve themselves once the stale entry
     // expires, so only a persistent conflict makes us pick a fresh id.
+    std::optional<Endpoint> punchEp;
+    uint64_t punchUntilUs = 0, lastPunchUs = 0;
     auto handleRelayControl = [&](const uint8_t* data, size_t n) {
+        if (n >= tf::relay::kPeerInfoSize && static_cast<tf::relay::Type>(data[4]) == tf::relay::Type::PeerInfo) {
+            // The relay just paired us with a client: punch towards its public
+            // endpoint for a while so its direct hellos can pass our NAT.
+            Endpoint ep;
+            std::memcpy(&ep.ip, data + 5, 4);
+            ep.port = static_cast<uint16_t>((data[9] << 8) | data[10]);
+            punchEp = ep;
+            punchUntilUs = nowUs() + 10'000'000;
+            lastPunchUs = 0;
+            std::printf("hole punching towards %s\n", ep.toString().c_str());
+            return;
+        }
         if (n < tf::relay::kRegisterAckSize || static_cast<tf::relay::Type>(data[4]) != tf::relay::Type::RegisterAck)
             return;
         if (static_cast<tf::relay::Status>(data[5]) == tf::relay::Status::IdCollision) {
@@ -506,9 +527,26 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         }
     };
 
+    auto sendPunch = [&] {
+        if (!punchEp)
+            return;
+        const uint64_t now = nowUs();
+        if (now > punchUntilUs) {
+            punchEp.reset();
+            return;
+        }
+        if (now - lastPunchUs < 500'000)
+            return;
+        lastPunchUs = now;
+        uint8_t msg[8];
+        const size_t n = tf::relay::writePunch(msg);
+        sock.sendTo(*punchEp, {msg, n});
+    };
+
     while (g_run) {
         pollCursor();
         sendRegistration();
+        sendPunch();
         Endpoint from;
         const int n = sock.recvFrom(from, buf, 10);
         if (n >= 5 && relayEp && from == *relayEp && tf::relay::isControl(buf, static_cast<size_t>(n))) {

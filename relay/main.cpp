@@ -187,6 +187,20 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
                 sockaddr* hostEp = reinterpret_cast<sockaddr*>(&it->second.endpoint);
                 srv.pairings[endpointKey(hostEp)] = toClient;
                 sendTo(srv, reply, tf::relay::writeLookupReply(reply, tf::relay::Status::Ok), from);
+                // Tell both sides each others public endpoint so they can try
+                // UDP hole punching; the relay keeps forwarding in parallel, so
+                // a failed punch costs nothing.
+                const auto sendPeerInfo = [&](const sockaddr* dest, const sockaddr* peer) {
+                    if (peer->sa_family != AF_INET || dest->sa_family != AF_INET)
+                        return;
+                    const auto* p = reinterpret_cast<const sockaddr_in*>(peer);
+                    uint8_t msg[16];
+                    const size_t n = tf::relay::writePeerInfo(msg, reinterpret_cast<const uint8_t*>(&p->sin_addr),
+                                                              reinterpret_cast<const uint8_t*>(&p->sin_port));
+                    sendTo(srv, msg, n, dest);
+                };
+                sendPeerInfo(from, hostEp);
+                sendPeerInfo(hostEp, from);
                 std::printf("paired %s with id %s host %s\n", endpointText(from).c_str(), id.c_str(),
                             endpointText(hostEp).c_str());
             } else {

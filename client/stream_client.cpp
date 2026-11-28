@@ -163,6 +163,12 @@ void StreamClient::netLoop() {
     uint64_t directStartUs = nowUs();
     uint64_t lookupSentUs = 0;  // 0: a wait that has already expired, so the first lookup goes out immediately
 
+    // Hole punching: once the relay tells us the host public endpoint, hellos
+    // go both relayed and direct. Valid traffic on the direct path upgrades the
+    // session; if the punch never lands (symmetric NAT) nothing changes.
+    std::optional<Endpoint> hostDirectEp;
+    uint64_t punchUntilUs = 0;
+
     auto resetHandshake = [&] {
         encrypted = false;
         keys = {};
@@ -180,7 +186,8 @@ void StreamClient::netLoop() {
         lastValidUs = nowUs();
     };
 
-    auto sendPayload = [&](std::span<const uint8_t> payload) {
+    auto sendPayload = [&](std::span<const uint8_t> payload, std::optional<Endpoint> to = std::nullopt) {
+        const Endpoint target = to.value_or(host_);
         uint8_t plainOut[1024];
         ByteWriter w(plainOut);
         write(w, PacketHeader{Channel::Control, 0, 0, seq++});
@@ -188,16 +195,16 @@ void StreamClient::netLoop() {
         if (!w.ok())
             return false;
         if (!encrypted)
-            return sock_.sendTo(host_, {plainOut, w.size()});
+            return sock_.sendTo(target, {plainOut, w.size()});
         uint8_t encryptedOut[1100];
         const size_t n = encryptDatagram(encryptedOut, {plainOut, w.size()}, keys.tx);
-        return n != 0 && sock_.sendTo(host_, {encryptedOut, n});
+        return n != 0 && sock_.sendTo(target, {encryptedOut, n});
     };
-    auto sendMessage = [&](const auto& msg) {
+    auto sendMessage = [&](const auto& msg, std::optional<Endpoint> to = std::nullopt) {
         uint8_t payload[256];
         ByteWriter w(payload);
         write(w, msg);
-        return w.ok() && sendPayload({payload, w.size()});
+        return w.ok() && sendPayload({payload, w.size()}, to);
     };
 
     while (run_) {
@@ -255,6 +262,8 @@ void StreamClient::netLoop() {
                 h.lastFrameId = *last;
             }
             sendMessage(h);
+            if (hostDirectEp && now < punchUntilUs && *hostDirectEp != host_)
+                sendMessage(h, *hostDirectEp);
             lastHelloUs = now;
             if (needKey)
                 lastKeyReqUs = now;
@@ -364,7 +373,15 @@ void StreamClient::netLoop() {
         // traffic; intercept them before the datagram size gate.
         if (relayEnabled_ && n >= static_cast<int>(tf::relay::kHeaderSize) + 1 && from == relayEp_ &&
             tf::relay::isControl(buf, static_cast<size_t>(n))) {
-            if (static_cast<tf::relay::Type>(buf[4]) == tf::relay::Type::LookupReply) {
+            if (static_cast<tf::relay::Type>(buf[4]) == tf::relay::Type::PeerInfo &&
+                n >= static_cast<int>(tf::relay::kPeerInfoSize)) {
+                Endpoint ep;
+                std::memcpy(&ep.ip, buf + 5, 4);
+                ep.port = static_cast<uint16_t>((buf[9] << 8) | buf[10]);
+                hostDirectEp = ep;
+                punchUntilUs = nowUs() + 15'000'000;
+                std::fprintf(stderr, "client: hole punching towards %s\n", ep.toString().c_str());
+            } else if (static_cast<tf::relay::Type>(buf[4]) == tf::relay::Type::LookupReply) {
                 if (static_cast<tf::relay::Status>(buf[5]) == tf::relay::Status::Ok) {
                     if (pathMode != PathMode::Relay) {
                         host_ = relayEp_;
@@ -383,7 +400,8 @@ void StreamClient::netLoop() {
 
         if (!encrypted) {
             constexpr int kKeyReplySize = static_cast<int>(kPacketHeaderSize) + 1 + 2 * kHandshakeKeySize;
-            if (from != host_ || n != kKeyReplySize)
+            const bool fromKnown = from == host_ || (hostDirectEp && from == *hostDirectEp);
+            if (!fromKnown || n != kKeyReplySize)
                 continue;
             ByteReader r({buf, static_cast<size_t>(n)});
             const PacketHeader ph = readPacketHeader(r);
@@ -395,6 +413,10 @@ void StreamClient::netLoop() {
                 continue;
             if (!deriveClientSessionKeys(keys, keyPair, reply.serverPublicKey, pin_))
                 continue;
+            if (hostDirectEp && from == *hostDirectEp && host_ != from) {
+                host_ = from;
+                std::fprintf(stderr, "client: upgraded to direct P2P path\n");
+            }
             encrypted = true;
             lastValidUs = nowUs();
             reassembler = Reassembler();
@@ -406,11 +428,17 @@ void StreamClient::netLoop() {
             continue;
         }
 
-        if (from != host_)
+        if (from != host_ && !(hostDirectEp && from == *hostDirectEp))
             continue;
         const size_t plainLen = decryptDatagram(plain, {buf, static_cast<size_t>(n)}, keys.rx);
         if (!plainLen)
             continue;
+        if (from != host_) {
+            // AEAD-valid traffic on the punched path proves the direct route:
+            // only the real host can produce it, so adopt the endpoint.
+            host_ = from;
+            std::fprintf(stderr, "client: upgraded to direct P2P path\n");
+        }
         lastValidUs = nowUs();
 
         ByteReader r({plain, plainLen});
