@@ -34,6 +34,7 @@
 
   /* ---- window frame ---- */
   .window {
+    position: relative;
     width: 880px;
     height: 560px;
     background: var(--page);
@@ -368,14 +369,16 @@
   }
   .select:focus { border-color: var(--accent); }
   .select-wrap::after {
-    content: "▾";
+    content: "";
     position: absolute;
     right: 9px;
     top: 50%;
     transform: translateY(-50%);
-    color: var(--ink-3);
-    font-size: 11px;
+    width: 10px;
+    height: 10px;
     pointer-events: none;
+    background: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23999999" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>') no-repeat center;
+    background-size: contain;
   }
 
   .check-row { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
@@ -384,6 +387,311 @@
   .check-row .check-sub { font-size: 11px; color: var(--ink-3); margin-top: 1px; }
 
   .unit { font-size: 12px; color: var(--ink-3); flex-shrink: 0; }
+
+
+  /* ---- devices view ---- */
+  .devices-main {
+    flex: 1;
+    padding: 22px 24px;
+    overflow-y: auto;
+    min-width: 0;
+    display: none;
+  }
+  .devices-main.view.active { display: block; }
+  .devices-head {
+    display: flex;
+    align-items: center;
+    margin-bottom: 14px;
+  }
+  .devices-title { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+  .devices-count { font-size: 12px; color: var(--ink-3); margin-left: 8px; font-weight: 400; }
+  .btn-add {
+    margin-left: auto;
+    height: 30px;
+    padding: 0 13px;
+    background: var(--ink);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .btn-add:hover { background: #333; }
+
+  .devices-search {
+    position: relative;
+    margin-bottom: 12px;
+  }
+  .devices-search input {
+    width: 100%;
+    height: 34px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+    padding: 0 12px 0 32px;
+    font-size: 12.5px;
+    outline: none;
+    font-family: inherit;
+  }
+  .devices-search input:focus { border-color: var(--accent); }
+  .devices-search svg {
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 14px;
+    height: 14px;
+    color: var(--ink-3);
+  }
+
+  /* group chips */
+  .group-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .chip {
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: #fff;
+    font-size: 12px;
+    color: var(--ink-2);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-family: inherit;
+  }
+  .chip:hover { border-color: var(--line-hover); }
+  .chip.active {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: #fff;
+  }
+  .chip .n { font-size: 10.5px; opacity: .55; }
+  .chip.ghost {
+    border-style: dashed;
+    color: var(--ink-3);
+    background: transparent;
+  }
+  .chip.ghost:hover { color: var(--ink); border-color: var(--line-hover); }
+
+  /* device list */
+  .device-list {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .device-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 16px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+  }
+  .device-row:hover { background: #fafafa; }
+  .device-row.expanded { background: #fafafa; }
+  .device-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    background: #f5f5f5;
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ink-2);
+    flex-shrink: 0;
+  }
+  .device-icon svg { width: 16px; height: 16px; }
+  .device-main { flex: 1; min-width: 0; }
+  .device-name-row { display: flex; align-items: center; gap: 7px; }
+  .device-name { font-size: 13px; font-weight: 500; }
+  .device-group-tag {
+    font-size: 10.5px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .device-target {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--ink-3);
+    margin-top: 1px;
+  }
+  .device-last {
+    font-size: 11px;
+    color: var(--ink-3);
+    flex-shrink: 0;
+    text-align: right;
+  }
+  .device-quick-connect {
+    height: 26px;
+    padding: 0 12px;
+    background: var(--ink);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    font-family: inherit;
+    opacity: 0;
+    flex-shrink: 0;
+  }
+  .device-row:hover .device-quick-connect { opacity: 1; }
+  .device-quick-connect:hover { background: #333; }
+  .device-chevron {
+    width: 13px;
+    height: 13px;
+    color: var(--ink-3);
+    flex-shrink: 0;
+    transition: transform .15s;
+  }
+  .device-row.expanded .device-chevron { transform: rotate(90deg); }
+
+  /* expanded detail */
+  .device-detail {
+    border-bottom: 1px solid var(--line);
+    background: #fafafa;
+    padding: 4px 16px 14px 60px;
+    display: none;
+  }
+  .device-detail.open { display: block; }
+  .detail-grid {
+    display: flex;
+    gap: 28px;
+    margin-bottom: 4px;
+  }
+  .detail-block { flex: 1; min-width: 0; }
+  .detail-label {
+    font-size: 11px;
+    color: var(--ink-3);
+    margin: 8px 0 4px;
+  }
+  .detail-value {
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .detail-value.mono { font-family: var(--mono); }
+  .detail-note {
+    font-size: 12px;
+    color: var(--ink-2);
+    line-height: 1.5;
+  }
+  .history-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--ink-2);
+    padding: 3px 0;
+  }
+  .history-item .h-time { font-family: var(--mono); font-size: 11.5px; }
+  .history-item .h-dur { color: var(--ink-3); font-size: 11px; margin-left: auto; }
+  .detail-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .btn-secondary {
+    height: 28px;
+    padding: 0 12px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    font-family: inherit;
+    color: var(--ink);
+  }
+  .btn-secondary:hover { border-color: var(--line-hover); }
+  .btn-danger-ghost {
+    height: 28px;
+    padding: 0 12px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    font-family: inherit;
+    color: #ee0000;
+    margin-left: auto;
+  }
+  .btn-danger-ghost:hover { background: #fef2f2; }
+
+  /* device edit dialog */
+  .dialog-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,.32);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 20;
+  }
+  .dialog-overlay.open { display: flex; }
+  .dialog {
+    width: 380px;
+    background: #fff;
+    border-radius: 12px;
+    box-shadow: 0 16px 48px rgba(0,0,0,.2);
+    padding: 20px 22px;
+  }
+  .dialog-title { font-size: 14px; font-weight: 600; margin-bottom: 16px; }
+  .dialog .field { margin-bottom: 12px; }
+  .dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 44px 20px;
+    color: var(--ink-3);
+  }
+  .empty-state .big { font-size: 13px; color: var(--ink-2); margin-bottom: 4px; }
+  .empty-state .small { font-size: 11.5px; }
+
+
+  /* chip right-click context menu */
+  .ctx-menu {
+    position: absolute;
+    display: none;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 8px 28px rgba(0,0,0,.14);
+    padding: 4px;
+    z-index: 30;
+    min-width: 120px;
+  }
+  .ctx-menu.open { display: block; }
+  .ctx-item {
+    padding: 7px 12px;
+    font-size: 12.5px;
+    border-radius: 5px;
+    cursor: pointer;
+    color: var(--ink);
+  }
+  .ctx-item:hover { background: #f5f5f5; }
+  .ctx-item.danger { color: #ee0000; }
+  .ctx-item.danger:hover { background: #fef2f2; }
 
   /* view switching */
   .view { display: none; }
@@ -400,6 +708,11 @@
     <div class="win-controls">— ☐ ✕</div>
   </div>
 
+  <div class="ctx-menu" id="ctxmenu">
+    <div class="ctx-item">重命名分组</div>
+    <div class="ctx-item danger">删除分组</div>
+  </div>
+
   <div class="body">
     <!-- sidebar -->
     <div class="sidebar">
@@ -408,8 +721,8 @@
         主页
       </div>
       <div class="nav-item">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
-        历史
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        设备
       </div>
       <div class="nav-item">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 004.6 15a1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.6a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0019.4 9c.14.31.22.65.22 1"/></svg>
@@ -502,6 +815,189 @@
         <div class="spacer"></div>
       </div>
 
+    </div>
+
+    <!-- main: devices view -->
+    <div class="devices-main view" id="view-devices">
+      <div class="devices-head">
+        <div class="devices-title">设备<span class="devices-count">5 台</span></div>
+        <button class="btn-add" onclick="document.getElementById('dlg').classList.add('open')">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
+          添加设备
+        </button>
+      </div>
+
+      <div class="devices-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <input placeholder="搜索名称或地址" id="searchBox">
+      </div>
+
+      <div class="group-chips" id="chips">
+        <button class="chip active">全部 <span class="n">5</span></button>
+        <button class="chip" data-custom="1">办公室 <span class="n">2</span></button>
+        <button class="chip" data-custom="1">家里 <span class="n">2</span></button>
+        <button class="chip">未分组 <span class="n">1</span></button>
+        <button class="chip ghost">+ 新分组</button>
+      </div>
+
+      <div class="device-list" id="devlist">
+
+        <!-- device row: expanded example -->
+        <div class="device-row expanded" data-group="办公室" onclick="toggleRow(this)">
+          <div class="device-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          </div>
+          <div class="device-main">
+            <div class="device-name-row">
+              <span class="device-name">设计部-主力机</span>
+              <span class="device-group-tag">办公室</span>
+            </div>
+            <div class="device-target">482 916 305</div>
+          </div>
+          <div class="device-last">今天 14:32</div>
+          <button class="device-quick-connect" onclick="event.stopPropagation()">连接</button>
+          <svg class="device-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+        </div>
+        <div class="device-detail open">
+          <div class="detail-grid">
+            <div class="detail-block">
+              <div class="detail-label">保存的密码</div>
+              <div class="detail-value mono">••••••
+                <button class="icon-btn" title="显示"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              </div>
+              <div class="detail-label">备注</div>
+              <div class="detail-note">工位靠窗第二台，4K 显示器，下班后会关机</div>
+            </div>
+            <div class="detail-block">
+              <div class="detail-label">连接历史 · 23 次</div>
+              <div class="history-item"><span class="h-time">今天 14:32</span></div>
+              <div class="history-item"><span class="h-time">今天 09:15</span></div>
+              <div class="history-item"><span class="h-time">昨天 16:03</span></div>
+              <div class="history-item"><span class="h-time">周一 10:40</span></div>
+            </div>
+          </div>
+          <div class="detail-actions">
+            <button class="btn-secondary" onclick="document.getElementById('dlg').classList.add('open')">编辑</button>
+            <button class="btn-secondary">复制 ID</button>
+            <button class="btn-danger-ghost">删除设备</button>
+          </div>
+        </div>
+
+        <!-- normal rows -->
+        <div class="device-row" data-group="办公室" onclick="toggleRow(this)">
+          <div class="device-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          </div>
+          <div class="device-main">
+            <div class="device-name-row">
+              <span class="device-name">会议室投影主机</span>
+              <span class="device-group-tag">办公室</span>
+            </div>
+            <div class="device-target">192.168.1.23</div>
+          </div>
+          <div class="device-last">昨天 16:03</div>
+          <button class="device-quick-connect" onclick="event.stopPropagation()">连接</button>
+          <svg class="device-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+        </div>
+        <div class="device-detail">
+          <div class="detail-grid">
+            <div class="detail-block">
+              <div class="detail-label">保存的密码</div>
+              <div class="detail-value mono">未保存</div>
+              <div class="detail-label">备注</div>
+              <div class="detail-note">—</div>
+            </div>
+            <div class="detail-block">
+              <div class="detail-label">连接历史 · 8 次</div>
+              <div class="history-item"><span class="h-time">昨天 16:03</span></div>
+              <div class="history-item"><span class="h-time">上周五 11:20</span></div>
+            </div>
+          </div>
+          <div class="detail-actions">
+            <button class="btn-secondary">编辑</button>
+            <button class="btn-secondary">复制 ID</button>
+            <button class="btn-danger-ghost">删除设备</button>
+          </div>
+        </div>
+
+        <div class="device-row" data-group="家里" onclick="toggleRow(this)">
+          <div class="device-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          </div>
+          <div class="device-main">
+            <div class="device-name-row">
+              <span class="device-name">书房 PC</span>
+              <span class="device-group-tag">家里</span>
+            </div>
+            <div class="device-target">104 882 617</div>
+          </div>
+          <div class="device-last">周一 21:47</div>
+          <button class="device-quick-connect" onclick="event.stopPropagation()">连接</button>
+          <svg class="device-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+        </div>
+        <div class="device-detail"></div>
+
+        <div class="device-row" data-group="家里" onclick="toggleRow(this)">
+          <div class="device-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          </div>
+          <div class="device-main">
+            <div class="device-name-row">
+              <span class="device-name">客厅 HTPC</span>
+              <span class="device-group-tag">家里</span>
+            </div>
+            <div class="device-target">730 511 209</div>
+          </div>
+          <div class="device-last">两周前</div>
+          <button class="device-quick-connect" onclick="event.stopPropagation()">连接</button>
+          <svg class="device-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+        </div>
+        <div class="device-detail"></div>
+
+        <div class="device-row" data-group="未分组" onclick="toggleRow(this)">
+          <div class="device-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          </div>
+          <div class="device-main">
+            <div class="device-name-row">
+              <span class="device-name">192.168.1.40</span>
+            </div>
+            <div class="device-target">192.168.1.40</div>
+          </div>
+          <div class="device-last">三周前</div>
+          <button class="device-quick-connect" onclick="event.stopPropagation()">连接</button>
+          <svg class="device-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+        </div>
+        <div class="device-detail"></div>
+
+      </div>
+    </div>
+
+    <!-- device edit/add dialog -->
+    <div class="dialog-overlay" id="dlg" onclick="if(event.target===this)this.classList.remove('open')">
+      <div class="dialog">
+        <div class="dialog-title">添加设备</div>
+        <label class="field-label">名称</label>
+        <input class="field" placeholder=" optional，默认使用地址">
+        <label class="field-label">设备 ID 或 IP 地址</label>
+        <input class="field mono" placeholder="482 916 305 或 192.168.1.23">
+        <label class="field-label">密码</label>
+        <input class="field mono" type="password" placeholder="留空则每次连接时输入">
+        <label class="field-label">分组</label>
+        <div class="select-wrap" style="margin-bottom:12px">
+          <select class="select" style="height:34px">
+            <option>未分组</option>
+            <option>办公室</option>
+            <option>家里</option>
+          </select>
+        </div>
+        <label class="field-label">备注</label>
+        <input class="field" placeholder="可选">
+        <div class="dialog-actions">
+          <button class="btn-secondary" onclick="document.getElementById('dlg').classList.remove('open')">取消</button>
+          <button class="btn-add" style="margin-left:0" onclick="document.getElementById('dlg').classList.remove('open')">保存</button>
+        </div>
+      </div>
     </div>
 
     <!-- main: settings view -->
@@ -634,7 +1130,7 @@
 <script>
 // Sidebar navigation switches the mocked views, approximating the real shell.
 const navs = document.querySelectorAll('.nav-item');
-const views = { '主页': 'view-home', '设置': 'view-settings' };
+const views = { '主页': 'view-home', '设备': 'view-devices', '设置': 'view-settings' };
 navs.forEach(n => {
   const label = n.textContent.trim();
   n.addEventListener('click', () => {
@@ -643,6 +1139,54 @@ navs.forEach(n => {
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     const id = views[label];
     if (id) document.getElementById(id).classList.add('active');
+  });
+});
+
+// device row expand/collapse: the detail element is the row's next sibling
+function toggleRow(row) {
+  row.classList.toggle('expanded');
+  const detail = row.nextElementSibling;
+  if (detail && detail.classList.contains('device-detail'))
+    detail.classList.toggle('open');
+}
+
+// group chip filtering
+document.querySelectorAll('#chips .chip:not(.ghost)').forEach(chip => {
+  chip.addEventListener('click', () => {
+    document.querySelectorAll('#chips .chip').forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+    const group = chip.textContent.trim().replace(/\s*×$/, '').replace(/\s*\d+\s*$/, '').trim();
+    document.querySelectorAll('.device-row').forEach(row => {
+      const show = group === '全部' || row.dataset.group === group;
+      row.style.display = show ? '' : 'none';
+      const detail = row.nextElementSibling;
+      if (detail && detail.classList.contains('device-detail')) {
+        if (!show) detail.classList.remove('open');
+        detail.style.display = show ? '' : 'none';
+      }
+    });
+  });
+});
+
+// group chip context menu (rename/delete); only user-created groups have one
+const ctxmenu = document.getElementById('ctxmenu');
+document.querySelectorAll('#chips .chip[data-custom]').forEach(chip => {
+  chip.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    const win = document.querySelector('.window').getBoundingClientRect();
+    ctxmenu.style.left = (e.clientX - win.left) + 'px';
+    ctxmenu.style.top = (e.clientY - win.top) + 'px';
+    ctxmenu.classList.add('open');
+  });
+});
+document.addEventListener('click', () => ctxmenu.classList.remove('open'));
+
+// search filtering
+document.getElementById('searchBox').addEventListener('input', e => {
+  const q = e.target.value.trim().toLowerCase();
+  document.querySelectorAll('.device-row').forEach(row => {
+    const hay = row.textContent.toLowerCase();
+    row.style.display = !q || hay.includes(q) ? '' : 'none';
   });
 });
 </script>

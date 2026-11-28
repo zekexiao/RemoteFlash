@@ -37,10 +37,10 @@ Rectangle {
 
         NavItem {
             Layout.fillWidth: true
-            text: "历史"
-            iconSource: Qt.resolvedUrl("icons/nav-history.svg")
-            active: sidebar.page === "history"
-            onClicked: sidebar.navigate("history")
+            text: "设备"
+            iconSource: Qt.resolvedUrl("icons/nav-devices.svg")
+            active: sidebar.page === "devices"
+            onClicked: sidebar.navigate("devices")
         }
 
         NavItem {

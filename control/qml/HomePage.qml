@@ -58,8 +58,8 @@ Item {
         }
     }
 
-    HistoryModel {
-        id: historyModel
+    DeviceModel {
+        id: deviceModel
     }
 
     RelayProbe {
@@ -91,7 +91,7 @@ Item {
             return;
         }
         persisted.savedHost = target;
-        historyModel.add(target, password, isId);
+        deviceModel.touch(target, password, isId);
         sessions.launch(target, isId ? "" : target, persisted.savedClientPort, password,
                         persisted.savedRelay, isId ? target : "", persisted.savedForceRelay);
     }
@@ -122,18 +122,18 @@ Item {
         visible: home.page === "home"
         backend: hostBackend
         settings: persisted
-        history: historyModel
+        history: deviceModel
         initialTarget: home.initialHost.length > 0 ? home.initialHost : persisted.savedHost
         initialPassword: home.initialPassword
         onConnectRequested: function(target, password) { home.connectToTarget(target, password); }
         onCopyRequested: function(text) { home.copyToClipboard(text); }
     }
 
-    HistoryView {
-        id: historyView
+    DevicesView {
+        id: devicesView
         anchors.fill: parent
-        visible: home.page === "history"
-        model: historyModel
+        visible: home.page === "devices"
+        model: deviceModel
         onConnectRequested: function(target, password) { home.connectToTarget(target, password); }
     }
 

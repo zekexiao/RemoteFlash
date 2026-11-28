@@ -41,7 +41,9 @@ def find_window(title):
         if ln:
             buf = ctypes.create_unicode_buffer(ln + 1)
             u.GetWindowTextW(h, buf, ln + 1)
-            if title in buf.value:
+            if buf.value == title:
+                found.insert(0, h)
+            elif title in buf.value:
                 found.append(h)
         return True
     u.EnumWindows(CB(cb), 0)

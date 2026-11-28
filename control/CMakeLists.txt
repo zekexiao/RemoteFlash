@@ -80,7 +80,9 @@ qt_add_qml_module(remoteflash
     qml/HomePage.qml
     qml/Sidebar.qml
     qml/HomeView.qml
-    qml/HistoryView.qml
+    qml/DevicesView.qml
+    qml/DeviceRow.qml
+    qml/GroupChip.qml
     qml/SettingsView.qml
     qml/TitleButton.qml
     qml/IconButton.qml
@@ -94,9 +96,12 @@ qt_add_qml_module(remoteflash
     qml/icons/icon-eye.svg
     qml/icons/icon-eye-off.svg
     qml/icons/icon-refresh.svg
+    qml/icons/icon-device.svg
+    qml/icons/icon-chevron.svg
+    qml/icons/nav-devices.svg
   SOURCES
     host_process.h host_process.cpp
-    history_model.h
+    device_model.h
     relay_probe.h
     session_launcher.h
 )
