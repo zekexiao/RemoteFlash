@@ -278,12 +278,16 @@ accepted everywhere (was: exactly 6 digits).
 
 ## Mobile (Android)
 
-- `mobile/android/`: Kotlin/Compose control-end client. Native core reuses
-  core/ + session/ sources cross-compiled via NDK. Decode: MediaCodec zero-copy
-  to SurfaceView. Deps: libsodium/libuv prebuilt in `mobile/android/vcpkg_installed`
+- `mobile/flutter_app/`: Flutter control-end client. dart:ffi bindings (rf_ffi.cpp)
+  wrap the same C++ core; decode is still MediaCodec zero-copy, outputting to a
+  SurfaceTextureEntry texture registered with the Flutter engine (no GPU->CPU copy
+  despite the framework). MainActivity owns the texture/surface bridging.
+  (Replaced the earlier Kotlin/Compose client, which was removed.)
+- Deps: libsodium/libuv prebuilt in `mobile/vcpkg_installed/arm64-android`
   (vcpkg arm64-android triplet), linked by direct archive path in CMakeLists
   (find_package breaks under NDK find-root rules; vcpkg toolchain conflicts
-  with AGP's forced toolchain).
+  with AGP's forced toolchain). Build with --target-platform android-arm64:
+  abiFilters alone does not stop AGP from building armeabi-v7a.
 - Build: gradle 9.3.1 dist cached in ~/.gradle/wrapper/dists (no wrapper in repo);
   JAVA_HOME must point to jdk 17 in ~/.gradle/jdks; local.properties carries sdk.dir.
 - Emulator testing is fully automatable: adb install, am start, input tap/text

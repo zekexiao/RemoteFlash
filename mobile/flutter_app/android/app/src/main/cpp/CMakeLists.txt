@@ -11,7 +11,7 @@ get_filename_component(REMOTEFLASH_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../..
 # installed tree. Linked by direct path rather than find_package: cross-build
 # find-root-path rules make config discovery fragile, and the archives are
 # fixed files that never move.
-set(VCPKG_ANDROID "${REMOTEFLASH_ROOT}/mobile/android/vcpkg_installed/arm64-android")
+set(VCPKG_ANDROID "${REMOTEFLASH_ROOT}/mobile/vcpkg_installed/arm64-android")
 add_library(remoteflash_sodium STATIC IMPORTED GLOBAL)
 set_target_properties(remoteflash_sodium PROPERTIES
   IMPORTED_LOCATION "${VCPKG_ANDROID}/lib/libsodium.a"
