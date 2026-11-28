@@ -173,3 +173,8 @@ eset(); both endpoints reset Tx/Rx on the rising edge of session encryption so n
 5. Transfer cancellation and pause; per-transfer speed in the progress UI.
 6. Multi-file parallelism (the wire format already carries fileId; the
    sender serializes strictly for simplicity).
+
+## Build output layout
+
+- Everything runnable lands in `build/win-release/bin`: all six executables (tf_main/tf_client/tf_host/tf_master/tf_forwarder/tf_core_tests) plus every runtime DLL (Qt, FFmpeg, libuv, libsodium) and the Qt plugin directories - the directory is directly usable and shippable as-is. Debug symbols go to `build/win-release/symbols` instead.
+- Incremental linking is off (`/INCREMENTAL:NO`) because .ilk files would litter bin; windeployqt runs with `--no-compiler-runtime` so the VC++ redist installer does not pollute the output either. Machines without the MSVC runtime need the vcredist installed - practically universal, but note it when distributing.

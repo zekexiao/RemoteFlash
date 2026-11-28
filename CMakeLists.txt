@@ -8,7 +8,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 if(MSVC)
   add_compile_options(/W4 /utf-8 /permissive-)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+  # Incremental linking litters the unified output directory with .ilk files.
+  add_link_options(/INCREMENTAL:NO)
 endif()
+
+# All executables and their runtime DLLs land in one directory so the output
+# is directly usable/shippable; debug symbols are kept apart.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_PDB_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/symbols)
 
 option(TF_BUILD_HOST "Build the host (controlled side)" ${WIN32})
 option(TF_BUILD_CLIENT "Build the Qt client (controlling side)" ON)

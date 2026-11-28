@@ -87,7 +87,7 @@ if(WIN32)
   foreach(deploy_target tf_client tf_main)
     add_custom_command(TARGET ${deploy_target} POST_BUILD
       COMMAND "${_tf_qt_bin}/windeployqt.exe" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --verbose 0
-              --no-translations --no-system-d3d-compiler --no-opengl-sw --compiler-runtime
+              --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime
               "$<TARGET_FILE:${deploy_target}>"
     )
   endforeach()

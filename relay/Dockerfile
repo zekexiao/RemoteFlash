@@ -26,8 +26,8 @@ FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libuv1 libsodium23 \
  && rm -rf /var/lib/apt/lists/*
-COPY --from=build /src/build/relay/tf_master /usr/local/bin/tf_master
-COPY --from=build /src/build/relay/tf_forwarder /usr/local/bin/tf_forwarder
+COPY --from=build /src/build/bin/tf_master /usr/local/bin/tf_master
+COPY --from=build /src/build/bin/tf_forwarder /usr/local/bin/tf_forwarder
 
 # 47810/udp: master discovery. 47811/udp: forwarder data plane.
 EXPOSE 47810/udp 47811/udp
