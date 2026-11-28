@@ -1,9 +1,11 @@
 #include <QCommandLineParser>
-#include <QGuiApplication>
+#include <QApplication>
 #include <QLibraryInfo>
+#include <QMenu>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSystemTrayIcon>
 
 #include "connect_args.h"
 
@@ -12,7 +14,7 @@
 // window closing ends the process. Isolating sessions this way means a
 // decoder or driver crash only takes down its own window.
 int main(int argc, char* argv[]) {
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("remoteflash"));
     QCoreApplication::setOrganizationName(QStringLiteral("remoteflash"));
     QQuickStyle::setStyle(QStringLiteral("Material"));
@@ -49,5 +51,40 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("forceRelay"), args.forceRelay},
     });
     engine.loadFromModule("remoteflash", "SessionWindow");
+    if (engine.rootObjects().isEmpty())
+        return 1;
+
+    // System tray: left click toggles the session window, the menu offers the
+    // same explicitly plus quit. Closing the window still ends the process
+    // (one process per session), so the tray never outlives its window.
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    const QIcon icon(QStringLiteral(":/icons/appicon.png"));
+    app.setWindowIcon(icon);
+
+    QSystemTrayIcon tray(icon);
+    QMenu trayMenu;
+    QAction* toggleAction = trayMenu.addAction(QStringLiteral("显示/隐藏窗口"));
+    QAction* quitAction = trayMenu.addAction(QStringLiteral("退出"));
+    tray.setContextMenu(&trayMenu);
+    tray.setToolTip(QStringLiteral("remoteflash - %1").arg(target));
+
+    auto toggleWindow = [window] {
+        if (!window)
+            return;
+        window->setVisible(!window->isVisible());
+        if (window->isVisible())
+            window->requestActivate();
+    };
+    QObject::connect(&tray, &QSystemTrayIcon::activated, &app,
+                     [toggleWindow](QSystemTrayIcon::ActivationReason reason) {
+                         if (reason == QSystemTrayIcon::Trigger)
+                             toggleWindow();
+                     });
+    QObject::connect(toggleAction, &QAction::triggered, &app, toggleWindow);
+    QObject::connect(quitAction, &QAction::triggered, &app, [] {
+        QCoreApplication::quit();
+    });
+    tray.show();
+
     return app.exec();
 }

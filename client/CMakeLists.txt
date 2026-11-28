@@ -1,4 +1,4 @@
-find_package(Qt6 6.7 REQUIRED COMPONENTS Quick GuiPrivate ShaderTools QuickControls2 Network)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Quick GuiPrivate ShaderTools QuickControls2 Network Widgets)
 qt_standard_project_setup(REQUIRES 6.7)
 qt_policy(SET QTP0004 NEW)
 
@@ -40,7 +40,14 @@ qt_add_executable(remoteflash_client
   main.cpp
   desktop_decoder.h desktop_decoder.cpp
   video_decoder.h video_decoder.cpp
+  appicon.qrc
 )
+if(WIN32)
+  # GUI subsystem: a console-subsidiary build flashes a console window at
+  # startup. resources.rc embeds the exe icon; AUTORCC picks up the qrc.
+  set_target_properties(remoteflash_client PROPERTIES WIN32_EXECUTABLE TRUE)
+  target_sources(remoteflash_client PRIVATE resources.rc)
+endif()
 
 qt_add_qml_module(remoteflash_client
   URI remoteflash
@@ -66,7 +73,7 @@ qt6_add_shaders(remoteflash_client "remoteflash_client_shaders"
 )
 
 target_include_directories(remoteflash_client PRIVATE ${CMAKE_SOURCE_DIR}/shared)
-target_link_libraries(remoteflash_client PRIVATE remoteflash_core remoteflash_session remoteflash_ffmpeg Qt6::Quick Qt6::GuiPrivate Qt6::QuickControls2 Qt6::Network)
+target_link_libraries(remoteflash_client PRIVATE remoteflash_core remoteflash_session remoteflash_ffmpeg Qt6::Quick Qt6::GuiPrivate Qt6::QuickControls2 Qt6::Network Qt6::Widgets)
 
 if(WIN32)
   target_link_libraries(remoteflash_client PRIVATE d3d11 dxguid)
