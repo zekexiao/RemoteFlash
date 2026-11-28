@@ -1,4 +1,4 @@
-#include "tf/udp_socket.h"
+#include "mslink/udp_socket.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -16,7 +16,7 @@ using socklen_type = int;
 using socklen_type = socklen_t;
 #endif
 
-namespace tf {
+namespace mslink {
 
 namespace {
 
@@ -137,4 +137,4 @@ int UdpSocket::recvFrom(Endpoint& from, std::span<uint8_t> buf, int timeoutMs) {
     return static_cast<int>(n);
 }
 
-}  // namespace tf
+}  // namespace mslink

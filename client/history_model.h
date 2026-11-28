@@ -10,7 +10,7 @@
 #include <QtQml/qqmlregistration.h>
 
 // One entry per successful connect attempt, most recent first, persisted as
-// JSON under %APPDATA%/TypeFast. Reconnecting the same target moves it to the
+// JSON under %APPDATA%/mslink. Reconnecting the same target moves it to the
 // top instead of duplicating it.
 class HistoryModel : public QAbstractListModel {
     Q_OBJECT

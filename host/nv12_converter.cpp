@@ -2,7 +2,7 @@
 
 using Microsoft::WRL::ComPtr;
 
-namespace tf {
+namespace mslink {
 
 void Nv12Converter::reset() {
     inViews_.clear();
@@ -74,4 +74,4 @@ bool Nv12Converter::convert(ID3D11Texture2D* src, ID3D11Texture2D* dst) {
     return SUCCEEDED(vctx_->VideoProcessorBlt(vp_.Get(), out.Get(), 0, 1, &s));
 }
 
-}  // namespace tf
+}  // namespace mslink

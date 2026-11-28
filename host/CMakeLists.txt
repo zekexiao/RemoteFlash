@@ -1,7 +1,7 @@
-add_executable(tf_host
+add_executable(mslink_host
   main.cpp
   dxgi_capture.cpp
   nv12_converter.cpp
   ffmpeg_encoder.cpp
 )
-target_link_libraries(tf_host PRIVATE tf_core tf_ffmpeg d3d11 dxgi dxguid winmm ole32)
+target_link_libraries(mslink_host PRIVATE mslink_core mslink_ffmpeg d3d11 dxgi dxguid winmm ole32)

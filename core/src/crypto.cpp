@@ -1,12 +1,12 @@
-#include "tf/crypto.h"
+#include "mslink/crypto.h"
 
 #include <sodium.h>
 
 #include <cstring>
 
-#include "tf/protocol.h"
+#include "mslink/protocol.h"
 
-namespace tf {
+namespace mslink {
 
 namespace {
 
@@ -97,4 +97,4 @@ size_t decryptDatagram(std::span<uint8_t> out, std::span<const uint8_t> encrypte
     return kPacketHeaderSize + static_cast<size_t>(plainLen);
 }
 
-}  // namespace tf
+}  // namespace mslink

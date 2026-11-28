@@ -13,7 +13,7 @@ extern "C" {
 #include <libavutil/opt.h>
 }
 
-namespace tf {
+namespace mslink {
 
 namespace {
 
@@ -198,4 +198,4 @@ bool FfmpegEncoder::poll(const Output& out) {
     }
 }
 
-}  // namespace tf
+}  // namespace mslink

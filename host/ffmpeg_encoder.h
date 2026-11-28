@@ -8,14 +8,14 @@
 #include <span>
 #include <string>
 
-#include "tf/protocol.h"
+#include "mslink/protocol.h"
 
 struct AVBufferRef;
 struct AVCodecContext;
 struct AVFrame;
 struct AVPacket;
 
-namespace tf {
+namespace mslink {
 
 struct EncoderConfig {
     int width = 0;
@@ -72,4 +72,4 @@ private:
     std::string name_;
 };
 
-}  // namespace tf
+}  // namespace mslink

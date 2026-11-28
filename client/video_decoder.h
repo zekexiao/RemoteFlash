@@ -4,14 +4,14 @@
 #include <cstdint>
 #include <memory>
 
-#include "tf/reassembler.h"
+#include "mslink/reassembler.h"
 
 struct AVBufferRef;
 struct AVCodecContext;
 struct AVFrame;
 struct AVPacket;
 
-namespace tf {
+namespace mslink {
 
 // A decoded picture that stays on the GPU. For D3D11, frame->data[0] is the
 // ID3D11Texture2D* (an NV12 texture array) and frame->data[1] the array slice.
@@ -53,4 +53,4 @@ private:
     std::array<uint64_t, 64> captureTs_{};
 };
 
-}  // namespace tf
+}  // namespace mslink

@@ -1,12 +1,12 @@
 import QtCore
 import QtQuick
 import QtQuick.Controls
-import TypeFastMain
+import mslinkmain
 
 // Control-center shell: owns the backend objects (settings, host process,
 // history, relay probe, session launcher) and switches between the home,
 // history and settings views. All visual styling lives in the shared Geist
-// components compiled into every TypeFast module.
+// components compiled into every mslink module.
 Item {
     id: home
 
@@ -18,7 +18,7 @@ Item {
 
     Settings {
         id: persisted
-        category: "TypeFast"
+        category: "mslink"
         property string savedHost: ""
         property int savedClientPort: 47800
         property int savedHostPort: 47800

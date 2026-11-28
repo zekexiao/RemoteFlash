@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
-import TypeFast
+import mslink
 
 // One independent top-level window per remote session, Sunlogin-style: it can
 // be maximized, fullscreened (F11) and moved across monitors on its own. The
@@ -24,7 +24,7 @@ ApplicationWindow {
     height: 800
     visible: true
     color: "black"
-    title: "TypeFast - " + target
+    title: "mslink - " + target
 
     Material.theme: Material.Light
     Material.accent: "#0070f3"

@@ -5,7 +5,7 @@
 
 #include <unordered_map>
 
-namespace tf {
+namespace mslink {
 
 // GPU BGRA -> NV12 (BT.709, limited range) using the D3D11 video processor.
 class Nv12Converter {
@@ -24,4 +24,4 @@ private:
     std::unordered_map<ID3D11Texture2D*, Microsoft::WRL::ComPtr<ID3D11VideoProcessorOutputView>> outViews_;
 };
 
-}  // namespace tf
+}  // namespace mslink

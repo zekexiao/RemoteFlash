@@ -10,7 +10,7 @@
 #endif
 
 // Owns the session processes spawned by the control center. Each session is a
-// separate tf_client.exe --session process, so a decoder/driver crash takes
+// separate mslink_client.exe --session process, so a decoder/driver crash takes
 // down only that one window. The model feeds the sidebar session list; rows
 // disappear when the process exits for any reason.
 class SessionLauncher : public QAbstractListModel {
@@ -65,9 +65,9 @@ public:
         if (forceRelay)
             args << QStringLiteral("--force-relay");
 
-        // tf_client.exe is the pure session process; it sits next to tf_main.
+        // mslink_client.exe is the pure session process; it sits next to mslink.
         auto* process = new QProcess(this);
-        process->setProgram(QCoreApplication::applicationDirPath() + QStringLiteral("/tf_client.exe"));
+        process->setProgram(QCoreApplication::applicationDirPath() + QStringLiteral("/mslink_client.exe"));
         process->setArguments(args);
 
         const int row = static_cast<int>(sessions_.size());

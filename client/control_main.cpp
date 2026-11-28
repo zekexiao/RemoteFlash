@@ -6,20 +6,20 @@
 
 #include "connect_args.h"
 
-// tf_main is the control center: a small management window with the sidebar
+// mslink is the control center: a small management window with the sidebar
 // (home/history/settings, session list, relay status). It contains no video
-// pipeline at all; connections are separate tf_client processes.
+// pipeline at all; connections are separate mslink_client processes.
 int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
-    QCoreApplication::setApplicationName(QStringLiteral("TypeFast"));
-    QCoreApplication::setOrganizationName(QStringLiteral("TypeFast"));
+    QCoreApplication::setApplicationName(QStringLiteral("mslink"));
+    QCoreApplication::setOrganizationName(QStringLiteral("mslink"));
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
     QCommandLineParser parser;
     parser.addHelpOption();
-    tfcli::addConnectOptions(parser);
+    mslinkcli::addConnectOptions(parser);
     parser.process(app);
-    const tfcli::ConnectArgs args = tfcli::connectArgsFrom(parser);
+    const mslinkcli::ConnectArgs args = mslinkcli::connectArgsFrom(parser);
     if (args.pinProvided && args.pin.size() != 6)
         parser.showHelp(2);
     const QString initialHost = (args.pinProvided || args.hostProvided) ? args.host : QString();
@@ -37,6 +37,6 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("initialForceRelay"), args.forceRelay},
         {QStringLiteral("autoConnect"), args.pinProvided},
     });
-    engine.loadFromModule("TypeFastMain", "Main");
+    engine.loadFromModule("mslinkmain", "Main");
     return app.exec();
 }

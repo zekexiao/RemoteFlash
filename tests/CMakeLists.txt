@@ -1,3 +1,3 @@
-add_executable(tf_core_tests core_tests.cpp)
-target_link_libraries(tf_core_tests PRIVATE tf_core)
-add_test(NAME tf_core_tests COMMAND tf_core_tests)
+add_executable(mslink_tests core_tests.cpp)
+target_link_libraries(mslink_tests PRIVATE mslink_core)
+add_test(NAME mslink_tests COMMAND mslink_tests)

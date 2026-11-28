@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace tf {
+namespace mslink {
 
 // Sliding-window replay filter for a monotonically increasing packet sequence.
 // Bit 0 of the bitmap represents the highest sequence seen so far; packets up
@@ -45,4 +45,4 @@ private:
     uint64_t bits_ = 0;
 };
 
-}  // namespace tf
+}  // namespace mslink

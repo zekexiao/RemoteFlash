@@ -7,21 +7,21 @@
 
 #include "connect_args.h"
 
-// tf_client is a pure session process: one process per remote connection,
-// spawned by the tf_main control center (or by hand for scripting). The
+// mslink_client is a pure session process: one process per remote connection,
+// spawned by the mslink control center (or by hand for scripting). The
 // window closing ends the process. Isolating sessions this way means a
 // decoder or driver crash only takes down its own window.
 int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
-    QCoreApplication::setApplicationName(QStringLiteral("TypeFast"));
-    QCoreApplication::setOrganizationName(QStringLiteral("TypeFast"));
+    QCoreApplication::setApplicationName(QStringLiteral("mslink"));
+    QCoreApplication::setOrganizationName(QStringLiteral("mslink"));
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
     QCommandLineParser parser;
     parser.addHelpOption();
-    tfcli::addConnectOptions(parser);
+    mslinkcli::addConnectOptions(parser);
     parser.process(app);
-    const tfcli::ConnectArgs args = tfcli::connectArgsFrom(parser);
+    const mslinkcli::ConnectArgs args = mslinkcli::connectArgsFrom(parser);
     if (!args.pinProvided || args.pin.size() != 6)
         parser.showHelp(2);
 
@@ -47,6 +47,6 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("remoteId"), args.id},
         {QStringLiteral("forceRelay"), args.forceRelay},
     });
-    engine.loadFromModule("TypeFast", "SessionWindow");
+    engine.loadFromModule("mslink", "SessionWindow");
     return app.exec();
 }

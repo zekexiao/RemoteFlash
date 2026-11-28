@@ -1,9 +1,9 @@
-#include "tf/reassembler.h"
+#include "mslink/reassembler.h"
 
 #include <algorithm>
 #include <cstring>
 
-namespace tf {
+namespace mslink {
 
 void Reassembler::reset() {
     slots_.clear();
@@ -191,4 +191,4 @@ void Reassembler::drain(std::vector<CompleteFrame>& out) {
     }
 }
 
-}  // namespace tf
+}  // namespace mslink

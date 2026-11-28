@@ -1,4 +1,4 @@
-# TypeFast
+# mslink
 
 低延迟远程桌面：Windows 端（Qt 6 + C++20）+ 自建中继基础设施（可 Docker 部署）。自定义 UDP 协议、硬件编解码、端到端加密、NAT 打洞。
 
@@ -17,32 +17,32 @@
 
 ```
 ┌──────────────── Windows 端 ────────────────┐   ┌──────────── 中继基础设施（Linux/Docker）────────────┐
-│  tf_main.exe   控制台（管理/设置/历史/会话） │   │  tf_master     发现服务：注册/查找/配对协调         │
-│  tf_client.exe 会话进程（每个连接一个）      │   │  tf_forwarder  转发服务：纯数据平面，可开 N 台      │
-│  tf_host.exe   共享后台（采集/编码/注入）    │   │                无状态，从 Bind 数据报自学配对       │
+│  mslink.exe   控制台（管理/设置/历史/会话） │   │  mslink_master     发现服务：注册/查找/配对协调         │
+│  mslink_client.exe 会话进程（每个连接一个）      │   │  mslink_forwarder  转发服务：纯数据平面，可开 N 台      │
+│  mslink_host.exe   共享后台（采集/编码/注入）    │   │                无状态，从 Bind 数据报自学配对       │
 └─────────────────────────────────────────────┘   └────────────────────────────────────────────────────┘
 ```
 
-进程隔离是刻意的：`tf_main` 不含任何视频管线，一路会话的解码器/驱动崩溃只影响它自己的窗口。
+进程隔离是刻意的：`mslink` 不含任何视频管线，一路会话的解码器/驱动崩溃只影响它自己的窗口。
 
 ## 快速开始
 
 ### 1. 部署中继（一台有公网 IP 的 VPS）
 
 ```bash
-git clone <repo> && cd TypeFast
-TF_PUBLIC_IP=<VPS公网IP> docker compose up -d
+git clone <repo> && cd mslink
+MSLINK_PUBLIC_IP=<VPS公网IP> docker compose up -d
 ```
 
-这会启动一个 master（UDP 47810）+ 两个 forwarder（UDP 47811/47812）。小规模用也可以只保留一个 forwarder；大规模时把 forwarder 分散到多台 VPS，各自 `tf_forwarder --master <master地址>` 即可，master 自动轮询分配。
+这会启动一个 master（UDP 47810）+ 两个 forwarder（UDP 47811/47812）。小规模用也可以只保留一个 forwarder；大规模时把 forwarder 分散到多台 VPS，各自 `mslink_forwarder --master <master地址>` 即可，master 自动轮询分配。
 
 **生产部署务必设置注册密钥**，否则任何能连到 master 的机器都能加入你的转发池：
 
 ```bash
-TF_PUBLIC_IP=<VPS公网IP> TF_FORWARDER_SECRET=<随机长字符串> docker compose up -d
+MSLINK_PUBLIC_IP=<VPS公网IP> MSLINK_FORWARDER_SECRET=<随机长字符串> docker compose up -d
 ```
 
-手工运行时对应 `tf_master --forwarder-secret <密钥>` 和 `tf_forwarder --master-secret <密钥>`。
+手工运行时对应 `mslink_master --forwarder-secret <密钥>` 和 `mslink_forwarder --master-secret <密钥>`。
 
 ### 2. 构建 Windows 端
 
@@ -53,11 +53,11 @@ cmake --preset win-release
 cmake --build --preset win-release
 ```
 
-产物在 `build/win-release/client/`：`tf_main.exe`、`tf_client.exe`、`tf_host.exe` 及 Qt 运行时，整个目录拷走即可分发。
+产物在 `build/win-release/client/`：`mslink.exe`、`mslink_client.exe`、`mslink_host.exe` 及 Qt 运行时，整个目录拷走即可分发。
 
 ### 3. 使用
 
-两台机器都启动 `tf_main.exe`，在**设置**里填上中继服务器地址（只需主机名/IP，默认端口 47810）。
+两台机器都启动 `mslink.exe`，在**设置**里填上中继服务器地址（只需主机名/IP，默认端口 47810）。
 
 - **被控端**：主页点"开始共享"，把显示的 9 位设备 ID 和 6 位 PIN 发给对方
 - **控制端**：主页输入 ID + PIN 点"连接"——会话在独立窗口中打开，F11 全屏，可同时连接多台
@@ -67,8 +67,8 @@ cmake --build --preset win-release
 命令行方式（脚本化）：
 
 ```
-tf_host --relay <中继地址>                 # 共享后台
-tf_client --id <9位ID> --pin <6位PIN> --relay <中继地址>
+mslink_host --relay <中继地址>                 # 共享后台
+mslink_client --id <9位ID> --pin <6位PIN> --relay <中继地址>
 ```
 
 ## 工作模式
@@ -90,9 +90,9 @@ tf_client --id <9位ID> --pin <6位PIN> --relay <中继地址>
 
 ```
 core/       协议、加密、UDP、组包/重组（静态库）
-host/       tf_host：DXGI 采集、硬件编码、输入注入
-client/     tf_main + tf_client：Qt/QML 界面、解码渲染、会话网络
-relay/      tf_master + tf_forwarder + 共享内核 + Dockerfile
+host/       mslink_host：DXGI 采集、硬件编码、输入注入
+client/     mslink + mslink_client：Qt/QML 界面、解码渲染、会话网络
+relay/      mslink_master + mslink_forwarder + 共享内核 + Dockerfile
 tests/      core 单元测试
 ```
 

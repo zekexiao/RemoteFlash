@@ -4,16 +4,16 @@
 #include <cstdint>
 #include <cstring>
 
-// Control protocol between TypeFast endpoints and the rendezvous/forwarding
+// Control protocol between mslink endpoints and the rendezvous/forwarding
 // infrastructure. All integers little-endian except endpoint bytes, which are
-// network order. Every control datagram starts with the 4-byte magic 'TFR1';
-// anything else arriving at a forwarder is opaque TypeFast traffic to be
+// network order. Every control datagram starts with the 4-byte magic 'MSR1';
+// anything else arriving at a forwarder is opaque mslink traffic to be
 // forwarded verbatim between the token-bound endpoints.
 //
 // The infrastructure splits into two independent programs:
-//   tf_master     - discovery only: host registrations, forwarder liveness,
+//   mslink_master     - discovery only: host registrations, forwarder liveness,
 //                   pairing coordination. Sees a few tiny UDP packets, no video.
-//   tf_forwarder  - pure data plane: learns pairings from Bind datagrams and
+//   mslink_forwarder  - pure data plane: learns pairings from Bind datagrams and
 //                   forwards opaque traffic. Completely stateless about who is
 //                   paired with whom beyond the tokens it sees.
 //
@@ -33,10 +33,10 @@
 // authorizes an endpoint into the pairing, so the forwarder needs no control
 // channel of its own. The PIN never reaches either server: it is only keying
 // material for the end-to-end handshake.
-namespace tf::relay {
+namespace mslink::relay {
 
-inline constexpr uint16_t kDefaultPort = 47810;           // tf_master
-inline constexpr uint16_t kDefaultForwarderPort = 47811;  // tf_forwarder
+inline constexpr uint16_t kDefaultPort = 47810;           // mslink_master
+inline constexpr uint16_t kDefaultForwarderPort = 47811;  // mslink_forwarder
 inline constexpr uint8_t kMagic[4] = {'T', 'F', 'R', '1'};
 inline constexpr size_t kIdSize = 9;   // ASCII digits
 inline constexpr size_t kTokenSize = 16;  // random bytes, pairing credential
@@ -192,4 +192,4 @@ inline size_t writeForwarderHello(uint8_t* out, const uint8_t listenPortNbo[2], 
     return kForwarderHelloSize;
 }
 
-}  // namespace tf::relay
+}  // namespace mslink::relay

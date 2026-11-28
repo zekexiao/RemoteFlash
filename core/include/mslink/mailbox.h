@@ -6,7 +6,7 @@
 #include <optional>
 #include <utility>
 
-namespace tf {
+namespace mslink {
 
 // Single-slot, latest-wins handoff between two threads: a new value replaces
 // an unconsumed one instead of queueing behind it.
@@ -43,4 +43,4 @@ private:
     std::optional<T> slot_;
 };
 
-}  // namespace tf
+}  // namespace mslink

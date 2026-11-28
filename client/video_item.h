@@ -8,7 +8,7 @@
 #include <memory>
 #include <set>
 
-namespace tf {
+namespace mslink {
 class StreamClient;
 }
 
@@ -77,7 +77,7 @@ public:
     // otherwise key-up events swallowed by the focus change stick on the host.
     Q_INVOKABLE void releaseAllKeys();
 
-    // Queues a local file for upload to the host (Downloads/TypeFast there).
+    // Queues a local file for upload to the host (Downloads/mslink there).
     Q_INVOKABLE void sendFile(const QString& path);
     bool fileTransferActive() const { return fileActive_; }
     QString fileTransferName() const { return fileName_; }
@@ -112,7 +112,7 @@ private:
     double fileProgress_ = 0.0;
     int fileQueued_ = 0;
 
-    std::shared_ptr<tf::StreamClient> client_;
+    std::shared_ptr<mslink::StreamClient> client_;
     std::set<int> pressedKeys_;
     QString host_;
     int port_ = 0;

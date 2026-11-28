@@ -6,7 +6,7 @@
 
 #include <string>
 
-namespace tf {
+namespace mslink {
 
 // Desktop Duplication capture of one monitor. Frames stay on the GPU.
 // Note: the mouse cursor is not part of the duplicated image.
@@ -46,4 +46,4 @@ private:
     std::string description_;
 };
 
-}  // namespace tf
+}  // namespace mslink

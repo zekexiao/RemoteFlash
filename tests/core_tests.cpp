@@ -6,18 +6,18 @@
 #include <thread>
 #include <vector>
 
-#include "tf/adaptive.h"
-#include "tf/clock.h"
-#include "tf/crypto.h"
-#include "tf/mailbox.h"
-#include "tf/packetizer.h"
-#include "tf/protocol.h"
-#include "tf/reassembler.h"
-#include "tf/reliable.h"
-#include "tf/replay_window.h"
-#include "tf/udp_socket.h"
+#include "mslink/adaptive.h"
+#include "mslink/clock.h"
+#include "mslink/crypto.h"
+#include "mslink/mailbox.h"
+#include "mslink/packetizer.h"
+#include "mslink/protocol.h"
+#include "mslink/reassembler.h"
+#include "mslink/reliable.h"
+#include "mslink/replay_window.h"
+#include "mslink/udp_socket.h"
 
-using namespace tf;
+using namespace mslink;
 
 static int g_failures = 0;
 

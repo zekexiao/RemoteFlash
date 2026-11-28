@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <cstdint>
 
-#include "tf/protocol.h"
+#include "mslink/protocol.h"
 
-namespace tf {
+namespace mslink {
 
 struct AdaptiveConfig {
     uint64_t minBitrate = 1'000'000;
@@ -128,4 +128,4 @@ private:
     uint64_t lastFpsDownUs_ = 0;
 };
 
-}  // namespace tf
+}  // namespace mslink

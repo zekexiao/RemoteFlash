@@ -27,17 +27,17 @@ extern "C" {
 #include "dxgi_capture.h"
 #include "ffmpeg_encoder.h"
 #include "nv12_converter.h"
-#include "tf/adaptive.h"
-#include "tf/clock.h"
-#include "tf/crypto.h"
-#include "tf/packetizer.h"
-#include "tf/protocol.h"
-#include "tf/relay_protocol.h"
-#include "tf/reliable.h"
-#include "tf/replay_window.h"
-#include "tf/udp_socket.h"
+#include "mslink/adaptive.h"
+#include "mslink/clock.h"
+#include "mslink/crypto.h"
+#include "mslink/packetizer.h"
+#include "mslink/protocol.h"
+#include "mslink/relay_protocol.h"
+#include "mslink/reliable.h"
+#include "mslink/replay_window.h"
+#include "mslink/udp_socket.h"
 
-using namespace tf;
+using namespace mslink;
 using Microsoft::WRL::ComPtr;
 
 namespace {
@@ -103,7 +103,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
                 return false;
     }
     if (!o.id.empty()) {
-        if (o.id.size() != tf::relay::kIdSize || !tf::relay::validId(o.id.c_str()))
+        if (o.id.size() != mslink::relay::kIdSize || !mslink::relay::validId(o.id.c_str()))
             return false;
     }
     if (o.forceRelay && o.relay.empty())
@@ -342,14 +342,14 @@ std::string deviceIdPath() {
     const char* appdata = std::getenv("APPDATA");
     if (!appdata)
         return {};
-    return std::string(appdata) + "\\TypeFast\\device.id";
+    return std::string(appdata) + "\\mslink\\device.id";
 }
 
 std::string generateDeviceId() {
     // 9 digits, never starting with 0, so every value is exactly kIdSize long.
-    std::string id(tf::relay::kIdSize, '0');
+    std::string id(mslink::relay::kIdSize, '0');
     id[0] = static_cast<char>('1' + cryptoRandomUniform(9));
-    for (size_t i = 1; i < tf::relay::kIdSize; ++i)
+    for (size_t i = 1; i < mslink::relay::kIdSize; ++i)
         id[i] = static_cast<char>('0' + cryptoRandomUniform(10));
     return id;
 }
@@ -375,8 +375,8 @@ std::string loadOrCreateDeviceId() {
             char buf[32] = {};
             const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
             std::fclose(f);
-            if (n >= tf::relay::kIdSize && tf::relay::validId(buf))
-                return std::string(buf, tf::relay::kIdSize);
+            if (n >= mslink::relay::kIdSize && mslink::relay::validId(buf))
+                return std::string(buf, mslink::relay::kIdSize);
         }
     }
     std::string id = generateDeviceId();
@@ -473,10 +473,10 @@ std::filesystem::path receiveDir() {
     wchar_t* wide = nullptr;
     std::filesystem::path dir;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &wide)) && wide) {
-        dir = std::filesystem::path(wide) / L"TypeFast";
+        dir = std::filesystem::path(wide) / L"mslink";
         CoTaskMemFree(wide);
     } else {
-        dir = std::filesystem::temp_directory_path() / L"TypeFast";
+        dir = std::filesystem::temp_directory_path() / L"mslink";
     }
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
@@ -495,7 +495,7 @@ std::string sanitizeFileName(const std::string& raw) {
         name.push_back(c);
     }
     if (name.empty() || name == "." || name == "..")
-        name = "typefast-file";
+        name = "mslink-file";
     return name;
 }
 
@@ -528,12 +528,12 @@ void handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, std::span
     std::memcpy(&fileSize, p.data() + 8, 8);
     uint16_t nameLen;
     std::memcpy(&nameLen, p.data() + 16, 2);
-    if (nameLen == 0 || nameLen > tf::kFileMetaMaxName || p.size() < 18ull + nameLen)
+    if (nameLen == 0 || nameLen > mslink::kFileMetaMaxName || p.size() < 18ull + nameLen)
         return;
     if (fileSize > 64ull * 1024 * 1024 * 1024)  // sanity cap, far beyond any realistic transfer
         return;
     const std::string name = sanitizeFileName(std::string(reinterpret_cast<const char*>(p.data() + 18), nameLen));
-    const uint64_t expectedChunks = fileSize == 0 ? 0 : (fileSize + tf::kFileChunkSize - 1) / tf::kFileChunkSize;
+    const uint64_t expectedChunks = fileSize == 0 ? 0 : (fileSize + mslink::kFileChunkSize - 1) / mslink::kFileChunkSize;
     if (chunkCount != expectedChunks)
         return;  // inconsistent sender; refuse rather than write garbage
 
@@ -577,14 +577,14 @@ void handleFileChunk(std::unordered_map<uint32_t, IncomingFile>& files, std::spa
         return;
     const std::span<const uint8_t> data = p.subspan(8);
     const size_t expected = chunkIndex == f.chunkCount - 1
-                                ? static_cast<size_t>(f.fileSize - static_cast<uint64_t>(chunkIndex) * tf::kFileChunkSize)
-                                : tf::kFileChunkSize;
+                                ? static_cast<size_t>(f.fileSize - static_cast<uint64_t>(chunkIndex) * mslink::kFileChunkSize)
+                                : mslink::kFileChunkSize;
     if (data.size() != expected)
         return;
     const uint64_t bit = 1ull << (chunkIndex % 64);
     if (f.bitmap[chunkIndex / 64] & bit)
         return;  // duplicate chunk message
-    f.out.seekp(static_cast<std::streamoff>(static_cast<uint64_t>(chunkIndex) * tf::kFileChunkSize));
+    f.out.seekp(static_cast<std::streamoff>(static_cast<uint64_t>(chunkIndex) * mslink::kFileChunkSize));
     f.out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
     f.out.flush();
     f.bitmap[chunkIndex / 64] |= bit;
@@ -617,7 +617,7 @@ void clipboardThread(ClipboardState& clip) {
             lastSeq = seq;
             if (const auto text = readClipboardUtf8()) {
                 std::lock_guard lk(clip.m);
-                if (*text != clip.lastKnown && !text->empty() && text->size() <= tf::kClipboardMaxBytes) {
+                if (*text != clip.lastKnown && !text->empty() && text->size() <= mslink::kClipboardMaxBytes) {
                     clip.lastKnown = *text;
                     clip.outgoing.push_back(*text);
                     while (clip.outgoing.size() > 4)
@@ -670,7 +670,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
     // carry the traffic. We present the token in Bind datagrams until the
     // session traffic itself keeps the binding alive.
     std::optional<Endpoint> forwarderEp;
-    uint8_t pairToken[tf::relay::kTokenSize] = {};
+    uint8_t pairToken[mslink::relay::kTokenSize] = {};
     uint64_t pairOfferUs = 0, lastBindUs = 0;
 
     auto updateHello = [&](const Hello& h, const Endpoint& from) {
@@ -753,31 +753,31 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
             return;
         lastRegisterUs = now;
         uint8_t msg[24];
-        const size_t n = tf::relay::writeRegister(msg, deviceId.c_str(), pin.c_str());
+        const size_t n = mslink::relay::writeRegister(msg, deviceId.c_str(), pin.c_str());
         if (!sock.sendTo(*relayEp, {msg, n}))
             std::fprintf(stderr, "relay register send failed\n");
     };
 
-    // Relay control messages are the only non-TypeFast datagrams arriving at
+    // Relay control messages are the only non-mslink datagrams arriving at
     // this socket. A collision means another live machine owns our id; brief
     // collisions after our own reboot resolve themselves once the stale entry
     // expires, so only a persistent conflict makes us pick a fresh id.
     std::optional<Endpoint> punchEp;
     uint64_t punchUntilUs = 0, lastPunchUs = 0;
     auto handleRelayControl = [&](const uint8_t* data, size_t n) {
-        if (n >= tf::relay::kPairOfferSize && static_cast<tf::relay::Type>(data[4]) == tf::relay::Type::PairOffer) {
+        if (n >= mslink::relay::kPairOfferSize && static_cast<mslink::relay::Type>(data[4]) == mslink::relay::Type::PairOffer) {
             Endpoint fwd;
-            std::memcpy(&fwd.ip, data + 5 + tf::relay::kTokenSize, 4);
-            fwd.port = static_cast<uint16_t>((data[5 + tf::relay::kTokenSize + 4] << 8) |
-                                             data[5 + tf::relay::kTokenSize + 5]);
-            std::memcpy(pairToken, data + 5, tf::relay::kTokenSize);
+            std::memcpy(&fwd.ip, data + 5 + mslink::relay::kTokenSize, 4);
+            fwd.port = static_cast<uint16_t>((data[5 + mslink::relay::kTokenSize + 4] << 8) |
+                                             data[5 + mslink::relay::kTokenSize + 5]);
+            std::memcpy(pairToken, data + 5, mslink::relay::kTokenSize);
             forwarderEp = fwd;
             pairOfferUs = nowUs();
             lastBindUs = 0;  // bind immediately
             std::printf("paired via forwarder %s\n", fwd.toString().c_str());
             return;
         }
-        if (!forceRelay && n >= tf::relay::kPeerInfoSize && static_cast<tf::relay::Type>(data[4]) == tf::relay::Type::PeerInfo) {
+        if (!forceRelay && n >= mslink::relay::kPeerInfoSize && static_cast<mslink::relay::Type>(data[4]) == mslink::relay::Type::PeerInfo) {
             // The relay just paired us with a client: punch towards its public
             // endpoint for a while so its direct hellos can pass our NAT.
             Endpoint ep;
@@ -789,9 +789,9 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
             std::printf("hole punching towards %s\n", ep.toString().c_str());
             return;
         }
-        if (n < tf::relay::kRegisterAckSize || static_cast<tf::relay::Type>(data[4]) != tf::relay::Type::RegisterAck)
+        if (n < mslink::relay::kRegisterAckSize || static_cast<mslink::relay::Type>(data[4]) != mslink::relay::Type::RegisterAck)
             return;
-        if (static_cast<tf::relay::Status>(data[5]) == tf::relay::Status::IdCollision) {
+        if (static_cast<mslink::relay::Status>(data[5]) == mslink::relay::Status::IdCollision) {
             if (++consecutiveCollisions >= 5) {
                 deviceId = generateDeviceId();
                 persistDeviceId(deviceId);
@@ -816,7 +816,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
             return;
         lastPunchUs = now;
         uint8_t msg[8];
-        const size_t n = tf::relay::writePunch(msg);
+        const size_t n = mslink::relay::writePunch(msg);
         sock.sendTo(*punchEp, {msg, n});
     };
 
@@ -838,7 +838,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
             return;
         lastBindUs = now;
         uint8_t msg[24];
-        const size_t n = tf::relay::writeBind(msg, pairToken);
+        const size_t n = mslink::relay::writeBind(msg, pairToken);
         sock.sendTo(*forwarderEp, {msg, n});
     };
 
@@ -920,7 +920,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         pumpReliable();
         Endpoint from;
         const int n = sock.recvFrom(from, buf, 10);
-        if (n >= 5 && relayEp && from == *relayEp && tf::relay::isControl(buf, static_cast<size_t>(n))) {
+        if (n >= 5 && relayEp && from == *relayEp && mslink::relay::isControl(buf, static_cast<size_t>(n))) {
             handleRelayControl(buf, static_cast<size_t>(n));
             continue;
         }
@@ -1041,7 +1041,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
             if (complete && !complete->empty() &&
                 static_cast<ReliableApp>((*complete)[0]) == ReliableApp::ClipboardText) {
                 std::string text(reinterpret_cast<const char*>(complete->data() + 1), complete->size() - 1);
-                if (text.size() <= tf::kClipboardMaxBytes) {
+                if (text.size() <= mslink::kClipboardMaxBytes) {
                     std::fprintf(stderr, "clipboard: received %zu bytes from client\n", text.size());
                     std::lock_guard lk(clip.m);
                     clip.incoming.push_back(std::move(text));
@@ -1100,7 +1100,7 @@ int main(int argc, char** argv) {
     Options opt;
     if (!parseArgs(argc, argv, opt)) {
         std::fprintf(stderr,
-                     "usage: tf_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin 6digits] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
+                     "usage: mslink_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin 6digits] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -1141,7 +1141,7 @@ int main(int argc, char** argv) {
     std::optional<Endpoint> relayEp;
     if (!opt.relay.empty()) {
         std::string relayHost = opt.relay;
-        uint16_t relayPort = tf::relay::kDefaultPort;
+        uint16_t relayPort = mslink::relay::kDefaultPort;
         if (const auto colon = relayHost.rfind(':'); colon != std::string::npos) {
             relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
             relayHost.resize(colon);

@@ -21,7 +21,7 @@
 // Wire format (inside the encrypted control channel):
 //   ReliableChunk: type(1) messageId(4) fragIndex(2) fragCount(2) payload(...)
 //   ReliableAck:   type(1) messageId(4) bitmap(8)   - bit i set = fragment i received
-namespace tf {
+namespace mslink {
 
 inline constexpr size_t kReliableFragPayload = 960;  // chunk total stays within the 1024-byte control budget
 inline constexpr size_t kReliableMaxFrags = 64;
@@ -199,4 +199,4 @@ private:
     std::deque<uint32_t> doneOrder_;
 };
 
-}  // namespace tf
+}  // namespace mslink

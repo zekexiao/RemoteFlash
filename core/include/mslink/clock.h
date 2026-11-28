@@ -3,7 +3,7 @@
 #include <chrono>
 #include <cstdint>
 
-namespace tf {
+namespace mslink {
 
 // Monotonic microseconds. On Windows this is QPC based, so two processes on the
 // same machine share the same timeline.
@@ -13,4 +13,4 @@ inline uint64_t nowUs() {
                                      .count());
 }
 
-}  // namespace tf
+}  // namespace mslink

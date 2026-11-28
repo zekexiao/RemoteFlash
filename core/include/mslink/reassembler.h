@@ -6,9 +6,9 @@
 #include <span>
 #include <vector>
 
-#include "tf/protocol.h"
+#include "mslink/protocol.h"
 
-namespace tf {
+namespace mslink {
 
 struct CompleteFrame {
     uint32_t frameId = 0;
@@ -87,4 +87,4 @@ private:
     uint64_t gapSinceUs_ = 0;
 };
 
-}  // namespace tf
+}  // namespace mslink

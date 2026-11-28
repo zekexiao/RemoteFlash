@@ -1,24 +1,26 @@
-# TypeFast relay infrastructure: one master (discovery) + two forwarders
+# mslink relay infrastructure: one master (discovery) + two forwarders
 # (data plane) to demonstrate horizontal scaling. The master round-robins
 # pairings across all live forwarders.
 #
-# IMPORTANT: TF_PUBLIC_IP must be the address endpoints use to reach this
+# IMPORTANT: MSLINK_PUBLIC_IP must be the address endpoints use to reach this
 # machine - the forwarders advertise it to clients and hosts. It defaults to
 # loopback, which is only correct for a same-machine test:
-#   TF_PUBLIC_IP=203.0.113.10 docker compose up -d
+#   MSLINK_PUBLIC_IP=203.0.113.10 docker compose up -d
 #
 # Endpoints then configure the relay as this machine's address (port 47810).
+
+name: mslink
 
 services:
   master:
     build:
       context: .
       dockerfile: relay/Dockerfile
-    # TF_FORWARDER_SECRET authenticates forwarder registration: without it any
+    # MSLINK_FORWARDER_SECRET authenticates forwarder registration: without it any
     # machine that can reach the master may join the forwarding pool. The
     # default below is a development convenience - set a real secret in
     # production.
-    command: ["tf_master", "--forwarder-secret", "${TF_FORWARDER_SECRET:-typefast-dev-secret}"]
+    command: ["mslink_master", "--forwarder-secret", "${MSLINK_FORWARDER_SECRET:-mslink-dev-secret}"]
     ports:
       - "47810:47810/udp"
     restart: unless-stopped
@@ -28,13 +30,13 @@ services:
       context: .
       dockerfile: relay/Dockerfile
     command:
-      - tf_forwarder
+      - mslink_forwarder
       - --master
       - master
       - --master-secret
-      - ${TF_FORWARDER_SECRET:-typefast-dev-secret}
+      - ${MSLINK_FORWARDER_SECRET:-mslink-dev-secret}
       - --advertise-ip
-      - ${TF_PUBLIC_IP:-127.0.0.1}
+      - ${MSLINK_PUBLIC_IP:-127.0.0.1}
       - --advertise-port
       - "47811"
     ports:
@@ -48,13 +50,13 @@ services:
       context: .
       dockerfile: relay/Dockerfile
     command:
-      - tf_forwarder
+      - mslink_forwarder
       - --master
       - master
       - --master-secret
-      - ${TF_FORWARDER_SECRET:-typefast-dev-secret}
+      - ${MSLINK_FORWARDER_SECRET:-mslink-dev-secret}
       - --advertise-ip
-      - ${TF_PUBLIC_IP:-127.0.0.1}
+      - ${MSLINK_PUBLIC_IP:-127.0.0.1}
       - --advertise-port
       - "47812"
     ports:
