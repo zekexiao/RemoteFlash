@@ -2,7 +2,7 @@ import QtCore
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import TypeFast
+import TypeFastMain
 
 Item {
     id: home
@@ -11,13 +11,7 @@ Item {
     property int initialPort: 47800
     property string initialPin: ""
 
-    signal connectRequested(string host, int port, string pin, string relay, string id, bool forceRelay)
-
     property string page: "home"
-    property var sessionListModel: null
-
-    signal raiseSessionRequested(int index)
-    signal closeSessionRequested(int index)
 
     // Vercel Geist palette
     readonly property color ink: "#171717"
@@ -131,6 +125,10 @@ Item {
         server: persisted.savedRelay
     }
 
+    SessionLauncher {
+        id: sessions
+    }
+
     TextEdit {
         id: clipboardHelper
         visible: false
@@ -171,8 +169,15 @@ Item {
         }
         persisted.savedHost = target;
         historyModel.add(target, pin, isId);
-        home.connectRequested(isId ? "" : target, persisted.savedClientPort, pin,
-                              persisted.savedRelay, isId ? target : "", persisted.savedForceRelay);
+        sessions.launch(target, isId ? "" : target, persisted.savedClientPort, pin,
+                        persisted.savedRelay, isId ? target : "", persisted.savedForceRelay);
+    }
+
+    // CLI autoconnect path: same launch, but with the values given on the
+    // command line rather than the persisted settings.
+    function connectFromCli(host, port, pin, relay, id, forceRelay) {
+        const target = id.length > 0 ? id : host;
+        sessions.launch(target, host, port, pin, relay, id, forceRelay);
     }
 
     function intFrom(text, fallback) {
@@ -249,7 +254,7 @@ Item {
                 text: "会话"
                 color: home.inkTertiary
                 font.pixelSize: 10
-                visible: sessionListModel && sessionListModel.count > 0
+                visible: sessions.count > 0
             }
 
             ListView {
@@ -258,8 +263,8 @@ Item {
                 Layout.topMargin: 2
                 clip: true
                 spacing: 2
-                visible: sessionListModel && sessionListModel.count > 0
-                model: sessionListModel
+                visible: sessions.count > 0
+                model: sessions
 
                 delegate: Rectangle {
                     required property string target
@@ -275,7 +280,7 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: home.raiseSessionRequested(index)
+                        onClicked: sessions.raise(index)
                     }
 
                     RowLayout {
@@ -311,7 +316,7 @@ Item {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: function(mouse) {
                                     mouse.accepted = true;
-                                    home.closeSessionRequested(index);
+                                    sessions.closeAt(index);
                                 }
                             }
                         }
@@ -320,7 +325,7 @@ Item {
                 }
             }
 
-            Item { Layout.fillHeight: true; visible: !sessionListModel || sessionListModel.count === 0 }
+            Item { Layout.fillHeight: true; visible: sessions.count === 0 }
 
             Rectangle {
                 Layout.fillWidth: true

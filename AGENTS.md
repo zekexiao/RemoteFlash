@@ -4,7 +4,7 @@ LAN remote desktop: Qt 6 + C++20, custom UDP protocol, hardware encode/decode.
 
 ## Multi-session model
 
-Connections are independent top-level windows (`client/qml/SessionWindow.qml`), Sunlogin-style: the main window is only a small control center and never embeds video. `Main.qml` keeps a parallel `ListModel` (for the sidebar session list) plus a JS array of window references; dedupe key is `id:<deviceid>` or `ip:<host>` — reconnecting the same target raises the existing window. Window lifetime IS the session lifetime; `sessionClosed` triggers removal and `destroy()`. F11 or the toolbar button toggles real fullscreen. Closing the control center closes all sessions.
+Three binaries, three roles: `tf_main` (control center: sidebar, settings, history, share-backend management; no video pipeline at all), `tf_client` (pure session process, one per connection, window lifetime is session lifetime), `tf_host` (share backend). The control center spawns `tf_client.exe` via `SessionLauncher` (QProcess + win32 window lookup for raise/close; `SetForegroundWindow` works because the control center is foreground when clicked). Closing the control center kills its session processes because QProcess destructor terminates children - sessions do not outlive the app. QML modules are split: `TypeFast` (client) vs `TypeFastMain` (control center) because two modules in one output directory cannot share a URI. All three exes sit in one directory; distribution is that folder after windeployqt.
 
 ## GUI structure
 
