@@ -227,6 +227,7 @@ VideoItem::VideoItem(QQuickItem* parent)
     : QQuickRhiItem(parent),
       client_(std::make_shared<remoteflash::StreamClient>()),
       decoder_(std::make_shared<remoteflash::DesktopDecoder>(*client_)) {
+    client_->setCodecCaps(remoteflash::kCodecCapH264 | remoteflash::kCodecCapHevc);
     client_->setSessionConfig(static_cast<uint32_t>(cfgBitrateMbps_), cfgFps_, cfgClipboardSync_);
     statsTimer_.setInterval(1000);
     connect(&statsTimer_, &QTimer::timeout, this, &VideoItem::updateStats);

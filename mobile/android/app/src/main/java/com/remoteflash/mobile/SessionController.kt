@@ -39,7 +39,7 @@ class SessionController(private val scope: CoroutineScope) {
     fun start(host: String, port: Int, password: String, relay: String, id: String, forceRelay: Boolean): Boolean {
         stop()
         val h = NativeSession.create()
-        if (!NativeSession.start(h, host, port, password, relay, id, forceRelay)) {
+        if (!NativeSession.start(h, host, port, password, relay, id, forceRelay, NativeSession.queryCodecCaps())) {
             NativeSession.destroy(h)
             return false
         }

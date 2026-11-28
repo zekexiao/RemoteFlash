@@ -312,3 +312,14 @@ accepted everywhere (was: exactly 6 digits).
   the keyboard diff sync in ways real IME typing does not. Transient composition
   states currently get synced as text (host sees intermediate characters). If real
   IME testing shows garbage, gate the sync on composition == null in SessionScreen.
+- The host accepts plaintext hellos only at one exact datagram length (a
+  security gate so encrypted traffic can never be mistaken for a handshake).
+  ANY change to the hello wire format must update kPlaintextHelloSize handling
+  in host_network.cpp or the handshake silently dies - this cost a full
+  debugging round when codec caps added one byte.
+- Codec negotiation: client advertises kCodecCap* bitmask in every hello
+  (hardware decoders preferred, software advertised only when no hardware
+  exists). Host prefers its configured codec when the client supports it,
+  otherwise rebuilds the encode pipeline for the best mutual codec. VideoHeader
+  carries the actual codec per frame, so clients adapt mid-stream. Android
+  queries MediaCodecList in Kotlin; desktop advertises both unconditionally.

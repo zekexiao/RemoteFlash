@@ -391,6 +391,23 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (pipelineReady) {
+            uint8_t caps = 0;
+            {
+                std::lock_guard lk(state.m);
+                caps = state.codecCaps;
+            }
+            if (caps != 0) {
+                const uint8_t wantCur = encoderCfg.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
+                if (!(caps & wantCur)) {
+                    std::fprintf(stderr, "client cannot decode %s, renegotiating codec\n",
+                                 encoderCfg.codec == Codec::Hevc ? "hevc" : "h264");
+                    pipelineReady = false;
+                    continue;
+                }
+            }
+        }
+
         if (!pipelineReady) {
             lastFrame.reset();
             encoder.close();
@@ -399,12 +416,33 @@ int main(int argc, char** argv) {
                 Sleep(200);
                 continue;
             }
+            // Codec negotiation: prefer the configured codec when the client
+            // advertises support for it; otherwise pick the best mutual one.
+            // Unknown caps (older clients, or no client yet) keep the
+            // configured choice.
+            Codec negotiated = opt.codec;
+            {
+                uint8_t caps = 0;
+                {
+                    std::lock_guard lk(state.m);
+                    caps = state.codecCaps;
+                }
+                if (caps != 0) {
+                    const uint8_t want = opt.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
+                    if (!(caps & want)) {
+                        if (caps & kCodecCapHevc)
+                            negotiated = Codec::Hevc;
+                        else if (caps & kCodecCapH264)
+                            negotiated = Codec::H264;
+                    }
+                }
+            }
             EncoderConfig cfg;
             cfg.width = capture.width() & ~1;
             cfg.height = capture.height() & ~1;
             cfg.fps = targetFps;
             cfg.bitrate = static_cast<int64_t>(targetBitrate);
-            cfg.codec = opt.codec;
+            cfg.codec = negotiated;
             cfg.vendorId = capture.vendorId();
             if (!converter.init(capture.device(), capture.context(), cfg.width, cfg.height, cfg.fps) ||
                 !encoder.init(capture.device(), cfg)) {
@@ -424,7 +462,7 @@ int main(int argc, char** argv) {
 
         const auto onPacket = [&](std::span<const uint8_t> data, bool key, uint64_t captureTsUs) {
             const uint32_t id = nextFrameId++;
-            const FrameInfo info{id, key ? FrameType::Key : FrameType::Delta, opt.codec, captureTsUs};
+            const FrameInfo info{id, key ? FrameType::Key : FrameType::Delta, encoderCfg.codec, captureTsUs};
             store.push(info, data);
             // Pace the fragments over the frame interval instead of bursting
             // the whole frame into the socket at once: bursts overflow the

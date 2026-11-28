@@ -77,6 +77,13 @@ inline constexpr size_t kMaxNackBitmapBytes = 160;  // covers frames of up to 12
 inline constexpr uint8_t kHelloRequestKeyFrame = 1 << 0;
 inline constexpr uint8_t kHelloHasLastFrame = 1 << 1;
 inline constexpr uint8_t kHelloHasKey = 1 << 2;
+inline constexpr uint8_t kHelloHasCodecCaps = 1 << 3;
+
+// Decode capabilities the client advertises in Hello (bitmask). A bit means
+// the client can decode that codec well - hardware accelerated where the
+// platform makes the distinction.
+inline constexpr uint8_t kCodecCapH264 = 1 << 0;
+inline constexpr uint8_t kCodecCapHevc = 1 << 1;
 
 inline constexpr size_t kHandshakeKeySize = 32;
 
@@ -104,6 +111,7 @@ struct Hello {
     uint8_t flags = 0;
     uint32_t lastFrameId = 0;
     std::array<uint8_t, kHandshakeKeySize> publicKey{};
+    uint8_t codecCaps = 0;
 };
 
 // Host -> client key exchange response. The echoed client key binds the reply
@@ -268,6 +276,8 @@ inline void write(ByteWriter& w, const Hello& m) {
     w.put(m.lastFrameId);
     if (m.flags & kHelloHasKey)
         w.putBytes({m.publicKey.data(), m.publicKey.size()});
+    if (m.flags & kHelloHasCodecCaps)
+        w.put(m.codecCaps);
 }
 
 inline void write(ByteWriter& w, const KeyReply& m) {
@@ -310,6 +320,8 @@ inline Hello readHello(ByteReader& r) {
             return {};
         std::memcpy(m.publicKey.data(), rest.data(), kHandshakeKeySize);
     }
+    if ((m.flags & kHelloHasCodecCaps) && r.ok())
+        m.codecCaps = r.get<uint8_t>();
     return m;
 }
 

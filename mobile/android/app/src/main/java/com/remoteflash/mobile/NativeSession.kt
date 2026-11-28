@@ -19,8 +19,33 @@ object NativeSession {
         relay: String,
         id: String,
         forceRelay: Boolean,
+        codecCaps: Int,
     ): Boolean
     external fun stop(handle: Long)
+
+    // kCodecCap* bitmask: bit0 h264, bit1 hevc. Hardware-accelerated decoders
+    // win; when the device has none at all, software codecs are still better
+    // than nothing, so they are advertised instead.
+    fun queryCodecCaps(): Int {
+        var any = 0
+        var hw = 0
+        for (info in android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos) {
+            if (info.isEncoder) continue
+            for (type in info.supportedTypes) {
+                val bit = when (type.lowercase()) {
+                    "video/avc" -> 1
+                    "video/hevc" -> 2
+                    else -> 0
+                }
+                if (bit != 0) {
+                    any = any or bit
+                    if (info.isHardwareAccelerated) hw = hw or bit
+                }
+            }
+        }
+        return if (hw != 0) hw else any
+    }
+
     external fun setSurface(handle: Long, surface: Surface?)
 
     external fun mouseMove(handle: Long, x: Float, y: Float)

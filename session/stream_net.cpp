@@ -401,6 +401,10 @@ void StreamClient::netLoop() {
         Hello h;
         h.flags |= kHelloHasKey;
         h.publicKey = keyPair.publicKey;
+        if (const uint8_t caps = codecCaps_.load()) {
+            h.flags |= kHelloHasCodecCaps;
+            h.codecCaps = caps;
+        }
         if (needKey)
             h.flags |= kHelloRequestKeyFrame;
         if (const auto last = reassembler.lastDelivered()) {

@@ -164,10 +164,12 @@ JNIEXPORT void JNICALL Java_com_remoteflash_mobile_NativeSession_destroy(JNIEnv*
 JNIEXPORT jboolean JNICALL Java_com_remoteflash_mobile_NativeSession_start(JNIEnv* env, jclass, jlong h,
                                                                            jstring host, jint port, jstring password,
                                                                            jstring relay, jstring id,
-                                                                           jboolean forceRelay) {
+                                                                           jboolean forceRelay, jint codecCaps) {
     auto* s = holder(h);
     if (!s)
         return JNI_FALSE;
+    if (codecCaps != 0)
+        s->client.setCodecCaps(static_cast<uint8_t>(codecCaps));
     const auto get = [&](jstring j) {
         const char* p = env->GetStringUTFChars(j, nullptr);
         std::string out = p ? p : "";

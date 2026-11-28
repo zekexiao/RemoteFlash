@@ -153,6 +153,10 @@ void StreamClient::setSessionConfig(uint32_t bitrateCapMbps, int fpsCap, bool cl
     ++cfgGeneration_;
 }
 
+void StreamClient::setCodecCaps(uint8_t caps) {
+    codecCaps_.store(caps);
+}
+
 void StreamClient::sendFile(std::string path) {
     std::lock_guard lk(fileMutex_);
     fileQueue_.push_back(std::move(path));

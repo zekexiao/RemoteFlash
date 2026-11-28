@@ -98,6 +98,11 @@ void postText(const std::string& utf8);
     // it reliably after the encrypted session comes up and again whenever it
     // changes. The host clamps its adaptive ceilings to these values.
     void setSessionConfig(uint32_t bitrateCapMbps, int fpsCap, bool clipboardSync);
+
+    // Decode capabilities advertised to the host in every hello (kCodecCap*
+    // bitmask). Static per device; call once before connecting. Zero means
+    // unknown - the host falls back to its own codec preference.
+    void setCodecCaps(uint8_t caps);
     std::atomic<uint64_t> fileBytesDone{0};
     std::atomic<uint64_t> fileBytesTotal{0};
     std::atomic<uint32_t> fileQueueCount{0};  // files waiting behind the active one
@@ -149,6 +154,8 @@ private:
     int cfgFps_ = 0;
     bool cfgClipboard_ = true;
     uint64_t cfgGeneration_ = 0;  // bumped on every change; net thread re-sends
+
+    std::atomic<uint8_t> codecCaps_{0};  // kCodecCap* bitmask, written once at startup
 
     std::mutex fileMutex_;
     std::deque<std::string> fileQueue_;   // paths written by the UI thread

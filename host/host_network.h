@@ -96,6 +96,7 @@ struct ClientState {
     CryptoKey txKey{};
     Feedback feedback{};
     uint64_t feedbackSeq = 0;
+    uint8_t codecCaps = 0;  // kCodecCap* bitmask from the client's hello; 0 = unknown
 };
 
 constexpr uint64_t kClientTimeoutUs = 3'000'000;

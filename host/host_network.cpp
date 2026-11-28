@@ -95,6 +95,8 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             }
         }
         state.lastHelloUs = nowUs();
+        if (h.flags & kHelloHasCodecCaps)
+            state.codecCaps = h.codecCaps;
         state.keyRequested |= (h.flags & kHelloRequestKeyFrame) != 0;
         state.lastFrameId = (h.flags & kHelloHasLastFrame) ? std::optional(h.lastFrameId) : std::nullopt;
     };
@@ -352,7 +354,12 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
         bool plaintextHello = false;
         Hello hello;
         constexpr int kPlaintextHelloSize = static_cast<int>(kPacketHeaderSize) + 1 + 1 + 4 + kHandshakeKeySize;
-        if (n == kPlaintextHelloSize && outerPayload[0] == static_cast<uint8_t>(ControlType::Hello)) {
+        // +1: a hello carrying codec caps is one byte longer. The exact-size
+        // gate still applies per variant; probe.rest().empty() rejects any
+        // trailing bytes the flags did not account for, so a flagged hello
+        // missing its caps byte (or an unflagged one carrying garbage) fails.
+        if ((n == kPlaintextHelloSize || n == kPlaintextHelloSize + 1) &&
+            outerPayload[0] == static_cast<uint8_t>(ControlType::Hello)) {
             ByteReader probe(outerPayload);
             probe.get<uint8_t>();
             hello = readHello(probe);
