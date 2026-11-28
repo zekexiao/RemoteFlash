@@ -327,3 +327,13 @@ accepted everywhere (was: exactly 6 digits).
   otherwise rebuilds the encode pipeline for the best mutual codec. VideoHeader
   carries the actual codec per frame, so clients adapt mid-stream. Android
   queries MediaCodecList in Kotlin; desktop advertises both unconditionally.
+
+## Windows visual verification: DPI-aware capture is mandatory
+
+winshot.py captures a Qt window by title via PrintWindow. It MUST call
+SetProcessDPIAware() before any other win32 call: on a scaled display
+(e.g. 2560x1440 at 150%) a DPI-unaware process gets virtualized
+coordinates - GetWindowRect reports roughly logical pixels and PrintWindow
+captures only the left fraction of the real window. Symptom looks exactly
+like a content-scaling or layout bug (sidebar too wide, right-side content
+clipped) and cost hours once. Qt high-DPI rendering was never broken.
