@@ -87,8 +87,27 @@ if(WIN32)
   foreach(deploy_target remoteflash_client remoteflash)
     add_custom_command(TARGET ${deploy_target} POST_BUILD
       COMMAND "${_remoteflash_qt_bin}/windeployqt.exe" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --verbose 0
-              --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime
+              --no-translations --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw --no-compiler-runtime
+              --skip-plugin-types qmltooling
+              --no-quickcontrols2fusion --no-quickcontrols2fusionstyleimpl
+              --no-quickcontrols2imagine --no-quickcontrols2imaginestyleimpl
+              --no-quickcontrols2universal --no-quickcontrols2universalstyleimpl
+              --no-quickcontrols2windowsstyleimpl --no-quickcontrols2fluentwinui3styleimpl
               "$<TARGET_FILE:${deploy_target}>"
+      # windeployqt cannot tell which Controls style the app forces in C++,
+      # so it copies every style's QML files; only Material (with its Basic
+      # fallback) is ever used. The library flags above cover the DLLs but
+      # not the qml/ module tree, hence the manual cleanup.
+      COMMAND "${CMAKE_COMMAND}" -E rm -rf
+              "$<TARGET_FILE_DIR:${deploy_target}>/qml/QtQuick/Controls/Fusion"
+              "$<TARGET_FILE_DIR:${deploy_target}>/qml/QtQuick/Controls/Imagine"
+              "$<TARGET_FILE_DIR:${deploy_target}>/qml/QtQuick/Controls/Universal"
+              "$<TARGET_FILE_DIR:${deploy_target}>/qml/QtQuick/Controls/Windows"
+              "$<TARGET_FILE_DIR:${deploy_target}>/qml/QtQuick/Controls/FluentWinUI3"
+              # QML debugger plugins are development infrastructure.
+              "$<TARGET_FILE_DIR:${deploy_target}>/qmltooling"
+              # Plain UDP throughout; no TLS backend is ever loaded.
+              "$<TARGET_FILE_DIR:${deploy_target}>/tls"
     )
   endforeach()
 

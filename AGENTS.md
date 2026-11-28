@@ -176,5 +176,6 @@ eset(); both endpoints reset Tx/Rx on the rising edge of session encryption so n
 
 ## Build output layout
 
-- Everything runnable lands in `build/win-release/bin`: all six executables (remoteflash/remoteflash_client/remoteflash_host/remoteflash_master/remoteflash_forwarder/remoteflash_tests) plus every runtime DLL (Qt, FFmpeg, libuv, libsodium) and the Qt plugin directories - the directory is directly usable and shippable as-is. Debug symbols go to `build/win-release/symbols` instead.
-- Incremental linking is off (`/INCREMENTAL:NO`) because .ilk files would litter bin; windeployqt runs with `--no-compiler-runtime` so the VC++ redist installer does not pollute the output either. Machines without the MSVC runtime need the vcredist installed - practically universal, but note it when distributing.
+- Everything runnable lands in uild/win-release/bin: all six executables plus the trimmed runtime DLL set and Qt plugin layout - the directory is directly usable and shippable as-is (~69 MB). Debug symbols go to uild/win-release/symbols.
+- windeployqt is trimmed to what the app actually uses: Material is the forced style so all other Controls styles (Fusion/Imagine/Universal/Windows/FluentWinUI3) are excluded, plus qmltooling debugger plugins, TLS backends (plain UDP throughout) and the DXC shader compiler (custom shaders are precompiled .qsb). The style QML module dirs need manual removal because windeployqt cannot know the C++-forced style.
+- Incremental linking is off (/INCREMENTAL:NO); --no-compiler-runtime keeps the vcredist installer out - machines need the MSVC runtime installed (practically universal).
