@@ -25,7 +25,7 @@ Rectangle {
         spacing: 4
 
         Text {
-            text: "mslink"
+            text: "remoteflash"
             color: Geist.ink
             font.pixelSize: 15
             font.weight: Font.DemiBold

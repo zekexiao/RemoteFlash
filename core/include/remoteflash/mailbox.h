@@ -6,7 +6,7 @@
 #include <optional>
 #include <utility>
 
-namespace mslink {
+namespace remoteflash {
 
 // Single-slot, latest-wins handoff between two threads: a new value replaces
 // an unconsumed one instead of queueing behind it.
@@ -43,4 +43,4 @@ private:
     std::optional<T> slot_;
 };
 
-}  // namespace mslink
+}  // namespace remoteflash

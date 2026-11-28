@@ -1,12 +1,12 @@
-#include "mslink/crypto.h"
+#include "remoteflash/crypto.h"
 
 #include <sodium.h>
 
 #include <cstring>
 
-#include "mslink/protocol.h"
+#include "remoteflash/protocol.h"
 
-namespace mslink {
+namespace remoteflash {
 
 namespace {
 
@@ -97,4 +97,4 @@ size_t decryptDatagram(std::span<uint8_t> out, std::span<const uint8_t> encrypte
     return kPacketHeaderSize + static_cast<size_t>(plainLen);
 }
 
-}  // namespace mslink
+}  // namespace remoteflash

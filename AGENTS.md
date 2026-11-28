@@ -1,13 +1,13 @@
-# mslink
+# remoteflash
 
 LAN remote desktop: Qt 6 + C++20, custom UDP protocol, hardware encode/decode.
 
-## Relay infrastructure: mslink_master + mslink_forwarder
+## Relay infrastructure: remoteflash_master + remoteflash_forwarder
 
-The rendezvous/relay infrastructure splits into two independent programs sharing a kernel (`relay/common.{h,cpp}`, libuv glue; both link `mslink_relay_common`):
+The rendezvous/relay infrastructure splits into two independent programs sharing a kernel (`relay/common.{h,cpp}`, libuv glue; both link `remoteflash_relay_common`):
 
-- `mslink_master` (UDP 47810, the address users configure as "relay"): discovery only. Host registry, forwarder liveness (fed by `ForwarderHello` heartbeats every 5 s, TTL 20 s), pairing coordination. On lookup it mints a 128-bit token, replies `LookupReply{token, forwarder}` to the client and pushes `PairOffer{token, forwarder}` to the host (the registration heartbeats keep the host NAT mapping open for this push). No video traffic ever touches it.
-- `mslink_forwarder` (UDP 47811, `--master host` required): pure data plane. Learns pairings from `Bind{token}` datagrams - first two endpoints presenting the same token get paired, then non-control datagrams flow verbatim both ways. Bindings expire after 90 s idle. Run N of them; master round-robins. `--advertise-ip` for 1:1 NAT deployments.
+- `remoteflash_master` (UDP 47810, the address users configure as "relay"): discovery only. Host registry, forwarder liveness (fed by `ForwarderHello` heartbeats every 5 s, TTL 20 s), pairing coordination. On lookup it mints a 128-bit token, replies `LookupReply{token, forwarder}` to the client and pushes `PairOffer{token, forwarder}` to the host (the registration heartbeats keep the host NAT mapping open for this push). No video traffic ever touches it.
+- `remoteflash_forwarder` (UDP 47811, `--master host` required): pure data plane. Learns pairings from `Bind{token}` datagrams - first two endpoints presenting the same token get paired, then non-control datagrams flow verbatim both ways. Bindings expire after 90 s idle. Run N of them; master round-robins. `--advertise-ip` for 1:1 NAT deployments.
 
 Endpoints send `Bind` every 1-2 s while the session uses the forwarder (cheap insurance against forwarder restarts). Everything else - hole punching, direct upgrade, force-relay - is unchanged: the forwarder endpoint simply replaces what used to be "the relay endpoint" in client/host data-plane logic. If no forwarder is registered the lookup fails with `NoForwarder` and the client retries.
 
@@ -19,28 +19,28 @@ Forwarder hellos carry a unix timestamp + HMAC-SHA256 (libsodium) over the hello
 
 `relay/Dockerfile` builds both server binaries in one small Debian image (system libuv, no vcpkg/Qt/FFmpeg/libsodium - the relay only needs the header-only protocol, so the top-level CMake gates `add_subdirectory(core)` on host/client/tests being enabled). Build context is the repo root; `.dockerignore` excludes `build/`.
 
-`docker-compose.yml` runs master + two forwarders. Networking caveat that matters: containers cannot know their public address, so forwarders must advertise it - `MSLINK_PUBLIC_IP` env var (defaults to 127.0.0.1 for same-machine tests) via `--advertise-ip`, and `--advertise-port` when the published port differs from the internal listen port. Forwarders register with the master by DNS name `master` over the compose network. Verified end-to-end from Windows endpoints (105 fps through the containerized forwarder, round-robin across both forwarders confirmed).
+`docker-compose.yml` runs master + two forwarders. Networking caveat that matters: containers cannot know their public address, so forwarders must advertise it - `REMOTEFLASH_PUBLIC_IP` env var (defaults to 127.0.0.1 for same-machine tests) via `--advertise-ip`, and `--advertise-port` when the published port differs from the internal listen port. Forwarders register with the master by DNS name `master` over the compose network. Verified end-to-end from Windows endpoints (105 fps through the containerized forwarder, round-robin across both forwarders confirmed).
 
 ## Multi-session model
 
-Three binaries, three roles: `mslink` (control center: sidebar, settings, history, share-backend management; no video pipeline at all), `mslink_client` (pure session process, one per connection, window lifetime is session lifetime), `mslink_host` (share backend). The control center spawns `mslink_client.exe` via `SessionLauncher` (QProcess + win32 window lookup for raise/close; `SetForegroundWindow` works because the control center is foreground when clicked). Closing the control center kills its session processes because QProcess destructor terminates children - sessions do not outlive the app. QML modules are split: `mslink` (client) vs `mslinkmain` (control center) because two modules in one output directory cannot share a URI. Shared styling (Geist palette singleton, GeistButton/GeistField/NavItem/FieldLabel/StatusDot/CopyLink) lives in client/qml/shared/ and the same sources are listed in both qt_add_qml_module calls - each exe compiles its own copy under its own URI, so source reuse is total. Geist.qml is a singleton (QT_QML_SINGLETON_TYPE). The control center views are split into files: HomePage (shell+data wiring), Sidebar, HomeView, HistoryView, SettingsView. CLI parsing is shared in client/connect_args.h (mslinkcli::addConnectOptions/connectArgsFrom). All three exes sit in one directory; distribution is that folder after windeployqt.
+Three binaries, three roles: `remoteflash` (control center: sidebar, settings, history, share-backend management; no video pipeline at all), `remoteflash_client` (pure session process, one per connection, window lifetime is session lifetime), `remoteflash_host` (share backend). The control center spawns `remoteflash_client.exe` via `SessionLauncher` (QProcess + win32 window lookup for raise/close; `SetForegroundWindow` works because the control center is foreground when clicked). Closing the control center kills its session processes because QProcess destructor terminates children - sessions do not outlive the app. QML modules are split: `remoteflash` (client) vs `remoteflashmain` (control center) because two modules in one output directory cannot share a URI. Shared styling (Geist palette singleton, GeistButton/GeistField/NavItem/FieldLabel/StatusDot/CopyLink) lives in client/qml/shared/ and the same sources are listed in both qt_add_qml_module calls - each exe compiles its own copy under its own URI, so source reuse is total. Geist.qml is a singleton (QT_QML_SINGLETON_TYPE). The control center views are split into files: HomePage (shell+data wiring), Sidebar, HomeView, HistoryView, SettingsView. CLI parsing is shared in client/connect_args.h (remoteflashcli::addConnectOptions/connectArgsFrom). All three exes sit in one directory; distribution is that folder after windeployqt.
 
 ## GUI structure
 
-The client is a sidebar-navigation app (`client/qml/HomePage.qml`): a `page` property ("home"/"history"/"settings") switches the content area. Connection history lives in `client/history_model.h` (QML_ELEMENT `HistoryModel`), persisted as JSON via `QStandardPaths::AppDataLocation` — note this resolves to `%APPDATA%/mslink/mslink/` because both organization and application name are "mslink". PowerShell here-string python scripts handle raw Chinese fine, but never mix raw non-ASCII text with `\\uXXXX` escapes and `.encode().decode('unicode_escape')` — the escape decoding mangles UTF-8 multibyte characters into latin-1 mojibake.
+The client is a sidebar-navigation app (`client/qml/HomePage.qml`): a `page` property ("home"/"history"/"settings") switches the content area. Connection history lives in `client/history_model.h` (QML_ELEMENT `HistoryModel`), persisted as JSON via `QStandardPaths::AppDataLocation` — note this resolves to `%APPDATA%/remoteflash/remoteflash/` because both organization and application name are "remoteflash". PowerShell here-string python scripts handle raw Chinese fine, but never mix raw non-ASCII text with `\\uXXXX` escapes and `.encode().decode('unicode_escape')` — the escape decoding mangles UTF-8 multibyte characters into latin-1 mojibake.
 
 ## NAT hole punching
 
-Relay pairing is only the rendezvous: `tf_relay` sends `PeerInfo` (magic `MSR1`, type 4) with each peer public endpoint to the other side. The client then dual-sends its hellos (relayed + direct at the host public endpoint, 500 ms cadence for 15 s), and the host sends tiny punch datagrams (`MSR1` type 5) towards the client public endpoint for 10 s — required because the host otherwise never sends first, so its NAT would drop inbound direct traffic. Hello processing on the host prefers direct-sourced hellos over relayed ones so the endpoint cannot flap back and forth during the transition; even after encryption is up via the relay, any AEAD-valid datagram arriving on the direct path upgrades the session endpoint (`upgraded to direct P2P path`), which is safe because only the real host can produce valid ciphertext. Symmetric NATs where the punch never lands simply stay on the relay silently. On loopback the punch always succeeds, which makes the upgrade path testable with the standard three-process loopback setup but says nothing about real NAT behaviour — that still needs two machines behind separate NATs.
+Relay pairing is only the rendezvous: `tf_relay` sends `PeerInfo` (magic `RFR1`, type 4) with each peer public endpoint to the other side. The client then dual-sends its hellos (relayed + direct at the host public endpoint, 500 ms cadence for 15 s), and the host sends tiny punch datagrams (`RFR1` type 5) towards the client public endpoint for 10 s — required because the host otherwise never sends first, so its NAT would drop inbound direct traffic. Hello processing on the host prefers direct-sourced hellos over relayed ones so the endpoint cannot flap back and forth during the transition; even after encryption is up via the relay, any AEAD-valid datagram arriving on the direct path upgrades the session endpoint (`upgraded to direct P2P path`), which is safe because only the real host can produce valid ciphertext. Symmetric NATs where the punch never lands simply stay on the relay silently. On loopback the punch always succeeds, which makes the upgrade path testable with the standard three-process loopback setup but says nothing about real NAT behaviour — that still needs two machines behind separate NATs.
 
 Forced relay mode (`--force-relay` on both sides, or the settings-dialog checkbox) disables the direct path entirely: the client starts in relay lookup immediately, ignores PeerInfo, and never upgrades; the host ignores PeerInfo and drops every datagram not sourced from the relay endpoint, so no direct path can form even if the peer punches. Forcing requires a configured relay on both sides. Use it when the peer IP must stay hidden or when testing the relay path itself.
 
 ## Layout
 
-- `core/` - `mslink_core` static library, no Qt: wire format, packetizer, reassembler, UDP socket, crypto, mailbox, clock.
-- `host/` - `mslink_host` (controlled side, Windows): DXGI Desktop Duplication -> D3D11 video processor (BGRA->NV12) -> FFmpeg AMF/NVENC -> encrypted UDP.
-- `client/` - `mslink_client` (Qt Quick): unified dashboard for controlling another machine and sharing this machine, plus the encrypted UDP -> reassembly -> FFmpeg D3D11VA -> `QQuickRhiItem` renderer (zero-copy, decoder shares Qt's D3D11 device). The sharing tab owns a `mslink_host.exe` child process rather than embedding capture/encoding in the GUI.
-- `tests/` - `mslink_tests`, plain executable run by CTest.
+- `core/` - `remoteflash_core` static library, no Qt: wire format, packetizer, reassembler, UDP socket, crypto, mailbox, clock.
+- `host/` - `remoteflash_host` (controlled side, Windows): DXGI Desktop Duplication -> D3D11 video processor (BGRA->NV12) -> FFmpeg AMF/NVENC -> encrypted UDP.
+- `client/` - `remoteflash_client` (Qt Quick): unified dashboard for controlling another machine and sharing this machine, plus the encrypted UDP -> reassembly -> FFmpeg D3D11VA -> `QQuickRhiItem` renderer (zero-copy, decoder shares Qt's D3D11 device). The sharing tab owns a `remoteflash_host.exe` child process rather than embedding capture/encoding in the GUI.
+- `tests/` - `remoteflash_tests`, plain executable run by CTest.
 
 ## Build (Windows)
 
@@ -56,34 +56,34 @@ The Qt path is hardcoded in `CMakePresets.json`.
 ## Run
 
 ```powershell
-.\build\win-release\client\mslink_client.exe
+.\build\win-release\client\remoteflash_client.exe
 ```
 
-Without arguments this opens the unified dashboard. The "共享本机" tab starts/stops a `mslink_host.exe` child process, shows its random or custom six-digit PIN, local IPv4 addresses, status, and newest-first log. The "远程控制" tab connects to an explicit unicast address and PIN. Closing the dashboard also terminates the child host it started.
+Without arguments this opens the unified dashboard. The "共享本机" tab starts/stops a `remoteflash_host.exe` child process, shows its random or custom six-digit PIN, local IPv4 addresses, status, and newest-first log. The "远程控制" tab connects to an explicit unicast address and PIN. Closing the dashboard also terminates the child host it started.
 
 Direct-connect CLI mode is still available and skips the dashboard after loading:
 
 ```powershell
-.\build\win-release\client\mslink_client.exe --host 127.0.0.1 --pin 123456
+.\build\win-release\client\remoteflash_client.exe --host 127.0.0.1 --pin 123456
 ```
 
 The console host remains useful for debugging or non-GUI setups:
 
 ```powershell
-.\build\win-release\host\mslink_host.exe --fps 144 --bitrate 30 [--codec hevc|h264] [--monitor N] [--port N] [--pin 6digits] [--no-adaptive]
+.\build\win-release\host\remoteflash_host.exe --fps 144 --bitrate 30 [--codec hevc|h264] [--monitor N] [--port N] [--pin 6digits] [--no-adaptive]
 ```
 
 The host prints a random six-digit pairing PIN when `--pin` is omitted. With adaptive control enabled (the default), `--bitrate` and `--fps` are caps: streaming starts at no more than 8 Mbps and probes upward. Use `--no-adaptive` for the old fixed-rate behavior.
 Clients must be given a unicast host address explicitly; LAN broadcast auto-discovery was removed.
-Both print stats once a second. Qt warnings only reach a redirected stderr with `QT_FORCE_STDERR_LOGGING=1`. The client post-build step copies `mslink_host.exe` beside `mslink_client.exe` and runs `windeployqt`, so the client output directory is the portable layout.
+Both print stats once a second. Qt warnings only reach a redirected stderr with `QT_FORCE_STDERR_LOGGING=1`. The client post-build step copies `remoteflash_host.exe` beside `remoteflash_client.exe` and runs `windeployqt`, so the client output directory is the portable layout.
 
 ## Verification
 
 - Run `ctest --preset win-release` after touching `core/`.
-- For host/client changes, run both on loopback and check the client stats line, then look at the client window: the stats count frames even when nothing is drawn. For unified-UI changes, start sharing from the dashboard, confirm that the PIN is parsed into the UI, then connect a second `mslink_client.exe` instance with `--host 127.0.0.1 --pin <pin>`.
+- For host/client changes, run both on loopback and check the client stats line, then look at the client window: the stats count frames even when nothing is drawn. For unified-UI changes, start sharing from the dashboard, confirm that the PIN is parsed into the UI, then connect a second `remoteflash_client.exe` instance with `--host 127.0.0.1 --pin <pin>`.
 - A loopback test mirrors the screen into itself; open any continuously animating window to get a steady update rate.
-- Test loss recovery with `MSLINK_DROP_PERCENT=5` in the client environment. Loopback must have zero retransmits when the drop hook is unset.
-- M4 loopback smoke: the adaptive target should climb from 8 Mbps toward the `--bitrate` cap within roughly 15-20 seconds of clean traffic. With `MSLINK_DROP_PERCENT=5`, latency should stay low and the target must not collapse merely because repairable loss exists.
+- Test loss recovery with `REMOTEFLASH_DROP_PERCENT=5` in the client environment. Loopback must have zero retransmits when the drop hook is unset.
+- M4 loopback smoke: the adaptive target should climb from 8 Mbps toward the `--bitrate` cap within roughly 15-20 seconds of clean traffic. With `REMOTEFLASH_DROP_PERCENT=5`, latency should stay low and the target must not collapse merely because repairable loss exists.
 
 ## Protocol and crypto notes
 
@@ -99,7 +99,7 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 
 - Source files use CRLF line endings.
 - The media path uses native sockets on dedicated threads, never `QUdpSocket`.
-- The unified GUI intentionally keeps capture/encoding/input injection in the separate `mslink_host.exe` child process. This isolates GUI crashes from the real-time media path, lets stdout be parsed for PIN/status/log lines, and preserves the future option of running the same backend as a service. Do not casually move the host pipeline into the Qt process.
+- The unified GUI intentionally keeps capture/encoding/input injection in the separate `remoteflash_host.exe` child process. This isolates GUI crashes from the real-time media path, lets stdout be parsed for PIN/status/log lines, and preserves the future option of running the same backend as a service. Do not casually move the host pipeline into the Qt process.
 - Do not use `SO_RCVTIMEO` for receive timeouts on Windows: a timed-out receive can swallow a datagram. `UdpSocket` waits with `WSAPoll`.
 - Encoded P-frames must not be dropped individually. Drop before encoding, or drop everything and resync on a key frame (`Reassembler::reset`).
 - The AMF encoder is pipelined: `FfmpegEncoder::submit` never waits, `poll` collects finished packets.
@@ -116,7 +116,7 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 ## Current milestone state
 
 - M1 link, M2 loss recovery, M3 input/encryption, and M4 adaptive bitrate/frame-rate control are implemented. LAN broadcast auto-discovery was implemented in M3 but later removed; clients now require an explicit unicast host address. The M6 local remote-cursor overlay (position, visibility, common shapes) is implemented.
-- The unified Qt dashboard is implemented: remote-control and host-sharing tabs, persistent form settings, host process PIN/status/log display, in-process remote video view, CLI direct-connect compatibility, and portable post-build deployment of Qt plus a side-by-side `mslink_host.exe`.
+- The unified Qt dashboard is implemented: remote-control and host-sharing tabs, persistent form settings, host process PIN/status/log display, in-process remote video view, CLI direct-connect compatibility, and portable post-build deployment of Qt plus a side-by-side `remoteflash_host.exe`.
 - M4 details: the client sends encrypted Feedback every 500 ms (window packet loss, unrecoverable frames, RTT, smoothed capture-to-decode latency). The host AIMD controller starts conservatively, probes upward on clean windows, backs off on queueing delay, very high loss, or repeated unrecoverable frames, and steps fps down/up through 144/120/90/60/30-style levels. Isolated repaired loss does not by itself reduce bitrate.
 - NVENC runtime bitrate adjustment is implemented from FFmpeg's documented reconfigure path but still needs real NVIDIA-machine validation. Tailscale/DERP validation is also still needed.
 
@@ -124,15 +124,15 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 
 `relay/` builds `tf_relay`, an untrusted UDP rendezvous/forwarding server that is written on libuv (event loop, timers, cross-platform sockets), portable across Windows and Linux. Design decisions confirmed with the user: direct-first with automatic relay fallback, hosts auto-register whenever a relay address is configured, and the relay must stay Linux-deployable.
 
-- Control messages (`core/include/tf/relay_protocol.h`) start with magic `MSR1` so the relay can tell them apart from opaque mslink traffic. Hosts send `Register{pin}` every 10 s **from the same socket that receives client traffic** — a separate socket would create a NAT mapping the relay cannot use. Clients send `Lookup{pin}`; on a hit the relay pairs the two endpoints and forwards all non-control datagrams verbatim in both directions.
-- The relay is zero-knowledge: mslink traffic is end-to-end encrypted before it reaches the relay, so pairing is only a rendezvous hint. Registrations expire after 35 s without heartbeat, pairings after 90 s idle.
-- The relay needs large UDP buffers (8 MB via uv_recv/send_buffer_size); default buffers dropped keyframe bursts even on loopback. Forwarding uses uv_udp_try_send: a congested kernel buffer drops the datagram instead of queueing it, which is correct because the mslink protocol already treats it as ordinary recoverable loss and relay-side queueing would only add latency.
+- Control messages (`core/include/tf/relay_protocol.h`) start with magic `RFR1` so the relay can tell them apart from opaque remoteflash traffic. Hosts send `Register{pin}` every 10 s **from the same socket that receives client traffic** — a separate socket would create a NAT mapping the relay cannot use. Clients send `Lookup{pin}`; on a hit the relay pairs the two endpoints and forwards all non-control datagrams verbatim in both directions.
+- The relay is zero-knowledge: remoteflash traffic is end-to-end encrypted before it reaches the relay, so pairing is only a rendezvous hint. Registrations expire after 35 s without heartbeat, pairings after 90 s idle.
+- The relay needs large UDP buffers (8 MB via uv_recv/send_buffer_size); default buffers dropped keyframe bursts even on loopback. Forwarding uses uv_udp_try_send: a congested kernel buffer drops the datagram instead of queueing it, which is correct because the remoteflash protocol already treats it as ordinary recoverable loss and relay-side queueing would only add latency.
 - Client fallback (`stream_client.cpp`): after 4 s without successful authentication on the direct path, the client sends a Lookup to the relay; on `LookupReply Ok` it simply retargets all traffic at the relay endpoint. No other protocol change — the host replies to whatever address packets arrive from.
-- CLI: `mslink_host --relay host[:port]`, `mslink_client --relay host[:port]` (default relay port 47810). GUI: relay address lives in the settings dialog (shared by both roles); the dashboard passes it to both the embedded host process and remote connections.
+- CLI: `remoteflash_host --relay host[:port]`, `remoteflash_client --relay host[:port]` (default relay port 47810). GUI: relay address lives in the settings dialog (shared by both roles); the dashboard passes it to both the embedded host process and remote connections.
 - Verified on loopback with the direct path deliberately broken (wrong port): fallback kicks in after ~4 s, pairs through the relay, and the encrypted stream runs clean (0 loss / 0 nacks / 0 rtx).
 ## Device ids and rendezvous
 
-Every host owns a persistent 9-digit device id: generated once with cryptoRandomUniform, stored in `%APPDATA%\mslink\device.id`, overridable with `--id`. The id is the public rendezvous handle at the relay; the pairing PIN stays secret keying material and is never used as a lookup key except in the IP-mode fallback path.
+Every host owns a persistent 9-digit device id: generated once with cryptoRandomUniform, stored in `%APPDATA%\remoteflash\device.id`, overridable with `--id`. The id is the public rendezvous handle at the relay; the pairing PIN stays secret keying material and is never used as a lookup key except in the IP-mode fallback path.
 
 - Register carries `{id, pin}`; the relay keeps a primary id index plus a secondary pin index. A live registration owned by a different endpoint answers `RegisterAck{IdCollision}`; after 5 consecutive collisions (~50 s, which safely covers the stale-entry window after our own reboot) the host generates and persists a fresh id. Stale entries (>10 s without heartbeat) are handed over silently, so ordinary restarts never change the id.
 - Clients connect either by IP (direct, with PIN-based relay fallback after 4 s) or by 9-digit device id. ID mode has no direct path: the first lookup goes out immediately and retries every 2 s, so rendezvous is typically sub-second.
@@ -148,11 +148,11 @@ eset(); both endpoints reset Tx/Rx on the rising edge of session encryption so n
 
 ## File transfer v1
 
-- Drag files onto the session window to upload them to the host; they land in `Downloads\mslink` on the host (name sanitized to a bare filename, deduplicated with a numeric suffix). One file at a time, queued in drop order.
+- Drag files onto the session window to upload them to the host; they land in `Downloads\remoteflash` on the host (name sanitized to a bare filename, deduplicated with a numeric suffix). One file at a time, queued in drop order.
 - Wire protocol on the reliable layer: each chunk is its own reliable message ([FileChunk tag, fileId, chunkIndex, 56 KB data]), so per-chunk loss recovery comes from the layer and chunks may complete out of order - the receiver writes by offset. FileMeta must be acked before chunks flow (reliable messages are unordered). Sender progress is exact and free: a chunk has arrived precisely when its reliable message is fully acked (ReliableTx::onAck returns completed ids, queue() returns the assigned id).
 - The sender streams from disk chunk by chunk as the 6-message window frees (never loads whole files into memory); the network thread does the small reads/writes directly (~56 KB each, sub-millisecond).
 - Incomplete files: if chunks stop arriving for 60 s the receiver closes the handle and keeps the partial file (no resume yet).
-- Verified end-to-end on loopback: 2 MB random payload SHA-256-identical, empty-file edge case, video streaming unaffected during transfer. Test hook: MSLINK_TEST_SEND_FILE=path queues an upload at client startup. QML drag-drop wiring itself is thin but only visually verified.
+- Verified end-to-end on loopback: 2 MB random payload SHA-256-identical, empty-file edge case, video streaming unaffected during transfer. Test hook: REMOTEFLASH_TEST_SEND_FILE=path queues an upload at client startup. QML drag-drop wiring itself is thin but only visually verified.
 
 ## File transfer roadmap (deferred, in priority order)
 
@@ -176,5 +176,5 @@ eset(); both endpoints reset Tx/Rx on the rising edge of session encryption so n
 
 ## Build output layout
 
-- Everything runnable lands in `build/win-release/bin`: all six executables (mslink/mslink_client/mslink_host/mslink_master/mslink_forwarder/mslink_tests) plus every runtime DLL (Qt, FFmpeg, libuv, libsodium) and the Qt plugin directories - the directory is directly usable and shippable as-is. Debug symbols go to `build/win-release/symbols` instead.
+- Everything runnable lands in `build/win-release/bin`: all six executables (remoteflash/remoteflash_client/remoteflash_host/remoteflash_master/remoteflash_forwarder/remoteflash_tests) plus every runtime DLL (Qt, FFmpeg, libuv, libsodium) and the Qt plugin directories - the directory is directly usable and shippable as-is. Debug symbols go to `build/win-release/symbols` instead.
 - Incremental linking is off (`/INCREMENTAL:NO`) because .ilk files would litter bin; windeployqt runs with `--no-compiler-runtime` so the VC++ redist installer does not pollute the output either. Machines without the MSVC runtime need the vcredist installed - practically universal, but note it when distributing.

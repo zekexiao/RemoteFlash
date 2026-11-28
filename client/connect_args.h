@@ -3,17 +3,17 @@
 #include <QCommandLineParser>
 #include <QString>
 
-#include "mslink/protocol.h"
+#include "remoteflash/protocol.h"
 
-// Shared command-line shape for mslink and mslink_client. Both executables accept
-// the same connection arguments: mslink_client uses them to open its one session,
-// mslink uses them only for the optional auto-connect right after startup
-// (it forwards them verbatim to the spawned mslink_client process).
-namespace mslinkcli {
+// Shared command-line shape for remoteflash and remoteflash_client. Both executables accept
+// the same connection arguments: remoteflash_client uses them to open its one session,
+// remoteflash uses them only for the optional auto-connect right after startup
+// (it forwards them verbatim to the spawned remoteflash_client process).
+namespace remoteflashcli {
 
 struct ConnectArgs {
     QString host;
-    int port = mslink::kDefaultPort;
+    int port = remoteflash::kDefaultPort;
     QString pin;
     QString relay;
     QString id;
@@ -27,7 +27,7 @@ inline void addConnectOptions(QCommandLineParser& parser) {
         {QStringLiteral("host"), QStringLiteral("Host to connect to."), QStringLiteral("address"),
          QStringLiteral("127.0.0.1")},
         {QStringLiteral("port"), QStringLiteral("Host UDP port."), QStringLiteral("port"),
-         QString::number(mslink::kDefaultPort)},
+         QString::number(remoteflash::kDefaultPort)},
         {QStringLiteral("pin"), QStringLiteral("6-digit pairing PIN printed by the host."), QStringLiteral("pin")},
         {QStringLiteral("relay"),
          QStringLiteral("Relay rendezvous server, host[:port]; direct connections fall back to it."),
@@ -51,4 +51,4 @@ inline ConnectArgs connectArgsFrom(const QCommandLineParser& parser) {
     return args;
 }
 
-}  // namespace mslinkcli
+}  // namespace remoteflashcli

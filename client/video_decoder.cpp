@@ -11,7 +11,7 @@ extern "C" {
 #include <libavutil/hwcontext_d3d11va.h>
 }
 
-namespace mslink {
+namespace remoteflash {
 
 namespace {
 
@@ -130,4 +130,4 @@ bool VideoDecoder::decode(const CompleteFrame& in, std::shared_ptr<DecodedFrame>
     return true;
 }
 
-}  // namespace mslink
+}  // namespace remoteflash

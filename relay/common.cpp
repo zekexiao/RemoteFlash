@@ -1,6 +1,6 @@
 #include "common.h"
 
-#include <mslink/relay_protocol.h>
+#include <remoteflash/relay_protocol.h>
 
 #include <sodium.h>
 
@@ -93,25 +93,25 @@ void signForwarderHello(uint8_t* msg, const std::string& secret) {
     const auto ts = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
     for (int i = 0; i < 8; ++i)
-        msg[mslink::relay::kForwarderHelloTsOffset + i] = static_cast<uint8_t>(ts >> (8 * i));
+        msg[remoteflash::relay::kForwarderHelloTsOffset + i] = static_cast<uint8_t>(ts >> (8 * i));
     if (secret.empty())
         return;
     crypto_auth_hmacsha256_state st;
     crypto_auth_hmacsha256_init(&st, reinterpret_cast<const unsigned char*>(secret.data()), secret.size());
     // Everything after the type byte: port, advertise-ip, timestamp.
-    crypto_auth_hmacsha256_update(&st, msg + mslink::relay::kHeaderSize,
-                                  mslink::relay::kForwarderHelloHmacOffset - mslink::relay::kHeaderSize);
-    crypto_auth_hmacsha256_final(&st, msg + mslink::relay::kForwarderHelloHmacOffset);
+    crypto_auth_hmacsha256_update(&st, msg + remoteflash::relay::kHeaderSize,
+                                  remoteflash::relay::kForwarderHelloHmacOffset - remoteflash::relay::kHeaderSize);
+    crypto_auth_hmacsha256_final(&st, msg + remoteflash::relay::kForwarderHelloHmacOffset);
 }
 
 bool verifyForwarderHello(const uint8_t* msg, size_t size, const std::string& secret) {
     if (secret.empty())
         return true;  // open infrastructure: registration is unauthenticated by choice
-    if (size < mslink::relay::kForwarderHelloSize)
+    if (size < remoteflash::relay::kForwarderHelloSize)
         return false;
     uint64_t ts = 0;
     for (int i = 0; i < 8; ++i)
-        ts |= static_cast<uint64_t>(msg[mslink::relay::kForwarderHelloTsOffset + i]) << (8 * i);
+        ts |= static_cast<uint64_t>(msg[remoteflash::relay::kForwarderHelloTsOffset + i]) << (8 * i);
     const auto nowSec = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
     const uint64_t skew = nowSec > ts ? nowSec - ts : ts - nowSec;
@@ -120,10 +120,10 @@ bool verifyForwarderHello(const uint8_t* msg, size_t size, const std::string& se
     uint8_t expect[32];
     crypto_auth_hmacsha256_state st;
     crypto_auth_hmacsha256_init(&st, reinterpret_cast<const unsigned char*>(secret.data()), secret.size());
-    crypto_auth_hmacsha256_update(&st, msg + mslink::relay::kHeaderSize,
-                                  mslink::relay::kForwarderHelloHmacOffset - mslink::relay::kHeaderSize);
+    crypto_auth_hmacsha256_update(&st, msg + remoteflash::relay::kHeaderSize,
+                                  remoteflash::relay::kForwarderHelloHmacOffset - remoteflash::relay::kHeaderSize);
     crypto_auth_hmacsha256_final(&st, expect);
-    return sodium_memcmp(expect, msg + mslink::relay::kForwarderHelloHmacOffset, 32) == 0;
+    return sodium_memcmp(expect, msg + remoteflash::relay::kForwarderHelloHmacOffset, 32) == 0;
 }
 
 }  // namespace relayd

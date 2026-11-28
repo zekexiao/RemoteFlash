@@ -9,7 +9,7 @@
 #include <QUdpSocket>
 #include <QtQml/qqmlregistration.h>
 
-#include "mslink/relay_protocol.h"
+#include "remoteflash/relay_protocol.h"
 
 // Probes relay reachability from the client side, independent of whether the
 // share backend is running: the relay serves both roles, so the sidebar status
@@ -28,10 +28,10 @@ public:
             while (socket_.hasPendingDatagrams()) {
                 const QNetworkDatagram dg = socket_.receiveDatagram();
                 const QByteArray data = dg.data();
-                if (data.size() >= static_cast<int>(mslink::relay::kLookupReplySize) &&
-                    mslink::relay::isControl(reinterpret_cast<const uint8_t*>(data.constData()),
+                if (data.size() >= static_cast<int>(remoteflash::relay::kLookupReplySize) &&
+                    remoteflash::relay::isControl(reinterpret_cast<const uint8_t*>(data.constData()),
                                          static_cast<size_t>(data.size())) &&
-                    static_cast<mslink::relay::Type>(data[4]) == mslink::relay::Type::LookupReply) {
+                    static_cast<remoteflash::relay::Type>(data[4]) == remoteflash::relay::Type::LookupReply) {
                     lastReplyMs_ = QDateTime::currentMSecsSinceEpoch();
                     setState(2);
                 }
@@ -78,7 +78,7 @@ private:
 
     void tick() {
         QString host = server_.trimmed();
-        quint16 port = mslink::relay::kDefaultPort;
+        quint16 port = remoteflash::relay::kDefaultPort;
         const auto colon = host.lastIndexOf(QLatin1Char(':'));
         if (colon >= 0) {
             port = static_cast<quint16>(host.mid(colon + 1).toUShort());
@@ -126,7 +126,7 @@ private:
         }
 
         uint8_t msg[16];
-        const size_t n = mslink::relay::writeLookupPin(msg, "000000");
+        const size_t n = remoteflash::relay::writeLookupPin(msg, "000000");
         socket_.writeDatagram(reinterpret_cast<const char*>(msg), static_cast<qint64>(n), address_, port_);
     }
 

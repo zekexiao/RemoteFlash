@@ -36,7 +36,7 @@ HostProcess::HostProcess(QObject* parent) : QObject(parent) {
         return ra == rb ? a < b : ra < rb;
     });
     localAddresses_ = addresses.join(QStringLiteral("  "));
-    statusText_ = available() ? QStringLiteral("后台未运行") : QStringLiteral("未找到 mslink_host.exe");
+    statusText_ = available() ? QStringLiteral("后台未运行") : QStringLiteral("未找到 remoteflash_host.exe");
 
     connect(&process_, &QProcess::started, this, [this] {
         setRunning(true);
@@ -79,7 +79,7 @@ void HostProcess::setExecutablePath(const QString& path) {
     executableOverride_ = path;
     emit executablePathChanged();
     if (!running_)
-        setStatusText(available() ? QStringLiteral("后台未运行") : QStringLiteral("未找到 mslink_host.exe"));
+        setStatusText(available() ? QStringLiteral("后台未运行") : QStringLiteral("未找到 remoteflash_host.exe"));
 }
 
 QString HostProcess::resolveExecutable() const {
@@ -88,10 +88,10 @@ QString HostProcess::resolveExecutable() const {
 
     const QDir appDir(QCoreApplication::applicationDirPath());
     const QStringList candidates{
-        appDir.filePath(QStringLiteral("mslink_host.exe")),
-        appDir.filePath(QStringLiteral("../host/mslink_host.exe")),
-        appDir.filePath(QStringLiteral("../bin/mslink_host.exe")),
-        appDir.filePath(QStringLiteral("../../host/mslink_host.exe")),
+        appDir.filePath(QStringLiteral("remoteflash_host.exe")),
+        appDir.filePath(QStringLiteral("../host/remoteflash_host.exe")),
+        appDir.filePath(QStringLiteral("../bin/remoteflash_host.exe")),
+        appDir.filePath(QStringLiteral("../../host/remoteflash_host.exe")),
     };
     for (const QString& candidate : candidates)
         if (QFileInfo::exists(candidate))
@@ -116,8 +116,8 @@ bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec
 
     const QString exe = resolveExecutable();
     if (exe.isEmpty()) {
-        appendLog(QStringLiteral("[界面] 未找到 mslink_host.exe；请确认它与界面程序一起发布"));
-        setStatusText(QStringLiteral("未找到 mslink_host.exe"));
+        appendLog(QStringLiteral("[界面] 未找到 remoteflash_host.exe；请确认它与界面程序一起发布"));
+        setStatusText(QStringLiteral("未找到 remoteflash_host.exe"));
         return false;
     }
 

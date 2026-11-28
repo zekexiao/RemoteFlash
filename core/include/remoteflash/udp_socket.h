@@ -5,7 +5,7 @@
 #include <span>
 #include <string>
 
-namespace mslink {
+namespace remoteflash {
 
 // IPv4 endpoint. `ip` is in network byte order, `port` in host byte order.
 struct Endpoint {
@@ -38,4 +38,4 @@ private:
     intptr_t fd_ = -1;
 };
 
-}  // namespace mslink
+}  // namespace remoteflash

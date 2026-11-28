@@ -10,7 +10,7 @@
 //
 // Datagram = PacketHeader (12 bytes, plaintext; AEAD associated data and
 // nonce) + channel payload (+ 16 byte AEAD tag once encrypted).
-namespace mslink {
+namespace remoteflash {
 
 inline constexpr uint16_t kDefaultPort = 47800;
 inline constexpr size_t kMaxDatagram = 1400;
@@ -449,4 +449,4 @@ size_t buildControl(std::span<uint8_t> buf, uint64_t seq, const Msg& msg) {
     return w.ok() ? w.size() : 0;
 }
 
-}  // namespace mslink
+}  // namespace remoteflash

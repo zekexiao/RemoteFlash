@@ -3,7 +3,7 @@ import QtQuick
 
 // Vercel Geist-inspired palette shared by the control center and the
 // session-window overlay UI. The same source files in qml/shared/ are
-// compiled into both the mslink and mslinkmain QML modules.
+// compiled into both the remoteflash and remoteflashmain QML modules.
 QtObject {
     readonly property color ink: "#171717"
     readonly property color inkSecondary: "#666666"

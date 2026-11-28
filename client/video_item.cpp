@@ -21,7 +21,7 @@ extern "C" {
 }
 
 #include "stream_client.h"
-#include "mslink/clock.h"
+#include "remoteflash/clock.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -43,7 +43,7 @@ struct UniformBlock {
 
 class VideoRenderer : public QQuickRhiItemRenderer {
 public:
-    explicit VideoRenderer(std::shared_ptr<mslink::StreamClient> client) : client_(std::move(client)) {}
+    explicit VideoRenderer(std::shared_ptr<remoteflash::StreamClient> client) : client_(std::move(client)) {}
 
 protected:
     void initialize(QRhiCommandBuffer*) override {
@@ -74,7 +74,7 @@ protected:
             frame_ = std::move(*f);
             ++client_->stats.framesRendered;
             const int64_t latency =
-                static_cast<int64_t>(mslink::nowUs()) - static_cast<int64_t>(client_->toLocalUs(frame_->captureTsUs));
+                static_cast<int64_t>(remoteflash::nowUs()) - static_cast<int64_t>(client_->toLocalUs(frame_->captureTsUs));
             client_->stats.renderLatencyUs += static_cast<uint64_t>(std::max<int64_t>(latency, 0));
         }
     }
@@ -201,8 +201,8 @@ private:
         return true;
     }
 
-    std::shared_ptr<mslink::StreamClient> client_;
-    std::shared_ptr<mslink::DecodedFrame> frame_;
+    std::shared_ptr<remoteflash::StreamClient> client_;
+    std::shared_ptr<remoteflash::DecodedFrame> frame_;
     QRhi* rhi_ = nullptr;
     ComPtr<ID3D11Texture2D> nativeTex_;
     std::unique_ptr<QRhiBuffer> vbuf_, ubuf_;
@@ -219,7 +219,7 @@ private:
 
 }  // namespace
 
-VideoItem::VideoItem(QQuickItem* parent) : QQuickRhiItem(parent), client_(std::make_shared<mslink::StreamClient>()) {
+VideoItem::VideoItem(QQuickItem* parent) : QQuickRhiItem(parent), client_(std::make_shared<remoteflash::StreamClient>()) {
     statsTimer_.setInterval(1000);
     connect(&statsTimer_, &QTimer::timeout, this, &VideoItem::updateStats);
     cursorTimer_.setInterval(33);

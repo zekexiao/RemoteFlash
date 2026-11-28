@@ -7,7 +7,7 @@ qt_policy(SET QTP0004 NEW)
 # can never share a compiled-in module, so each gets its own copy of the types
 # under its own URI. Source reuse is total; binary duplication is a few KB of
 # compiled QML.
-set(MSLINK_SHARED_QML
+set(REMOTEFLASH_SHARED_QML
   qml/shared/Geist.qml
   qml/shared/GeistButton.qml
   qml/shared/GeistField.qml
@@ -19,48 +19,48 @@ set(MSLINK_SHARED_QML
 set_source_files_properties(qml/shared/Geist.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 # ---------------------------------------------------------------------------
-# mslink_client: pure session process. One process per remote connection; a
+# remoteflash_client: pure session process. One process per remote connection; a
 # decoder/driver crash only takes down its own window.
 # ---------------------------------------------------------------------------
-qt_add_executable(mslink_client
+qt_add_executable(remoteflash_client
   main.cpp
   connect_args.h
   stream_client.h stream_client.cpp
   video_decoder.h video_decoder.cpp
 )
 
-qt_add_qml_module(mslink_client
-  URI mslink
+qt_add_qml_module(remoteflash_client
+  URI remoteflash
   VERSION 1.0
   QML_FILES
     qml/SessionWindow.qml
     qml/RemoteView.qml
     qml/RemoteCursor.qml
-    ${MSLINK_SHARED_QML}
+    ${REMOTEFLASH_SHARED_QML}
   SOURCES
     video_item.h video_item.cpp
 )
 
-qt6_add_shaders(mslink_client "mslink_client_shaders"
+qt6_add_shaders(remoteflash_client "remoteflash_client_shaders"
   PREFIX "/"
   FILES
     shaders/nv12.vert
     shaders/nv12.frag
 )
 
-target_link_libraries(mslink_client PRIVATE mslink_core mslink_ffmpeg Qt6::Quick Qt6::GuiPrivate Qt6::QuickControls2 Qt6::Network)
+target_link_libraries(remoteflash_client PRIVATE remoteflash_core remoteflash_ffmpeg Qt6::Quick Qt6::GuiPrivate Qt6::QuickControls2 Qt6::Network)
 
 # ---------------------------------------------------------------------------
-# mslink: control center. No video pipeline at all - it only manages settings,
+# remoteflash: control center. No video pipeline at all - it only manages settings,
 # history, the share backend and the session processes.
 # ---------------------------------------------------------------------------
-qt_add_executable(mslink
+qt_add_executable(remoteflash
   control_main.cpp
   connect_args.h
 )
 
-qt_add_qml_module(mslink
-  URI mslinkmain
+qt_add_qml_module(remoteflash
+  URI remoteflashmain
   VERSION 1.0
   QML_FILES
     qml/Main.qml
@@ -69,7 +69,7 @@ qt_add_qml_module(mslink
     qml/HomeView.qml
     qml/HistoryView.qml
     qml/SettingsView.qml
-    ${MSLINK_SHARED_QML}
+    ${REMOTEFLASH_SHARED_QML}
   SOURCES
     host_process.h host_process.cpp
     history_model.h
@@ -77,27 +77,27 @@ qt_add_qml_module(mslink
     session_launcher.h
 )
 
-target_link_libraries(mslink PRIVATE mslink_core Qt6::Quick Qt6::QuickControls2 Qt6::Network)
+target_link_libraries(remoteflash PRIVATE remoteflash_core Qt6::Quick Qt6::QuickControls2 Qt6::Network)
 
 if(WIN32)
-  target_link_libraries(mslink_client PRIVATE d3d11 dxguid)
+  target_link_libraries(remoteflash_client PRIVATE d3d11 dxguid)
 
-  get_target_property(_mslink_qmake Qt6::qmake IMPORTED_LOCATION)
-  get_filename_component(_mslink_qt_bin "${_mslink_qmake}" DIRECTORY)
-  foreach(deploy_target mslink_client mslink)
+  get_target_property(_remoteflash_qmake Qt6::qmake IMPORTED_LOCATION)
+  get_filename_component(_remoteflash_qt_bin "${_remoteflash_qmake}" DIRECTORY)
+  foreach(deploy_target remoteflash_client remoteflash)
     add_custom_command(TARGET ${deploy_target} POST_BUILD
-      COMMAND "${_mslink_qt_bin}/windeployqt.exe" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --verbose 0
+      COMMAND "${_remoteflash_qt_bin}/windeployqt.exe" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --verbose 0
               --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime
               "$<TARGET_FILE:${deploy_target}>"
     )
   endforeach()
 
-  # Everything the control center needs at runtime sits next to it: mslink,
-  # mslink_client (same output dir already) and mslink_host (copied here).
-  if(TARGET mslink_host)
-    add_custom_target(mslink_client_runtime ALL
-      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:mslink_host>" "$<TARGET_FILE_DIR:mslink>/mslink_host.exe"
+  # Everything the control center needs at runtime sits next to it: remoteflash,
+  # remoteflash_client (same output dir already) and remoteflash_host (copied here).
+  if(TARGET remoteflash_host)
+    add_custom_target(remoteflash_client_runtime ALL
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:remoteflash_host>" "$<TARGET_FILE_DIR:remoteflash>/remoteflash_host.exe"
     )
-    add_dependencies(mslink_client_runtime mslink mslink_host)
+    add_dependencies(remoteflash_client_runtime remoteflash remoteflash_host)
   endif()
 endif()

@@ -6,9 +6,9 @@
 #include <span>
 #include <vector>
 
-#include "mslink/protocol.h"
+#include "remoteflash/protocol.h"
 
-namespace mslink {
+namespace remoteflash {
 
 struct CompleteFrame {
     uint32_t frameId = 0;
@@ -87,4 +87,4 @@ private:
     uint64_t gapSinceUs_ = 0;
 };
 
-}  // namespace mslink
+}  // namespace remoteflash

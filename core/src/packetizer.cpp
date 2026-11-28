@@ -1,9 +1,9 @@
-#include "mslink/packetizer.h"
+#include "remoteflash/packetizer.h"
 
 #include <algorithm>
 #include <array>
 
-namespace mslink {
+namespace remoteflash {
 
 size_t buildFragment(std::span<uint8_t> out, const FrameInfo& info, uint32_t frameSize, uint16_t fragIndex,
                      uint16_t fragCount, uint16_t session, uint64_t seq, std::span<const uint8_t> frameData) {
@@ -52,4 +52,4 @@ bool packetizeFrame(const FrameInfo& info, std::span<const uint8_t> data, uint16
     return true;
 }
 
-}  // namespace mslink
+}  // namespace remoteflash

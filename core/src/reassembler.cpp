@@ -1,9 +1,9 @@
-#include "mslink/reassembler.h"
+#include "remoteflash/reassembler.h"
 
 #include <algorithm>
 #include <cstring>
 
-namespace mslink {
+namespace remoteflash {
 
 void Reassembler::reset() {
     slots_.clear();
@@ -191,4 +191,4 @@ void Reassembler::drain(std::vector<CompleteFrame>& out) {
     }
 }
 
-}  // namespace mslink
+}  // namespace remoteflash

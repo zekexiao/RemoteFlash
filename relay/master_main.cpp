@@ -1,4 +1,4 @@
-// mslink_master: discovery server for mslink.
+// remoteflash_master: discovery server for remoteflash.
 //
 // Owns the host registry (device id/pin -> endpoint), the forwarder liveness
 // table (fed by ForwarderHello heartbeats) and pairing coordination. It never
@@ -10,7 +10,7 @@
 //
 // Portable across Windows and Linux; libuv abstracts the socket/event details.
 
-#include <mslink/relay_protocol.h>
+#include <remoteflash/relay_protocol.h>
 
 #include <uv.h>
 
@@ -82,7 +82,7 @@ void sweep(uv_timer_t* timer) {
 }
 
 void onForwarderHello(Server& srv, const uint8_t* data, size_t size, const sockaddr* from) {
-    if (from->sa_family != AF_INET || size < mslink::relay::kForwarderHelloSize)
+    if (from->sa_family != AF_INET || size < remoteflash::relay::kForwarderHelloSize)
         return;
     if (!relayd::verifyForwarderHello(data, size, srv.forwarderSecret)) {
         std::printf("rejected unauthenticated forwarder hello from %s\n", endpointText(from).c_str());
@@ -108,12 +108,12 @@ void onForwarderHello(Server& srv, const uint8_t* data, size_t size, const socka
 }
 
 void onRegister(Server& srv, const uint8_t* data, size_t size, const sockaddr* from, const std::string& fromKey) {
-    if (size < mslink::relay::kRegisterSize)
+    if (size < remoteflash::relay::kRegisterSize)
         return;
     const auto t = now();
-    std::string id(reinterpret_cast<const char*>(data) + 5, mslink::relay::kIdSize);
-    std::string pin(reinterpret_cast<const char*>(data) + 5 + mslink::relay::kIdSize, mslink::relay::kPinSize);
-    if (!mslink::relay::validId(id.c_str()))
+    std::string id(reinterpret_cast<const char*>(data) + 5, remoteflash::relay::kIdSize);
+    std::string pin(reinterpret_cast<const char*>(data) + 5 + remoteflash::relay::kIdSize, remoteflash::relay::kPinSize);
+    if (!remoteflash::relay::validId(id.c_str()))
         return;
     uint8_t ack[8];
     auto it = srv.hostsById.find(id);
@@ -125,7 +125,7 @@ void onRegister(Server& srv, const uint8_t* data, size_t size, const sockaddr* f
         sockaddr* existing = reinterpret_cast<sockaddr*>(&it->second.endpoint);
         const bool sameEndpoint = endpointKey(existing) == fromKey;
         if (!sameEndpoint && t - it->second.lastSeen < std::chrono::seconds(10)) {
-            relayd::sendTo(srv.socket, ack, mslink::relay::writeRegisterAck(ack, mslink::relay::Status::IdCollision), from);
+            relayd::sendTo(srv.socket, ack, remoteflash::relay::writeRegisterAck(ack, remoteflash::relay::Status::IdCollision), from);
             return;
         }
     }
@@ -138,7 +138,7 @@ void onRegister(Server& srv, const uint8_t* data, size_t size, const sockaddr* f
         if (isNew)
             std::printf("registered id %s at %s\n", id.c_str(), endpointText(from).c_str());
     }
-    relayd::sendTo(srv.socket, ack, mslink::relay::writeRegisterAck(ack, mslink::relay::Status::Ok), from);
+    relayd::sendTo(srv.socket, ack, remoteflash::relay::writeRegisterAck(ack, remoteflash::relay::Status::Ok), from);
 }
 
 // Pick a live forwarder round-robin. Returns false when none is registered.
@@ -156,13 +156,13 @@ void onLookup(Server& srv, const uint8_t* data, size_t size, const sockaddr* fro
     const auto t = now();
     std::string id;
     if (byId) {
-        if (size < mslink::relay::kLookupIdSize)
+        if (size < remoteflash::relay::kLookupIdSize)
             return;
-        id.assign(reinterpret_cast<const char*>(data) + 5, mslink::relay::kIdSize);
+        id.assign(reinterpret_cast<const char*>(data) + 5, remoteflash::relay::kIdSize);
     } else {
-        if (size < mslink::relay::kLookupPinSize)
+        if (size < remoteflash::relay::kLookupPinSize)
             return;
-        const std::string pin(reinterpret_cast<const char*>(data) + 5, mslink::relay::kPinSize);
+        const std::string pin(reinterpret_cast<const char*>(data) + 5, remoteflash::relay::kPinSize);
         auto pinIt = srv.idByPin.find(pin);
         if (pinIt != srv.idByPin.end())
             id = pinIt->second;
@@ -170,7 +170,7 @@ void onLookup(Server& srv, const uint8_t* data, size_t size, const sockaddr* fro
     auto it = srv.hostsById.find(id);
     if (it == srv.hostsById.end() || t - it->second.lastSeen > kRegistrationTtl) {
         uint8_t reply[8];
-        relayd::sendTo(srv.socket, reply, mslink::relay::writeLookupReply(reply, mslink::relay::Status::NotFound), from);
+        relayd::sendTo(srv.socket, reply, remoteflash::relay::writeLookupReply(reply, remoteflash::relay::Status::NotFound), from);
         std::printf("lookup miss: id %s from %s\n", id.c_str(), endpointText(from).c_str());
         return;
     }
@@ -182,12 +182,12 @@ void onLookup(Server& srv, const uint8_t* data, size_t size, const sockaddr* fro
         // retries; a forwarder joining a few seconds later fixes it without any
         // state having been committed here.
         uint8_t reply[8];
-        relayd::sendTo(srv.socket, reply, mslink::relay::writeLookupReply(reply, mslink::relay::Status::NoForwarder), from);
+        relayd::sendTo(srv.socket, reply, remoteflash::relay::writeLookupReply(reply, remoteflash::relay::Status::NoForwarder), from);
         std::printf("lookup for id %s: no forwarder available\n", id.c_str());
         return;
     }
 
-    uint8_t token[mslink::relay::kTokenSize];
+    uint8_t token[remoteflash::relay::kTokenSize];
     if (!relayd::randomBytes(token, sizeof(token))) {
         std::fprintf(stderr, "random token generation failed\n");
         return;
@@ -197,11 +197,11 @@ void onLookup(Server& srv, const uint8_t* data, size_t size, const sockaddr* fro
 
     // Client: token + forwarder, so it can bind and start talking.
     uint8_t reply[32];
-    relayd::sendTo(srv.socket, reply, mslink::relay::writeLookupReplyOk(reply, token, fwdIp, fwdPort), from);
+    relayd::sendTo(srv.socket, reply, remoteflash::relay::writeLookupReplyOk(reply, token, fwdIp, fwdPort), from);
     // Host: same instructions, pushed over the registration channel whose NAT
     // mapping the heartbeats keep open.
     uint8_t offer[32];
-    relayd::sendTo(srv.socket, offer, mslink::relay::writePairOffer(offer, token, fwdIp, fwdPort), hostEp);
+    relayd::sendTo(srv.socket, offer, remoteflash::relay::writePairOffer(offer, token, fwdIp, fwdPort), hostEp);
 
     // Tell both sides each others public endpoint so they can try UDP hole
     // punching; the forwarder carries traffic in parallel, so a failed punch
@@ -211,7 +211,7 @@ void onLookup(Server& srv, const uint8_t* data, size_t size, const sockaddr* fro
             return;
         const auto* p = reinterpret_cast<const sockaddr_in*>(peer);
         uint8_t msg[16];
-        const size_t n = mslink::relay::writePeerInfo(msg, reinterpret_cast<const uint8_t*>(&p->sin_addr),
+        const size_t n = remoteflash::relay::writePeerInfo(msg, reinterpret_cast<const uint8_t*>(&p->sin_addr),
                                                   reinterpret_cast<const uint8_t*>(&p->sin_port));
         relayd::sendTo(srv.socket, msg, n, dest);
     };
@@ -230,20 +230,20 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
 
     // The master is discovery-only: anything that is not a control datagram is
     // noise (misdirected video traffic belongs to the forwarders) and dropped.
-    if (!mslink::relay::isControl(data, size))
+    if (!remoteflash::relay::isControl(data, size))
         return;
-    const auto type = static_cast<mslink::relay::Type>(data[4]);
+    const auto type = static_cast<remoteflash::relay::Type>(data[4]);
     switch (type) {
-    case mslink::relay::Type::Register:
+    case remoteflash::relay::Type::Register:
         onRegister(srv, data, size, from, endpointKey(from));
         break;
-    case mslink::relay::Type::LookupId:
+    case remoteflash::relay::Type::LookupId:
         onLookup(srv, data, size, from, true);
         break;
-    case mslink::relay::Type::LookupPin:
+    case remoteflash::relay::Type::LookupPin:
         onLookup(srv, data, size, from, false);
         break;
-    case mslink::relay::Type::ForwarderHello:
+    case remoteflash::relay::Type::ForwarderHello:
         onForwarderHello(srv, data, size, from);
         break;
     default:
@@ -255,7 +255,7 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
 
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    uint16_t port = mslink::relay::kDefaultPort;
+    uint16_t port = remoteflash::relay::kDefaultPort;
     Server srv;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--port") == 0 && i + 1 < argc)
@@ -270,7 +270,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "bind UDP %u failed\n", port);
         return 1;
     }
-    std::printf("mslink_master listening on UDP %u (discovery only)\n", port);
+    std::printf("remoteflash_master listening on UDP %u (discovery only)\n", port);
 
     uv_timer_init(uv_default_loop(), &srv.sweepTimer);
     srv.sweepTimer.data = &srv;

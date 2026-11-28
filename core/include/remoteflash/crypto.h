@@ -6,7 +6,7 @@
 #include <span>
 #include <string_view>
 
-namespace mslink {
+namespace remoteflash {
 
 inline constexpr size_t kCryptoKeySize = 32;
 inline constexpr size_t kCryptoPublicKeySize = 32;
@@ -40,4 +40,4 @@ bool deriveServerSessionKeys(SessionKeys& out, const KeyPair& serverKeys, const 
 size_t encryptDatagram(std::span<uint8_t> out, std::span<const uint8_t> plain, const CryptoKey& key);
 size_t decryptDatagram(std::span<uint8_t> out, std::span<const uint8_t> encrypted, const CryptoKey& key);
 
-}  // namespace mslink
+}  // namespace remoteflash

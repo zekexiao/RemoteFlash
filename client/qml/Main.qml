@@ -2,11 +2,11 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
-import mslinkmain
+import remoteflashmain
 
 // Control-center window: small, holds the sidebar navigation (home, history,
 // settings) and the list of active sessions. Every connection is a separate
-// mslink_client --session process spawned by HomePage's SessionLauncher, so a
+// remoteflash_client --session process spawned by HomePage's SessionLauncher, so a
 // decoder or driver crash takes down only that one window.
 ApplicationWindow {
     id: root
@@ -25,7 +25,7 @@ ApplicationWindow {
     minimumHeight: 420
     visible: true
     color: "#fafafa"
-    title: "mslink"
+    title: "remoteflash"
 
     Material.theme: Material.Light
     Material.accent: "#0070f3"

@@ -169,7 +169,7 @@ Item {
                             return;
                         }
                         if (!view.backend.available) {
-                            shareError.text = "未找到 mslink_host.exe，请把它与界面程序放在同一目录。";
+                            shareError.text = "未找到 remoteflash_host.exe，请把它与界面程序放在同一目录。";
                             return;
                         }
                         shareError.text = "";

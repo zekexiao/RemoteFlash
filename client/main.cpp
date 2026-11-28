@@ -7,21 +7,21 @@
 
 #include "connect_args.h"
 
-// mslink_client is a pure session process: one process per remote connection,
-// spawned by the mslink control center (or by hand for scripting). The
+// remoteflash_client is a pure session process: one process per remote connection,
+// spawned by the remoteflash control center (or by hand for scripting). The
 // window closing ends the process. Isolating sessions this way means a
 // decoder or driver crash only takes down its own window.
 int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
-    QCoreApplication::setApplicationName(QStringLiteral("mslink"));
-    QCoreApplication::setOrganizationName(QStringLiteral("mslink"));
+    QCoreApplication::setApplicationName(QStringLiteral("remoteflash"));
+    QCoreApplication::setOrganizationName(QStringLiteral("remoteflash"));
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
     QCommandLineParser parser;
     parser.addHelpOption();
-    mslinkcli::addConnectOptions(parser);
+    remoteflashcli::addConnectOptions(parser);
     parser.process(app);
-    const mslinkcli::ConnectArgs args = mslinkcli::connectArgsFrom(parser);
+    const remoteflashcli::ConnectArgs args = remoteflashcli::connectArgsFrom(parser);
     if (!args.pinProvided || args.pin.size() != 6)
         parser.showHelp(2);
 
@@ -47,6 +47,6 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("remoteId"), args.id},
         {QStringLiteral("forceRelay"), args.forceRelay},
     });
-    engine.loadFromModule("mslink", "SessionWindow");
+    engine.loadFromModule("remoteflash", "SessionWindow");
     return app.exec();
 }

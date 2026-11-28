@@ -6,20 +6,20 @@
 
 #include "connect_args.h"
 
-// mslink is the control center: a small management window with the sidebar
+// remoteflash is the control center: a small management window with the sidebar
 // (home/history/settings, session list, relay status). It contains no video
-// pipeline at all; connections are separate mslink_client processes.
+// pipeline at all; connections are separate remoteflash_client processes.
 int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
-    QCoreApplication::setApplicationName(QStringLiteral("mslink"));
-    QCoreApplication::setOrganizationName(QStringLiteral("mslink"));
+    QCoreApplication::setApplicationName(QStringLiteral("remoteflash"));
+    QCoreApplication::setOrganizationName(QStringLiteral("remoteflash"));
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
     QCommandLineParser parser;
     parser.addHelpOption();
-    mslinkcli::addConnectOptions(parser);
+    remoteflashcli::addConnectOptions(parser);
     parser.process(app);
-    const mslinkcli::ConnectArgs args = mslinkcli::connectArgsFrom(parser);
+    const remoteflashcli::ConnectArgs args = remoteflashcli::connectArgsFrom(parser);
     if (args.pinProvided && args.pin.size() != 6)
         parser.showHelp(2);
     const QString initialHost = (args.pinProvided || args.hostProvided) ? args.host : QString();
@@ -37,6 +37,6 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("initialForceRelay"), args.forceRelay},
         {QStringLiteral("autoConnect"), args.pinProvided},
     });
-    engine.loadFromModule("mslinkmain", "Main");
+    engine.loadFromModule("remoteflashmain", "Main");
     return app.exec();
 }

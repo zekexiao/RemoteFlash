@@ -3,7 +3,7 @@
 #include <chrono>
 #include <cstdint>
 
-namespace mslink {
+namespace remoteflash {
 
 // Monotonic microseconds. On Windows this is QPC based, so two processes on the
 // same machine share the same timeline.
@@ -13,4 +13,4 @@ inline uint64_t nowUs() {
                                      .count());
 }
 
-}  // namespace mslink
+}  // namespace remoteflash

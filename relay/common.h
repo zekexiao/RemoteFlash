@@ -1,6 +1,6 @@
 #pragma once
 
-// Shared kernel for mslink_master and mslink_forwarder: libuv UDP socket glue,
+// Shared kernel for remoteflash_master and remoteflash_forwarder: libuv UDP socket glue,
 // endpoint helpers and fire-and-forget sending. Both servers are single
 // event-loop programs; the differences are only in what they do with the
 // datagrams.
@@ -19,12 +19,12 @@ std::string endpointText(const sockaddr* sa);
 
 // Fire-and-forget send: try_send does not queue, so a congested kernel buffer
 // drops instead of adding server-side latency. A dropped packet is
-// indistinguishable from ordinary network loss, which the mslink protocol
+// indistinguishable from ordinary network loss, which the remoteflash protocol
 // already recovers from.
 void sendTo(uv_udp_t& socket, const uint8_t* data, size_t size, const sockaddr* dest);
 
 // Backing store lives in the receive callback's frame; large enough for any
-// mslink datagram (1400 bytes) plus control messages.
+// remoteflash datagram (1400 bytes) plus control messages.
 void onAlloc(uv_handle_t*, size_t suggested, uv_buf_t* buf);
 
 // Bind an IPv4 UDP socket on 0.0.0.0:port with enlarged buffers (video bursts

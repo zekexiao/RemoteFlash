@@ -11,12 +11,12 @@
 #include <string>
 #include <thread>
 
-#include "mslink/mailbox.h"
-#include "mslink/reassembler.h"
-#include "mslink/udp_socket.h"
+#include "remoteflash/mailbox.h"
+#include "remoteflash/reassembler.h"
+#include "remoteflash/udp_socket.h"
 #include "video_decoder.h"
 
-namespace mslink {
+namespace remoteflash {
 
 // Counters are summed by the worker threads and drained by the UI once a second.
 struct ClientStats {
@@ -48,7 +48,7 @@ public:
     ~StreamClient() { stop(); }
 
     // `onFrame` is called from the decode thread whenever a new picture is ready.
-    // `relay` is an optional "host[:port]" discovery server (mslink_master): if the direct path
+    // `relay` is an optional "host[:port]" discovery server (remoteflash_master): if the direct path
     // does not authenticate within a few seconds the client looks the PIN up at
     // the relay and keeps talking through it instead. Traffic stays end-to-end
     // encrypted either way; the relay only forwards opaque datagrams.
@@ -103,7 +103,7 @@ private:
 
     UdpSocket sock_;
     Endpoint host_;
-    Endpoint relayEp_;  // mslink_master: control channel (lookup/pairing)
+    Endpoint relayEp_;  // remoteflash_master: control channel (lookup/pairing)
     bool relayEnabled_ = false;
     bool forceRelay_ = false;
     bool idMode_ = false;
@@ -139,4 +139,4 @@ private:
     std::atomic<int64_t> clockOffsetUs_{0};  // host clock - local clock
 };
 
-}  // namespace mslink
+}  // namespace remoteflash

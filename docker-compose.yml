@@ -1,26 +1,26 @@
-# mslink relay infrastructure: one master (discovery) + two forwarders
+# remoteflash relay infrastructure: one master (discovery) + two forwarders
 # (data plane) to demonstrate horizontal scaling. The master round-robins
 # pairings across all live forwarders.
 #
-# IMPORTANT: MSLINK_PUBLIC_IP must be the address endpoints use to reach this
+# IMPORTANT: REMOTEFLASH_PUBLIC_IP must be the address endpoints use to reach this
 # machine - the forwarders advertise it to clients and hosts. It defaults to
 # loopback, which is only correct for a same-machine test:
-#   MSLINK_PUBLIC_IP=203.0.113.10 docker compose up -d
+#   REMOTEFLASH_PUBLIC_IP=203.0.113.10 docker compose up -d
 #
 # Endpoints then configure the relay as this machine's address (port 47810).
 
-name: mslink
+name: remoteflash
 
 services:
   master:
     build:
       context: .
       dockerfile: relay/Dockerfile
-    # MSLINK_FORWARDER_SECRET authenticates forwarder registration: without it any
+    # REMOTEFLASH_FORWARDER_SECRET authenticates forwarder registration: without it any
     # machine that can reach the master may join the forwarding pool. The
     # default below is a development convenience - set a real secret in
     # production.
-    command: ["mslink_master", "--forwarder-secret", "${MSLINK_FORWARDER_SECRET:-mslink-dev-secret}"]
+    command: ["remoteflash_master", "--forwarder-secret", "${REMOTEFLASH_FORWARDER_SECRET:-remoteflash-dev-secret}"]
     ports:
       - "47810:47810/udp"
     restart: unless-stopped
@@ -30,13 +30,13 @@ services:
       context: .
       dockerfile: relay/Dockerfile
     command:
-      - mslink_forwarder
+      - remoteflash_forwarder
       - --master
       - master
       - --master-secret
-      - ${MSLINK_FORWARDER_SECRET:-mslink-dev-secret}
+      - ${REMOTEFLASH_FORWARDER_SECRET:-remoteflash-dev-secret}
       - --advertise-ip
-      - ${MSLINK_PUBLIC_IP:-127.0.0.1}
+      - ${REMOTEFLASH_PUBLIC_IP:-127.0.0.1}
       - --advertise-port
       - "47811"
     ports:
@@ -50,13 +50,13 @@ services:
       context: .
       dockerfile: relay/Dockerfile
     command:
-      - mslink_forwarder
+      - remoteflash_forwarder
       - --master
       - master
       - --master-secret
-      - ${MSLINK_FORWARDER_SECRET:-mslink-dev-secret}
+      - ${REMOTEFLASH_FORWARDER_SECRET:-remoteflash-dev-secret}
       - --advertise-ip
-      - ${MSLINK_PUBLIC_IP:-127.0.0.1}
+      - ${REMOTEFLASH_PUBLIC_IP:-127.0.0.1}
       - --advertise-port
       - "47812"
     ports:

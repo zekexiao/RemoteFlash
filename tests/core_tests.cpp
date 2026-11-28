@@ -6,18 +6,18 @@
 #include <thread>
 #include <vector>
 
-#include "mslink/adaptive.h"
-#include "mslink/clock.h"
-#include "mslink/crypto.h"
-#include "mslink/mailbox.h"
-#include "mslink/packetizer.h"
-#include "mslink/protocol.h"
-#include "mslink/reassembler.h"
-#include "mslink/reliable.h"
-#include "mslink/replay_window.h"
-#include "mslink/udp_socket.h"
+#include "remoteflash/adaptive.h"
+#include "remoteflash/clock.h"
+#include "remoteflash/crypto.h"
+#include "remoteflash/mailbox.h"
+#include "remoteflash/packetizer.h"
+#include "remoteflash/protocol.h"
+#include "remoteflash/reassembler.h"
+#include "remoteflash/reliable.h"
+#include "remoteflash/replay_window.h"
+#include "remoteflash/udp_socket.h"
 
-using namespace mslink;
+using namespace remoteflash;
 
 static int g_failures = 0;
 

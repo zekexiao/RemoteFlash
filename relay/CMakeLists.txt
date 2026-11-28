@@ -25,19 +25,19 @@ if(NOT TARGET unofficial-sodium::sodium)
 endif()
 
 # Shared kernel: libuv socket glue used by both relay-role binaries.
-add_library(mslink_relay_common STATIC common.h common.cpp)
-target_include_directories(mslink_relay_common PUBLIC ../core/include ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(mslink_relay_common PUBLIC $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv> unofficial-sodium::sodium)
+add_library(remoteflash_relay_common STATIC common.h common.cpp)
+target_include_directories(remoteflash_relay_common PUBLIC ../core/include ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(remoteflash_relay_common PUBLIC $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv> unofficial-sodium::sodium)
 if(WIN32)
-  target_link_libraries(mslink_relay_common PUBLIC ws2_32)
+  target_link_libraries(remoteflash_relay_common PUBLIC ws2_32)
 endif()
 
-# mslink_master: discovery only - registrations, forwarder liveness, pairing
+# remoteflash_master: discovery only - registrations, forwarder liveness, pairing
 # coordination. Sees tiny control datagrams, never video traffic.
-add_executable(mslink_master master_main.cpp)
-target_link_libraries(mslink_master PRIVATE mslink_relay_common)
+add_executable(remoteflash_master master_main.cpp)
+target_link_libraries(remoteflash_master PRIVATE remoteflash_relay_common)
 
-# mslink_forwarder: pure data plane - token-bound forwarding of opaque datagrams.
+# remoteflash_forwarder: pure data plane - token-bound forwarding of opaque datagrams.
 # Run as many as bandwidth requires.
-add_executable(mslink_forwarder forwarder_main.cpp)
-target_link_libraries(mslink_forwarder PRIVATE mslink_relay_common)
+add_executable(remoteflash_forwarder forwarder_main.cpp)
+target_link_libraries(remoteflash_forwarder PRIVATE remoteflash_relay_common)

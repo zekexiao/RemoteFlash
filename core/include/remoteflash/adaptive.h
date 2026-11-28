@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <cstdint>
 
-#include "mslink/protocol.h"
+#include "remoteflash/protocol.h"
 
-namespace mslink {
+namespace remoteflash {
 
 struct AdaptiveConfig {
     uint64_t minBitrate = 1'000'000;
@@ -128,4 +128,4 @@ private:
     uint64_t lastFpsDownUs_ = 0;
 };
 
-}  // namespace mslink
+}  // namespace remoteflash

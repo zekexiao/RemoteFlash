@@ -19,14 +19,14 @@ extern "C" {
 #include <libavutil/frame.h>
 }
 
-#include "mslink/clock.h"
-#include "mslink/crypto.h"
-#include "mslink/protocol.h"
-#include "mslink/relay_protocol.h"
-#include "mslink/reliable.h"
-#include "mslink/replay_window.h"
+#include "remoteflash/clock.h"
+#include "remoteflash/crypto.h"
+#include "remoteflash/protocol.h"
+#include "remoteflash/relay_protocol.h"
+#include "remoteflash/reliable.h"
+#include "remoteflash/replay_window.h"
 
-namespace mslink {
+namespace remoteflash {
 
 bool StreamClient::start(const std::string& host, uint16_t port, std::string pin, std::function<void()> onFrame,
                          const std::string& relay, const std::string& id, bool forceRelay) {
@@ -54,7 +54,7 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pin
     relayEnabled_ = false;
     if (!relay.empty()) {
         std::string relayHost = relay;
-        uint16_t relayPort = mslink::relay::kDefaultPort;
+        uint16_t relayPort = remoteflash::relay::kDefaultPort;
         if (const auto colon = relayHost.rfind(':'); colon != std::string::npos) {
             relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
             relayHost.resize(colon);
@@ -169,9 +169,9 @@ std::optional<std::string> StreamClient::fetchClipboardText() {
 }
 
 void StreamClient::netLoop() {
-    // Test hook: MSLINK_DROP_PERCENT=5 drops 5% of video packets.
+    // Test hook: REMOTEFLASH_DROP_PERCENT=5 drops 5% of video packets.
     const int dropPercent = [] {
-        const char* v = std::getenv("MSLINK_DROP_PERCENT");
+        const char* v = std::getenv("REMOTEFLASH_DROP_PERCENT");
         return v ? std::atoi(v) : 0;
     }();
     unsigned dropState = 1;
@@ -239,7 +239,7 @@ void StreamClient::netLoop() {
     // flows it keeps the binding alive by itself, but re-binding is cheap and
     // covers forwarder restarts mid-session.
     std::optional<Endpoint> forwarderEp;
-    uint8_t pairToken[mslink::relay::kTokenSize] = {};
+    uint8_t pairToken[remoteflash::relay::kTokenSize] = {};
     uint64_t lastBindUs = 0;
 
     auto resetHandshake = [&] {
@@ -280,8 +280,8 @@ void StreamClient::netLoop() {
         return w.ok() && sendPayload({payload, w.size()}, to);
     };
 
-    // Test hook: MSLINK_TEST_SEND_FILE=path queues one upload at startup.
-    if (const char* testFile = std::getenv("MSLINK_TEST_SEND_FILE")) {
+    // Test hook: REMOTEFLASH_TEST_SEND_FILE=path queues one upload at startup.
+    if (const char* testFile = std::getenv("REMOTEFLASH_TEST_SEND_FILE")) {
         std::lock_guard lk(fileMutex_);
         fileQueue_.push_back(testFile);
     }
@@ -314,8 +314,8 @@ void StreamClient::netLoop() {
             const bool lookupExpired = pathMode == PathMode::LookupWait && now - lookupSentUs >= 2'000'000;
             if ((idMode_ && lookupExpired) || (!idMode_ && directExpired)) {
                 uint8_t msg[24];
-                const size_t sz = idMode_ ? mslink::relay::writeLookupId(msg, deviceId_.c_str())
-                                          : mslink::relay::writeLookupPin(msg, pin_.c_str());
+                const size_t sz = idMode_ ? remoteflash::relay::writeLookupId(msg, deviceId_.c_str())
+                                          : remoteflash::relay::writeLookupPin(msg, pin_.c_str());
                 sock_.sendTo(relayEp_, {msg, sz});
                 lookupSentUs = now;
                 pathMode = PathMode::LookupWait;
@@ -345,7 +345,7 @@ void StreamClient::netLoop() {
                 sendMessage(h, *hostDirectEp);
             if (forwarderEp && host_ == *forwarderEp && now - lastBindUs >= 1'000'000) {
                 uint8_t bind[24];
-                const size_t bn = mslink::relay::writeBind(bind, pairToken);
+                const size_t bn = remoteflash::relay::writeBind(bind, pairToken);
                 sock_.sendTo(*forwarderEp, {bind, bn});
                 lastBindUs = now;
             }
@@ -566,26 +566,26 @@ void StreamClient::netLoop() {
 
         Endpoint from;
         const int n = sock_.recvFrom(from, buf, 5);
-        // Relay control replies are plaintext pairing hints, not mslink
+        // Relay control replies are plaintext pairing hints, not remoteflash
         // traffic; intercept them before the datagram size gate.
-        if (relayEnabled_ && n >= static_cast<int>(mslink::relay::kHeaderSize) + 1 && from == relayEp_ &&
-            mslink::relay::isControl(buf, static_cast<size_t>(n))) {
-            if (!forceRelay_ && static_cast<mslink::relay::Type>(buf[4]) == mslink::relay::Type::PeerInfo &&
-                n >= static_cast<int>(mslink::relay::kPeerInfoSize)) {
+        if (relayEnabled_ && n >= static_cast<int>(remoteflash::relay::kHeaderSize) + 1 && from == relayEp_ &&
+            remoteflash::relay::isControl(buf, static_cast<size_t>(n))) {
+            if (!forceRelay_ && static_cast<remoteflash::relay::Type>(buf[4]) == remoteflash::relay::Type::PeerInfo &&
+                n >= static_cast<int>(remoteflash::relay::kPeerInfoSize)) {
                 Endpoint ep;
                 std::memcpy(&ep.ip, buf + 5, 4);
                 ep.port = static_cast<uint16_t>((buf[9] << 8) | buf[10]);
                 hostDirectEp = ep;
                 punchUntilUs = nowUs() + 15'000'000;
                 std::fprintf(stderr, "client: hole punching towards %s\n", ep.toString().c_str());
-            } else if (static_cast<mslink::relay::Type>(buf[4]) == mslink::relay::Type::LookupReply) {
-                const auto status = static_cast<mslink::relay::Status>(buf[5]);
-                if (status == mslink::relay::Status::Ok && n >= static_cast<int>(mslink::relay::kLookupReplyOkSize)) {
+            } else if (static_cast<remoteflash::relay::Type>(buf[4]) == remoteflash::relay::Type::LookupReply) {
+                const auto status = static_cast<remoteflash::relay::Status>(buf[5]);
+                if (status == remoteflash::relay::Status::Ok && n >= static_cast<int>(remoteflash::relay::kLookupReplyOkSize)) {
                     Endpoint fwd;
-                    std::memcpy(&fwd.ip, buf + 6 + mslink::relay::kTokenSize, 4);
-                    fwd.port = static_cast<uint16_t>((buf[6 + mslink::relay::kTokenSize + 4] << 8) |
-                                                     buf[6 + mslink::relay::kTokenSize + 5]);
-                    std::memcpy(pairToken, buf + 6, mslink::relay::kTokenSize);
+                    std::memcpy(&fwd.ip, buf + 6 + remoteflash::relay::kTokenSize, 4);
+                    fwd.port = static_cast<uint16_t>((buf[6 + remoteflash::relay::kTokenSize + 4] << 8) |
+                                                     buf[6 + remoteflash::relay::kTokenSize + 5]);
+                    std::memcpy(pairToken, buf + 6, remoteflash::relay::kTokenSize);
                     forwarderEp = fwd;
                     lastBindUs = 0;  // bind immediately on the next hello
                     if (pathMode != PathMode::Relay || host_ != fwd) {
@@ -830,4 +830,4 @@ void StreamClient::decodeLoop() {
         dev->Release();
 }
 
-}  // namespace mslink
+}  // namespace remoteflash

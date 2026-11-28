@@ -8,14 +8,14 @@
 #include <span>
 #include <string>
 
-#include "mslink/protocol.h"
+#include "remoteflash/protocol.h"
 
 struct AVBufferRef;
 struct AVCodecContext;
 struct AVFrame;
 struct AVPacket;
 
-namespace mslink {
+namespace remoteflash {
 
 struct EncoderConfig {
     int width = 0;
@@ -72,4 +72,4 @@ private:
     std::string name_;
 };
 
-}  // namespace mslink
+}  // namespace remoteflash

@@ -5,9 +5,9 @@
 #include <functional>
 #include <span>
 
-#include "mslink/protocol.h"
+#include "remoteflash/protocol.h"
 
-namespace mslink {
+namespace remoteflash {
 
 struct FrameInfo {
     uint32_t frameId = 0;
@@ -27,4 +27,4 @@ bool packetizeFrame(const FrameInfo& info, std::span<const uint8_t> data, uint16
 size_t buildFragment(std::span<uint8_t> out, const FrameInfo& info, uint32_t frameSize, uint16_t fragIndex,
                      uint16_t fragCount, uint16_t session, uint64_t seq, std::span<const uint8_t> frameData);
 
-}  // namespace mslink
+}  // namespace remoteflash

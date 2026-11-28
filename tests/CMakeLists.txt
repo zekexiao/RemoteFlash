@@ -1,3 +1,3 @@
-add_executable(mslink_tests core_tests.cpp)
-target_link_libraries(mslink_tests PRIVATE mslink_core)
-add_test(NAME mslink_tests COMMAND mslink_tests)
+add_executable(remoteflash_tests core_tests.cpp)
+target_link_libraries(remoteflash_tests PRIVATE remoteflash_core)
+add_test(NAME remoteflash_tests COMMAND remoteflash_tests)

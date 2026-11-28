@@ -1,17 +1,17 @@
-// mslink_forwarder: stateless data-plane forwarder for mslink.
+// remoteflash_forwarder: stateless data-plane forwarder for remoteflash.
 //
 // Learns pairings purely from the data plane: the first two endpoints that
 // present the same 128-bit pairing token in a Bind datagram are paired, and
 // all subsequent non-control datagrams are forwarded between them verbatim.
-// The token is minted by mslink_master per pairing and reaches the endpoints
+// The token is minted by remoteflash_master per pairing and reaches the endpoints
 // through it, so this server needs no control channel of its own - it only
 // heartbeats its existence to the master. It never sees plaintext or keys:
-// mslink traffic is end-to-end encrypted before it reaches here.
+// remoteflash traffic is end-to-end encrypted before it reaches here.
 //
 // Run as many of these as bandwidth requires; the master distributes pairings
 // across all live ones.
 
-#include <mslink/relay_protocol.h>
+#include <remoteflash/relay_protocol.h>
 
 #include <uv.h>
 
@@ -47,7 +47,7 @@ struct Server {
     sockaddr_in master{};
     bool hasMaster = false;
     std::string masterSecret;  // registration credential, must match the master's --forwarder-secret
-    uint16_t listenPort = mslink::relay::kDefaultForwarderPort;
+    uint16_t listenPort = remoteflash::relay::kDefaultForwarderPort;
     uint16_t advertisePort = 0;  // 0 = advertise the listen port; override when published/NATed elsewhere
     uint32_t advertiseNbo = 0;  // 0 = master uses the source address of the hello
     std::map<std::string, Binding> bindings;        // token hex -> endpoints
@@ -59,8 +59,8 @@ Clock::time_point now() {
 }
 
 std::string tokenHex(const uint8_t* token) {
-    char hex[mslink::relay::kTokenSize * 2 + 1] = {};
-    for (size_t i = 0; i < mslink::relay::kTokenSize; ++i)
+    char hex[remoteflash::relay::kTokenSize * 2 + 1] = {};
+    for (size_t i = 0; i < remoteflash::relay::kTokenSize; ++i)
         std::snprintf(hex + i * 2, 3, "%02x", token[i]);
     return hex;
 }
@@ -90,13 +90,13 @@ void heartbeat(uv_timer_t* timer) {
     uint8_t portNbo[2] = {static_cast<uint8_t>(port >> 8), static_cast<uint8_t>(port & 0xff)};
     uint8_t adv[4];
     std::memcpy(adv, &srv.advertiseNbo, 4);
-    const size_t n = mslink::relay::writeForwarderHello(msg, portNbo, adv);
+    const size_t n = remoteflash::relay::writeForwarderHello(msg, portNbo, adv);
     relayd::signForwarderHello(msg, srv.masterSecret);
     relayd::sendTo(srv.socket, msg, n, reinterpret_cast<const sockaddr*>(&srv.master));
 }
 
 void onBind(Server& srv, const uint8_t* data, size_t size, const sockaddr* from, const std::string& fromKey) {
-    if (size < mslink::relay::kBindSize)
+    if (size < remoteflash::relay::kBindSize)
         return;
     const std::string token = tokenHex(data + 5);
     const auto t = now();
@@ -141,13 +141,13 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
     const auto size = static_cast<size_t>(nread);
     const std::string fromKey = endpointKey(from);
 
-    if (mslink::relay::isControl(data, size)) {
-        if (static_cast<mslink::relay::Type>(data[4]) == mslink::relay::Type::Bind)
+    if (remoteflash::relay::isControl(data, size)) {
+        if (static_cast<remoteflash::relay::Type>(data[4]) == remoteflash::relay::Type::Bind)
             onBind(srv, data, size, from, fromKey);
         return;
     }
 
-    // Opaque mslink traffic: forward to the token-bound peer verbatim.
+    // Opaque remoteflash traffic: forward to the token-bound peer verbatim.
     auto tokIt = srv.tokenByEndpoint.find(fromKey);
     if (tokIt == srv.tokenByEndpoint.end())
         return;
@@ -184,10 +184,10 @@ int main(int argc, char** argv) {
             srv.masterSecret = argv[++i];
     }
     if (masterSpec.empty()) {
-        std::fprintf(stderr, "usage: mslink_forwarder --master host[:port] [--port N] [--advertise-ip A.B.C.D] [--advertise-port N]\n");
+        std::fprintf(stderr, "usage: remoteflash_forwarder --master host[:port] [--port N] [--advertise-ip A.B.C.D] [--advertise-port N]\n");
         return 2;
     }
-    if (!relayd::resolveEndpoint(masterSpec.c_str(), mslink::relay::kDefaultPort, &srv.master)) {
+    if (!relayd::resolveEndpoint(masterSpec.c_str(), remoteflash::relay::kDefaultPort, &srv.master)) {
         std::fprintf(stderr, "cannot resolve master %s\n", masterSpec.c_str());
         return 1;
     }
@@ -199,7 +199,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "bind UDP %u failed\n", srv.listenPort);
         return 1;
     }
-    std::printf("mslink_forwarder listening on UDP %u, registering with master %s\n", srv.listenPort,
+    std::printf("remoteflash_forwarder listening on UDP %u, registering with master %s\n", srv.listenPort,
                 endpointText(reinterpret_cast<const sockaddr*>(&srv.master)).c_str());
 
     uv_timer_init(uv_default_loop(), &srv.sweepTimer);

@@ -6,7 +6,7 @@
 
 using Microsoft::WRL::ComPtr;
 
-namespace mslink {
+namespace remoteflash {
 
 static std::string narrow(const wchar_t* w) {
     char buf[256] = {};
@@ -105,4 +105,4 @@ void DxgiCapture::release() {
     held_ = false;
 }
 
-}  // namespace mslink
+}  // namespace remoteflash
