@@ -1,2 +1,0 @@
-C:\Sources\TypeFast\mobile\android\app\src\main\cpp\mediacodec_decoder.h
-C:\Sources\TypeFast\session\stream_client.h
