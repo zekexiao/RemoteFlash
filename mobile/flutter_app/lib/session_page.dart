@@ -16,6 +16,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'native_session.dart';
+import 'virtual_keyboard.dart';
 
 // Windows scan codes for the structural keys a soft keyboard cannot express
 // as text.
@@ -25,6 +26,8 @@ const scanTab = 0x0F;
 const scanEnter = 0x1C;
 
 enum InputMode { touch, mouse }
+
+enum KeyboardMode { ime, full, shortcuts }
 
 class QualityPreset {
   final String label;
@@ -52,6 +55,8 @@ class SessionPage extends StatefulWidget {
 class _SessionPageState extends State<SessionPage> {
   InputMode _mode = InputMode.touch;
   bool _keyboardOn = false;
+  KeyboardMode _kbMode = KeyboardMode.ime;
+  late final KeySender _keySender = KeySender((scan, down) => c.key(scan, down));
   late QualityPreset _quality = qualityPresets[widget.initialQuality.clamp(0, qualityPresets.length - 1)];
 
   // Virtual cursor for mouse mode, normalized over the video area. Seeded at
@@ -247,16 +252,22 @@ class _SessionPageState extends State<SessionPage> {
     _typedSoFar = newText;
   }
 
-  void _toggleKeyboard() {
+  void _selectKeyboardMode(KeyboardMode mode) {
     setState(() {
-      _keyboardOn = !_keyboardOn;
-      if (!_keyboardOn) {
+      if (_keyboardOn && _kbMode == mode) {
+        _keyboardOn = false;
         _keysFocus.unfocus();
         _keysController.clear();
         _typedSoFar = '';
+        return;
+      }
+      _keyboardOn = true;
+      _kbMode = mode;
+      if (mode != KeyboardMode.ime) {
+        _keysFocus.unfocus();
       }
     });
-    if (_keyboardOn) {
+    if (mode == KeyboardMode.ime) {
       // Focus first, then the keyboard settles itself: requesting focus
       // inside a post-frame callback is what actually raises the IME.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -264,6 +275,18 @@ class _SessionPageState extends State<SessionPage> {
           if (mounted) _keysFocus.requestFocus();
         });
       });
+    }
+  }
+
+  String get _keyboardLabel {
+    if (!_keyboardOn) return '键盘';
+    switch (_kbMode) {
+      case KeyboardMode.ime:
+        return '手机键盘';
+      case KeyboardMode.full:
+        return '全键盘';
+      case KeyboardMode.shortcuts:
+        return '快捷键';
     }
   }
 
@@ -353,7 +376,19 @@ class _SessionPageState extends State<SessionPage> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          _barButton(_keyboardOn ? '收起键盘' : '键盘', _toggleKeyboard),
+                          PopupMenuButton<KeyboardMode>(
+                            tooltip: '键盘',
+                            onSelected: _selectKeyboardMode,
+                            itemBuilder: (context) => const [
+                              PopupMenuItem(value: KeyboardMode.ime, child: Text('手机键盘')),
+                              PopupMenuItem(value: KeyboardMode.full, child: Text('全键盘')),
+                              PopupMenuItem(value: KeyboardMode.shortcuts, child: Text('快捷键')),
+                            ],
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              child: Text(_keyboardLabel, style: const TextStyle(color: Colors.white, fontSize: 13)),
+                            ),
+                          ),
                           _barButton(_mode == InputMode.touch ? '触控' : '鼠标', () {
                             setState(() {
                               _mode = _mode == InputMode.touch ? InputMode.mouse : InputMode.touch;
@@ -365,6 +400,17 @@ class _SessionPageState extends State<SessionPage> {
                       ),
                     ),
                   ),
+
+                  // ----- virtual keyboard / shortcuts panel -----
+                  if (_keyboardOn && _kbMode != KeyboardMode.ime)
+                    Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      child: _kbMode == KeyboardMode.full
+                          ? VirtualKeyboard(sender: _keySender)
+                          : ShortcutPanel(sender: _keySender),
+                    ),
 
                   // ----- mouse-mode button strip -----
                   if (_mode == InputMode.mouse)
