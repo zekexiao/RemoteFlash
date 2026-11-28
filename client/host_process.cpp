@@ -56,6 +56,7 @@ HostProcess::HostProcess(QObject* parent) : QObject(parent) {
                 readProcessOutput();
                 setRunning(false);
                 setPin(QString());
+                setRelayState(0);
                 if (expectStop_ || (exitStatus == QProcess::NormalExit && exitCode == 0))
                     setStatusText(QStringLiteral("后台未运行"));
                 else
@@ -139,6 +140,7 @@ bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec
     process_.setProcessChannelMode(QProcess::MergedChannels);
     setStatusText(QStringLiteral("正在启动后台..."));
     appendLog(QStringLiteral("[界面] 启动后台：%1 %2").arg(exe, args.join(QLatin1Char(' '))));
+    setRelayState(0);
     process_.start();
     return true;
 }
@@ -176,6 +178,11 @@ void HostProcess::handleOutputLine(const QString& line) {
     const auto idMatch = idRe.match(line);
     if (idMatch.hasMatch())
         setDeviceId(idMatch.captured(1));
+
+    if (line.startsWith(QStringLiteral("registering with relay")))
+        setRelayState(1);
+    else if (line.startsWith(QStringLiteral("registered id ")))
+        setRelayState(2);
 
     if (line.startsWith(QStringLiteral("capturing ")))
         setStatusText(QStringLiteral("正在初始化采集"));
@@ -216,6 +223,13 @@ void HostProcess::setDeviceId(const QString& id) {
         return;
     deviceId_ = id;
     emit deviceIdChanged();
+}
+
+void HostProcess::setRelayState(int state) {
+    if (relayState_ == state)
+        return;
+    relayState_ = state;
+    emit relayStateChanged();
 }
 
 void HostProcess::setStatusText(const QString& status) {

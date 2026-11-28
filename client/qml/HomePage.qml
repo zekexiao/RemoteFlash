@@ -13,6 +13,8 @@ Item {
 
     signal connectRequested(string host, int port, string pin, string relay, string id, bool forceRelay)
 
+    property bool showSettings: false
+
     // Vercel Geist palette
     readonly property color ink: "#171717"
     readonly property color inkSecondary: "#666666"
@@ -93,6 +95,31 @@ Item {
         visible: false
     }
 
+    function loadSettingsValues() {
+        hostPortField.text = String(persisted.savedHostPort);
+        fpsField.text = String(persisted.savedFps);
+        bitrateField.text = String(persisted.savedBitrate);
+        monitorField.text = String(persisted.savedMonitor);
+        codecBox.currentIndex = persisted.savedCodecIndex;
+        adaptiveBox.checked = persisted.savedAdaptive;
+        clientPortField.text = String(persisted.savedClientPort);
+        relayField.text = persisted.savedRelay;
+        forceRelayBox.checked = persisted.savedForceRelay;
+    }
+
+    function applySettingsValues() {
+        persisted.savedHostPort = intFrom(hostPortField.text, 47800);
+        persisted.savedClientPort = intFrom(clientPortField.text, 47800);
+        persisted.savedFps = intFrom(fpsField.text, 144);
+        persisted.savedBitrate = intFrom(bitrateField.text, 30);
+        persisted.savedMonitor = intFrom(monitorField.text, 0);
+        persisted.savedCodecIndex = codecBox.currentIndex;
+        persisted.savedAdaptive = adaptiveBox.checked;
+        persisted.savedRelay = relayField.text.trim();
+        persisted.savedForceRelay = forceRelayBox.checked;
+        showSettings = false;
+    }
+
     function intFrom(text, fallback) {
         const n = parseInt(text, 10);
         return isNaN(n) ? fallback : n;
@@ -112,6 +139,7 @@ Item {
         anchors.fill: parent
         anchors.margins: 20
         spacing: 14
+        visible: !home.showSettings
 
         RowLayout {
             Layout.fillWidth: true
@@ -137,7 +165,7 @@ Item {
                 text: "设置"
                 implicitWidth: 64
                 implicitHeight: 30
-                onClicked: settingsDialog.open()
+                onClicked: { home.loadSettingsValues(); home.showSettings = true; }
             }
         }
 
@@ -205,13 +233,25 @@ Item {
                         }
                     }
 
-                    Text {
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: hostBackend.localAddresses.length > 0 ? hostBackend.localAddresses : "未检测到可用 IPv4 地址"
-                        color: home.inkSecondary
-                        font.pixelSize: 12
-                        font.family: "Consolas"
-                        wrapMode: Text.WordWrap
+                        spacing: 6
+
+                        Rectangle {
+                            width: 6
+                            height: 6
+                            radius: 3
+                            color: hostBackend.relayState === 2 ? "#2da44e" : "#999999"
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: hostBackend.relayState === 2 ? "中继已连接"
+                                : hostBackend.relayState === 1 ? "正在连接中继…"
+                                : "未连接中继"
+                            color: hostBackend.relayState === 2 ? "#1a7f37" : home.inkSecondary
+                            font.pixelSize: 12
+                        }
                     }
 
                     Rectangle {
@@ -434,169 +474,188 @@ Item {
         }
     }
 
-    Dialog {
-        id: settingsDialog
-        title: "设置"
-        modal: true
-        width: 420
-        x: Math.round((home.width - width) / 2)
-        y: Math.round((home.height - height) / 2)
-        closePolicy: Popup.CloseOnEscape
-        padding: 16
+    Item {
+        id: settingsView
+        anchors.fill: parent
+        visible: home.showSettings
 
-        function loadValues() {
-            hostPortField.text = String(persisted.savedHostPort);
-            fpsField.text = String(persisted.savedFps);
-            bitrateField.text = String(persisted.savedBitrate);
-            monitorField.text = String(persisted.savedMonitor);
-            codecBox.currentIndex = persisted.savedCodecIndex;
-            adaptiveBox.checked = persisted.savedAdaptive;
-            clientPortField.text = String(persisted.savedClientPort);
-            relayField.text = persisted.savedRelay;
-            forceRelayBox.checked = persisted.savedForceRelay;
-        }
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 20
+            spacing: 12
 
-        onOpened: loadValues()
-
-        footer: DialogButtonBox {
-            padding: 12
-            VButton {
-                text: "完成"
-                primary: true
-                implicitWidth: 90
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-            }
-        }
-
-        onAccepted: {
-            persisted.savedHostPort = home.intFrom(hostPortField.text, 47800);
-            persisted.savedClientPort = home.intFrom(clientPortField.text, 47800);
-            persisted.savedFps = home.intFrom(fpsField.text, 144);
-            persisted.savedBitrate = home.intFrom(bitrateField.text, 30);
-            persisted.savedMonitor = home.intFrom(monitorField.text, 0);
-            persisted.savedCodecIndex = codecBox.currentIndex;
-            persisted.savedAdaptive = adaptiveBox.checked;
-            persisted.savedRelay = relayField.text.trim();
-            persisted.savedForceRelay = forceRelayBox.checked;
-        }
-
-        contentItem: ColumnLayout {
-            spacing: 8
-
-            Text {
-                text: "共享"
-                color: home.ink
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
-                Layout.bottomMargin: 2
-            }
-
-            GridLayout {
+            RowLayout {
                 Layout.fillWidth: true
-                columns: 2
-                columnSpacing: 10
-                rowSpacing: 8
+                spacing: 10
 
-                FieldLabel { text: "端口" }
-                VField {
-                    id: hostPortField
-                    Layout.fillWidth: true
-                    enabled: !hostBackend.running
-                    inputMethodHints: Qt.ImhDigitsOnly
-                    validator: IntValidator { bottom: 1; top: 65535 }
+                VButton {
+                    text: "← 返回"
+                    implicitWidth: 76
+                    implicitHeight: 30
+                    onClicked: home.applySettingsValues()
                 }
 
-                FieldLabel { text: "帧率上限" }
-                VField {
-                    id: fpsField
-                    Layout.fillWidth: true
-                    inputMethodHints: Qt.ImhDigitsOnly
-                    validator: IntValidator { bottom: 1; top: 1000 }
+                Text {
+                    text: "设置"
+                    color: home.ink
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
                 }
 
-                FieldLabel { text: "码率上限 (Mbps)" }
-                VField {
-                    id: bitrateField
-                    Layout.fillWidth: true
-                    inputMethodHints: Qt.ImhDigitsOnly
-                    validator: IntValidator { bottom: 1; top: 500 }
-                }
-
-                FieldLabel { text: "显示器编号" }
-                VField {
-                    id: monitorField
-                    Layout.fillWidth: true
-                    inputMethodHints: Qt.ImhDigitsOnly
-                    validator: IntValidator { bottom: 0; top: 64 }
-                }
-
-                FieldLabel { text: "编码" }
-                ComboBox {
-                    id: codecBox
-                    Layout.fillWidth: true
-                    implicitHeight: 34
-                    font.pixelSize: 13
-                    model: ["HEVC（推荐）", "H.264"]
-                }
-            }
-
-            CheckBox {
-                id: adaptiveBox
-                text: "自适应码率和帧率（推荐）"
-                font.pixelSize: 12
+                Item { Layout.fillWidth: true }
             }
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.topMargin: 4
-                Layout.bottomMargin: 4
                 height: 1
                 color: home.line
             }
 
-            Text {
-                text: "连接"
-                color: home.ink
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
-                Layout.bottomMargin: 2
-            }
-
-            GridLayout {
+            RowLayout {
                 Layout.fillWidth: true
-                columns: 2
-                columnSpacing: 10
+                Layout.fillHeight: true
+                spacing: 14
 
-                FieldLabel { text: "默认端口" }
-                VField {
-                    id: clientPortField
+                Rectangle {
                     Layout.fillWidth: true
-                    inputMethodHints: Qt.ImhDigitsOnly
-                    validator: IntValidator { bottom: 1; top: 65535 }
+                    Layout.fillHeight: true
+                    radius: 8
+                    color: "#ffffff"
+                    border.color: home.line
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 16
+                        spacing: 8
+
+                        Text {
+                            text: "共享"
+                            color: home.ink
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            Layout.bottomMargin: 2
+                        }
+
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: 10
+                            rowSpacing: 8
+
+                            FieldLabel { text: "端口" }
+                            VField {
+                                id: hostPortField
+                                Layout.fillWidth: true
+                                enabled: !hostBackend.running
+                                inputMethodHints: Qt.ImhDigitsOnly
+                                validator: IntValidator { bottom: 1; top: 65535 }
+                            }
+
+                            FieldLabel { text: "帧率上限" }
+                            VField {
+                                id: fpsField
+                                Layout.fillWidth: true
+                                inputMethodHints: Qt.ImhDigitsOnly
+                                validator: IntValidator { bottom: 1; top: 1000 }
+                            }
+
+                            FieldLabel { text: "码率上限 (Mbps)" }
+                            VField {
+                                id: bitrateField
+                                Layout.fillWidth: true
+                                inputMethodHints: Qt.ImhDigitsOnly
+                                validator: IntValidator { bottom: 1; top: 500 }
+                            }
+
+                            FieldLabel { text: "显示器编号" }
+                            VField {
+                                id: monitorField
+                                Layout.fillWidth: true
+                                inputMethodHints: Qt.ImhDigitsOnly
+                                validator: IntValidator { bottom: 0; top: 64 }
+                            }
+
+                            FieldLabel { text: "编码" }
+                            ComboBox {
+                                id: codecBox
+                                Layout.fillWidth: true
+                                implicitHeight: 34
+                                font.pixelSize: 13
+                                model: ["HEVC（推荐）", "H.264"]
+                            }
+                        }
+
+                        CheckBox {
+                            id: adaptiveBox
+                            text: "自适应码率和帧率（推荐）"
+                            font.pixelSize: 12
+                        }
+
+                        Item { Layout.fillHeight: true }
+                    }
                 }
 
-                FieldLabel { text: "中继服务器" }
-                VField {
-                    id: relayField
+                Rectangle {
                     Layout.fillWidth: true
-                    placeholderText: "可选，如 relay.example.com"
-                    font.family: "Consolas"
-                    selectByMouse: true
+                    Layout.fillHeight: true
+                    radius: 8
+                    color: "#ffffff"
+                    border.color: home.line
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 16
+                        spacing: 8
+
+                        Text {
+                            text: "连接"
+                            color: home.ink
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            Layout.bottomMargin: 2
+                        }
+
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: 10
+                            rowSpacing: 8
+
+                            FieldLabel { text: "默认端口" }
+                            VField {
+                                id: clientPortField
+                                Layout.fillWidth: true
+                                inputMethodHints: Qt.ImhDigitsOnly
+                                validator: IntValidator { bottom: 1; top: 65535 }
+                            }
+
+                            FieldLabel { text: "中继服务器" }
+                            VField {
+                                id: relayField
+                                Layout.fillWidth: true
+                                placeholderText: "可选，如 relay.example.com"
+                                font.family: "Consolas"
+                                selectByMouse: true
+                            }
+                        }
+
+                        CheckBox {
+                            id: forceRelayBox
+                            text: "强制中继模式"
+                            font.pixelSize: 12
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "填了中继地址后：共享侧自动注册，连接侧直连失败时自动走中继，打洞成功后自动升级为直连。强制中继模式下所有流量经过中继，不尝试直连和打洞。"
+                            color: "#999999"
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Item { Layout.fillHeight: true }
+                    }
                 }
-            }
-
-            CheckBox {
-                id: forceRelayBox
-                text: "强制中继模式（所有流量经过中继，不尝试直连和打洞）"
-                font.pixelSize: 12
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: "填了中继地址后：共享侧自动注册，连接侧直连失败时自动走中继，打洞成功后自动升级为直连"
-                color: "#999999"
-                font.pixelSize: 11
-                wrapMode: Text.WordWrap
             }
         }
     }

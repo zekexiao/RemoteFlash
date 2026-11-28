@@ -14,6 +14,7 @@ class HostProcess : public QObject {
     Q_PROPERTY(QString resolvedExecutablePath READ resolvedExecutablePath NOTIFY executablePathChanged)
     Q_PROPERTY(QString pin READ pin NOTIFY pinChanged)
     Q_PROPERTY(QString deviceId READ deviceId NOTIFY deviceIdChanged)
+    Q_PROPERTY(int relayState READ relayState NOTIFY relayStateChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(QString logText READ logText NOTIFY logTextChanged)
     Q_PROPERTY(QString localAddresses READ localAddresses CONSTANT)
@@ -29,6 +30,7 @@ public:
     QString resolvedExecutablePath() const { return resolveExecutable(); }
     QString pin() const { return pin_; }
     QString deviceId() const { return deviceId_; }
+    int relayState() const { return relayState_; }
     QString statusText() const { return statusText_; }
     QString logText() const { return logText_; }
     QString localAddresses() const { return localAddresses_; }
@@ -42,6 +44,7 @@ signals:
     void runningChanged();
     void executablePathChanged();
     void pinChanged();
+        void relayStateChanged();
     void deviceIdChanged();
     void statusTextChanged();
     void logTextChanged();
@@ -54,12 +57,14 @@ private:
     void setRunning(bool running);
     void setPin(const QString& pin);
     void setDeviceId(const QString& id);
+    void setRelayState(int state);
     void setStatusText(const QString& status);
 
     QProcess process_;
     QString executableOverride_;
     QString pin_;
     QString deviceId_;
+    int relayState_ = 0;  // 0 none, 1 registering, 2 registered
     QString statusText_;
     QString logText_;
     QString localAddresses_;
