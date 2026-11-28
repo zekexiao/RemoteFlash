@@ -1,0 +1,34 @@
+# TypeFast relay infrastructure image: tf_master + tf_forwarder.
+# Build context is the repository root:
+#   docker build -f relay/Dockerfile -t typefast-relay .
+#
+# One image carries both binaries; the compose file (or the command line)
+# picks the role. The image only needs libuv - no Qt, no FFmpeg, no libsodium.
+
+FROM debian:bookworm-slim AS build
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends g++ cmake make libuv1-dev ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY CMakeLists.txt ./
+COPY core/include ./core/include
+COPY relay ./relay
+
+RUN cmake -B build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DTF_BUILD_HOST=OFF \
+      -DTF_BUILD_CLIENT=OFF \
+      -DTF_BUILD_TESTS=OFF \
+ && cmake --build build --parallel
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libuv1 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/build/relay/tf_master /usr/local/bin/tf_master
+COPY --from=build /src/build/relay/tf_forwarder /usr/local/bin/tf_forwarder
+
+# 47810/udp: master discovery. 47811/udp: forwarder data plane.
+EXPOSE 47810/udp 47811/udp
+CMD ["tf_master"]

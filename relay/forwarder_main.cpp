@@ -47,6 +47,7 @@ struct Server {
     sockaddr_in master{};
     bool hasMaster = false;
     uint16_t listenPort = tf::relay::kDefaultForwarderPort;
+    uint16_t advertisePort = 0;  // 0 = advertise the listen port; override when published/NATed elsewhere
     uint32_t advertiseNbo = 0;  // 0 = master uses the source address of the hello
     std::map<std::string, Binding> bindings;        // token hex -> endpoints
     std::map<std::string, std::string> tokenByEndpoint;  // endpoint key -> token hex
@@ -84,7 +85,8 @@ void heartbeat(uv_timer_t* timer) {
     if (!srv.hasMaster)
         return;
     uint8_t msg[16];
-    uint8_t portNbo[2] = {static_cast<uint8_t>(srv.listenPort >> 8), static_cast<uint8_t>(srv.listenPort & 0xff)};
+    const uint16_t port = srv.advertisePort ? srv.advertisePort : srv.listenPort;
+    uint8_t portNbo[2] = {static_cast<uint8_t>(port >> 8), static_cast<uint8_t>(port & 0xff)};
     uint8_t adv[4];
     std::memcpy(adv, &srv.advertiseNbo, 4);
     const size_t n = tf::relay::writeForwarderHello(msg, portNbo, adv);
@@ -174,10 +176,11 @@ int main(int argc, char** argv) {
             sockaddr_in tmp{};
             if (uv_ip4_addr(argv[++i], 0, &tmp) == 0)
                 srv.advertiseNbo = tmp.sin_addr.s_addr;
-        }
+        } else if (std::strcmp(argv[i], "--advertise-port") == 0 && i + 1 < argc)
+            srv.advertisePort = static_cast<uint16_t>(std::atoi(argv[++i]));
     }
     if (masterSpec.empty()) {
-        std::fprintf(stderr, "usage: tf_forwarder --master host[:port] [--port N] [--advertise-ip A.B.C.D]\n");
+        std::fprintf(stderr, "usage: tf_forwarder --master host[:port] [--port N] [--advertise-ip A.B.C.D] [--advertise-port N]\n");
         return 2;
     }
     if (!relayd::resolveEndpoint(masterSpec.c_str(), tf::relay::kDefaultPort, &srv.master)) {

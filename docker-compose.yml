@@ -1,0 +1,58 @@
+# TypeFast relay infrastructure: one master (discovery) + two forwarders
+# (data plane) to demonstrate horizontal scaling. The master round-robins
+# pairings across all live forwarders.
+#
+# IMPORTANT: TF_PUBLIC_IP must be the address endpoints use to reach this
+# machine - the forwarders advertise it to clients and hosts. It defaults to
+# loopback, which is only correct for a same-machine test:
+#   TF_PUBLIC_IP=203.0.113.10 docker compose up -d
+#
+# Endpoints then configure the relay as this machine's address (port 47810).
+
+services:
+  master:
+    build:
+      context: .
+      dockerfile: relay/Dockerfile
+    command: ["tf_master"]
+    ports:
+      - "47810:47810/udp"
+    restart: unless-stopped
+
+  forwarder1:
+    build:
+      context: .
+      dockerfile: relay/Dockerfile
+    command:
+      - tf_forwarder
+      - --master
+      - master
+      - --advertise-ip
+      - ${TF_PUBLIC_IP:-127.0.0.1}
+      - --advertise-port
+      - "47811"
+    ports:
+      - "47811:47811/udp"
+    depends_on:
+      - master
+    restart: unless-stopped
+
+  forwarder2:
+    build:
+      context: .
+      dockerfile: relay/Dockerfile
+    command:
+      - tf_forwarder
+      - --master
+      - master
+      - --advertise-ip
+      - ${TF_PUBLIC_IP:-127.0.0.1}
+      - --advertise-port
+      - "47812"
+    ports:
+      # The container listens on 47811 internally; the public port differs,
+      # hence --advertise-port above.
+      - "47812:47811/udp"
+    depends_on:
+      - master
+    restart: unless-stopped

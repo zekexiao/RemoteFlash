@@ -14,7 +14,12 @@ option(TF_BUILD_HOST "Build the host (controlled side)" ${WIN32})
 option(TF_BUILD_CLIENT "Build the Qt client (controlling side)" ON)
 option(TF_BUILD_TESTS "Build unit tests" ON)
 
-add_subdirectory(core)
+# The relay services (master/forwarder) only need the header-only relay
+# protocol, so they build without the core library and its libsodium
+# dependency - that is what makes the small Docker image possible.
+if(TF_BUILD_HOST OR TF_BUILD_CLIENT OR TF_BUILD_TESTS)
+  add_subdirectory(core)
+endif()
 
 if(TF_BUILD_HOST OR TF_BUILD_CLIENT)
   find_package(FFMPEG REQUIRED)
