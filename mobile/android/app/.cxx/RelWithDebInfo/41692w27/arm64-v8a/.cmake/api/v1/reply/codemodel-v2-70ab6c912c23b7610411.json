@@ -1,0 +1,78 @@
+{
+	"configurations" : 
+	[
+		{
+			"directories" : 
+			[
+				{
+					"build" : ".",
+					"jsonFile" : "directory-.-RelWithDebInfo-d0094a50bb2071803777.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.10.0"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2
+					]
+				}
+			],
+			"name" : "RelWithDebInfo",
+			"projects" : 
+			[
+				{
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "remoteflash_mobile",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "remoteflash_core::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-remoteflash_core-RelWithDebInfo-bdb6a13ceb945ce9258a.json",
+					"name" : "remoteflash_core",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "remoteflash_jni::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-remoteflash_jni-RelWithDebInfo-f2e566db3a67c333c977.json",
+					"name" : "remoteflash_jni",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "remoteflash_session::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-remoteflash_session-RelWithDebInfo-492b76f611597090ba0a.json",
+					"name" : "remoteflash_session",
+					"projectIndex" : 0
+				}
+			]
+		}
+	],
+	"kind" : "codemodel",
+	"paths" : 
+	{
+		"build" : "C:/Sources/TypeFast/mobile/android/app/.cxx/RelWithDebInfo/41692w27/arm64-v8a",
+		"source" : "C:/Sources/TypeFast/mobile/android/app/src/main/cpp"
+	},
+	"version" : 
+	{
+		"major" : 2,
+		"minor" : 3
+	}
+}

@@ -1,0 +1,13 @@
+# ninja log v5
+40	937	8175610665078861	CMakeFiles/remoteflash_core.dir/C_/Sources/TypeFast/core/src/endpoint.cpp.o	b2cfbb9a900bbb82
+0	1161	8175610667244417	CMakeFiles/remoteflash_core.dir/C_/Sources/TypeFast/core/src/crypto.cpp.o	a730ad15df8f74c2
+106	1188	8175610667531642	CMakeFiles/remoteflash_core.dir/C_/Sources/TypeFast/core/src/packetizer.cpp.o	617acad3bbd97cc5
+290	1384	8175610669532057	CMakeFiles/remoteflash_jni.dir/mediacodec_decoder.cpp.o	9b8f66e1449a057d
+75	1485	8175610670514210	CMakeFiles/remoteflash_core.dir/C_/Sources/TypeFast/core/src/reassembler.cpp.o	93bf4900ab0edb57
+139	1582	8175610671482786	CMakeFiles/remoteflash_core.dir/C_/Sources/TypeFast/core/src/uv_socket.cpp.o	aa46d0268ac924f9
+248	1827	8175610673912763	CMakeFiles/remoteflash_jni.dir/remoteflash_jni.cpp.o	ada09e59ea828aec
+196	1911	8175610674772446	CMakeFiles/remoteflash_session.dir/C_/Sources/TypeFast/session/stream_client.cpp.o	d9ca1a47ba75e515
+1583	1915	8175610674140704	libremoteflash_core.a	387fe87684caccba
+166	3401	8175610689588651	CMakeFiles/remoteflash_session.dir/C_/Sources/TypeFast/session/stream_net.cpp.o	227b156aeb2dbd8d
+3402	3670	8175610691963377	libremoteflash_session.a	c959c88513c41037
+3670	3826	8175610693886838	C:/Sources/TypeFast/mobile/android/app/build/intermediates/cxx/RelWithDebInfo/41692w27/obj/arm64-v8a/libremoteflash_jni.so	af43c45c489563db
