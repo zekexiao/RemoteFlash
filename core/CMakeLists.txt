@@ -15,6 +15,7 @@ endif()
 
 add_library(remoteflash_core STATIC
   src/crypto.cpp
+  src/endpoint.cpp
   src/packetizer.cpp
   src/reassembler.cpp
   src/udp_socket.cpp

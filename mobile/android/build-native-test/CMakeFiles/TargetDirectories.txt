@@ -1,0 +1,5 @@
+C:/Sources/TypeFast/mobile/android/build-native-test/CMakeFiles/remoteflash_core.dir
+C:/Sources/TypeFast/mobile/android/build-native-test/CMakeFiles/remoteflash_session.dir
+C:/Sources/TypeFast/mobile/android/build-native-test/CMakeFiles/remoteflash_jni.dir
+C:/Sources/TypeFast/mobile/android/build-native-test/CMakeFiles/edit_cache.dir
+C:/Sources/TypeFast/mobile/android/build-native-test/CMakeFiles/rebuild_cache.dir

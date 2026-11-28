@@ -5,7 +5,8 @@
     {
       "name": "ffmpeg",
       "default-features": false,
-      "features": ["avcodec", "amf", "nvcodec", "qsv"]
+      "features": ["avcodec", "amf", "nvcodec", "qsv"],
+      "platform": "windows"
     },
     "libsodium",
     "libuv"

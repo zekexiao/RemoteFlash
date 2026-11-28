@@ -48,9 +48,8 @@ void flushSends(LoopState* st) {
     }
     for (const auto& p : pending) {
         sockaddr_in dest = toSockaddr(p.to);
-        uv_buf_t b{};
-        b.base = const_cast<char*>(reinterpret_cast<const char*>(p.data.data()));
-        b.len = static_cast<ULONG>(p.data.size());
+        uv_buf_t b = uv_buf_init(const_cast<char*>(reinterpret_cast<const char*>(p.data.data())),
+                                 static_cast<unsigned int>(p.data.size()));
         // try_send: congestion drops, matching plain network loss. Never queue
         // inside libuv - stale video is worse than lost video.
         uv_udp_try_send(st->udp, &b, 1, reinterpret_cast<const sockaddr*>(&dest));

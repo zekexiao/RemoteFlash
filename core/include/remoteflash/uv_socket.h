@@ -9,7 +9,7 @@
 #include <thread>
 #include <vector>
 
-#include "remoteflash/udp_socket.h"
+#include "remoteflash/endpoint.h"
 
 namespace remoteflash {
 
