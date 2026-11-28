@@ -12,14 +12,14 @@
 
 namespace remoteflash {
 
-bool StreamClient::start(const std::string& host, uint16_t port, std::string pin, std::function<void()> onFrame,
+bool StreamClient::start(const std::string& host, uint16_t port, std::string password, std::function<void()> onFrame,
                          const std::string& relay, const std::string& id, bool forceRelay) {
     forceRelay_ = forceRelay;
     stop();
     idMode_ = !id.empty();
     deviceId_ = id;
-    if (pin.empty() || !cryptoInit()) {
-        std::fprintf(stderr, "client: invalid PIN or crypto/socket initialization failed\n");
+    if (password.empty() || !cryptoInit()) {
+        std::fprintf(stderr, "client: missing password or crypto/socket initialization failed\n");
         return false;
     }
     // ID mode rendezvous purely through the relay; there is no direct address.
@@ -60,7 +60,7 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pin
         return false;
     }
     host_ = ep.value_or(Endpoint{});
-    pin_ = std::move(pin);
+    password_ = std::move(password);
     onFrame_ = std::move(onFrame);
     run_ = true;
     net_ = std::thread(&StreamClient::netLoop, this);

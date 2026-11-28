@@ -62,28 +62,28 @@ The Qt path is hardcoded in `CMakePresets.json`.
 .\build\win-release\client\remoteflash_client.exe
 ```
 
-Without arguments this opens the unified dashboard. The "共享本机" tab starts/stops a `remoteflash_host.exe` child process, shows its random or custom six-digit PIN, local IPv4 addresses, status, and newest-first log. The "远程控制" tab connects to an explicit unicast address and PIN. Closing the dashboard also terminates the child host it started.
+Without arguments this opens the unified dashboard. The "共享本机" tab starts/stops a `remoteflash_host.exe` child process, shows its temporary password (hide/reveal, copy, manual refresh), a permanent-password editor, local IPv4 addresses, status, and newest-first log. The "远程控制" tab connects with a target (device id or address) plus either password kind. Closing the dashboard also terminates the child host it started.
 
 Direct-connect CLI mode is still available and skips the dashboard after loading:
 
 ```powershell
-.\build\win-release\client\remoteflash_client.exe --host 127.0.0.1 --pin 123456
+.\build\win-release\bin\remoteflash_client.exe --host 127.0.0.1 --password abc123
 ```
 
 The console host remains useful for debugging or non-GUI setups:
 
 ```powershell
-.\build\win-release\host\remoteflash_host.exe --fps 144 --bitrate 30 [--codec hevc|h264] [--monitor N] [--port N] [--pin 6digits] [--no-adaptive]
+.\build\win-release\bin\remoteflash_host.exe --fps 144 --bitrate 30 [--codec hevc|h264] [--monitor N] [--port N] [--password xxxxxx] [--permanent-password pw] [--no-adaptive]
 ```
 
-The host prints a random six-digit pairing PIN when `--pin` is omitted. With adaptive control enabled (the default), `--bitrate` and `--fps` are caps: streaming starts at no more than 8 Mbps and probes upward. Use `--no-adaptive` for the old fixed-rate behavior.
+The host prints its persisted temporary password at startup (`access password: xxxxxx`). With adaptive control enabled (the default), `--bitrate` and `--fps` are caps: streaming starts at no more than 8 Mbps and probes upward. Use `--no-adaptive` for the old fixed-rate behavior.
 Clients must be given a unicast host address explicitly; LAN broadcast auto-discovery was removed.
 Both print stats once a second. Qt warnings only reach a redirected stderr with `QT_FORCE_STDERR_LOGGING=1`. The client post-build step copies `remoteflash_host.exe` beside `remoteflash_client.exe` and runs `windeployqt`, so the client output directory is the portable layout.
 
 ## Verification
 
 - Run `ctest --preset win-release` after touching `core/`.
-- For host/client changes, run both on loopback and check the client stats line, then look at the client window: the stats count frames even when nothing is drawn. For unified-UI changes, start sharing from the dashboard, confirm that the PIN is parsed into the UI, then connect a second `remoteflash_client.exe` instance with `--host 127.0.0.1 --pin <pin>`.
+- For host/client changes, run both on loopback and check the client stats line (printed to stdout once per second), then look at the client window: the stats count frames even when nothing is drawn. For unified-UI changes, start sharing from the dashboard, confirm that the password is parsed into the UI, then connect a second `remoteflash_client.exe` instance with `--host 127.0.0.1 --password <pw>`. NOTE: do not set QT_QPA_PLATFORM=minimal for these tests - it breaks the client in non-obvious ways; the default platform works fine even in scripted runs.
 - A loopback test mirrors the screen into itself; open any continuously animating window to get a steady update rate.
 - Test loss recovery with `REMOTEFLASH_DROP_PERCENT=5` in the client environment. Loopback must have zero retransmits when the drop hook is unset.
 - M4 loopback smoke: the adaptive target should climb from 8 Mbps toward the `--bitrate` cap within roughly 15-20 seconds of clean traffic. With `REMOTEFLASH_DROP_PERCENT=5`, latency should stay low and the target must not collapse merely because repairable loss exists.
@@ -93,7 +93,7 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 - All datagrams have a plaintext 12-byte packet header. After pairing, everything after that header is ChaCha20-Poly1305 ciphertext plus a 16-byte tag.
 - The header is both the AEAD additional data and the 12-byte nonce. Using the whole header (not only `packet_seq`) prevents nonce reuse across the independent control/video sequence spaces.
 - Handshake stays inside the UDP control channel: the client Hello carries an X25519 public key; the host replies with plaintext KeyReply containing the host public key and an echo of the client key. Only those two messages are plaintext.
-- Session keys use libsodium `crypto_kx_client/server_session_keys`, then are mixed with the six-digit PIN using keyed `crypto_generichash`. A wrong PIN therefore produces undecryptable traffic and never connects. This is not MITM-proof by design (LAN threat model); the PIN has only about 20 bits of entropy.
+- Session keys use libsodium `crypto_kx_client/server_session_keys`, then are mixed with the password using keyed `crypto_generichash`. A wrong password therefore produces undecryptable traffic and never connects. This is not MITM-proof by design (LAN threat model); the 6-char temporary password has about 30 bits of entropy but rotates after every use, and the permanent password is user-chosen.
 - Inbound encrypted control/video traffic passes a 64-packet sliding replay window per channel. This is especially important for input injection.
 - If encrypted traffic cannot be authenticated for four seconds (for example after a host restart), the client generates a fresh X25519 key pair and restarts the plaintext handshake.
 - `kMaxVideoPayload` is deliberately 1348 bytes: 1400 MTU budget minus 12-byte packet header, 24-byte video header, and 16-byte AEAD tag.
@@ -102,7 +102,7 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 
 - Source files use CRLF line endings.
 - The media path uses native sockets on dedicated threads, never `QUdpSocket`.
-- The unified GUI intentionally keeps capture/encoding/input injection in the separate `remoteflash_host.exe` child process. This isolates GUI crashes from the real-time media path, lets stdout be parsed for PIN/status/log lines, and preserves the future option of running the same backend as a service. Do not casually move the host pipeline into the Qt process.
+- The unified GUI intentionally keeps capture/encoding/input injection in the separate `remoteflash_host.exe` child process. This isolates GUI crashes from the real-time media path, lets stdout be parsed for password/status/log lines, and preserves the future option of running the same backend as a service. Do not casually move the host pipeline into the Qt process.
 - Do not use `SO_RCVTIMEO` for receive timeouts on Windows: a timed-out receive can swallow a datagram. `UdpSocket` waits with `WSAPoll`.
 - Encoded P-frames must not be dropped individually. Drop before encoding, or drop everything and resync on a key frame (`Reassembler::reset`).
 - The AMF encoder is pipelined: `FfmpegEncoder::submit` never waits, `poll` collects finished packets.
@@ -119,7 +119,7 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 ## Current milestone state
 
 - M1 link, M2 loss recovery, M3 input/encryption, and M4 adaptive bitrate/frame-rate control are implemented. LAN broadcast auto-discovery was implemented in M3 but later removed; clients now require an explicit unicast host address. The M6 local remote-cursor overlay (position, visibility, common shapes) is implemented.
-- The unified Qt dashboard is implemented: remote-control and host-sharing tabs, persistent form settings, host process PIN/status/log display, in-process remote video view, CLI direct-connect compatibility, and portable post-build deployment of Qt plus a side-by-side `remoteflash_host.exe`.
+- The unified Qt dashboard is implemented: remote-control and host-sharing tabs, persistent form settings, host process password/status/log display, in-process remote video view, CLI direct-connect compatibility, and portable post-build deployment of Qt plus a side-by-side `remoteflash_host.exe`.
 - M4 details: the client sends encrypted Feedback every 500 ms (window packet loss, unrecoverable frames, RTT, smoothed capture-to-decode latency). The host AIMD controller starts conservatively, probes upward on clean windows, backs off on queueing delay, very high loss, or repeated unrecoverable frames, and steps fps down/up through 144/120/90/60/30-style levels. Isolated repaired loss does not by itself reduce bitrate.
 - NVENC runtime bitrate adjustment is implemented from FFmpeg's documented reconfigure path but still needs real NVIDIA-machine validation. Tailscale/DERP validation is also still needed.
 
@@ -127,7 +127,7 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 
 `relay/` builds `tf_relay`, an untrusted UDP rendezvous/forwarding server that is written on libuv (event loop, timers, cross-platform sockets), portable across Windows and Linux. Design decisions confirmed with the user: direct-first with automatic relay fallback, hosts auto-register whenever a relay address is configured, and the relay must stay Linux-deployable.
 
-- Control messages (`core/include/tf/relay_protocol.h`) start with magic `RFR1` so the relay can tell them apart from opaque remoteflash traffic. Hosts send `Register{pin}` every 10 s **from the same socket that receives client traffic** — a separate socket would create a NAT mapping the relay cannot use. Clients send `Lookup{pin}`; on a hit the relay pairs the two endpoints and forwards all non-control datagrams verbatim in both directions.
+- Control messages (`core/include/remoteflash/relay_protocol.h`) start with magic `TFR1` so the relay infrastructure can tell them apart from opaque remoteflash traffic. Hosts send `Register{id}` every 10 s **from the same socket that receives client traffic** — a separate socket would create a NAT mapping the master cannot use to push PairOffer. Clients send `LookupId`; on a hit the master mints a pairing token, tells both sides which forwarder to use, and the forwarder relays all non-control datagrams verbatim in both directions while hole punching is attempted.
 - The relay is zero-knowledge: remoteflash traffic is end-to-end encrypted before it reaches the relay, so pairing is only a rendezvous hint. Registrations expire after 35 s without heartbeat, pairings after 90 s idle.
 - The relay needs large UDP buffers (8 MB via uv_recv/send_buffer_size); default buffers dropped keyframe bursts even on loopback. Forwarding uses uv_udp_try_send: a congested kernel buffer drops the datagram instead of queueing it, which is correct because the remoteflash protocol already treats it as ordinary recoverable loss and relay-side queueing would only add latency.
 - Client fallback (`stream_client.cpp`): after 4 s without successful authentication on the direct path, the client sends a Lookup to the relay; on `LookupReply Ok` it simply retargets all traffic at the relay endpoint. No other protocol change — the host replies to whatever address packets arrive from.
@@ -135,11 +135,11 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 - Verified on loopback with the direct path deliberately broken (wrong port): fallback kicks in after ~4 s, pairs through the relay, and the encrypted stream runs clean (0 loss / 0 nacks / 0 rtx).
 ## Device ids and rendezvous
 
-Every host owns a persistent 9-digit device id: generated once with cryptoRandomUniform, stored in `%APPDATA%\remoteflash\device.id`, overridable with `--id`. The id is the public rendezvous handle at the relay; the pairing PIN stays secret keying material and is never used as a lookup key except in the IP-mode fallback path.
+Every host owns a persistent 9-digit device id: generated once with cryptoRandomUniform, stored in `%APPDATA%\remoteflash\device.id`, overridable with `--id`. The id is the ONLY rendezvous handle at the master; passwords are pure end-to-end keying material and never used as lookup keys anywhere.
 
-- Register carries `{id, pin}`; the relay keeps a primary id index plus a secondary pin index. A live registration owned by a different endpoint answers `RegisterAck{IdCollision}`; after 5 consecutive collisions (~50 s, which safely covers the stale-entry window after our own reboot) the host generates and persists a fresh id. Stale entries (>10 s without heartbeat) are handed over silently, so ordinary restarts never change the id.
-- Clients connect either by IP (direct, with PIN-based relay fallback after 4 s) or by 9-digit device id. ID mode has no direct path: the first lookup goes out immediately and retries every 2 s, so rendezvous is typically sub-second.
-- The dashboard uses one unified input: 9 digits means device id, anything else is parsed as an IP/hostname. IP connectivity is preserved but no longer has dedicated UI. The share card shows the device id (grouped 3-3-3) and PIN, both copyable.
+- Register carries `{id}` only. A live registration owned by a different endpoint answers `RegisterAck{IdCollision}`; after 5 consecutive collisions (~50 s, which safely covers the stale-entry window after our own reboot) the host generates and persists a fresh id. Stale entries (>10 s without heartbeat) are handed over silently, so ordinary restarts never change the id.
+- Clients connect either by IP (direct only - there is no relay fallback without a device id) or by 9-digit device id. ID mode has no direct-first phase: the first lookup goes out immediately and retries every 2 s, so rendezvous is typically sub-second.
+- The dashboard uses one unified input: 9 digits means device id, anything else is parsed as an IP/hostname. IP connectivity is preserved but no longer has dedicated UI. The share card shows the device id (grouped 3-3-3) and the current temporary password, both copyable.
 
 
 ## Reliable control layer + clipboard sync
@@ -241,28 +241,37 @@ Two password kinds authenticate sessions (the password is a key-derivation
 input, not a verifier - see the crypto section):
 
 - **Temporary password** (6 lowercase alphanumeric chars, no 0/o/1/l/i lookalikes): owned by the host, persisted in
-  %APPDATA%/remoteflash/pin.dat, rotates after its first successful use
+  %APPDATA%/remoteflash/password.dat (pre-rename installs migrate pin.dat once), rotates after its first successful use
   (one-time-use), when the local date changes, or on manual refresh. Rotations
   print `access password: xxxxxx` on stdout in the same format as startup, so the
-  control center picks them up with zero extra plumbing. `--pin` overrides the
-  whole lifecycle (fixed value, no rotation - standalone/testing).
+  control center picks them up with zero extra plumbing. `--password` overrides
+  the whole lifecycle (fixed value, no rotation - standalone/testing).
 - **Permanent password** (4-32 chars, optional): owned by the control center
-  (QSettings), never rotates. Passed to the host as `--pin2` at launch and
-  updatable live. It never reaches the relay master - the rendezvous
-  registration always uses the temporary password (kPinSize is a fixed 6-byte wire
-  field). Direct and ID-mode connections authenticate with it fine.
+  (QSettings), never rotates. Passed to the host as `--permanent-password`
+  at launch and updatable live over stdin. Direct and ID-mode connections
+  authenticate with it fine.
+
+  Rendezvous carries NO password at all: the only lookup key at the master
+  is the 9-digit device id. Registration is Register{id}, lookups are
+  LookupId, and there is no password-keyed fallback path - an earlier design
+  registered the temporary password at the master for IP-mode rescue, which
+  both exposed it to the infrastructure and only helped a marginal scenario.
+  IP mode is direct-only now. Passwords therefore genuinely never leave the
+  end-to-end channel: the master and forwarders see device ids, pairing
+  tokens and ciphertext, nothing else.
 
 Host control channel: the control center talks to its host child over stdin,
-one command per line: `rotate` (fresh temp PIN) and `pin2 <password>` /
-`pin2` (set/clear permanent). host/passwords.cpp is the lifecycle owner.
+one command per line: `rotate` (fresh temporary password) and
+`permanent <password>` / `permanent` (set/clear permanent). host/passwords.cpp
+is the lifecycle owner.
 
-Multi-password handshake: the PIN mixes into the X25519 key derivation, so
+Multi-password handshake: the password mixes into the X25519 key derivation, so
 the host cannot know which password a client used before decrypting. At hello
 time it derives session keys for every valid password (two at most); if the
 first encrypted control packet fails with the primary keys it tries the
 alternates and promotes whichever decrypts. Only the first packet of a
 session ever takes the fallback path. Rotation-on-use fires when the winning
-key material came from the temp PIN.
+key material came from the temporary password.
 
 The client neither knows nor cares which kind it was given - 4-32 chars are
 accepted everywhere (was: exactly 6 digits).

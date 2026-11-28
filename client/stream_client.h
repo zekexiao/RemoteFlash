@@ -49,12 +49,12 @@ public:
 
     // `onFrame` is called from the decode thread whenever a new picture is ready.
     // `relay` is an optional "host[:port]" discovery server (remoteflash_master): if the direct path
-    // does not authenticate within a few seconds the client looks the PIN up at
+    // does not authenticate within a few seconds the client looks the id up at
     // the relay and keeps talking through it instead. Traffic stays end-to-end
     // encrypted either way; the relay only forwards opaque datagrams.
     // `forceRelay` requires `relay` and disables the direct path entirely: no direct
     // handshake attempt, no hole punching, no endpoint upgrade.
-    bool start(const std::string& host, uint16_t port, std::string pin, std::function<void()> onFrame,
+    bool start(const std::string& host, uint16_t port, std::string password, std::function<void()> onFrame,
                const std::string& relay = "", const std::string& id = "", bool forceRelay = false);
     void stop();
 
@@ -116,7 +116,7 @@ private:
     bool forceRelay_ = false;
     bool idMode_ = false;
     std::string deviceId_;
-    std::string pin_;
+    std::string password_;
     std::function<void()> onFrame_;
     std::thread net_;
     std::thread dec_;

@@ -19,7 +19,7 @@ class VideoItem : public QQuickRhiItem {
     QML_ELEMENT
     Q_PROPERTY(QString host READ host WRITE setHost NOTIFY hostChanged)
     Q_PROPERTY(int port READ port WRITE setPort NOTIFY portChanged)
-    Q_PROPERTY(QString pin READ pin WRITE setPin NOTIFY pinChanged)
+    Q_PROPERTY(QString password READ password WRITE setPassword NOTIFY passwordChanged)
     Q_PROPERTY(QString relay READ relay WRITE setRelay NOTIFY relayChanged)
     Q_PROPERTY(QString remoteId READ remoteId WRITE setRemoteId NOTIFY remoteIdChanged)
     Q_PROPERTY(bool forceRelay READ forceRelay WRITE setForceRelay NOTIFY forceRelayChanged)
@@ -50,8 +50,8 @@ public:
     void setHost(const QString& host);
     int port() const { return port_; }
     void setPort(int port);
-    QString pin() const { return pin_; }
-    void setPin(const QString& pin);
+    QString password() const { return password_; }
+    void setPassword(const QString& password);
     QString relay() const { return relay_; }
     void setRelay(const QString& relay);
     QString remoteId() const { return remoteId_; }
@@ -96,7 +96,7 @@ public:
 signals:
     void hostChanged();
     void portChanged();
-    void pinChanged();
+    void passwordChanged();
     void relayChanged();
     void remoteIdChanged();
     void forceRelayChanged();
@@ -129,7 +129,7 @@ private:
     std::set<int> pressedKeys_;
     QString host_;
     int port_ = 0;
-    QString pin_;
+    QString password_;
     QString relay_;
     QString remoteId_;
     bool forceRelay_ = false;

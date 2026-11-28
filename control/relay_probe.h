@@ -13,7 +13,7 @@
 
 // Probes relay reachability from the client side, independent of whether the
 // share backend is running: the relay serves both roles, so the sidebar status
-// reflects this machines own path to it. A lookup for a fixed pin doubles as
+// reflects this machines own path to it. A lookup for a fixed id doubles as
 // the probe — any well-formed reply, even NotFound, proves reachability, and
 // this stays compatible with older relay builds that predate a dedicated ping.
 class RelayProbe : public QObject {
@@ -126,7 +126,7 @@ private:
         }
 
         uint8_t msg[16];
-        const size_t n = remoteflash::relay::writeLookupPin(msg, "000000");
+        const size_t n = remoteflash::relay::writeLookupId(msg, "000000000");
         socket_.writeDatagram(reinterpret_cast<const char*>(msg), static_cast<qint64>(n), address_, port_);
     }
 

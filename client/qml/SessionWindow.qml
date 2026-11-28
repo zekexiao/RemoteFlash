@@ -13,7 +13,7 @@ ApplicationWindow {
     property string skey: ""
     property string host: ""
     property int port: 47800
-    property string pin: ""
+    property string password: ""
     property string relay: ""
     property string remoteId: ""
     property bool forceRelay: false
@@ -51,7 +51,7 @@ ApplicationWindow {
         sessionActive: true
         host: win.host
         port: win.port
-        pin: win.pin
+        password: win.password
         relay: win.relay
         remoteId: win.remoteId
         forceRelay: win.forceRelay

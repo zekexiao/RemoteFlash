@@ -18,7 +18,7 @@ class HistoryModel : public QAbstractListModel {
     Q_PROPERTY(int count READ count NOTIFY countChanged)
 
 public:
-    enum Roles { TargetRole = Qt::UserRole + 1, PinRole, IsIdRole, TimeRole };
+    enum Roles { TargetRole = Qt::UserRole + 1, PasswordRole, IsIdRole, TimeRole };
 
     explicit HistoryModel(QObject* parent = nullptr) : QAbstractListModel(parent) { load(); }
 
@@ -30,7 +30,7 @@ public:
         const auto& e = entries_.at(index.row());
         switch (role) {
         case TargetRole: return e.target;
-        case PinRole: return e.pin;
+        case PasswordRole: return e.password;
         case IsIdRole: return e.isId;
         case TimeRole: return QDateTime::fromMSecsSinceEpoch(e.timestamp).toString(QStringLiteral("yyyy-MM-dd HH:mm"));
         }
@@ -38,12 +38,12 @@ public:
     }
 
     QHash<int, QByteArray> roleNames() const override {
-        return {{TargetRole, "target"}, {PinRole, "pin"}, {IsIdRole, "isId"}, {TimeRole, "time"}};
+        return {{TargetRole, "target"}, {PasswordRole, "password"}, {IsIdRole, "isId"}, {TimeRole, "time"}};
     }
 
     int count() const { return static_cast<int>(entries_.size()); }
 
-    Q_INVOKABLE void add(const QString& target, const QString& pin, bool isId) {
+    Q_INVOKABLE void add(const QString& target, const QString& password, bool isId) {
         for (int i = 0; i < entries_.size(); ++i) {
             if (entries_[i].target == target && entries_[i].isId == isId) {
                 beginRemoveRows({}, i, i);
@@ -53,7 +53,7 @@ public:
             }
         }
         beginInsertRows({}, 0, 0);
-        entries_.prepend({target, pin, isId, QDateTime::currentMSecsSinceEpoch()});
+        entries_.prepend({target, password, isId, QDateTime::currentMSecsSinceEpoch()});
         while (entries_.size() > 50)
             entries_.removeLast();
         endInsertRows();
@@ -87,7 +87,7 @@ signals:
 private:
     struct Entry {
         QString target;
-        QString pin;
+        QString password;
         bool isId = false;
         qint64 timestamp = 0;
     };
@@ -108,7 +108,9 @@ private:
             const QString target = o.value(QStringLiteral("target")).toString();
             if (target.isEmpty())
                 continue;
-            entries_.append({target, o.value(QStringLiteral("pin")).toString(),
+            entries_.append({target, o.value(QStringLiteral("password")).toString().isEmpty()
+                                           ? o.value(QStringLiteral("pin")).toString()
+                                           : o.value(QStringLiteral("password")).toString(),
                              o.value(QStringLiteral("isId")).toBool(),
                              static_cast<qint64>(o.value(QStringLiteral("ts")).toDouble())});
             if (entries_.size() >= 50)
@@ -121,7 +123,7 @@ private:
         for (const auto& e : entries_) {
             QJsonObject o;
             o.insert(QStringLiteral("target"), e.target);
-            o.insert(QStringLiteral("pin"), e.pin);
+            o.insert(QStringLiteral("password"), e.password);
             o.insert(QStringLiteral("isId"), e.isId);
             o.insert(QStringLiteral("ts"), static_cast<double>(e.timestamp));
             arr.append(o);

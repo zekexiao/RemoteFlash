@@ -55,7 +55,7 @@ HostProcess::HostProcess(QObject* parent) : QObject(parent) {
             [this](int exitCode, QProcess::ExitStatus exitStatus) {
                 readProcessOutput();
                 setRunning(false);
-                setPin(QString());
+                setPassword(QString());
                 setRelayState(0);
                 if (expectStop_ || (exitStatus == QProcess::NormalExit && exitCode == 0))
                     setStatusText(QStringLiteral("后台未运行"));
@@ -100,12 +100,12 @@ QString HostProcess::resolveExecutable() const {
 }
 
 bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                        const QString& permanentPin, const QString& relay, bool forceRelay) {
+                        const QString& permanentPassword, const QString& relay, bool forceRelay) {
     if (running_ || process_.state() != QProcess::NotRunning)
         return true;
 
-    const bool pinValid = permanentPin.isEmpty() || (permanentPin.size() >= 4 && permanentPin.size() <= 32);
-    if (port <= 0 || port > 65535 || fps <= 0 || fps > 1000 || bitrateMbps <= 0 || monitor < 0 || !pinValid ||
+    const bool passwordValid = permanentPassword.isEmpty() || (permanentPassword.size() >= 4 && permanentPassword.size() <= 32);
+    if (port <= 0 || port > 65535 || fps <= 0 || fps > 1000 || bitrateMbps <= 0 || monitor < 0 || !passwordValid ||
         (codec != QStringLiteral("hevc") && codec != QStringLiteral("h264"))) {
         appendLog(QStringLiteral("[界面] 参数无效，未启动后台"));
         setStatusText(QStringLiteral("参数无效"));
@@ -124,18 +124,18 @@ bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec
                      QStringLiteral("--monitor"), QString::number(monitor)};
     if (!adaptive)
         args << QStringLiteral("--no-adaptive");
-    // No --pin here on purpose: the host owns its temporary-PIN lifecycle
+    // No --password here on purpose: the host owns its temporary-password lifecycle
     // (persistence, rotation) and prints it on stdout. The permanent password
-    // is the control center's contribution and goes in as --pin2.
-    if (!permanentPin.isEmpty())
-        args << QStringLiteral("--pin2") << permanentPin;
-    permanentPin_ = permanentPin;
+    // is the control center's contribution and goes in as --permanent-password.
+    if (!permanentPassword.isEmpty())
+        args << QStringLiteral("--permanent-password") << permanentPassword;
+    permanentPassword_ = permanentPassword;
     if (!relay.isEmpty())
         args << QStringLiteral("--relay") << relay;
     if (forceRelay)
         args << QStringLiteral("--force-relay");
 
-    setPin(QString());
+    setPassword(QString());
     expectStop_ = false;
     process_.setProgram(exe);
     process_.setArguments(args);
@@ -155,20 +155,20 @@ void HostProcess::stop() {
     process_.kill();
 }
 
-void HostProcess::rotatePin() {
+void HostProcess::rotatePassword() {
     if (process_.state() == QProcess::NotRunning)
         return;
     process_.write("rotate\n");
 }
 
-void HostProcess::setPermanentPinLive(const QString& pin) {
-    permanentPin_ = pin;
+void HostProcess::setPermanentPasswordLive(const QString& password) {
+    permanentPassword_ = password;
     if (process_.state() == QProcess::NotRunning)
         return;
-    if (pin.isEmpty())
-        process_.write("pin2\n");
+    if (password.isEmpty())
+        process_.write("permanent\n");
     else
-        process_.write("pin2 " + pin.toUtf8() + "\n");
+        process_.write("permanent " + password.toUtf8() + "\n");
 }
 
 void HostProcess::clearLog() {
@@ -190,7 +190,7 @@ void HostProcess::handleOutputLine(const QString& line) {
     static const QRegularExpression pinRe(QStringLiteral("access password: ([a-z0-9]{6})"));
     const auto pinMatch = pinRe.match(line);
     if (pinMatch.hasMatch())
-        setPin(pinMatch.captured(1));
+        setPassword(pinMatch.captured(1));
 
     static const QRegularExpression idRe(QStringLiteral("device id: (\\d{9})"));
     const auto idMatch = idRe.match(line);
@@ -229,11 +229,11 @@ void HostProcess::setRunning(bool running) {
     emit runningChanged();
 }
 
-void HostProcess::setPin(const QString& pin) {
-    if (pin_ == pin)
+void HostProcess::setPassword(const QString& password) {
+    if (password_ == password)
         return;
-    pin_ = pin;
-    emit pinChanged();
+    password_ = password;
+    emit passwordChanged();
 }
 
 void HostProcess::setDeviceId(const QString& id) {

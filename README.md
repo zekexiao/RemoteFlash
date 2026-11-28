@@ -68,7 +68,7 @@ cmake --build --preset win-release
 
 ```
 remoteflash_host --relay <中继地址>                 # 共享后台
-remoteflash_client --id <9位ID> --pin <密码> --relay <中继地址>
+remoteflash_client --id <9位ID> --password <密码> --relay <中继地址>
 ```
 
 ## 工作模式

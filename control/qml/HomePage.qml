@@ -12,9 +12,15 @@ Item {
 
     property string initialHost: ""
     property int initialPort: 47800
-    property string initialPin: ""
+    property string initialPassword: ""
 
     property string page: "home"
+
+    Settings {
+        id: legacyPersisted
+        category: "remoteflash"
+        property string savedPermanentPin: ""
+    }
 
     Settings {
         id: persisted
@@ -29,7 +35,7 @@ Item {
         property bool savedAdaptive: true
         property string savedRelay: ""
         property bool savedForceRelay: false
-        property string savedPermanentPin: ""
+        property string savedPermanentPassword: ""
     }
 
     HostProcess {
@@ -61,7 +67,7 @@ Item {
         clipboardHelper.select(0, 0);
     }
 
-    function connectToTarget(target, pin) {
+    function connectToTarget(target, password) {
         const isId = /^\d{9}$/.test(target);
         if (isId && persisted.savedRelay.length === 0) {
             homeView.showConnectError("通过设备 ID 连接需要先在设置中配置中继服务器。");
@@ -69,16 +75,16 @@ Item {
             return;
         }
         persisted.savedHost = target;
-        historyModel.add(target, pin, isId);
-        sessions.launch(target, isId ? "" : target, persisted.savedClientPort, pin,
+        historyModel.add(target, password, isId);
+        sessions.launch(target, isId ? "" : target, persisted.savedClientPort, password,
                         persisted.savedRelay, isId ? target : "", persisted.savedForceRelay);
     }
 
     // CLI autoconnect path: same launch, but with the values given on the
     // command line rather than the persisted settings.
-    function connectFromCli(host, port, pin, relay, id, forceRelay) {
+    function connectFromCli(host, port, password, relay, id, forceRelay) {
         const target = id.length > 0 ? id : host;
-        sessions.launch(target, host, port, pin, relay, id, forceRelay);
+        sessions.launch(target, host, port, password, relay, id, forceRelay);
     }
 
     function navigateTo(target) {
@@ -101,8 +107,8 @@ Item {
         backend: hostBackend
         settings: persisted
         initialTarget: home.initialHost.length > 0 ? home.initialHost : persisted.savedHost
-        initialPin: home.initialPin
-        onConnectRequested: function(target, pin) { home.connectToTarget(target, pin); }
+        initialPassword: home.initialPassword
+        onConnectRequested: function(target, password) { home.connectToTarget(target, password); }
         onCopyRequested: function(text) { home.copyToClipboard(text); }
     }
 
@@ -111,7 +117,7 @@ Item {
         anchors.fill: parent
         visible: home.page === "history"
         model: historyModel
-        onConnectRequested: function(target, pin) { home.connectToTarget(target, pin); }
+        onConnectRequested: function(target, password) { home.connectToTarget(target, password); }
     }
 
     SettingsView {
@@ -128,5 +134,12 @@ Item {
         sessions: sessions
         probe: relayProbe
         onNavigate: function(target) { home.navigateTo(target); }
+    }
+
+    Component.onCompleted: {
+        if (persisted.savedPermanentPassword.length === 0 && legacyPersisted.savedPermanentPin.length > 0) {
+            persisted.savedPermanentPassword = legacyPersisted.savedPermanentPin;
+            legacyPersisted.savedPermanentPin = "";
+        }
     }
 }

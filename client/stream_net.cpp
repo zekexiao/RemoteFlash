@@ -197,7 +197,7 @@ void StreamClient::netLoop() {
         const KeyReply reply = readKeyReply(r);
         if (!r.ok() || !r.rest().empty() || reply.clientPublicKey != keyPair.publicKey)
             return;
-        if (!deriveClientSessionKeys(keys, keyPair, reply.serverPublicKey, pin_))
+        if (!deriveClientSessionKeys(keys, keyPair, reply.serverPublicKey, password_))
             return;
         if (hostDirectEp && from == *hostDirectEp && host_ != from) {
             host_ = from;
@@ -374,26 +374,18 @@ void StreamClient::netLoop() {
         inputIn_.clear();
     }
 
-    // Relay fallback: a direct path that stays unauthenticated for a few
-    // seconds almost certainly cannot traverse the NAT. Look the PIN up at
-    // the relay; on success every further datagram simply goes there.
-    if (relayEnabled_ && !encrypted) {
-        const bool directExpired = pathMode == PathMode::Direct && now - directStartUs >= 4'000'000;
+    // Relay rendezvous is id-mode only: look the device id up at the master,
+    // retrying until the pairing comes back. IP mode has no rendezvous at
+    // all - the password never leaves the end-to-end channel, so there is no
+    // lookup key the master could legitimately know.
+    if (relayEnabled_ && idMode_ && !encrypted) {
         const bool lookupExpired = pathMode == PathMode::LookupWait && now - lookupSentUs >= 2'000'000;
-        if ((idMode_ && lookupExpired) || (!idMode_ && directExpired)) {
+        if (lookupExpired) {
             uint8_t msg[24];
-            const size_t sz = idMode_ ? remoteflash::relay::writeLookupId(msg, deviceId_.c_str())
-                                      : remoteflash::relay::writeLookupPin(msg, pin_.c_str());
+            const size_t sz = remoteflash::relay::writeLookupId(msg, deviceId_.c_str());
             sock_.send(relayEp_, {msg, sz});
             lookupSentUs = now;
-            pathMode = PathMode::LookupWait;
-            if (!idMode_)
-                std::fprintf(stderr, "client: direct path silent, looking up PIN at master\n");
-            else
-                std::fprintf(stderr, "client: looking up device id at master\n");
-        } else if (!idMode_ && lookupExpired) {
-            pathMode = PathMode::Direct;
-            directStartUs = now;
+            std::fprintf(stderr, "client: looking up device id at master\n");
         }
     }
 

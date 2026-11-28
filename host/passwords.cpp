@@ -10,7 +10,7 @@
 
 namespace {
 
-constexpr size_t kPinLength = 6;
+constexpr size_t kTempLength = 6;
 
 }  // namespace
 
@@ -18,7 +18,7 @@ std::string Passwords::path() const {
     const char* appdata = std::getenv("APPDATA");
     if (!appdata)
         return {};
-    return std::string(appdata) + "\\remoteflash\\pin.dat";
+    return std::string(appdata) + "\\remoteflash\\password.dat";
 }
 
 std::string Passwords::todayString() {
@@ -30,38 +30,49 @@ std::string Passwords::todayString() {
     return out;
 }
 
-std::string Passwords::generatePin() {
+std::string Passwords::generateTemp() {
     // Unambiguous alphanumeric: no 0/o, 1/l/i lookalikes - these passwords get
     // read aloud and typed by hand. 31^6 is ~890M combinations, and the
     // rotation policy means each one is short-lived anyway.
     static constexpr char kAlphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";
-    std::string pin(kPinLength, 'a');
-    for (char& c : pin)
+    std::string password(kTempLength, 'a');
+    for (char& c : password)
         c = kAlphabet[remoteflash::cryptoRandomUniform(sizeof(kAlphabet) - 1)];
-    return pin;
+    return password;
 }
 
-void Passwords::init(const std::string& fixedPin) {
+void Passwords::init(const std::string& fixed) {
     std::lock_guard lk(m_);
-    if (!fixedPin.empty()) {
-        temp_ = fixedPin;
+    if (!fixed.empty()) {
+        temp_ = fixed;
         fixed_ = true;
         return;
     }
-    // File format: two lines, the PIN and the creation date. Anything damaged
-    // or missing means a fresh PIN; losing one is a nuisance, never a failure.
+    // File format: two lines, the password and the creation date. Anything
+    // damaged or missing means a fresh one; losing one is a nuisance, never a
+    // failure. Pre-rename installs stored it as pin.dat: read that once and
+    // carry the password forward so handed-out passwords survive the upgrade.
     const std::string p = path();
     if (!p.empty()) {
-        std::ifstream in(p);
-        std::string pin, date;
-        if (in && std::getline(in, pin) && std::getline(in, date) && pin.size() == kPinLength &&
-            pin.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") == std::string::npos && !date.empty()) {
-            temp_ = pin;
+        const std::string legacy = p.substr(0, p.find_last_of('\\') + 1) + "pin.dat";
+        std::string password, date;
+        const auto readStore = [&](const std::string& file) {
+            std::ifstream in(file);
+            return in && std::getline(in, password) && std::getline(in, date) &&
+                   password.size() == kTempLength &&
+                   password.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") == std::string::npos &&
+                   !date.empty();
+        };
+        if (readStore(p) || readStore(legacy)) {
+            temp_ = password;
             createdDate_ = date;
+            std::error_code ec;
+            std::filesystem::remove(legacy, ec);
+            persistLocked();
             return;
         }
     }
-    temp_ = generatePin();
+    temp_ = generateTemp();
     createdDate_ = todayString();
     persistLocked();
 }
@@ -79,9 +90,9 @@ void Passwords::persistLocked() const {
         out << temp_ << '\n' << createdDate_ << '\n';
 }
 
-std::vector<Passwords::Pin> Passwords::validPins() const {
+std::vector<Passwords::Entry> Passwords::validPasswords() const {
     std::lock_guard lk(m_);
-    std::vector<Pin> out;
+    std::vector<Entry> out;
     if (!temp_.empty())
         out.push_back({temp_, true});
     if (!permanent_.empty())
@@ -93,7 +104,7 @@ std::string Passwords::rotateTemp() {
     std::lock_guard lk(m_);
     if (fixed_)
         return {};
-    temp_ = generatePin();
+    temp_ = generateTemp();
     createdDate_ = todayString();
     persistLocked();
     return temp_;
@@ -103,7 +114,7 @@ std::string Passwords::rotateTempIfStale() {
     std::lock_guard lk(m_);
     if (fixed_ || createdDate_ == todayString())
         return {};
-    temp_ = generatePin();
+    temp_ = generateTemp();
     createdDate_ = todayString();
     persistLocked();
     return temp_;
@@ -116,7 +127,7 @@ std::string Passwords::rotateTempAfterUse() {
     return rotateTemp();
 }
 
-void Passwords::setPermanentPin(std::string pin) {
+void Passwords::setPermanent(std::string password) {
     std::lock_guard lk(m_);
-    permanent_ = std::move(pin);
+    permanent_ = std::move(password);
 }

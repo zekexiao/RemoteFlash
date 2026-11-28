@@ -10,20 +10,20 @@ namespace remoteflash {
 
 namespace {
 
-bool mixPin(CryptoKey& key, std::string_view pin) {
-    if (pin.empty() || pin.size() > crypto_generichash_KEYBYTES_MAX)
+bool mixPassword(CryptoKey& key, std::string_view password) {
+    if (password.empty() || password.size() > crypto_generichash_KEYBYTES_MAX)
         return false;
     CryptoKey mixed{};
     if (crypto_generichash(mixed.data(), mixed.size(), key.data(), key.size(),
-                           reinterpret_cast<const unsigned char*>(pin.data()), pin.size()) != 0)
+                           reinterpret_cast<const unsigned char*>(password.data()), password.size()) != 0)
         return false;
     key = mixed;
     sodium_memzero(mixed.data(), mixed.size());
     return true;
 }
 
-bool mixPin(SessionKeys& keys, std::string_view pin) {
-    return mixPin(keys.rx, pin) && mixPin(keys.tx, pin);
+bool mixPassword(SessionKeys& keys, std::string_view password) {
+    return mixPassword(keys.rx, password) && mixPassword(keys.tx, password);
 }
 
 }  // namespace
@@ -47,23 +47,23 @@ uint32_t cryptoRandomUniform(uint32_t upperBound) {
 }
 
 bool deriveClientSessionKeys(SessionKeys& out, const KeyPair& clientKeys, const CryptoKey& serverPublicKey,
-                             std::string_view pin) {
+                             std::string_view password) {
     if (!cryptoInit())
         return false;
     if (crypto_kx_client_session_keys(out.rx.data(), out.tx.data(), clientKeys.publicKey.data(),
                                       clientKeys.secretKey.data(), serverPublicKey.data()) != 0)
         return false;
-    return mixPin(out, pin);
+    return mixPassword(out, password);
 }
 
 bool deriveServerSessionKeys(SessionKeys& out, const KeyPair& serverKeys, const CryptoKey& clientPublicKey,
-                             std::string_view pin) {
+                             std::string_view password) {
     if (!cryptoInit())
         return false;
     if (crypto_kx_server_session_keys(out.rx.data(), out.tx.data(), serverKeys.publicKey.data(),
                                       serverKeys.secretKey.data(), clientPublicKey.data()) != 0)
         return false;
-    return mixPin(out, pin);
+    return mixPassword(out, password);
 }
 
 size_t encryptDatagram(std::span<uint8_t> out, std::span<const uint8_t> plain, const CryptoKey& key) {

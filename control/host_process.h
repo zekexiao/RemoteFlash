@@ -12,7 +12,7 @@ class HostProcess : public QObject {
     Q_PROPERTY(bool available READ available NOTIFY executablePathChanged)
     Q_PROPERTY(QString executablePath READ executablePath WRITE setExecutablePath NOTIFY executablePathChanged)
     Q_PROPERTY(QString resolvedExecutablePath READ resolvedExecutablePath NOTIFY executablePathChanged)
-    Q_PROPERTY(QString pin READ pin NOTIFY pinChanged)
+    Q_PROPERTY(QString password READ password NOTIFY passwordChanged)
     Q_PROPERTY(QString deviceId READ deviceId NOTIFY deviceIdChanged)
     Q_PROPERTY(int relayState READ relayState NOTIFY relayStateChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
@@ -28,7 +28,7 @@ public:
     QString executablePath() const { return executableOverride_; }
     void setExecutablePath(const QString& path);
     QString resolvedExecutablePath() const { return resolveExecutable(); }
-    QString pin() const { return pin_; }
+    QString password() const { return password_; }
     QString deviceId() const { return deviceId_; }
     int relayState() const { return relayState_; }
     QString statusText() const { return statusText_; }
@@ -36,20 +36,20 @@ public:
     QString localAddresses() const { return localAddresses_; }
 
     Q_INVOKABLE bool start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                           const QString& permanentPin, const QString& relay, bool forceRelay = false);
+                           const QString& permanentPassword, const QString& relay, bool forceRelay = false);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void clearLog();
     // stdin command channel to the host: rotate hands out a fresh temporary
-    // PIN immediately; setPermanentPin updates the permanent password live
+    // password immediately; setPermanentPasswordLive updates the permanent password live
     // (empty clears it). Both are no-ops when the host is not running; the
     // launch-time value comes from the start() argument either way.
-    Q_INVOKABLE void rotatePin();
-    Q_INVOKABLE void setPermanentPinLive(const QString& pin);
+    Q_INVOKABLE void rotatePassword();
+    Q_INVOKABLE void setPermanentPasswordLive(const QString& password);
 
 signals:
     void runningChanged();
     void executablePathChanged();
-    void pinChanged();
+    void passwordChanged();
         void relayStateChanged();
     void deviceIdChanged();
     void statusTextChanged();
@@ -61,14 +61,14 @@ private:
     void handleOutputLine(const QString& line);
     void readProcessOutput();
     void setRunning(bool running);
-    void setPin(const QString& pin);
+    void setPassword(const QString& password);
     void setDeviceId(const QString& id);
     void setRelayState(int state);
     void setStatusText(const QString& status);
 
     QProcess process_;
     QString executableOverride_;
-    QString pin_;
+    QString password_;
     QString deviceId_;
     int relayState_ = 0;  // 0 none, 1 registering, 2 registered
     QString statusText_;
@@ -77,5 +77,5 @@ private:
     QStringList logLines_;
     bool running_ = false;
     bool expectStop_ = false;
-    QString permanentPin_;
+    QString permanentPassword_;
 };

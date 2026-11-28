@@ -20,9 +20,9 @@ int main(int argc, char* argv[]) {
     remoteflashcli::addConnectOptions(parser);
     parser.process(app);
     const remoteflashcli::ConnectArgs args = remoteflashcli::connectArgsFrom(parser);
-    if (args.pinProvided && args.pin.size() != 6)
+    if (args.passwordProvided && (args.password.size() < 4 || args.password.size() > 32))
         parser.showHelp(2);
-    const QString initialHost = (args.pinProvided || args.hostProvided) ? args.host : QString();
+    const QString initialHost = (args.passwordProvided || args.hostProvided) ? args.host : QString();
 
     QQmlApplicationEngine engine;
     engine.addImportPath(QLibraryInfo::path(QLibraryInfo::QmlImportsPath));
@@ -31,11 +31,11 @@ int main(int argc, char* argv[]) {
     engine.setInitialProperties({
         {QStringLiteral("initialHost"), initialHost},
         {QStringLiteral("initialPort"), args.port},
-        {QStringLiteral("initialPin"), args.pin},
+        {QStringLiteral("initialPassword"), args.password},
         {QStringLiteral("initialRelay"), args.relay},
         {QStringLiteral("initialId"), args.id},
         {QStringLiteral("initialForceRelay"), args.forceRelay},
-        {QStringLiteral("autoConnect"), args.pinProvided},
+        {QStringLiteral("autoConnect"), args.passwordProvided},
     });
     engine.loadFromModule("remoteflashmain", "Main");
     return app.exec();

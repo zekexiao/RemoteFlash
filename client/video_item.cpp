@@ -264,11 +264,11 @@ void VideoItem::setPort(int port) {
     restart();
 }
 
-void VideoItem::setPin(const QString& pin) {
-    if (pin_ == pin)
+void VideoItem::setPassword(const QString& password) {
+    if (password_ == password)
         return;
-    pin_ = pin;
-    emit pinChanged();
+    password_ = password;
+    emit passwordChanged();
     restart();
 }
 
@@ -417,11 +417,11 @@ void VideoItem::restart() {
         cursorVisible_ = false;
         emit cursorChanged();
     }
-    if ((host_.isEmpty() && remoteId_.isEmpty()) || port_ <= 0 || port_ > 65535 || pin_.isEmpty())
+    if ((host_.isEmpty() && remoteId_.isEmpty()) || port_ <= 0 || port_ > 65535 || password_.isEmpty())
         return;
     // Runs on the decode thread; update() must be called on the GUI thread.
     const auto onFrame = [this] { QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection); };
-    if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), pin_.toStdString(), onFrame,
+    if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), password_.toStdString(), onFrame,
                    relay_.toStdString(), remoteId_.toStdString(), forceRelay_)) {
         statsTimer_.start();
         cursorTimer_.start();

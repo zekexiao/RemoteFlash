@@ -64,8 +64,8 @@ struct Options {
     Codec codec = Codec::Hevc;
     int monitor = 0;
     bool adaptive = true;
-    std::string pin;
-    std::string pin2;
+    std::string password;
+    std::string permanentPassword;
     std::string relay;
     std::string id;
     bool forceRelay = false;
@@ -91,10 +91,10 @@ bool parseArgs(int argc, char** argv, Options& o) {
                 o.codec = Codec::Hevc;
             else
                 return false;
-        } else if (a == "--pin" && v)
-            o.pin = argv[++i];
-        else if (a == "--pin2" && v)
-            o.pin2 = argv[++i];
+        } else if (a == "--password" && v)
+            o.password = argv[++i];
+        else if (a == "--permanent-password" && v)
+            o.permanentPassword = argv[++i];
         else if (a == "--relay" && v)
             o.relay = argv[++i];
         else if (a == "--id" && v)
@@ -106,10 +106,10 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else
             return false;
     }
-    if (!o.pin.empty()) {
-        if (o.pin.size() != 6)
+    if (!o.password.empty()) {
+        if (o.password.size() != 6)
             return false;
-        for (char c : o.pin)
+        for (char c : o.password)
             if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z'))
                 return false;
     }
@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
     Options opt;
     if (!parseArgs(argc, argv, opt)) {
         std::fprintf(stderr,
-                     "usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin xxxxxx] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
+                     "usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--password xxxxxx] [--permanent-password pw] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -151,25 +151,26 @@ int main(int argc, char** argv) {
         return 1;
     }
     Passwords passwords;
-    passwords.init(opt.pin);
-    passwords.setPermanentPin(opt.pin2);
-    const auto initialPins = passwords.validPins();
-    for (const auto& p : initialPins) {
+    passwords.init(opt.password);
+    passwords.setPermanent(opt.permanentPassword);
+    const auto initialPasswords = passwords.validPasswords();
+    for (const auto& p : initialPasswords) {
         if (p.isTemp)
             std::printf("access password: %s\n", p.value.c_str());
     }
     // The control center talks to us over stdin: "rotate" hands out a fresh
-    // temp PIN, "pin2 <password>" sets or clears the permanent one live.
+    // temporary password, "permanent <password>" sets or clears the permanent
+    // one live.
     std::thread stdinThread([&passwords] {
         std::string line;
         while (std::getline(std::cin, line)) {
             if (line == "rotate") {
                 if (const std::string rotated = passwords.rotateTemp(); !rotated.empty())
                     std::printf("access password: %s\n", rotated.c_str());
-            } else if (line.rfind("pin2 ", 0) == 0) {
-                passwords.setPermanentPin(line.substr(5));
-            } else if (line == "pin2") {
-                passwords.setPermanentPin("");
+            } else if (line.rfind("permanent ", 0) == 0) {
+                passwords.setPermanent(line.substr(10));
+            } else if (line == "permanent") {
+                passwords.setPermanent("");
             }
         }
     });

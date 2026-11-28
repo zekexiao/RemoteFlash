@@ -32,17 +32,17 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     SessionKeys keys;
     CryptoKey clientPublic{};
     bool haveKeys = false;
-    // Alternate session keys, one per additional valid PIN. The PIN is a key
-    // derivation input rather than a verifier, so the only way to learn which
+    // Alternate session keys, one per additional valid password. A password
+    // is a key derivation input rather than a verifier, so the only way to learn which
     // password a client used is to try decrypting with each. Candidates are
     // few (temp + at most one permanent), and only the first encrypted packet
     // of a session ever takes the fallback path.
-    struct PinCandidate {
+    struct PasswordCandidate {
         SessionKeys keys;
         bool isTemp = false;
     };
-    std::vector<PinCandidate> altKeys;
-    bool sessionUsedTempPin = false;
+    std::vector<PasswordCandidate> altKeys;
+    bool sessionUsedTemp = false;
     ReplayWindow controlReplay;
 
     auto sendPayload = [&](const Endpoint& to, std::span<const uint8_t> payload, bool encrypt) {
@@ -165,11 +165,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             return;
         lastRegisterUs = now;
         uint8_t msg[24];
-        const auto pins = passwords.validPins();
-        const auto tempIt = std::find_if(pins.begin(), pins.end(), [](const Passwords::Pin& p) { return p.isTemp; });
-        if (tempIt == pins.end() || tempIt->value.size() != remoteflash::relay::kPinSize)
-            return;
-        const size_t n = remoteflash::relay::writeRegister(msg, deviceId.c_str(), tempIt->value.c_str());
+        const size_t n = remoteflash::relay::writeRegister(msg, deviceId.c_str());
         sock.send(*relayEp, {msg, n});
     };
 
@@ -372,15 +368,15 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             const bool newSession = !haveKeys || clientPublic != hello.publicKey;
             if (!alreadyEncrypted) {
                 altKeys.clear();
-                sessionUsedTempPin = false;
+                sessionUsedTemp = false;
                 bool derived = false;
-                for (const auto& candidate : passwords.validPins()) {
+                for (const auto& candidate : passwords.validPasswords()) {
                     SessionKeys ck;
                     if (!deriveServerSessionKeys(ck, hostKeys, hello.publicKey, candidate.value))
                         continue;
                     if (!derived) {
                         keys = ck;
-                        sessionUsedTempPin = candidate.isTemp;
+                        sessionUsedTemp = candidate.isTemp;
                         derived = true;
                     } else {
                         altKeys.push_back({ck, candidate.isTemp});
@@ -414,7 +410,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 const size_t altLen = decryptDatagram(plain, {buf, n}, alt.keys.rx);
                 if (altLen) {
                     keys = alt.keys;
-                    sessionUsedTempPin = alt.isTemp;
+                    sessionUsedTemp = alt.isTemp;
                     plainLen = altLen;
                     break;
                 }
@@ -429,11 +425,11 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             state.encrypted = true;
             state.txKey = keys.tx;
         }
-        if (sessionUsedTempPin) {
-            // One-time-use semantics: the temp PIN has now authenticated a
-            // session, so it expires. Already-derived session keys are
-            // unaffected; the next handshake needs the new PIN.
-            sessionUsedTempPin = false;
+        if (sessionUsedTemp) {
+            // One-time-use semantics: the temporary password has now
+            // authenticated a session, so it expires. Already-derived session
+            // keys are unaffected; the next handshake needs the new password.
+            sessionUsedTemp = false;
             altKeys.clear();
             if (const std::string rotated = passwords.rotateTempAfterUse(); !rotated.empty())
                 std::printf("access password: %s\n", rotated.c_str());

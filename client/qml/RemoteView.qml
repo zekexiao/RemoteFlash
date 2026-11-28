@@ -9,7 +9,7 @@ Item {
 
     property string host: ""
     property int port: 47800
-    property string pin: ""
+    property string password: ""
     property string relay: ""
     property string remoteId: ""
     property bool forceRelay: false
@@ -99,7 +99,7 @@ Item {
         anchors.fill: parent
         host: root.sessionActive ? root.host : ""
         port: root.port
-        pin: root.pin
+        password: root.password
         relay: root.sessionActive ? root.relay : ""
         remoteId: root.sessionActive ? root.remoteId : ""
         forceRelay: root.forceRelay

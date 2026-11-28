@@ -14,11 +14,11 @@ namespace remoteflashcli {
 struct ConnectArgs {
     QString host;
     int port = remoteflash::kDefaultPort;
-    QString pin;
+    QString password;
     QString relay;
     QString id;
     bool forceRelay = false;
-    bool pinProvided = false;
+    bool passwordProvided = false;
     bool hostProvided = false;
 };
 
@@ -28,7 +28,7 @@ inline void addConnectOptions(QCommandLineParser& parser) {
          QStringLiteral("127.0.0.1")},
         {QStringLiteral("port"), QStringLiteral("Host UDP port."), QStringLiteral("port"),
          QString::number(remoteflash::kDefaultPort)},
-        {QStringLiteral("pin"), QStringLiteral("Access password of the host (temporary or permanent)."), QStringLiteral("pin")},
+        {QStringLiteral("password"), QStringLiteral("Access password of the host (temporary or permanent)."), QStringLiteral("password")},
         {QStringLiteral("relay"),
          QStringLiteral("Relay rendezvous server, host[:port]; direct connections fall back to it."),
          QStringLiteral("relay")},
@@ -42,11 +42,11 @@ inline ConnectArgs connectArgsFrom(const QCommandLineParser& parser) {
     ConnectArgs args;
     args.host = parser.value(QStringLiteral("host"));
     args.port = parser.value(QStringLiteral("port")).toInt();
-    args.pin = parser.value(QStringLiteral("pin"));
+    args.password = parser.value(QStringLiteral("password"));
     args.relay = parser.value(QStringLiteral("relay"));
     args.id = parser.value(QStringLiteral("id"));
     args.forceRelay = parser.isSet(QStringLiteral("force-relay"));
-    args.pinProvided = parser.isSet(QStringLiteral("pin"));
+    args.passwordProvided = parser.isSet(QStringLiteral("password"));
     args.hostProvided = parser.isSet(QStringLiteral("host"));
     return args;
 }

@@ -22,8 +22,8 @@ int main(int argc, char* argv[]) {
     remoteflashcli::addConnectOptions(parser);
     parser.process(app);
     const remoteflashcli::ConnectArgs args = remoteflashcli::connectArgsFrom(parser);
-    // 4-32 chars: the 6-digit temporary PIN or a free-form permanent password.
-    if (!args.pinProvided || args.pin.size() < 4 || args.pin.size() > 32)
+    // 4-32 chars: the 6-char rotating temporary password or a free-form permanent one.
+    if (!args.passwordProvided || args.password.size() < 4 || args.password.size() > 32)
         parser.showHelp(2);
 
 #ifdef Q_OS_WIN
@@ -43,7 +43,7 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("skey"), (byId ? QStringLiteral("id:") : QStringLiteral("ip:")) + target},
         {QStringLiteral("host"), byId ? QString() : args.host},
         {QStringLiteral("port"), args.port},
-        {QStringLiteral("pin"), args.pin},
+        {QStringLiteral("password"), args.password},
         {QStringLiteral("relay"), args.relay},
         {QStringLiteral("remoteId"), args.id},
         {QStringLiteral("forceRelay"), args.forceRelay},

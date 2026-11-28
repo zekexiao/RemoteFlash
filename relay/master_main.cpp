@@ -1,6 +1,6 @@
 // remoteflash_master: discovery server for remoteflash.
 //
-// Owns the host registry (device id/pin -> endpoint), the forwarder liveness
+// Owns the host registry (device id -> endpoint), the forwarder liveness
 // table (fed by ForwarderHello heartbeats) and pairing coordination. It never
 // touches video traffic: on a successful lookup it mints a random pairing
 // token, tells the client which forwarder to use (LookupReply) and pushes the
@@ -51,7 +51,6 @@ struct Server {
     uv_timer_t sweepTimer{};
     std::string forwarderSecret;                     // empty: open registration
     std::map<std::string, Registration> hostsById;   // device id (9 digits) -> registration
-    std::map<std::string, std::string> idByPin;      // pairing pin (6 digits) -> device id, for IP-mode fallback
     std::map<std::string, Forwarder> forwarders;     // endpoint key -> forwarder
     size_t nextForwarder = 0;                        // round-robin cursor
 };
@@ -112,7 +111,6 @@ void onRegister(Server& srv, const uint8_t* data, size_t size, const sockaddr* f
         return;
     const auto t = now();
     std::string id(reinterpret_cast<const char*>(data) + 5, remoteflash::relay::kIdSize);
-    std::string pin(reinterpret_cast<const char*>(data) + 5 + remoteflash::relay::kIdSize, remoteflash::relay::kPinSize);
     if (!remoteflash::relay::validId(id.c_str()))
         return;
     uint8_t ack[8];
@@ -134,7 +132,6 @@ void onRegister(Server& srv, const uint8_t* data, size_t size, const sockaddr* f
         const bool isNew = reg.lastSeen == Clock::time_point{};
         std::memcpy(&reg.endpoint, from, endpointLen(from));
         reg.lastSeen = t;
-        srv.idByPin[pin] = id;
         if (isNew)
             std::printf("registered id %s at %s\n", id.c_str(), endpointText(from).c_str());
     }
@@ -152,21 +149,11 @@ bool pickForwarder(Server& srv, sockaddr_in* out) {
     return true;
 }
 
-void onLookup(Server& srv, const uint8_t* data, size_t size, const sockaddr* from, bool byId) {
+void onLookup(Server& srv, const uint8_t* data, size_t size, const sockaddr* from) {
     const auto t = now();
-    std::string id;
-    if (byId) {
-        if (size < remoteflash::relay::kLookupIdSize)
-            return;
-        id.assign(reinterpret_cast<const char*>(data) + 5, remoteflash::relay::kIdSize);
-    } else {
-        if (size < remoteflash::relay::kLookupPinSize)
-            return;
-        const std::string pin(reinterpret_cast<const char*>(data) + 5, remoteflash::relay::kPinSize);
-        auto pinIt = srv.idByPin.find(pin);
-        if (pinIt != srv.idByPin.end())
-            id = pinIt->second;
-    }
+    if (size < remoteflash::relay::kLookupIdSize)
+        return;
+    const std::string id(reinterpret_cast<const char*>(data) + 5, remoteflash::relay::kIdSize);
     auto it = srv.hostsById.find(id);
     if (it == srv.hostsById.end() || t - it->second.lastSeen > kRegistrationTtl) {
         uint8_t reply[8];
@@ -238,10 +225,7 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
         onRegister(srv, data, size, from, endpointKey(from));
         break;
     case remoteflash::relay::Type::LookupId:
-        onLookup(srv, data, size, from, true);
-        break;
-    case remoteflash::relay::Type::LookupPin:
-        onLookup(srv, data, size, from, false);
+        onLookup(srv, data, size, from);
         break;
     case remoteflash::relay::Type::ForwarderHello:
         onForwarderHello(srv, data, size, from);

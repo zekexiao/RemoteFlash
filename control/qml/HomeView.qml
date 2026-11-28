@@ -12,11 +12,11 @@ Item {
     required property var settings     // persisted Settings object
     property string clipboardText: ""  // bound by the shell's copy helper
     property string initialTarget: ""
-    property string initialPin: ""
-    property bool pinHidden: false
-    property bool permPinHidden: true
+    property string initialPassword: ""
+    property bool passwordHidden: false
+    property bool permPasswordHidden: true
 
-    signal connectRequested(string target, string pin)
+    signal connectRequested(string target, string password)
     signal copyRequested(string text)
 
     function intFrom(text, fallback) {
@@ -83,11 +83,11 @@ Item {
                     radius: 6
                     color: Geist.pageBg
                     border.color: Geist.line
-                    implicitHeight: idPinColumn.implicitHeight + 20
-                    visible: view.backend.pin.length > 0
+                    implicitHeight: idPasswordColumn.implicitHeight + 20
+                    visible: view.backend.password.length > 0
 
                     ColumnLayout {
-                        id: idPinColumn
+                        id: idPasswordColumn
                         anchors.centerIn: parent
                         spacing: 2
 
@@ -135,8 +135,8 @@ Item {
 
                             Text {
                                 // Masked display is cosmetic only; the copy
-                                // button below always copies the real PIN.
-                                text: pinHidden ? "••••••" : view.backend.pin
+                                // button below always copies the real password.
+                                text: passwordHidden ? "••••••" : view.backend.password
                                 color: Geist.ink
                                 font.pixelSize: 24
                                 font.weight: Font.Bold
@@ -145,22 +145,22 @@ Item {
                             }
 
                             CopyLink {
-                                copyText: view.backend.pin
+                                copyText: view.backend.password
                                 onCopyRequested: view.copyRequested(copyText)
                             }
 
                             GeistButton {
-                                text: pinHidden ? "显示" : "隐藏"
+                                text: passwordHidden ? "显示" : "隐藏"
                                 flat: true
-                                onClicked: pinHidden = !pinHidden
+                                onClicked: passwordHidden = !passwordHidden
                             }
 
                             GeistButton {
-                                // Burns the current temporary PIN immediately:
+                                // Burns the current temporary password immediately:
                                 // the host rotates and prints the new one.
                                 text: "刷新"
                                 flat: true
-                                onClicked: view.backend.rotatePin()
+                                onClicked: view.backend.rotatePassword()
                             }
                         }
                     }
@@ -191,30 +191,30 @@ Item {
                             spacing: 8
 
                             GeistField {
-                                id: permPinField
+                                id: permPasswordField
                                 Layout.fillWidth: true
                                 placeholderText: "4-32 个字符，留空则不启用"
                                 font.family: "Consolas"
                                 maximumLength: 32
-                                echoMode: permPinHidden ? TextInput.Password : TextInput.Normal
+                                echoMode: permPasswordHidden ? TextInput.Password : TextInput.Normal
                                 selectByMouse: true
-                                text: view.settings.savedPermanentPin
+                                text: view.settings.savedPermanentPassword
                             }
 
                             GeistButton {
-                                text: permPinHidden ? "显示" : "隐藏"
+                                text: permPasswordHidden ? "显示" : "隐藏"
                                 flat: true
-                                onClicked: permPinHidden = !permPinHidden
+                                onClicked: permPasswordHidden = !permPasswordHidden
                             }
 
                             GeistButton {
                                 text: "应用"
                                 flat: true
-                                enabled: permPinField.text !== view.settings.savedPermanentPin
-                                         && (permPinField.text.length === 0 || permPinField.text.length >= 4)
+                                enabled: permPasswordField.text !== view.settings.savedPermanentPassword
+                                         && (permPasswordField.text.length === 0 || permPasswordField.text.length >= 4)
                                 onClicked: {
-                                    view.settings.savedPermanentPin = permPinField.text;
-                                    view.backend.setPermanentPinLive(permPinField.text);
+                                    view.settings.savedPermanentPassword = permPasswordField.text;
+                                    view.backend.setPermanentPasswordLive(permPasswordField.text);
                                 }
                             }
                         }
@@ -248,7 +248,7 @@ Item {
                         shareError.text = "";
                         view.backend.start(view.settings.savedHostPort, view.settings.savedFps, view.settings.savedBitrate,
                                            view.settings.savedCodecIndex === 0 ? "hevc" : "h264",
-                                           view.settings.savedMonitor, view.settings.savedAdaptive, view.settings.savedPermanentPin,
+                                           view.settings.savedMonitor, view.settings.savedAdaptive, view.settings.savedPermanentPassword,
                                            view.settings.savedRelay, view.settings.savedForceRelay);
                     }
                 }
@@ -290,13 +290,13 @@ Item {
 
                 FieldLabel { text: "密码" }
                 GeistField {
-                    id: clientPinField
+                    id: clientPasswordField
                     Layout.fillWidth: true
                     placeholderText: "临时或长期密码"
                     font.family: "Consolas"
                     maximumLength: 32
                     selectByMouse: true
-                    text: view.initialPin
+                    text: view.initialPassword
                 }
 
                 Item { Layout.fillHeight: true }
@@ -314,10 +314,10 @@ Item {
                     Layout.fillWidth: true
                     text: "连接"
                     primary: true
-                    enabled: addressField.text.trim().length > 0 && clientPinField.text.length >= 4
+                    enabled: addressField.text.trim().length > 0 && clientPasswordField.text.length >= 4
                     onClicked: {
                         clientError.text = "";
-                        view.connectRequested(addressField.text.trim(), clientPinField.text);
+                        view.connectRequested(addressField.text.trim(), clientPasswordField.text);
                     }
                 }
             }

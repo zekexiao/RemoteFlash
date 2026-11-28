@@ -3,13 +3,13 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // History page: past connection targets, newest first. One-click reconnect
-// with the stored PIN, single-entry removal and clear-all.
+// with the stored password, single-entry removal and clear-all.
 Item {
     id: view
 
     required property var model  // HistoryModel
 
-    signal connectRequested(string target, string pin)
+    signal connectRequested(string target, string password)
 
     ColumnLayout {
         anchors.fill: parent
@@ -65,7 +65,7 @@ Item {
 
             delegate: Rectangle {
                 required property string target
-                required property string pin
+                required property string password
                 required property bool isId
                 required property string time
                 required property int index
@@ -107,7 +107,7 @@ Item {
                         primary: true
                         implicitWidth: 60
                         implicitHeight: 28
-                        onClicked: view.connectRequested(target, pin)
+                        onClicked: view.connectRequested(target, password)
                     }
 
                     Text {

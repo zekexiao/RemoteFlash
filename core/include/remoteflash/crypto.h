@@ -29,9 +29,9 @@ bool generateKeyPair(KeyPair& out);
 uint32_t cryptoRandomUniform(uint32_t upperBound);
 
 bool deriveClientSessionKeys(SessionKeys& out, const KeyPair& clientKeys, const CryptoKey& serverPublicKey,
-                             std::string_view pin);
+                             std::string_view password);
 bool deriveServerSessionKeys(SessionKeys& out, const KeyPair& serverKeys, const CryptoKey& clientPublicKey,
-                             std::string_view pin);
+                             std::string_view password);
 
 // Encrypts/decrypts a whole datagram. The 12-byte packet header stays
 // plaintext, is the AEAD associated data, and is also the nonce. Including

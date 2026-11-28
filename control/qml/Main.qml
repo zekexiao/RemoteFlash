@@ -13,7 +13,7 @@ ApplicationWindow {
 
     required property string initialHost
     required property int initialPort
-    required property string initialPin
+    required property string initialPassword
     required property string initialRelay
     required property string initialId
     required property bool initialForceRelay
@@ -36,7 +36,7 @@ ApplicationWindow {
         x = Math.max(0, Screen.width / scale / 2 - width / 2);
         y = Math.max(0, Screen.height / scale / 2 - height / 2);
         if (autoConnect)
-            homePage.connectFromCli(initialHost, initialPort, initialPin, initialRelay, initialId, initialForceRelay);
+            homePage.connectFromCli(initialHost, initialPort, initialPassword, initialRelay, initialId, initialForceRelay);
     }
 
     HomePage {
@@ -44,6 +44,6 @@ ApplicationWindow {
         anchors.fill: parent
         initialHost: root.initialHost
         initialPort: root.initialPort
-        initialPin: root.initialPin
+        initialPassword: root.initialPassword
     }
 }

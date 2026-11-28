@@ -331,9 +331,9 @@ static void testCryptoRoundTrip() {
     encrypted[encryptedLen - 1] ^= 1;
     CHECK(decryptDatagram(decrypted, {encrypted, encryptedLen}, server.rx) == 0);
 
-    SessionKeys wrongPin;
-    CHECK(deriveServerSessionKeys(wrongPin, serverKeys, clientKeys.publicKey, "654321"));
-    CHECK(wrongPin.rx != client.tx);
+    SessionKeys wrongPassword;
+    CHECK(deriveServerSessionKeys(wrongPassword, serverKeys, clientKeys.publicKey, "654321"));
+    CHECK(wrongPassword.rx != client.tx);
 
     KeyReply reply{serverKeys.publicKey, clientKeys.publicKey};
     uint8_t msg[96];
