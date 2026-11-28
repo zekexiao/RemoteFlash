@@ -29,7 +29,8 @@ enum class ControlType : uint8_t { Hello = 1, Ping = 2, Pong = 3, Nack = 4, Inpu
 
 // Application payloads carried inside ReliableChunk messages: the first byte
 // of the reassembled message selects the consumer.
-enum class ReliableApp : uint8_t { ClipboardText = 1, FileMeta = 2, FileChunk = 3, SessionConfig = 4 };
+enum class ReliableApp : uint8_t { ClipboardText = 1, FileMeta = 2, FileChunk = 3, SessionConfig = 4,
+                                   TextInput = 5 };
 
 // Client-driven session configuration, sent over the reliable layer whenever
 // it changes (and once per session establishment). The host clamps its

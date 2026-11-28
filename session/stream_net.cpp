@@ -467,6 +467,19 @@ void StreamClient::netLoop() {
                 else
                     clipOut_.clear();  // layer full or oversized: drop rather than stall input
             }
+            while (!textOut_.empty()) {
+                const std::string& text = textOut_.front();
+                std::vector<uint8_t> blob(1 + text.size());
+                blob[0] = static_cast<uint8_t>(ReliableApp::TextInput);
+                std::memcpy(blob.data() + 1, text.data(), text.size());
+                if (rtx.queue(blob)) {
+                    textOut_.pop_front();
+                    std::fprintf(stderr, "textinput queued %zu bytes\n", text.size());
+                } else {
+                    textOut_.clear();  // same drop policy; keystrokes must never stall the layer
+                    std::fprintf(stderr, "textinput DROPPED: reliable window full\n");
+                }
+            }
         }
         // Session configuration: send when it changed since the last send.
         {

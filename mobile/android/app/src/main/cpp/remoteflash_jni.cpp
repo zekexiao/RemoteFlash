@@ -221,6 +221,25 @@ JNIEXPORT void JNICALL Java_com_remoteflash_mobile_NativeSession_key(JNIEnv*, jc
         s->client.postKey(scan, down == JNI_TRUE);
 }
 
+JNIEXPORT void JNICALL Java_com_remoteflash_mobile_NativeSession_postText(JNIEnv* env, jclass, jlong h,
+                                                                          jstring text) {
+    auto* s = holder(h);
+    if (!s)
+        return;
+    const char* p = env->GetStringUTFChars(text, nullptr);
+    if (p) {
+        LOGI("postText: %s", p);
+        s->client.postText(p);
+        env->ReleaseStringUTFChars(text, p);
+    }
+}
+
+JNIEXPORT void JNICALL Java_com_remoteflash_mobile_NativeSession_setSessionConfig(JNIEnv*, jclass, jlong h,
+                                                                                  jint bitrateMbps, jint fps) {
+    if (auto* s = holder(h))
+        s->client.setSessionConfig(static_cast<uint32_t>(bitrateMbps), static_cast<int>(fps), true);
+}
+
 JNIEXPORT void JNICALL Java_com_remoteflash_mobile_NativeSession_postClipboard(JNIEnv* env, jclass, jlong h,
                                                                                jstring text) {
     auto* s = holder(h);

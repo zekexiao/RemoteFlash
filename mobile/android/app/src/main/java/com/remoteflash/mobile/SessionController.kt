@@ -20,6 +20,9 @@ class SessionController(private val scope: CoroutineScope) {
         val height: Int = 0,
         val decodeMs: Double = 0.0,
         val latencyMs: Double = 0.0,
+        val cursorX: Float = 0.5f,
+        val cursorY: Float = 0.5f,
+        val cursorVisible: Boolean = false,
     )
 
     private val _stats = MutableStateFlow(Stats())
@@ -54,6 +57,9 @@ class SessionController(private val scope: CoroutineScope) {
                         height = buf[5].toInt(),
                         decodeMs = if (decoded > 0) buf[6] / 1000.0 / decoded else 0.0,
                         latencyMs = if (decoded > 0) buf[7] / 1000.0 / decoded else 0.0,
+                        cursorX = buf[12] / 65535f,
+                        cursorY = buf[13] / 65535f,
+                        cursorVisible = buf[14] != 0L,
                     )
                     _connected.value = buf[3] >= 0
                 }
@@ -73,6 +79,13 @@ class SessionController(private val scope: CoroutineScope) {
     }
     fun wheel(deltaY: Int) { if (handle != 0L) NativeSession.wheel(handle, deltaY) }
     fun key(scan: Int, down: Boolean) { if (handle != 0L) NativeSession.key(handle, scan, down) }
+    fun postText(text: String) {
+        android.util.Log.d("rf_ctl", "postText call len=" + text.length + " handle=" + handle)
+        if (handle != 0L) NativeSession.postText(handle, text)
+    }
+    fun setQuality(bitrateMbps: Int, fps: Int) {
+        if (handle != 0L) NativeSession.setSessionConfig(handle, bitrateMbps, fps)
+    }
     fun postClipboard(text: String) { if (handle != 0L) NativeSession.postClipboard(handle, text) }
 
     fun stop() {

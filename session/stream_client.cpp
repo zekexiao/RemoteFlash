@@ -136,6 +136,15 @@ void StreamClient::postClipboardText(std::string text) {
         clipOut_.pop_front();
 }
 
+void StreamClient::postText(const std::string& utf8) {
+    if (utf8.empty() || utf8.size() > 1024)
+        return;
+    std::lock_guard lk(clipMutex_);
+    textOut_.push_back(utf8);
+    while (textOut_.size() > 16)
+        textOut_.pop_front();  // typing faster than the wire: stale keystrokes are worthless
+}
+
 void StreamClient::setSessionConfig(uint32_t bitrateCapMbps, int fpsCap, bool clipboardSync) {
     std::lock_guard lk(cfgMutex_);
     cfgBitrateMbps_ = bitrateCapMbps;

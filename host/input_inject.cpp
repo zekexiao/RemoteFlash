@@ -1,3 +1,4 @@
+#include <vector>
 #include "input_inject.h"
 
 #include <atomic>
@@ -8,6 +9,23 @@
 using namespace remoteflash;
 
 std::atomic<uint64_t> g_inpMoves{0}, g_inpButtons{0}, g_inpKeys{0};
+
+void injectUnicodeText(const wchar_t* text, size_t len) {
+    std::vector<INPUT> batch;
+    batch.reserve(len * 2);
+    for (size_t i = 0; i < len; ++i) {
+        for (int up = 0; up < 2; ++up) {
+            INPUT in{};
+            in.type = INPUT_KEYBOARD;
+            in.ki.wScan = text[i];
+            in.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0);
+            batch.push_back(in);
+        }
+        g_inpKeys += 1;
+    }
+    if (!batch.empty())
+        SendInput(static_cast<UINT>(batch.size()), batch.data(), sizeof(INPUT));
+}
 
 void injectInput(const InputEvent& e, const RECT& mon) {
     INPUT in{};

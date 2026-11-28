@@ -67,7 +67,10 @@ private fun App() {
                 controller.stop()
                 screen = Screen.Connect
             }
-            SessionScreen(controller = controller)
+            SessionScreen(controller = controller, onDisconnect = {
+                controller.stop()
+                screen = Screen.Connect
+            })
         }
     }
 }

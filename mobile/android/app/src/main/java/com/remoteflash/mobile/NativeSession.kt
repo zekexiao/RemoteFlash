@@ -28,6 +28,8 @@ object NativeSession {
     external fun wheel(handle: Long, deltaY: Int)
     external fun key(handle: Long, scan: Int, down: Boolean)
 
+    external fun postText(handle: Long, text: String)
+    external fun setSessionConfig(handle: Long, bitrateMbps: Int, fps: Int)
     external fun postClipboard(handle: Long, text: String)
     external fun fetchClipboard(handle: Long): String?
 

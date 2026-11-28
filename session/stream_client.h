@@ -77,6 +77,11 @@ public:
     void postWheel(int deltaY);
     void postKey(int scan, bool down);
 
+// Types text as unicode keystrokes on the host. Unlike scan-code keys this
+// carries actual characters, so it works for every language and IME output.
+// Delivered reliably; coalescing is the caller's job.
+void postText(const std::string& utf8);
+
     // Clipboard sync, thread-safe. postClipboardText queues local clipboard
     // text for reliable delivery to the host; fetchClipboardText drains a
     // text the host sent us (empty optional = nothing new).
@@ -136,6 +141,7 @@ private:
     };
     std::mutex clipMutex_;
     std::deque<std::string> clipOut_;       // written by the UI thread
+    std::deque<std::string> textOut_;       // unicode keystroke batches, same lifecycle
     std::optional<std::string> clipIn_;     // written by the net thread
 
     std::mutex cfgMutex_;
