@@ -36,13 +36,21 @@ public:
     int width() const { return width_; }
     int height() const { return height_; }
 
+    enum class FeedResult {
+        Fed,     // frame accepted; decode chain intact
+        Behind,  // codec input backed up; frame dropped. The inter reference
+                 // chain is now broken - caller must skip to the next key
+                 // frame (and request one). The codec itself is healthy and
+                 // must NOT be reset: frames already inside still decode fine.
+        Fatal,   // codec error; must be reinitialized from a key frame
+    };
+
     // Feeds one compressed frame, then drains whatever output is ready. For
     // every output buffer released to the surface, onOutput fires with the
     // capture timestamp that was fed alongside the input (MediaCodec passes
     // presentation timestamps through verbatim, which enables exact per-frame
-    // latency accounting). Returns false when the codec is in a fatal state
-    // and must be reinitialized from a key frame.
-    bool decode(const CompleteFrame& in, const std::function<void(uint64_t captureTsUs)>& onOutput);
+    // latency accounting).
+    FeedResult decode(const CompleteFrame& in, const std::function<void(uint64_t captureTsUs)>& onOutput);
 
 private:
     bool drain(const std::function<void(uint64_t captureTsUs)>& onOutput);

@@ -51,32 +51,36 @@ void MediaCodecDecoder::close() {
     width_ = height_ = 0;
 }
 
-bool MediaCodecDecoder::decode(const CompleteFrame& in, const std::function<void(uint64_t)>& onOutput) {
+MediaCodecDecoder::FeedResult MediaCodecDecoder::decode(const CompleteFrame& in,
+                                                         const std::function<void(uint64_t)>& onOutput) {
     if (!codec_ || in.data.empty())
-        return false;
+        return FeedResult::Fatal;
 
-    // Feed the whole frame as one input buffer. A backed-up codec (input
-    // starved over several frames) means we are falling behind; resetting
-    // onto the next key frame beats adding latency.
+    // Feed the whole frame as one input buffer. A backed-up codec means the
+    // decoder is slower than the stream; the frame is dropped (breaking the
+    // reference chain, so the caller resyncs on the next key frame) rather
+    // than queued, because queueing would trade correctness for latency.
+    // The codec stays as-is: resetting it here would discard all in-flight
+    // state and guarantee the same timeout on the very next frame, which is
+    // exactly the reset loop this design avoids.
     const ssize_t idx = AMediaCodec_dequeueInputBuffer(codec_, 3000);
-    if (idx < 0) {
-        LOGW("input starved, treating as fatal");
-        return false;
-    }
+    if (idx < 0)
+        return FeedResult::Behind;
     size_t cap = 0;
     uint8_t* buf = AMediaCodec_getInputBuffer(codec_, static_cast<size_t>(idx), &cap);
     if (!buf || cap < in.data.size()) {
         LOGE("input buffer too small: %zu < %zu", cap, in.data.size());
-        return false;
+        return FeedResult::Fatal;
     }
     std::memcpy(buf, in.data.data(), in.data.size());
     const media_status_t st = AMediaCodec_queueInputBuffer(codec_, static_cast<size_t>(idx), 0, in.data.size(),
                                                            static_cast<int64_t>(in.captureTsUs), 0);
     if (st != AMEDIA_OK) {
         LOGE("queueInputBuffer failed: %d", st);
-        return false;
+        return FeedResult::Fatal;
     }
-    return drain(onOutput);
+    drain(onOutput);
+    return FeedResult::Fed;
 }
 
 bool MediaCodecDecoder::drain(const std::function<void(uint64_t)>& onOutput) {

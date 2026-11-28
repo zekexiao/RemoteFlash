@@ -39,6 +39,7 @@ struct SessionHolder {
         remoteflash::MediaCodecDecoder decoder;
         ANativeWindow* decoderWindow = nullptr;
         auto& stats = client.stats;
+        bool awaitingKey = false;  // reference chain broken; skip until key frame
 
         while (decodeRun) {
             remoteflash::CompleteFrame in;
@@ -59,11 +60,15 @@ struct SessionHolder {
                     continue;
                 }
                 decoderWindow = window;
+                awaitingKey = false;
                 LOGI("decoder initialized for codec %d", static_cast<int>(in.codec));
             }
 
+            if (awaitingKey && in.type != remoteflash::FrameType::Key)
+                continue;
+
             const uint64_t t0 = remoteflash::nowUs();
-            const bool ok = decoder.decode(in, [&](uint64_t captureTsUs) {
+            const auto result = decoder.decode(in, [&](uint64_t captureTsUs) {
                 const uint64_t t1 = remoteflash::nowUs();
                 ++stats.framesDecoded;
                 const int64_t latency =
@@ -75,12 +80,26 @@ struct SessionHolder {
                 ++stats.framesRendered;  // released to the surface == rendered here
                 stats.renderLatencyUs += latencyUs;
             });
-            if (!ok) {
+            using FeedResult = remoteflash::MediaCodecDecoder::FeedResult;
+            if (result == FeedResult::Fatal) {
                 decoder.close();
                 decoderWindow = nullptr;
+                awaitingKey = false;
                 client.requestKeyFrame();
                 continue;
             }
+            if (result == FeedResult::Behind) {
+                // Decoder is slower than the stream. Dropping broke the
+                // reference chain, so skip everything until a key frame -
+                // but leave the codec alone: what is already inside still
+                // decodes and displays, and a reset would only guarantee the
+                // same starvation on the next frame.
+                if (!awaitingKey || in.type == remoteflash::FrameType::Key)
+                    client.requestKeyFrame();
+                awaitingKey = true;
+                continue;
+            }
+            awaitingKey = false;
             const uint64_t t1 = remoteflash::nowUs();
             stats.decodeTimeUs += t1 - t0;
             if (decoder.width() > 0) {
