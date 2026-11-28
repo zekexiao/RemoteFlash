@@ -2,6 +2,10 @@
 
 LAN remote desktop: Qt 6 + C++20, custom UDP protocol, hardware encode/decode.
 
+## GUI structure
+
+The client is a sidebar-navigation app (`client/qml/HomePage.qml`): a `page` property ("home"/"history"/"settings") switches the content area. Connection history lives in `client/history_model.h` (QML_ELEMENT `HistoryModel`), persisted as JSON via `QStandardPaths::AppDataLocation` — note this resolves to `%APPDATA%/TypeFast/TypeFast/` because both organization and application name are "TypeFast". PowerShell here-string python scripts handle raw Chinese fine, but never mix raw non-ASCII text with `\\uXXXX` escapes and `.encode().decode('unicode_escape')` — the escape decoding mangles UTF-8 multibyte characters into latin-1 mojibake.
+
 ## NAT hole punching
 
 Relay pairing is only the rendezvous: `tf_relay` sends `PeerInfo` (magic `TFR1`, type 4) with each peer public endpoint to the other side. The client then dual-sends its hellos (relayed + direct at the host public endpoint, 500 ms cadence for 15 s), and the host sends tiny punch datagrams (`TFR1` type 5) towards the client public endpoint for 10 s — required because the host otherwise never sends first, so its NAT would drop inbound direct traffic. Hello processing on the host prefers direct-sourced hellos over relayed ones so the endpoint cannot flap back and forth during the transition; even after encryption is up via the relay, any AEAD-valid datagram arriving on the direct path upgrades the session endpoint (`upgraded to direct P2P path`), which is safe because only the real host can produce valid ciphertext. Symmetric NATs where the punch never lands simply stay on the relay silently. On loopback the punch always succeeds, which makes the upgrade path testable with the standard three-process loopback setup but says nothing about real NAT behaviour — that still needs two machines behind separate NATs.

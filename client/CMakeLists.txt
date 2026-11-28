@@ -19,6 +19,7 @@ qt_add_qml_module(tf_client
   SOURCES
     video_item.h video_item.cpp
     host_process.h host_process.cpp
+    history_model.h
 )
 
 qt6_add_shaders(tf_client "tf_client_shaders"

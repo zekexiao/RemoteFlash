@@ -13,7 +13,7 @@ Item {
 
     signal connectRequested(string host, int port, string pin, string relay, string id, bool forceRelay)
 
-    property bool showSettings: false
+    property string page: "home"
 
     // Vercel Geist palette
     readonly property color ink: "#171717"
@@ -118,6 +118,10 @@ Item {
         id: hostBackend
     }
 
+    HistoryModel {
+        id: historyModel
+    }
+
     TextEdit {
         id: clipboardHelper
         visible: false
@@ -145,7 +149,21 @@ Item {
         persisted.savedAdaptive = adaptiveBox.checked;
         persisted.savedRelay = relayField.text.trim();
         persisted.savedForceRelay = forceRelayBox.checked;
-        showSettings = false;
+        page = "home";
+    }
+
+    function connectToTarget(target, pin) {
+        clientError.text = "";
+        const isId = /^\d{9}$/.test(target);
+        if (isId && persisted.savedRelay.length === 0) {
+            clientError.text = "通过设备 ID 连接需要先在设置中配置中继服务器。";
+            page = "home";
+            return;
+        }
+        persisted.savedHost = target;
+        historyModel.add(target, pin, isId);
+        home.connectRequested(isId ? "" : target, persisted.savedClientPort, pin,
+                              persisted.savedRelay, isId ? target : "", persisted.savedForceRelay);
     }
 
     function intFrom(text, fallback) {
@@ -187,20 +205,33 @@ Item {
             NavItem {
                 Layout.fillWidth: true
                 text: "主页"
-                active: !home.showSettings
+                active: home.page === "home"
                 onClicked: {
-                    if (home.showSettings)
+                    if (home.page === "settings")
                         home.applySettingsValues();
+                    else
+                        home.page = "home";
+                }
+            }
+
+            NavItem {
+                Layout.fillWidth: true
+                text: "历史"
+                active: home.page === "history"
+                onClicked: {
+                    if (home.page === "settings")
+                        home.applySettingsValues();
+                    home.page = "history";
                 }
             }
 
             NavItem {
                 Layout.fillWidth: true
                 text: "设置"
-                active: home.showSettings
+                active: home.page === "settings"
                 onClicked: {
                     home.loadSettingsValues();
-                    home.showSettings = true;
+                    home.page = "settings";
                 }
             }
 
@@ -230,7 +261,7 @@ Item {
         anchors.bottomMargin: 16
         anchors.leftMargin: 148
         spacing: 14
-        visible: !home.showSettings
+        visible: home.page === "home"
 
         RowLayout {
             Layout.fillWidth: true
@@ -513,17 +544,128 @@ Item {
                         text: "连接"
                         primary: true
                         enabled: addressField.text.trim().length > 0 && clientPinField.text.length === 6
-                        onClicked: {
-                            clientError.text = "";
-                            const target = addressField.text.trim();
-                            const isId = /^\d{9}$/.test(target);
-                            if (isId && persisted.savedRelay.length === 0) {
-                                clientError.text = "通过设备 ID 连接需要先在设置中配置中继服务器。";
-                                return;
+                        onClicked: home.connectToTarget(addressField.text.trim(), clientPinField.text)
+                    }
+                }
+            }
+        }
+    }
+
+    Item {
+        id: historyView
+        anchors.fill: parent
+        anchors.leftMargin: 128
+        visible: home.page === "history"
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 20
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                Text {
+                    text: "连接历史"
+                    color: home.ink
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
+                }
+
+                Item { Layout.fillWidth: true }
+
+                VButton {
+                    text: "清空"
+                    implicitWidth: 64
+                    implicitHeight: 28
+                    visible: historyModel.count > 0
+                    onClicked: historyModel.clearAll()
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: home.line
+            }
+
+            Text {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                text: "暂无连接记录"
+                color: home.inkTertiary
+                font.pixelSize: 13
+                visible: historyModel.count === 0
+            }
+
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 8
+                visible: historyModel.count > 0
+                model: historyModel
+
+                delegate: Rectangle {
+                    required property string target
+                    required property string pin
+                    required property bool isId
+                    required property string time
+                    required property int index
+
+                    width: ListView.view.width
+                    height: 54
+                    radius: 8
+                    color: "#ffffff"
+                    border.color: home.line
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 10
+                        spacing: 8
+
+                        ColumnLayout {
+                            spacing: 2
+
+                            Text {
+                                text: target
+                                color: home.ink
+                                font.pixelSize: 14
+                                font.weight: Font.Medium
+                                font.family: "Consolas"
                             }
-                            persisted.savedHost = target;
-                            home.connectRequested(isId ? "" : target, persisted.savedClientPort, clientPinField.text,
-                                                  persisted.savedRelay, isId ? target : "", persisted.savedForceRelay);
+
+                            Text {
+                                text: (isId ? "设备 ID" : "IP 直连") + " · " + time
+                                color: home.inkTertiary
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        VButton {
+                            text: "连接"
+                            primary: true
+                            implicitWidth: 60
+                            implicitHeight: 28
+                            onClicked: home.connectToTarget(target, pin)
+                        }
+
+                        Text {
+                            text: "×"
+                            color: home.inkTertiary
+                            font.pixelSize: 16
+                            Layout.leftMargin: 2
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: historyModel.removeAt(index)
+                            }
                         }
                     }
                 }
@@ -535,7 +677,7 @@ Item {
         id: settingsView
         anchors.fill: parent
         anchors.leftMargin: 128
-        visible: home.showSettings
+        visible: home.page === "settings"
 
         ColumnLayout {
             anchors.fill: parent
