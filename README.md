@@ -53,7 +53,7 @@ cmake --preset win-release
 cmake --build --preset win-release
 ```
 
-产物在 `build/win-release/client/`：`remoteflash.exe`、`remoteflash_client.exe`、`remoteflash_host.exe` 及 Qt 运行时，整个目录拷走即可分发。
+产物在 `build/win-release/bin/`：`remoteflash.exe`、`remoteflash_client.exe`、`remoteflash_host.exe` 及 Qt 运行时，整个目录拷走即可分发。
 
 ### 3. 使用
 
