@@ -20,3 +20,4 @@ mobile/android/app/build/
 mobile/android/app/.cxx/
 mobile/android/local.properties
 
+mobile/*.png
