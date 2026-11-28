@@ -2,6 +2,15 @@
 
 LAN remote desktop: Qt 6 + C++20, custom UDP protocol, hardware encode/decode.
 
+## Relay infrastructure: tf_master + tf_forwarder
+
+The rendezvous/relay infrastructure splits into two independent programs sharing a kernel (`relay/common.{h,cpp}`, libuv glue; both link `tf_relay_common`):
+
+- `tf_master` (UDP 47810, the address users configure as "relay"): discovery only. Host registry, forwarder liveness (fed by `ForwarderHello` heartbeats every 5 s, TTL 20 s), pairing coordination. On lookup it mints a 128-bit token, replies `LookupReply{token, forwarder}` to the client and pushes `PairOffer{token, forwarder}` to the host (the registration heartbeats keep the host NAT mapping open for this push). No video traffic ever touches it.
+- `tf_forwarder` (UDP 47811, `--master host` required): pure data plane. Learns pairings from `Bind{token}` datagrams - first two endpoints presenting the same token get paired, then non-control datagrams flow verbatim both ways. Bindings expire after 90 s idle. Run N of them; master round-robins. `--advertise-ip` for 1:1 NAT deployments.
+
+Endpoints send `Bind` every 1-2 s while the session uses the forwarder (cheap insurance against forwarder restarts). Everything else - hole punching, direct upgrade, force-relay - is unchanged: the forwarder endpoint simply replaces what used to be "the relay endpoint" in client/host data-plane logic. If no forwarder is registered the lookup fails with `NoForwarder` and the client retries.
+
 ## Multi-session model
 
 Three binaries, three roles: `tf_main` (control center: sidebar, settings, history, share-backend management; no video pipeline at all), `tf_client` (pure session process, one per connection, window lifetime is session lifetime), `tf_host` (share backend). The control center spawns `tf_client.exe` via `SessionLauncher` (QProcess + win32 window lookup for raise/close; `SetForegroundWindow` works because the control center is foreground when clicked). Closing the control center kills its session processes because QProcess destructor terminates children - sessions do not outlive the app. QML modules are split: `TypeFast` (client) vs `TypeFastMain` (control center) because two modules in one output directory cannot share a URI. Shared styling (Geist palette singleton, GeistButton/GeistField/NavItem/FieldLabel/StatusDot/CopyLink) lives in client/qml/shared/ and the same sources are listed in both qt_add_qml_module calls - each exe compiles its own copy under its own URI, so source reuse is total. Geist.qml is a singleton (QT_QML_SINGLETON_TYPE). The control center views are split into files: HomePage (shell+data wiring), Sidebar, HomeView, HistoryView, SettingsView. CLI parsing is shared in client/connect_args.h (tfcli::addConnectOptions/connectArgsFrom). All three exes sit in one directory; distribution is that folder after windeployqt.

@@ -57,18 +57,18 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pin
         }
         const auto rep = Endpoint::resolve(relayHost, relayPort);
         if (!rep) {
-            std::fprintf(stderr, "client: cannot resolve relay %s\n", relay.c_str());
+            std::fprintf(stderr, "client: cannot resolve master %s\n", relay.c_str());
             return false;
         }
         relayEp_ = *rep;
         relayEnabled_ = true;
     }
     if (forceRelay_ && !relayEnabled_) {
-        std::fprintf(stderr, "client: forced relay mode requires a relay server\n");
+        std::fprintf(stderr, "client: forced relay mode requires a discovery server\n");
         return false;
     }
     if (idMode_ && !relayEnabled_) {
-        std::fprintf(stderr, "client: connecting by device id requires a relay server\n");
+        std::fprintf(stderr, "client: connecting by device id requires a discovery server\n");
         return false;
     }
     host_ = ep.value_or(Endpoint{});
@@ -174,6 +174,16 @@ void StreamClient::netLoop() {
     std::optional<Endpoint> hostDirectEp;
     uint64_t punchUntilUs = 0;
 
+    // Token-bound forwarding: the master mints a pairing token at lookup time
+    // and tells us which forwarder carries the traffic. We present the token
+    // in Bind datagrams alongside the hellos; the forwarder pairs the first
+    // two endpoints presenting the same token. Once the encrypted traffic
+    // flows it keeps the binding alive by itself, but re-binding is cheap and
+    // covers forwarder restarts mid-session.
+    std::optional<Endpoint> forwarderEp;
+    uint8_t pairToken[tf::relay::kTokenSize] = {};
+    uint64_t lastBindUs = 0;
+
     auto resetHandshake = [&] {
         encrypted = false;
         keys = {};
@@ -246,9 +256,9 @@ void StreamClient::netLoop() {
                 lookupSentUs = now;
                 pathMode = PathMode::LookupWait;
                 if (!idMode_)
-                    std::fprintf(stderr, "client: direct path silent, looking up PIN at relay\n");
+                    std::fprintf(stderr, "client: direct path silent, looking up PIN at master\n");
                 else
-                    std::fprintf(stderr, "client: looking up device id at relay\n");
+                    std::fprintf(stderr, "client: looking up device id at master\n");
             } else if (!idMode_ && lookupExpired) {
                 pathMode = PathMode::Direct;
                 directStartUs = now;
@@ -269,6 +279,12 @@ void StreamClient::netLoop() {
             sendMessage(h);
             if (hostDirectEp && now < punchUntilUs && *hostDirectEp != host_)
                 sendMessage(h, *hostDirectEp);
+            if (forwarderEp && host_ == *forwarderEp && now - lastBindUs >= 1'000'000) {
+                uint8_t bind[24];
+                const size_t bn = tf::relay::writeBind(bind, pairToken);
+                sock_.sendTo(*forwarderEp, {bind, bn});
+                lastBindUs = now;
+            }
             lastHelloUs = now;
             if (needKey)
                 lastKeyReqUs = now;
@@ -387,11 +403,19 @@ void StreamClient::netLoop() {
                 punchUntilUs = nowUs() + 15'000'000;
                 std::fprintf(stderr, "client: hole punching towards %s\n", ep.toString().c_str());
             } else if (static_cast<tf::relay::Type>(buf[4]) == tf::relay::Type::LookupReply) {
-                if (static_cast<tf::relay::Status>(buf[5]) == tf::relay::Status::Ok) {
-                    if (pathMode != PathMode::Relay) {
-                        host_ = relayEp_;
+                const auto status = static_cast<tf::relay::Status>(buf[5]);
+                if (status == tf::relay::Status::Ok && n >= static_cast<int>(tf::relay::kLookupReplyOkSize)) {
+                    Endpoint fwd;
+                    std::memcpy(&fwd.ip, buf + 6 + tf::relay::kTokenSize, 4);
+                    fwd.port = static_cast<uint16_t>((buf[6 + tf::relay::kTokenSize + 4] << 8) |
+                                                     buf[6 + tf::relay::kTokenSize + 5]);
+                    std::memcpy(pairToken, buf + 6, tf::relay::kTokenSize);
+                    forwarderEp = fwd;
+                    lastBindUs = 0;  // bind immediately on the next hello
+                    if (pathMode != PathMode::Relay || host_ != fwd) {
+                        host_ = fwd;
                         pathMode = PathMode::Relay;
-                        std::fprintf(stderr, "client: paired through relay\n");
+                        std::fprintf(stderr, "client: paired through forwarder %s\n", fwd.toString().c_str());
                     }
                 } else if (pathMode == PathMode::LookupWait) {
                     pathMode = PathMode::Direct;

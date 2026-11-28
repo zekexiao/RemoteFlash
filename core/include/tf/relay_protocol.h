@@ -4,25 +4,42 @@
 #include <cstdint>
 #include <cstring>
 
-// Control protocol between TypeFast endpoints and the untrusted relay server.
-// All integers little-endian. Every relay control datagram starts with the
-// 4-byte magic 'TFR1'; anything else arriving at the relay is opaque TypeFast
-// traffic to be forwarded verbatim between the paired endpoints.
+// Control protocol between TypeFast endpoints and the rendezvous/forwarding
+// infrastructure. All integers little-endian except endpoint bytes, which are
+// network order. Every control datagram starts with the 4-byte magic 'TFR1';
+// anything else arriving at a forwarder is opaque TypeFast traffic to be
+// forwarded verbatim between the token-bound endpoints.
 //
-// Each host owns a persistent 9-digit device id (generated once locally,
-// regenerated only on collision). Flow:
-//   host   -> relay: Register{id}      (every 10 s, keeps NAT mapping alive)
-//   relay  -> host:   RegisterAck{status}   (status collision -> host picks a new id)
-//   client -> relay: Lookup{id}
-//   relay  -> client: LookupReply{status}
-//   If found, the relay pairs host endpoint <-> client endpoint and forwards
-//   all non-control datagrams between them in both directions. The PIN never
-//   reaches the relay: it only keying material for the end-to-end handshake.
+// The infrastructure splits into two independent programs:
+//   tf_master     - discovery only: host registrations, forwarder liveness,
+//                   pairing coordination. Sees a few tiny UDP packets, no video.
+//   tf_forwarder  - pure data plane: learns pairings from Bind datagrams and
+//                   forwards opaque traffic. Completely stateless about who is
+//                   paired with whom beyond the tokens it sees.
+//
+// Flow:
+//   forwarder -> master: ForwarderHello{port, advertiseIp}  (every 5 s)
+//   host      -> master: Register{id, pin}                  (every 10 s)
+//   master    -> host:   RegisterAck{status}
+//   client    -> master: LookupId / LookupPin
+//   master    -> client: LookupReply{status, token, forwarder endpoint}
+//   master    -> host:   PairOffer{token, forwarder endpoint}   (unsolicited push;
+//                        the registration heartbeats keep the NAT mapping open)
+//   master    -> both:   PeerInfo{peer public endpoint} for UDP hole punching
+//   both      -> forwarder: Bind{token}  (first traffic; the forwarder pairs the
+//                        first two endpoints that present the same token)
+//
+// The token is a fresh 128-bit random value per pairing; presenting it is what
+// authorizes an endpoint into the pairing, so the forwarder needs no control
+// channel of its own. The PIN never reaches either server: it is only keying
+// material for the end-to-end handshake.
 namespace tf::relay {
 
-inline constexpr uint16_t kDefaultPort = 47810;
+inline constexpr uint16_t kDefaultPort = 47810;           // tf_master
+inline constexpr uint16_t kDefaultForwarderPort = 47811;  // tf_forwarder
 inline constexpr uint8_t kMagic[4] = {'T', 'F', 'R', '1'};
-inline constexpr size_t kIdSize = 9;  // ASCII digits
+inline constexpr size_t kIdSize = 9;   // ASCII digits
+inline constexpr size_t kTokenSize = 16;  // random bytes, pairing credential
 
 enum class Type : uint8_t {
     Register = 1,
@@ -32,12 +49,16 @@ enum class Type : uint8_t {
     LookupPin = 5,
     PeerInfo = 6,
     Punch = 7,
+    ForwarderHello = 8,
+    PairOffer = 9,
+    Bind = 10,
 };
 
 enum class Status : uint8_t {
     Ok = 0,
     NotFound = 1,
     IdCollision = 2,
+    NoForwarder = 3,  // host exists but no live forwarder can carry the traffic
 };
 
 inline constexpr size_t kPinSize = 6;  // ASCII digits; rendezvous handle for IP-mode fallback only
@@ -46,7 +67,13 @@ inline constexpr size_t kRegisterSize = kHeaderSize + kIdSize + kPinSize;
 inline constexpr size_t kRegisterAckSize = kHeaderSize + 1;
 inline constexpr size_t kLookupIdSize = kHeaderSize + kIdSize;
 inline constexpr size_t kLookupPinSize = kHeaderSize + kPinSize;
-inline constexpr size_t kLookupReplySize = kHeaderSize + 1;
+inline constexpr size_t kLookupReplySize = kHeaderSize + 1;  // failure form
+// Successful lookup: status plus the pairing token and the forwarder endpoint
+// (IPv4 address + port, both network order).
+inline constexpr size_t kLookupReplyOkSize = kHeaderSize + 1 + kTokenSize + 6;
+inline constexpr size_t kForwarderHelloSize = kHeaderSize + 2 + 4;
+inline constexpr size_t kPairOfferSize = kHeaderSize + kTokenSize + 6;
+inline constexpr size_t kBindSize = kHeaderSize + kTokenSize;
 
 inline bool isControl(const uint8_t* data, size_t size) {
     return size >= 4 && std::memcmp(data, kMagic, 4) == 0;
@@ -88,10 +115,10 @@ inline size_t writeRegisterAck(uint8_t* out, Status status) {
     return kRegisterAckSize;
 }
 
-// IPv4 endpoint as observed by the relay: 4 address bytes (network order) +
+// IPv4 endpoint as observed by the master: 4 address bytes (network order) +
 // 2 port bytes (network order). Sent to both sides of a fresh pairing so they
-// can attempt UDP hole punching; traffic falls back to relay forwarding when
-// the direct path never materializes (e.g. symmetric NAT).
+// can attempt UDP hole punching; traffic falls back to the forwarder when the
+// direct path never materializes (e.g. symmetric NAT).
 inline constexpr size_t kPeerInfoSize = kHeaderSize + 6;
 inline constexpr size_t kPunchSize = kHeaderSize;
 
@@ -114,6 +141,45 @@ inline size_t writeLookupReply(uint8_t* out, Status status) {
     out[4] = static_cast<uint8_t>(Type::LookupReply);
     out[5] = static_cast<uint8_t>(status);
     return kLookupReplySize;
+}
+
+inline size_t writeLookupReplyOk(uint8_t* out, const uint8_t token[kTokenSize], const uint8_t fwdIpNbo[4],
+                                 const uint8_t fwdPortNbo[2]) {
+    std::memcpy(out, kMagic, 4);
+    out[4] = static_cast<uint8_t>(Type::LookupReply);
+    out[5] = static_cast<uint8_t>(Status::Ok);
+    std::memcpy(out + 6, token, kTokenSize);
+    std::memcpy(out + 6 + kTokenSize, fwdIpNbo, 4);
+    std::memcpy(out + 6 + kTokenSize + 4, fwdPortNbo, 2);
+    return kLookupReplyOkSize;
+}
+
+inline size_t writePairOffer(uint8_t* out, const uint8_t token[kTokenSize], const uint8_t fwdIpNbo[4],
+                             const uint8_t fwdPortNbo[2]) {
+    std::memcpy(out, kMagic, 4);
+    out[4] = static_cast<uint8_t>(Type::PairOffer);
+    std::memcpy(out + 5, token, kTokenSize);
+    std::memcpy(out + 5 + kTokenSize, fwdIpNbo, 4);
+    std::memcpy(out + 5 + kTokenSize + 4, fwdPortNbo, 2);
+    return kPairOfferSize;
+}
+
+inline size_t writeBind(uint8_t* out, const uint8_t token[kTokenSize]) {
+    std::memcpy(out, kMagic, 4);
+    out[4] = static_cast<uint8_t>(Type::Bind);
+    std::memcpy(out + 5, token, kTokenSize);
+    return kBindSize;
+}
+
+// listenPortNbo: the forwarder's data-plane port. advertiseIpNbo: all-zero to
+// mean "use the source address of this datagram", otherwise an explicit public
+// IPv4 for deployments behind 1:1 NAT.
+inline size_t writeForwarderHello(uint8_t* out, const uint8_t listenPortNbo[2], const uint8_t advertiseIpNbo[4]) {
+    std::memcpy(out, kMagic, 4);
+    out[4] = static_cast<uint8_t>(Type::ForwarderHello);
+    std::memcpy(out + 5, listenPortNbo, 2);
+    std::memcpy(out + 7, advertiseIpNbo, 4);
+    return kForwarderHelloSize;
 }
 
 }  // namespace tf::relay

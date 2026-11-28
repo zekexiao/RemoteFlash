@@ -47,7 +47,7 @@ public:
     ~StreamClient() { stop(); }
 
     // `onFrame` is called from the decode thread whenever a new picture is ready.
-    // `relay` is an optional "host[:port]" rendezvous server: if the direct path
+    // `relay` is an optional "host[:port]" discovery server (tf_master): if the direct path
     // does not authenticate within a few seconds the client looks the PIN up at
     // the relay and keeps talking through it instead. Traffic stays end-to-end
     // encrypted either way; the relay only forwards opaque datagrams.
@@ -87,7 +87,7 @@ private:
 
     UdpSocket sock_;
     Endpoint host_;
-    Endpoint relayEp_;
+    Endpoint relayEp_;  // tf_master: control channel (lookup/pairing)
     bool relayEnabled_ = false;
     bool forceRelay_ = false;
     bool idMode_ = false;

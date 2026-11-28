@@ -1,0 +1,209 @@
+// tf_forwarder: stateless data-plane forwarder for TypeFast.
+//
+// Learns pairings purely from the data plane: the first two endpoints that
+// present the same 128-bit pairing token in a Bind datagram are paired, and
+// all subsequent non-control datagrams are forwarded between them verbatim.
+// The token is minted by tf_master per pairing and reaches the endpoints
+// through it, so this server needs no control channel of its own - it only
+// heartbeats its existence to the master. It never sees plaintext or keys:
+// TypeFast traffic is end-to-end encrypted before it reaches here.
+//
+// Run as many of these as bandwidth requires; the master distributes pairings
+// across all live ones.
+
+#include <tf/relay_protocol.h>
+
+#include <uv.h>
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+
+#include "common.h"
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+using relayd::endpointKey;
+using relayd::endpointText;
+
+constexpr auto kBindingIdleTtl = std::chrono::seconds(90);
+constexpr size_t kMaxBindings = 8192;
+
+struct Binding {
+    sockaddr_storage a{}, b{};      // the two endpoints that presented the token
+    bool hasA = false, hasB = false;
+    Clock::time_point lastActive{};
+};
+
+struct Server {
+    uv_udp_t socket{};
+    uv_timer_t sweepTimer{};
+    uv_timer_t heartbeatTimer{};
+    sockaddr_in master{};
+    bool hasMaster = false;
+    uint16_t listenPort = tf::relay::kDefaultForwarderPort;
+    uint32_t advertiseNbo = 0;  // 0 = master uses the source address of the hello
+    std::map<std::string, Binding> bindings;        // token hex -> endpoints
+    std::map<std::string, std::string> tokenByEndpoint;  // endpoint key -> token hex
+};
+
+Clock::time_point now() {
+    return Clock::now();
+}
+
+std::string tokenHex(const uint8_t* token) {
+    char hex[tf::relay::kTokenSize * 2 + 1] = {};
+    for (size_t i = 0; i < tf::relay::kTokenSize; ++i)
+        std::snprintf(hex + i * 2, 3, "%02x", token[i]);
+    return hex;
+}
+
+void sweep(uv_timer_t* timer) {
+    auto& srv = *static_cast<Server*>(timer->data);
+    const auto t = now();
+    for (auto it = srv.bindings.begin(); it != srv.bindings.end();) {
+        if (t - it->second.lastActive > kBindingIdleTtl) {
+            if (it->second.hasA)
+                srv.tokenByEndpoint.erase(endpointKey(reinterpret_cast<const sockaddr*>(&it->second.a)));
+            if (it->second.hasB)
+                srv.tokenByEndpoint.erase(endpointKey(reinterpret_cast<const sockaddr*>(&it->second.b)));
+            it = srv.bindings.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void heartbeat(uv_timer_t* timer) {
+    auto& srv = *static_cast<Server*>(timer->data);
+    if (!srv.hasMaster)
+        return;
+    uint8_t msg[16];
+    uint8_t portNbo[2] = {static_cast<uint8_t>(srv.listenPort >> 8), static_cast<uint8_t>(srv.listenPort & 0xff)};
+    uint8_t adv[4];
+    std::memcpy(adv, &srv.advertiseNbo, 4);
+    const size_t n = tf::relay::writeForwarderHello(msg, portNbo, adv);
+    relayd::sendTo(srv.socket, msg, n, reinterpret_cast<const sockaddr*>(&srv.master));
+}
+
+void onBind(Server& srv, const uint8_t* data, size_t size, const sockaddr* from, const std::string& fromKey) {
+    if (size < tf::relay::kBindSize)
+        return;
+    const std::string token = tokenHex(data + 5);
+    const auto t = now();
+    auto it = srv.bindings.find(token);
+    if (it == srv.bindings.end()) {
+        if (srv.bindings.size() >= kMaxBindings)
+            return;
+        Binding b;
+        std::memcpy(&b.a, from, relayd::endpointLen(from));
+        b.hasA = true;
+        b.lastActive = t;
+        srv.bindings[token] = b;
+        srv.tokenByEndpoint[fromKey] = token;
+        return;
+    }
+    Binding& b = it->second;
+    const bool isA = b.hasA && endpointKey(reinterpret_cast<const sockaddr*>(&b.a)) == fromKey;
+    const bool isB = b.hasB && endpointKey(reinterpret_cast<const sockaddr*>(&b.b)) == fromKey;
+    if (isA || isB) {
+        b.lastActive = t;
+        return;
+    }
+    if (!b.hasB) {
+        std::memcpy(&b.b, from, relayd::endpointLen(from));
+        b.hasB = true;
+        b.lastActive = t;
+        srv.tokenByEndpoint[fromKey] = token;
+        std::printf("paired %s with %s (token %s...)\n", endpointText(from).c_str(),
+                    endpointText(reinterpret_cast<const sockaddr*>(&b.a)).c_str(), token.substr(0, 8).c_str());
+        return;
+    }
+    // Both slots are owned by other endpoints. A rebind from a stranger is
+    // either endpoint churn (NAT remapping) or noise; either way the
+    // established pairing wins and the established endpoints keep working.
+}
+
+void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr* from, unsigned) {
+    auto& srv = *static_cast<Server*>(handle->data);
+    if (nread <= 0 || !from)
+        return;
+    const auto* data = reinterpret_cast<const uint8_t*>(buf->base);
+    const auto size = static_cast<size_t>(nread);
+    const std::string fromKey = endpointKey(from);
+
+    if (tf::relay::isControl(data, size)) {
+        if (static_cast<tf::relay::Type>(data[4]) == tf::relay::Type::Bind)
+            onBind(srv, data, size, from, fromKey);
+        return;
+    }
+
+    // Opaque TypeFast traffic: forward to the token-bound peer verbatim.
+    auto tokIt = srv.tokenByEndpoint.find(fromKey);
+    if (tokIt == srv.tokenByEndpoint.end())
+        return;
+    auto bindIt = srv.bindings.find(tokIt->second);
+    if (bindIt == srv.bindings.end())
+        return;
+    Binding& b = bindIt->second;
+    const bool isA = b.hasA && endpointKey(reinterpret_cast<const sockaddr*>(&b.a)) == fromKey;
+    const sockaddr_storage& peer = isA ? b.b : b.a;
+    if (!(isA ? b.hasB : b.hasA))
+        return;
+    b.lastActive = now();
+    relayd::sendTo(srv.socket, data, size, reinterpret_cast<const sockaddr*>(&peer));
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    Server srv;
+    std::string masterSpec;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--port") == 0 && i + 1 < argc)
+            srv.listenPort = static_cast<uint16_t>(std::atoi(argv[++i]));
+        else if (std::strcmp(argv[i], "--master") == 0 && i + 1 < argc)
+            masterSpec = argv[++i];
+        else if (std::strcmp(argv[i], "--advertise-ip") == 0 && i + 1 < argc) {
+            sockaddr_in tmp{};
+            if (uv_ip4_addr(argv[++i], 0, &tmp) == 0)
+                srv.advertiseNbo = tmp.sin_addr.s_addr;
+        }
+    }
+    if (masterSpec.empty()) {
+        std::fprintf(stderr, "usage: tf_forwarder --master host[:port] [--port N] [--advertise-ip A.B.C.D]\n");
+        return 2;
+    }
+    if (!relayd::resolveEndpoint(masterSpec.c_str(), tf::relay::kDefaultPort, &srv.master)) {
+        std::fprintf(stderr, "cannot resolve master %s\n", masterSpec.c_str());
+        return 1;
+    }
+    srv.hasMaster = true;
+
+    uv_udp_init(uv_default_loop(), &srv.socket);
+    srv.socket.data = &srv;
+    if (!relayd::startSocket(srv.socket, srv.listenPort, onRecv)) {
+        std::fprintf(stderr, "bind UDP %u failed\n", srv.listenPort);
+        return 1;
+    }
+    std::printf("tf_forwarder listening on UDP %u, registering with master %s\n", srv.listenPort,
+                endpointText(reinterpret_cast<const sockaddr*>(&srv.master)).c_str());
+
+    uv_timer_init(uv_default_loop(), &srv.sweepTimer);
+    srv.sweepTimer.data = &srv;
+    uv_timer_start(&srv.sweepTimer, sweep, 5000, 5000);
+
+    // The heartbeat socket is the data-plane socket itself, so the master
+    // observes exactly the address endpoints will use.
+    uv_timer_init(uv_default_loop(), &srv.heartbeatTimer);
+    srv.heartbeatTimer.data = &srv;
+    uv_timer_start(&srv.heartbeatTimer, heartbeat, 0, 5000);
+
+    return uv_run(uv_default_loop(), UV_RUN_DEFAULT);
+}

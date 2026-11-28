@@ -413,14 +413,22 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         write(w, msg);
         return w.ok() && sendPayload(to, {payload, w.size()}, encrypt);
     };
+    // Token-bound forwarding: the master pushes a PairOffer when a client
+    // pairs with us, carrying the pairing token and the forwarder that will
+    // carry the traffic. We present the token in Bind datagrams until the
+    // session traffic itself keeps the binding alive.
+    std::optional<Endpoint> forwarderEp;
+    uint8_t pairToken[tf::relay::kTokenSize] = {};
+    uint64_t pairOfferUs = 0, lastBindUs = 0;
+
     auto updateHello = [&](const Hello& h, const Endpoint& from) {
         std::lock_guard lk(state.m);
         if (state.endpoint != from) {
             // Hole punching: during the transition hellos arrive both relayed
             // and direct. The direct path always wins; relayed hellos must not
             // steal the endpoint back.
-            const bool fromRelay = relayEp && from == *relayEp;
-            const bool haveDirect = state.endpoint && !(relayEp && *state.endpoint == *relayEp);
+            const bool fromRelay = forwarderEp && from == *forwarderEp;
+            const bool haveDirect = state.endpoint && !(forwarderEp && *state.endpoint == *forwarderEp);
             if (!(fromRelay && haveDirect)) {
                 std::printf("client connected: %s\r\n", from.toString().c_str());
                 state.endpoint = from;
@@ -505,6 +513,18 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
     std::optional<Endpoint> punchEp;
     uint64_t punchUntilUs = 0, lastPunchUs = 0;
     auto handleRelayControl = [&](const uint8_t* data, size_t n) {
+        if (n >= tf::relay::kPairOfferSize && static_cast<tf::relay::Type>(data[4]) == tf::relay::Type::PairOffer) {
+            Endpoint fwd;
+            std::memcpy(&fwd.ip, data + 5 + tf::relay::kTokenSize, 4);
+            fwd.port = static_cast<uint16_t>((data[5 + tf::relay::kTokenSize + 4] << 8) |
+                                             data[5 + tf::relay::kTokenSize + 5]);
+            std::memcpy(pairToken, data + 5, tf::relay::kTokenSize);
+            forwarderEp = fwd;
+            pairOfferUs = nowUs();
+            lastBindUs = 0;  // bind immediately
+            std::printf("paired via forwarder %s\n", fwd.toString().c_str());
+            return;
+        }
         if (!forceRelay && n >= tf::relay::kPeerInfoSize && static_cast<tf::relay::Type>(data[4]) == tf::relay::Type::PeerInfo) {
             // The relay just paired us with a client: punch towards its public
             // endpoint for a while so its direct hellos can pass our NAT.
@@ -548,10 +568,33 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
         sock.sendTo(*punchEp, {msg, n});
     };
 
+    // Bind rides the same periodic-task pattern: fresh for 30 s after each
+    // pair offer, then kept up while the session endpoint is the forwarder
+    // (cheap insurance against forwarder restarts mid-session).
+    auto sendBind = [&] {
+        if (!forwarderEp)
+            return;
+        const uint64_t now = nowUs();
+        bool sessionRelayed = false;
+        {
+            std::lock_guard lk(state.m);
+            sessionRelayed = state.endpoint && *state.endpoint == *forwarderEp;
+        }
+        if (now - pairOfferUs >= 30'000'000 && !sessionRelayed)
+            return;
+        if (now - lastBindUs < 2'000'000)
+            return;
+        lastBindUs = now;
+        uint8_t msg[24];
+        const size_t n = tf::relay::writeBind(msg, pairToken);
+        sock.sendTo(*forwarderEp, {msg, n});
+    };
+
     while (g_run) {
         pollCursor();
         sendRegistration();
         sendPunch();
+        sendBind();
         Endpoint from;
         const int n = sock.recvFrom(from, buf, 10);
         if (n >= 5 && relayEp && from == *relayEp && tf::relay::isControl(buf, static_cast<size_t>(n))) {
@@ -559,8 +602,9 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
             continue;
         }
         // Forced relay mode: never answer direct traffic, so no direct path
-        // can ever form even if the peer tries to punch through.
-        if (forceRelay && relayEp && from != *relayEp)
+        // can ever form even if the peer tries to punch through. Relayed
+        // traffic arrives from the forwarder, which pairing teaches us.
+        if (forceRelay && relayEp && !(forwarderEp && from == *forwarderEp))
             continue;
         if (n < static_cast<int>(kPacketHeaderSize) + 1)
             continue;
@@ -745,10 +789,10 @@ int main(int argc, char** argv) {
         }
         relayEp = Endpoint::resolve(relayHost, relayPort);
         if (!relayEp) {
-            std::fprintf(stderr, "cannot resolve relay %s\n", opt.relay.c_str());
+            std::fprintf(stderr, "cannot resolve master %s\n", opt.relay.c_str());
             return 1;
         }
-        std::printf("registering with relay %s every 10s\n", relayEp->toString().c_str());
+        std::printf("registering with master %s every 10s\n", relayEp->toString().c_str());
     }
 
     ClientState state;
