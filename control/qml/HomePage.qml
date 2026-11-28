@@ -36,10 +36,26 @@ Item {
         property string savedRelay: ""
         property bool savedForceRelay: false
         property string savedPermanentPassword: ""
+        property bool savedAllowRemote: false
+        // Cached copies of the host-owned credentials. The host persists its
+        // temporary password across restarts (rotating only on use), so the
+        // last-seen values stay accurate while the backend is off - which is
+        // what lets the home card show them unconditionally.
+        property string savedTempPassword: ""
+        property string savedDeviceId: ""
     }
 
     HostProcess {
         id: hostBackend
+
+        onPasswordChanged: {
+            if (password.length > 0)
+                persisted.savedTempPassword = password;
+        }
+        onDeviceIdChanged: {
+            if (deviceId.length > 0)
+                persisted.savedDeviceId = deviceId;
+        }
     }
 
     HistoryModel {
@@ -140,6 +156,14 @@ Item {
         if (persisted.savedPermanentPassword.length === 0 && legacyPersisted.savedPermanentPin.length > 0) {
             persisted.savedPermanentPassword = legacyPersisted.savedPermanentPin;
             legacyPersisted.savedPermanentPin = "";
+        }
+        // The allow-remote toggle is persistent user intent: honor it at
+        // startup so the machine stays shareable across app restarts.
+        if (persisted.savedAllowRemote && hostBackend.available && !hostBackend.running) {
+            hostBackend.start(persisted.savedHostPort, persisted.savedFps, persisted.savedBitrate,
+                              persisted.savedCodecIndex === 0 ? "hevc" : "h264",
+                              persisted.savedMonitor, persisted.savedAdaptive, persisted.savedPermanentPassword,
+                              persisted.savedRelay, persisted.savedForceRelay);
         }
     }
 }

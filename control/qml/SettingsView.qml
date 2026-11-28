@@ -10,6 +10,7 @@ Item {
 
     required property var settings  // persisted Settings object
     required property var backend   // HostProcess (disables port while running)
+    property bool permPasswordHidden: true
 
     function intFrom(text, fallback) {
         const n = parseInt(text, 10);
@@ -26,6 +27,7 @@ Item {
         clientPortField.text = String(settings.savedClientPort);
         relayField.text = settings.savedRelay;
         forceRelayBox.checked = settings.savedForceRelay;
+        permPasswordField.text = settings.savedPermanentPassword;
     }
 
     function applyValues() {
@@ -38,6 +40,11 @@ Item {
         settings.savedAdaptive = adaptiveBox.checked;
         settings.savedRelay = relayField.text.trim();
         settings.savedForceRelay = forceRelayBox.checked;
+        const perm = permPasswordField.text;
+        if ((perm.length === 0 || perm.length >= 4) && perm !== settings.savedPermanentPassword) {
+            settings.savedPermanentPassword = perm;
+            backend.setPermanentPasswordLive(perm);
+        }
     }
 
     ColumnLayout {
@@ -131,6 +138,28 @@ Item {
                             implicitHeight: 34
                             font.pixelSize: 13
                             model: ["HEVC（推荐）", "H.264"]
+                        }
+
+                        FieldLabel { text: "长期密码" }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            GeistField {
+                                id: permPasswordField
+                                Layout.fillWidth: true
+                                hint: "4-32 个字符，留空则不启用"
+                                font.family: "Consolas"
+                                maximumLength: 32
+                                echoMode: view.permPasswordHidden ? TextInput.Password : TextInput.Normal
+                                selectByMouse: true
+                            }
+
+                            GeistButton {
+                                text: view.permPasswordHidden ? "显示" : "隐藏"
+                                flat: true
+                                onClicked: view.permPasswordHidden = !view.permPasswordHidden
+                            }
                         }
                     }
 

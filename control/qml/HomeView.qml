@@ -31,6 +31,10 @@ Item {
         spacing: 14
 
         // ---- Share card ----
+        // Three left-aligned rows: the allow-remote toggle, the device id and
+        // the temporary password. Credentials render unconditionally - the
+        // host persists its temporary password (rotating only on use), so the
+        // cached copies in settings stay accurate while the backend is off.
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -41,10 +45,11 @@ Item {
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 16
-                spacing: 10
+                spacing: 4
 
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.bottomMargin: 6
 
                     Text {
                         text: "共享本机"
@@ -78,180 +83,138 @@ Item {
                     }
                 }
 
-                Rectangle {
+                // Row 1: the toggle. It is persistent user intent - the shell
+                // auto-starts the backend at launch while it is on.
+                RowLayout {
                     Layout.fillWidth: true
-                    radius: 6
-                    color: Geist.pageBg
-                    border.color: Geist.line
-                    implicitHeight: idPasswordColumn.implicitHeight + 20
-                    visible: view.backend.password.length > 0
+                    spacing: 10
 
-                    ColumnLayout {
-                        id: idPasswordColumn
-                        anchors.centerIn: parent
-                        spacing: 2
-
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "设备 ID"
-                            color: Geist.inkTertiary
-                            font.pixelSize: 11
-                            visible: view.backend.deviceId.length > 0
-                        }
-
-                        RowLayout {
-                            Layout.alignment: Qt.AlignHCenter
-                            spacing: 10
-                            visible: view.backend.deviceId.length > 0
-
-                            Text {
-                                text: view.backend.deviceId.length === 9
-                                      ? view.backend.deviceId.slice(0, 3) + " " + view.backend.deviceId.slice(3, 6) + " " + view.backend.deviceId.slice(6)
-                                      : view.backend.deviceId
-                                color: Geist.ink
-                                font.pixelSize: 24
-                                font.weight: Font.Bold
-                                font.family: "Consolas"
-                                font.letterSpacing: 3
-                            }
-
-                            CopyLink {
-                                copyText: view.backend.deviceId
-                                onCopyRequested: view.copyRequested(copyText)
-                            }
-                        }
-
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.topMargin: 6
-                            text: "临时密码"
-                            color: Geist.inkTertiary
-                            font.pixelSize: 11
-                        }
-
-                        RowLayout {
-                            Layout.alignment: Qt.AlignHCenter
-                            spacing: 10
-
-                            Text {
-                                // Masked display is cosmetic only; the copy
-                                // button below always copies the real password.
-                                text: passwordHidden ? "••••••" : view.backend.password
-                                color: Geist.ink
-                                font.pixelSize: 24
-                                font.weight: Font.Bold
-                                font.family: "Consolas"
-                                font.letterSpacing: 6
-                            }
-
-                            CopyLink {
-                                copyText: view.backend.password
-                                onCopyRequested: view.copyRequested(copyText)
-                            }
-
-                            GeistButton {
-                                text: passwordHidden ? "显示" : "隐藏"
-                                flat: true
-                                onClicked: passwordHidden = !passwordHidden
-                            }
-
-                            GeistButton {
-                                // Burns the current temporary password immediately:
-                                // the host rotates and prints the new one.
-                                text: "刷新"
-                                flat: true
-                                onClicked: view.backend.rotatePassword()
-                            }
-                        }
+                    Text {
+                        text: "允许远控"
+                        color: Geist.ink
+                        font.pixelSize: 13
+                        Layout.preferredWidth: 64
                     }
-                }
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    radius: 6
-                    color: Geist.pageBg
-                    border.color: Geist.line
-                    implicitHeight: permColumn.implicitHeight + 20
-
-                    ColumnLayout {
-                        id: permColumn
-                        anchors.centerIn: parent
-                        width: parent.width - 24
-                        spacing: 6
-
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "长期密码（可选，不会自动更换）"
-                            color: Geist.inkTertiary
-                            font.pixelSize: 11
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-
-                            GeistField {
-                                id: permPasswordField
-                                Layout.fillWidth: true
-                                hint: "4-32 个字符，留空则不启用"
-                                font.family: "Consolas"
-                                maximumLength: 32
-                                echoMode: permPasswordHidden ? TextInput.Password : TextInput.Normal
-                                selectByMouse: true
-                                text: view.settings.savedPermanentPassword
-                            }
-
-                            GeistButton {
-                                text: permPasswordHidden ? "显示" : "隐藏"
-                                flat: true
-                                onClicked: permPasswordHidden = !permPasswordHidden
-                            }
-
-                            GeistButton {
-                                text: "应用"
-                                flat: true
-                                enabled: permPasswordField.text !== view.settings.savedPermanentPassword
-                                         && (permPasswordField.text.length === 0 || permPasswordField.text.length >= 4)
-                                onClicked: {
-                                    view.settings.savedPermanentPassword = permPasswordField.text;
-                                    view.backend.setPermanentPasswordLive(permPasswordField.text);
+                    Switch {
+                        id: allowSwitch
+                        padding: 0
+                        Component.onCompleted: checked = view.settings.savedAllowRemote
+                        onCheckedChanged: {
+                            if (checked === view.settings.savedAllowRemote)
+                                return;
+                            if (checked) {
+                                if (!view.backend.available) {
+                                    shareError.text = "未找到 remoteflash_host.exe，请把它与界面程序放在同一目录。";
+                                    checked = false;
+                                    return;
                                 }
+                                shareError.text = "";
+                                view.settings.savedAllowRemote = true;
+                                view.backend.start(view.settings.savedHostPort, view.settings.savedFps, view.settings.savedBitrate,
+                                                   view.settings.savedCodecIndex === 0 ? "hevc" : "h264",
+                                                   view.settings.savedMonitor, view.settings.savedAdaptive, view.settings.savedPermanentPassword,
+                                                   view.settings.savedRelay, view.settings.savedForceRelay);
+                            } else {
+                                view.settings.savedAllowRemote = false;
+                                view.backend.stop();
                             }
                         }
                     }
+
+                    Item { Layout.fillWidth: true }
                 }
 
-                Item { Layout.fillHeight: true }
+                // Row 2: device id.
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    Text {
+                        text: "设备 ID"
+                        color: Geist.ink
+                        font.pixelSize: 13
+                        Layout.preferredWidth: 64
+                    }
+
+                    Text {
+                        readonly property string raw: view.backend.deviceId.length > 0 ? view.backend.deviceId : view.settings.savedDeviceId
+                        text: raw.length === 9 ? raw.slice(0, 3) + " " + raw.slice(3, 6) + " " + raw.slice(6) : (raw.length > 0 ? raw : "—")
+                        color: Geist.ink
+                        font.pixelSize: 18
+                        font.weight: Font.Bold
+                        font.family: "Consolas"
+                        font.letterSpacing: 2
+                    }
+
+                    CopyLink {
+                        copyText: view.backend.deviceId.length > 0 ? view.backend.deviceId : view.settings.savedDeviceId
+                        visible: copyText.length > 0
+                        onCopyRequested: view.copyRequested(copyText)
+                    }
+
+                    Item { Layout.fillWidth: true }
+                }
+
+                // Row 3: temporary password. Masking is cosmetic; copy always
+                // carries the real password.
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    Text {
+                        text: "临时密码"
+                        color: Geist.ink
+                        font.pixelSize: 13
+                        Layout.preferredWidth: 64
+                    }
+
+                    Text {
+                        readonly property string raw: view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword
+                        text: raw.length === 0 ? "—" : (passwordHidden ? "••••••" : raw)
+                        color: Geist.ink
+                        font.pixelSize: 18
+                        font.weight: Font.Bold
+                        font.family: "Consolas"
+                        font.letterSpacing: 4
+                    }
+
+                    CopyLink {
+                        copyText: view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword
+                        visible: copyText.length > 0
+                        onCopyRequested: view.copyRequested(copyText)
+                    }
+
+                    GeistButton {
+                        text: passwordHidden ? "显示" : "隐藏"
+                        flat: true
+                        visible: (view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword).length > 0
+                        onClicked: passwordHidden = !passwordHidden
+                    }
+
+                    GeistButton {
+                        // Burns the current temporary password immediately:
+                        // the host rotates and prints the new one.
+                        text: "刷新"
+                        flat: true
+                        enabled: view.backend.running
+                        onClicked: view.backend.rotatePassword()
+                    }
+
+                    Item { Layout.fillWidth: true }
+                }
 
                 Text {
                     id: shareError
                     Layout.fillWidth: true
+                    Layout.topMargin: 4
                     color: Geist.danger
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
                     visible: text.length > 0
                 }
 
-                GeistButton {
-                    Layout.fillWidth: true
-                    text: view.backend.running ? "停止共享" : "开始共享"
-                    primary: !view.backend.running
-                    onClicked: {
-                        if (view.backend.running) {
-                            view.backend.stop();
-                            return;
-                        }
-                        if (!view.backend.available) {
-                            shareError.text = "未找到 remoteflash_host.exe，请把它与界面程序放在同一目录。";
-                            return;
-                        }
-                        shareError.text = "";
-                        view.backend.start(view.settings.savedHostPort, view.settings.savedFps, view.settings.savedBitrate,
-                                           view.settings.savedCodecIndex === 0 ? "hevc" : "h264",
-                                           view.settings.savedMonitor, view.settings.savedAdaptive, view.settings.savedPermanentPassword,
-                                           view.settings.savedRelay, view.settings.savedForceRelay);
-                    }
-                }
+                Item { Layout.fillHeight: true }
             }
         }
 
