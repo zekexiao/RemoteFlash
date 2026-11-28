@@ -51,8 +51,10 @@ public:
     // does not authenticate within a few seconds the client looks the PIN up at
     // the relay and keeps talking through it instead. Traffic stays end-to-end
     // encrypted either way; the relay only forwards opaque datagrams.
+    // `forceRelay` requires `relay` and disables the direct path entirely: no direct
+    // handshake attempt, no hole punching, no endpoint upgrade.
     bool start(const std::string& host, uint16_t port, std::string pin, std::function<void()> onFrame,
-               const std::string& relay = "", const std::string& id = "");
+               const std::string& relay = "", const std::string& id = "", bool forceRelay = false);
     void stop();
 
     // Queues one input event for the host; thread-safe. Mouse positions are
@@ -87,6 +89,7 @@ private:
     Endpoint host_;
     Endpoint relayEp_;
     bool relayEnabled_ = false;
+    bool forceRelay_ = false;
     bool idMode_ = false;
     std::string deviceId_;
     std::string pin_;

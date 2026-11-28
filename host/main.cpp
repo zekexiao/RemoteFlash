@@ -54,6 +54,7 @@ struct Options {
     std::string pin;
     std::string relay;
     std::string id;
+    bool forceRelay = false;
 };
 
 bool parseArgs(int argc, char** argv, Options& o) {
@@ -84,6 +85,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
             o.id = argv[++i];
         else if (a == "--no-adaptive")
             o.adaptive = false;
+        else if (a == "--force-relay")
+            o.forceRelay = true;
         else
             return false;
     }
@@ -98,6 +101,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
         if (o.id.size() != tf::relay::kIdSize || !tf::relay::validId(o.id.c_str()))
             return false;
     }
+    if (o.forceRelay && o.relay.empty())
+        return false;
     return o.fps > 0 && o.fps <= 1000 && o.bitrateMbps > 0 && o.port != 0;
 }
 
@@ -376,7 +381,7 @@ std::string loadOrCreateDeviceId() {
 
 void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16_t session,
                    std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, const std::string& pin,
-                   std::optional<Endpoint> relayEp, std::string deviceId) {
+                   std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay) {
     uint8_t buf[kMaxDatagram + 64];
     uint8_t plain[kMaxDatagram + 64];
     uint64_t seq = 0;
@@ -500,7 +505,7 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
     std::optional<Endpoint> punchEp;
     uint64_t punchUntilUs = 0, lastPunchUs = 0;
     auto handleRelayControl = [&](const uint8_t* data, size_t n) {
-        if (n >= tf::relay::kPeerInfoSize && static_cast<tf::relay::Type>(data[4]) == tf::relay::Type::PeerInfo) {
+        if (!forceRelay && n >= tf::relay::kPeerInfoSize && static_cast<tf::relay::Type>(data[4]) == tf::relay::Type::PeerInfo) {
             // The relay just paired us with a client: punch towards its public
             // endpoint for a while so its direct hellos can pass our NAT.
             Endpoint ep;
@@ -553,6 +558,10 @@ void networkThread(UdpSocket& sock, ClientState& state, SendStore& store, uint16
             handleRelayControl(buf, static_cast<size_t>(n));
             continue;
         }
+        // Forced relay mode: never answer direct traffic, so no direct path
+        // can ever form even if the peer tries to punch through.
+        if (forceRelay && relayEp && from != *relayEp)
+            continue;
         if (n < static_cast<int>(kPacketHeaderSize) + 1)
             continue;
         ByteReader outer({buf, static_cast<size_t>(n)});
@@ -688,7 +697,7 @@ int main(int argc, char** argv) {
     Options opt;
     if (!parseArgs(argc, argv, opt)) {
         std::fprintf(stderr,
-                     "usage: tf_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin 6digits] [--id 9digits] [--relay host[:port]] [--no-adaptive]\n");
+                     "usage: tf_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--pin 6digits] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -749,7 +758,7 @@ int main(int argc, char** argv) {
     std::atomic<uint64_t> videoSeq{0};
     SendStore* storePtr = &store;
     std::thread net(networkThread, std::ref(sock), std::ref(state), std::ref(store), session, std::ref(videoSeq),
-                    capture.monitorRect(), std::cref(hostKeys), std::cref(opt.pin), relayEp, deviceId);
+                    capture.monitorRect(), std::cref(hostKeys), std::cref(opt.pin), relayEp, deviceId, opt.forceRelay);
 
     Nv12Converter converter;
     FfmpegEncoder encoder;

@@ -11,7 +11,7 @@ Item {
     property int initialPort: 47800
     property string initialPin: ""
 
-    signal connectRequested(string host, int port, string pin, string relay, string id)
+    signal connectRequested(string host, int port, string pin, string relay, string id, bool forceRelay)
 
     // Vercel Geist palette
     readonly property color ink: "#171717"
@@ -81,6 +81,7 @@ Item {
         property int savedCodecIndex: 0
         property bool savedAdaptive: true
         property string savedRelay: ""
+        property bool savedForceRelay: false
     }
 
     HostProcess {
@@ -348,7 +349,8 @@ Item {
                             shareError.text = "";
                             hostBackend.start(persisted.savedHostPort, persisted.savedFps, persisted.savedBitrate,
                                               persisted.savedCodecIndex === 0 ? "hevc" : "h264",
-                                              persisted.savedMonitor, persisted.savedAdaptive, "", persisted.savedRelay);
+                                              persisted.savedMonitor, persisted.savedAdaptive, "", persisted.savedRelay,
+                                              persisted.savedForceRelay);
                         }
                     }
                 }
@@ -424,7 +426,7 @@ Item {
                             }
                             persisted.savedHost = target;
                             home.connectRequested(isId ? "" : target, persisted.savedClientPort, clientPinField.text,
-                                                  persisted.savedRelay, isId ? target : "");
+                                                  persisted.savedRelay, isId ? target : "", persisted.savedForceRelay);
                         }
                     }
                 }
@@ -451,6 +453,7 @@ Item {
             adaptiveBox.checked = persisted.savedAdaptive;
             clientPortField.text = String(persisted.savedClientPort);
             relayField.text = persisted.savedRelay;
+            forceRelayBox.checked = persisted.savedForceRelay;
         }
 
         onOpened: loadValues()
@@ -474,6 +477,7 @@ Item {
             persisted.savedCodecIndex = codecBox.currentIndex;
             persisted.savedAdaptive = adaptiveBox.checked;
             persisted.savedRelay = relayField.text.trim();
+            persisted.savedForceRelay = forceRelayBox.checked;
         }
 
         contentItem: ColumnLayout {
@@ -581,9 +585,15 @@ Item {
                 }
             }
 
+            CheckBox {
+                id: forceRelayBox
+                text: "强制中继模式（所有流量经过中继，不尝试直连和打洞）"
+                font.pixelSize: 12
+            }
+
             Text {
                 Layout.fillWidth: true
-                text: "填了中继地址后：共享侧自动注册，连接侧直连失败时自动走中继"
+                text: "填了中继地址后：共享侧自动注册，连接侧直连失败时自动走中继，打洞成功后自动升级为直连"
                 color: "#999999"
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap

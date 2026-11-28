@@ -12,6 +12,7 @@ ApplicationWindow {
     required property string initialPin
     required property string initialRelay
     required property string initialId
+    required property bool initialForceRelay
     required property bool autoConnect
 
     width: 720
@@ -32,13 +33,15 @@ ApplicationWindow {
     property string remotePin: ""
     property string remoteRelay: ""
     property string remoteId: ""
+    property bool remoteForceRelay: false
 
-    function connectTo(host, port, pin, relay, id) {
+    function connectTo(host, port, pin, relay, id, forceRelay) {
         remoteHost = host;
         remotePort = port;
         remotePin = pin;
         remoteRelay = relay === undefined ? "" : relay;
         remoteId = id === undefined ? "" : id;
+        remoteForceRelay = forceRelay === undefined ? false : forceRelay;
         remoteActive = true;
         width = 1280;
         height = 800;
@@ -63,7 +66,7 @@ ApplicationWindow {
         x = Math.max(0, Screen.width / scale / 2 - width / 2);
         y = Math.max(0, Screen.height / scale / 2 - height / 2);
         if (autoConnect)
-            connectTo(initialHost, initialPort, initialPin, initialRelay, initialId);
+            connectTo(initialHost, initialPort, initialPin, initialRelay, initialId, initialForceRelay);
     }
 
     StackLayout {
@@ -74,7 +77,7 @@ ApplicationWindow {
             initialHost: root.initialHost
             initialPort: root.initialPort
             initialPin: root.initialPin
-            onConnectRequested: function(host, port, pin, relay, id) { root.connectTo(host, port, pin, relay, id); }
+            onConnectRequested: function(host, port, pin, relay, id, forceRelay) { root.connectTo(host, port, pin, relay, id, forceRelay); }
         }
 
         RemoteView {
@@ -85,6 +88,7 @@ ApplicationWindow {
             pin: root.remotePin
             relay: root.remoteRelay
             remoteId: root.remoteId
+            forceRelay: root.remoteForceRelay
             onDisconnectRequested: root.disconnectRemote()
         }
     }

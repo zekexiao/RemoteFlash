@@ -26,7 +26,9 @@ int main(int argc, char* argv[]) {
                                       QStringLiteral("relay"));
     const QCommandLineOption idOpt(QStringLiteral("id"), QStringLiteral("9-digit device id registered at the relay."),
                                    QStringLiteral("id"));
-    parser.addOptions({hostOpt, portOpt, pinOpt, relayOpt, idOpt});
+    const QCommandLineOption forceRelayOpt(QStringLiteral("force-relay"),
+                                           QStringLiteral("Never use the direct path; all traffic goes through the relay."));
+    parser.addOptions({hostOpt, portOpt, pinOpt, relayOpt, idOpt, forceRelayOpt});
     parser.process(app);
     const bool pinProvided = parser.isSet(pinOpt);
     if (pinProvided && parser.value(pinOpt).size() != 6) {
@@ -50,6 +52,7 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("initialPin"), parser.value(pinOpt)},
         {QStringLiteral("initialRelay"), parser.value(relayOpt)},
         {QStringLiteral("initialId"), parser.value(idOpt)},
+        {QStringLiteral("initialForceRelay"), parser.isSet(forceRelayOpt)},
         {QStringLiteral("autoConnect"), pinProvided},
     });
     engine.loadFromModule("TypeFast", "Main");

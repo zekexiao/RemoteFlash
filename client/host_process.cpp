@@ -99,7 +99,7 @@ QString HostProcess::resolveExecutable() const {
 }
 
 bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                        const QString& pin, const QString& relay) {
+                        const QString& pin, const QString& relay, bool forceRelay) {
     if (running_ || process_.state() != QProcess::NotRunning)
         return true;
 
@@ -129,6 +129,8 @@ bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec
         args << QStringLiteral("--pin") << pin;
     if (!relay.isEmpty())
         args << QStringLiteral("--relay") << relay;
+    if (forceRelay)
+        args << QStringLiteral("--force-relay");
 
     setPin(QString());
     expectStop_ = false;

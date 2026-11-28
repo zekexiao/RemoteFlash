@@ -300,6 +300,14 @@ void VideoItem::releaseAllKeys() {
     pressedKeys_.clear();
 }
 
+void VideoItem::setForceRelay(bool force) {
+    if (forceRelay_ == force)
+        return;
+    forceRelay_ = force;
+    emit forceRelayChanged();
+    restart();
+}
+
 void VideoItem::restart() {
     if (!complete_)
         return;
@@ -331,7 +339,7 @@ void VideoItem::restart() {
     // Runs on the decode thread; update() must be called on the GUI thread.
     const auto onFrame = [this] { QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection); };
     if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), pin_.toStdString(), onFrame,
-                   relay_.toStdString(), remoteId_.toStdString())) {
+                   relay_.toStdString(), remoteId_.toStdString(), forceRelay_)) {
         statsTimer_.start();
         cursorTimer_.start();
     }

@@ -25,7 +25,8 @@ extern "C" {
 namespace tf {
 
 bool StreamClient::start(const std::string& host, uint16_t port, std::string pin, std::function<void()> onFrame,
-                         const std::string& relay, const std::string& id) {
+                         const std::string& relay, const std::string& id, bool forceRelay) {
+    forceRelay_ = forceRelay;
     stop();
     idMode_ = !id.empty();
     deviceId_ = id;
@@ -61,6 +62,10 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pin
         }
         relayEp_ = *rep;
         relayEnabled_ = true;
+    }
+    if (forceRelay_ && !relayEnabled_) {
+        std::fprintf(stderr, "client: forced relay mode requires a relay server\n");
+        return false;
     }
     if (idMode_ && !relayEnabled_) {
         std::fprintf(stderr, "client: connecting by device id requires a relay server\n");
@@ -159,7 +164,7 @@ void StreamClient::netLoop() {
 
     // Path selection: try the direct route first, then fall back to the relay.
     enum class PathMode { Direct, LookupWait, Relay };
-    PathMode pathMode = idMode_ ? PathMode::LookupWait : PathMode::Direct;
+    PathMode pathMode = (idMode_ || forceRelay_) ? PathMode::LookupWait : PathMode::Direct;
     uint64_t directStartUs = nowUs();
     uint64_t lookupSentUs = 0;  // 0: a wait that has already expired, so the first lookup goes out immediately
 
@@ -373,7 +378,7 @@ void StreamClient::netLoop() {
         // traffic; intercept them before the datagram size gate.
         if (relayEnabled_ && n >= static_cast<int>(tf::relay::kHeaderSize) + 1 && from == relayEp_ &&
             tf::relay::isControl(buf, static_cast<size_t>(n))) {
-            if (static_cast<tf::relay::Type>(buf[4]) == tf::relay::Type::PeerInfo &&
+            if (!forceRelay_ && static_cast<tf::relay::Type>(buf[4]) == tf::relay::Type::PeerInfo &&
                 n >= static_cast<int>(tf::relay::kPeerInfoSize)) {
                 Endpoint ep;
                 std::memcpy(&ep.ip, buf + 5, 4);
