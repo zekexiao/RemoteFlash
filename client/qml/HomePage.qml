@@ -237,11 +237,34 @@ Item {
 
             Item { Layout.fillHeight: true }
 
-            Text {
+            Rectangle {
                 Layout.fillWidth: true
-                text: "低延迟远程桌面"
-                color: home.inkTertiary
-                font.pixelSize: 10
+                height: 1
+                color: home.line
+                Layout.bottomMargin: 8
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Rectangle {
+                    width: 6
+                    height: 6
+                    radius: 3
+                    color: hostBackend.relayState === 2 ? "#2da44e"
+                         : hostBackend.relayState === 1 ? "#e8a33d" : "#999999"
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: hostBackend.relayState === 2 ? "中继已连接"
+                        : hostBackend.relayState === 1 ? "正在连接中继"
+                        : "未连接中继"
+                    color: hostBackend.relayState === 2 ? "#1a7f37" : home.inkSecondary
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                }
             }
         }
 
@@ -318,27 +341,6 @@ Item {
                                     font.pixelSize: 11
                                 }
                             }
-                        }
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        Rectangle {
-                            width: 6
-                            height: 6
-                            radius: 3
-                            color: hostBackend.relayState === 2 ? "#2da44e" : "#999999"
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: hostBackend.relayState === 2 ? "中继已连接"
-                                : hostBackend.relayState === 1 ? "正在连接中继…"
-                                : "未连接中继"
-                            color: hostBackend.relayState === 2 ? "#1a7f37" : home.inkSecondary
-                            font.pixelSize: 12
                         }
                     }
 
