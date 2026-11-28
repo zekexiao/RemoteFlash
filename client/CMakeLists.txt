@@ -5,18 +5,32 @@ qt_policy(SET QTP0004 NEW)
 # Shared QML components (Geist palette, buttons, fields, ...). The very same
 # sources are compiled into both executables' QML modules: the two processes
 # can never share a compiled-in module, so each gets its own copy of the types
-# under its own URI. Source reuse is total; binary duplication is a few KB of
-# compiled QML.
-set(REMOTEFLASH_SHARED_QML
-  qml/shared/Geist.qml
-  qml/shared/GeistButton.qml
-  qml/shared/GeistField.qml
-  qml/shared/NavItem.qml
-  qml/shared/FieldLabel.qml
-  qml/shared/StatusDot.qml
-  qml/shared/CopyLink.qml
+# under its own URI. The files physically live in shared/qml/ - outside this
+# module tree - and qmlcache cannot emit output paths containing "..", so they
+# are copied into this target's build tree at configure time and the copies
+# are what the module compiles.
+set(REMOTEFLASH_SHARED_QML_NAMES
+  Geist.qml
+  GeistButton.qml
+  GeistField.qml
+  NavItem.qml
+  FieldLabel.qml
+  StatusDot.qml
+  CopyLink.qml
 )
-set_source_files_properties(qml/shared/Geist.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set(REMOTEFLASH_SHARED_QML)
+foreach(shared_qml_name IN LISTS REMOTEFLASH_SHARED_QML_NAMES)
+  set(shared_qml_copy "${CMAKE_CURRENT_BINARY_DIR}/shared_qml/${shared_qml_name}")
+  configure_file("${CMAKE_SOURCE_DIR}/shared/qml/${shared_qml_name}" "${shared_qml_copy}" COPYONLY)
+  set_source_files_properties("${shared_qml_copy}" PROPERTIES QT_RESOURCE_ALIAS "${shared_qml_name}")
+  list(APPEND REMOTEFLASH_SHARED_QML "${shared_qml_copy}")
+endforeach()
+foreach(shared_qml_copy IN LISTS REMOTEFLASH_SHARED_QML)
+  get_filename_component(shared_qml_copy_name "${shared_qml_copy}" NAME)
+  if(shared_qml_copy_name STREQUAL "Geist.qml")
+    set_source_files_properties("${shared_qml_copy}" PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+  endif()
+endforeach()
 
 # ---------------------------------------------------------------------------
 # remoteflash_client: pure session process. One process per remote connection; a
@@ -24,7 +38,6 @@ set_source_files_properties(qml/shared/Geist.qml PROPERTIES QT_QML_SINGLETON_TYP
 # ---------------------------------------------------------------------------
 qt_add_executable(remoteflash_client
   main.cpp
-  connect_args.h
   stream_client.h stream_client.cpp stream_net.cpp stream_decode.cpp
   video_decoder.h video_decoder.cpp
 )
@@ -32,6 +45,10 @@ qt_add_executable(remoteflash_client
 qt_add_qml_module(remoteflash_client
   URI remoteflash
   VERSION 1.0
+  # The shared components are configure-time copies outside the source module
+  # tree, whose relative paths qmlcache cannot encode; these files are small
+  # and the cache would save microseconds, so cache generation is off.
+  NO_CACHEGEN
   QML_FILES
     qml/SessionWindow.qml
     qml/RemoteView.qml
@@ -48,43 +65,15 @@ qt6_add_shaders(remoteflash_client "remoteflash_client_shaders"
     shaders/nv12.frag
 )
 
+target_include_directories(remoteflash_client PRIVATE ${CMAKE_SOURCE_DIR}/shared)
 target_link_libraries(remoteflash_client PRIVATE remoteflash_core remoteflash_ffmpeg Qt6::Quick Qt6::GuiPrivate Qt6::QuickControls2 Qt6::Network)
-
-# ---------------------------------------------------------------------------
-# remoteflash: control center. No video pipeline at all - it only manages settings,
-# history, the share backend and the session processes.
-# ---------------------------------------------------------------------------
-qt_add_executable(remoteflash
-  control_main.cpp
-  connect_args.h
-)
-
-qt_add_qml_module(remoteflash
-  URI remoteflashmain
-  VERSION 1.0
-  QML_FILES
-    qml/Main.qml
-    qml/HomePage.qml
-    qml/Sidebar.qml
-    qml/HomeView.qml
-    qml/HistoryView.qml
-    qml/SettingsView.qml
-    ${REMOTEFLASH_SHARED_QML}
-  SOURCES
-    host_process.h host_process.cpp
-    history_model.h
-    relay_probe.h
-    session_launcher.h
-)
-
-target_link_libraries(remoteflash PRIVATE remoteflash_core Qt6::Quick Qt6::QuickControls2 Qt6::Network)
 
 if(WIN32)
   target_link_libraries(remoteflash_client PRIVATE d3d11 dxguid)
 
   get_target_property(_remoteflash_qmake Qt6::qmake IMPORTED_LOCATION)
   get_filename_component(_remoteflash_qt_bin "${_remoteflash_qmake}" DIRECTORY)
-  foreach(deploy_target remoteflash_client remoteflash)
+  foreach(deploy_target remoteflash_client)
     add_custom_command(TARGET ${deploy_target} POST_BUILD
       COMMAND "${_remoteflash_qt_bin}/windeployqt.exe" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --verbose 0
               --no-translations --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw --no-compiler-runtime
@@ -108,13 +97,4 @@ if(WIN32)
               "$<TARGET_FILE_DIR:${deploy_target}>/tls"
     )
   endforeach()
-
-  # Everything the control center needs at runtime sits next to it: remoteflash,
-  # remoteflash_client (same output dir already) and remoteflash_host (copied here).
-  if(TARGET remoteflash_host)
-    add_custom_target(remoteflash_client_runtime ALL
-      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:remoteflash_host>" "$<TARGET_FILE_DIR:remoteflash>/remoteflash_host.exe"
-    )
-    add_dependencies(remoteflash_client_runtime remoteflash remoteflash_host)
-  endif()
 endif()
