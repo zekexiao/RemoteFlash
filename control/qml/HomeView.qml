@@ -13,6 +13,8 @@ Item {
     property string clipboardText: ""  // bound by the shell's copy helper
     property string initialTarget: ""
     property string initialPin: ""
+    property bool pinHidden: false
+    property bool permPinHidden: true
 
     signal connectRequested(string target, string pin)
     signal copyRequested(string text)
@@ -132,7 +134,9 @@ Item {
                             spacing: 10
 
                             Text {
-                                text: view.backend.pin
+                                // Masked display is cosmetic only; the copy
+                                // button below always copies the real PIN.
+                                text: pinHidden ? "••••••" : view.backend.pin
                                 color: Geist.ink
                                 font.pixelSize: 24
                                 font.weight: Font.Bold
@@ -143,6 +147,75 @@ Item {
                             CopyLink {
                                 copyText: view.backend.pin
                                 onCopyRequested: view.copyRequested(copyText)
+                            }
+
+                            GeistButton {
+                                text: pinHidden ? "显示" : "隐藏"
+                                flat: true
+                                onClicked: pinHidden = !pinHidden
+                            }
+
+                            GeistButton {
+                                // Burns the current temporary PIN immediately:
+                                // the host rotates and prints the new one.
+                                text: "刷新"
+                                flat: true
+                                onClicked: view.backend.rotatePin()
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    radius: 6
+                    color: Geist.pageBg
+                    border.color: Geist.line
+                    implicitHeight: permColumn.implicitHeight + 20
+
+                    ColumnLayout {
+                        id: permColumn
+                        anchors.centerIn: parent
+                        width: parent.width - 24
+                        spacing: 6
+
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "长期密码（可选，不会自动更换）"
+                            color: Geist.inkTertiary
+                            font.pixelSize: 11
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            GeistField {
+                                id: permPinField
+                                Layout.fillWidth: true
+                                placeholderText: "4-32 个字符，留空则不启用"
+                                font.family: "Consolas"
+                                maximumLength: 32
+                                echoMode: permPinHidden ? TextInput.Password : TextInput.Normal
+                                selectByMouse: true
+                                text: view.settings.savedPermanentPin
+                            }
+
+                            GeistButton {
+                                text: permPinHidden ? "显示" : "隐藏"
+                                flat: true
+                                onClicked: permPinHidden = !permPinHidden
+                            }
+
+                            GeistButton {
+                                text: "应用"
+                                flat: true
+                                enabled: permPinField.text !== view.settings.savedPermanentPin
+                                         && (permPinField.text.length === 0 || permPinField.text.length >= 4)
+                                onClicked: {
+                                    view.settings.savedPermanentPin = permPinField.text;
+                                    view.backend.setPermanentPinLive(permPinField.text);
+                                }
                             }
                         }
                     }
@@ -175,8 +248,8 @@ Item {
                         shareError.text = "";
                         view.backend.start(view.settings.savedHostPort, view.settings.savedFps, view.settings.savedBitrate,
                                            view.settings.savedCodecIndex === 0 ? "hevc" : "h264",
-                                           view.settings.savedMonitor, view.settings.savedAdaptive, "", view.settings.savedRelay,
-                                           view.settings.savedForceRelay);
+                                           view.settings.savedMonitor, view.settings.savedAdaptive, view.settings.savedPermanentPin,
+                                           view.settings.savedRelay, view.settings.savedForceRelay);
                     }
                 }
             }
@@ -215,15 +288,13 @@ Item {
 
                 Item { height: 2 }
 
-                FieldLabel { text: "配对 PIN" }
+                FieldLabel { text: "密码" }
                 GeistField {
                     id: clientPinField
                     Layout.fillWidth: true
-                    placeholderText: "6 位数字"
+                    placeholderText: "临时 PIN 或长期密码"
                     font.family: "Consolas"
-                    maximumLength: 6
-                    inputMethodHints: Qt.ImhDigitsOnly
-                    validator: RegularExpressionValidator { regularExpression: /\d{0,6}/ }
+                    maximumLength: 32
                     selectByMouse: true
                     text: view.initialPin
                 }
@@ -243,7 +314,7 @@ Item {
                     Layout.fillWidth: true
                     text: "连接"
                     primary: true
-                    enabled: addressField.text.trim().length > 0 && clientPinField.text.length === 6
+                    enabled: addressField.text.trim().length > 0 && clientPinField.text.length >= 4
                     onClicked: {
                         clientError.text = "";
                         view.connectRequested(addressField.text.trim(), clientPinField.text);

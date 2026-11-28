@@ -29,6 +29,7 @@ Item {
         property bool savedAdaptive: true
         property string savedRelay: ""
         property bool savedForceRelay: false
+        property string savedPermanentPin: ""
     }
 
     HostProcess {

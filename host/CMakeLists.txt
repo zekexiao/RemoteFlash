@@ -6,6 +6,7 @@ add_executable(remoteflash_host
   device_id.cpp
   clipboard_sync.cpp
   file_receiver.cpp
+  passwords.cpp
   dxgi_capture.cpp
   nv12_converter.cpp
   ffmpeg_encoder.cpp

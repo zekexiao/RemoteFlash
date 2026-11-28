@@ -17,6 +17,7 @@
 #include "remoteflash/uv_socket.h"
 
 struct ClipboardState;
+class Passwords;
 
 using namespace remoteflash;
 
@@ -101,5 +102,5 @@ constexpr uint64_t kClientTimeoutUs = 3'000'000;
 
 
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
-                   std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, const std::string& pin,
+                   std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, Passwords& passwords,
                    std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip);

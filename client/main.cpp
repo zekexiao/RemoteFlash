@@ -22,7 +22,8 @@ int main(int argc, char* argv[]) {
     remoteflashcli::addConnectOptions(parser);
     parser.process(app);
     const remoteflashcli::ConnectArgs args = remoteflashcli::connectArgsFrom(parser);
-    if (!args.pinProvided || args.pin.size() != 6)
+    // 4-32 chars: the 6-digit temporary PIN or a free-form permanent password.
+    if (!args.pinProvided || args.pin.size() < 4 || args.pin.size() > 32)
         parser.showHelp(2);
 
 #ifdef Q_OS_WIN

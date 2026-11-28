@@ -230,3 +230,36 @@ moved, not restructured. The netLoop/networkThread functions still run on their
 own threads but only set up the callbacks and park: their frames hold the session
 state the callbacks close over, so the state machines (hole punching, relay
 upgrade, encryption handshake, reassembly) are untouched single-threaded code.
+
+
+## Passwords: temporary + permanent
+
+Two password kinds authenticate sessions (the password is a key-derivation
+input, not a verifier - see the crypto section):
+
+- **Temporary PIN** (always 6 digits): owned by the host, persisted in
+  %APPDATA%/remoteflash/pin.dat, rotates after its first successful use
+  (one-time-use), when the local date changes, or on manual refresh. Rotations
+  print `pairing PIN: xxxxxx` on stdout in the same format as startup, so the
+  control center picks them up with zero extra plumbing. `--pin` overrides the
+  whole lifecycle (fixed value, no rotation - standalone/testing).
+- **Permanent password** (4-32 chars, optional): owned by the control center
+  (QSettings), never rotates. Passed to the host as `--pin2` at launch and
+  updatable live. It never reaches the relay master - the rendezvous
+  registration always uses the 6-digit temp PIN (kPinSize is a fixed wire
+  field). Direct and ID-mode connections authenticate with it fine.
+
+Host control channel: the control center talks to its host child over stdin,
+one command per line: `rotate` (fresh temp PIN) and `pin2 <password>` /
+`pin2` (set/clear permanent). host/passwords.cpp is the lifecycle owner.
+
+Multi-password handshake: the PIN mixes into the X25519 key derivation, so
+the host cannot know which password a client used before decrypting. At hello
+time it derives session keys for every valid password (two at most); if the
+first encrypted control packet fails with the primary keys it tries the
+alternates and promotes whichever decrypts. Only the first packet of a
+session ever takes the fallback path. Rotation-on-use fires when the winning
+key material came from the temp PIN.
+
+The client neither knows nor cares which kind it was given - 4-32 chars are
+accepted everywhere (was: exactly 6 digits).

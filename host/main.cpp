@@ -26,6 +26,9 @@ extern "C" {
 #include "host_network.h"
 #include "input_inject.h"
 #include "nv12_converter.h"
+#include "passwords.h"
+
+#include <iostream>
 #include "shared_state.h"
 #include "remoteflash/adaptive.h"
 #include "remoteflash/clock.h"
@@ -62,6 +65,7 @@ struct Options {
     int monitor = 0;
     bool adaptive = true;
     std::string pin;
+    std::string pin2;
     std::string relay;
     std::string id;
     bool forceRelay = false;
@@ -89,6 +93,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
                 return false;
         } else if (a == "--pin" && v)
             o.pin = argv[++i];
+        else if (a == "--pin2" && v)
+            o.pin2 = argv[++i];
         else if (a == "--relay" && v)
             o.relay = argv[++i];
         else if (a == "--id" && v)
@@ -144,12 +150,30 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "libsodium initialization failed\n");
         return 1;
     }
-    if (opt.pin.empty()) {
-        opt.pin = std::to_string(cryptoRandomUniform(1'000'000));
-        while (opt.pin.size() < 6)
-            opt.pin.insert(opt.pin.begin(), '0');
+    Passwords passwords;
+    passwords.init(opt.pin);
+    passwords.setPermanentPin(opt.pin2);
+    const auto initialPins = passwords.validPins();
+    for (const auto& p : initialPins) {
+        if (p.isTemp)
+            std::printf("pairing PIN: %s\n", p.value.c_str());
     }
-    std::printf("pairing PIN: %s\n", opt.pin.c_str());
+    // The control center talks to us over stdin: "rotate" hands out a fresh
+    // temp PIN, "pin2 <password>" sets or clears the permanent one live.
+    std::thread stdinThread([&passwords] {
+        std::string line;
+        while (std::getline(std::cin, line)) {
+            if (line == "rotate") {
+                if (const std::string rotated = passwords.rotateTemp(); !rotated.empty())
+                    std::printf("pairing PIN: %s\n", rotated.c_str());
+            } else if (line.rfind("pin2 ", 0) == 0) {
+                passwords.setPermanentPin(line.substr(5));
+            } else if (line == "pin2") {
+                passwords.setPermanentPin("");
+            }
+        }
+    });
+    stdinThread.detach();
 
     std::string deviceId = opt.id;
     if (deviceId.empty())
@@ -188,7 +212,7 @@ int main(int argc, char** argv) {
     std::atomic<uint64_t> videoSeq{0};
     SendStore* storePtr = &store;
     std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session, std::ref(videoSeq),
-                    capture.monitorRect(), std::cref(hostKeys), std::cref(opt.pin), relayEp, deviceId, opt.forceRelay,
+                    capture.monitorRect(), std::cref(hostKeys), std::ref(passwords), relayEp, deviceId, opt.forceRelay,
                     std::ref(clipState));
 
     Nv12Converter converter;

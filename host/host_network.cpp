@@ -14,6 +14,7 @@
 #include "device_id.h"
 #include "file_receiver.h"
 #include "input_inject.h"
+#include "passwords.h"
 #include "shared_state.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/packetizer.h"
@@ -22,7 +23,7 @@
 #include "remoteflash/replay_window.h"
 
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
-                   std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, const std::string& pin,
+                   std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, Passwords& passwords,
                    std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip) {
     uint8_t plain[kMaxDatagram + 64];
     uint64_t seq = 0;
@@ -31,6 +32,17 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     SessionKeys keys;
     CryptoKey clientPublic{};
     bool haveKeys = false;
+    // Alternate session keys, one per additional valid PIN. The PIN is a key
+    // derivation input rather than a verifier, so the only way to learn which
+    // password a client used is to try decrypting with each. Candidates are
+    // few (temp + at most one permanent), and only the first encrypted packet
+    // of a session ever takes the fallback path.
+    struct PinCandidate {
+        SessionKeys keys;
+        bool isTemp = false;
+    };
+    std::vector<PinCandidate> altKeys;
+    bool sessionUsedTempPin = false;
     ReplayWindow controlReplay;
 
     auto sendPayload = [&](const Endpoint& to, std::span<const uint8_t> payload, bool encrypt) {
@@ -139,15 +151,25 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     // create a NAT mapping the relay cannot use to reach back in.
     uint64_t lastRegisterUs = 0;
     int consecutiveCollisions = 0;
+    uint64_t lastDailyCheckUs = 0;
     auto sendRegistration = [&] {
+        const uint64_t now = nowUs();
+        if (now - lastDailyCheckUs >= 60'000'000) {
+            lastDailyCheckUs = now;
+            if (const std::string rotated = passwords.rotateTempIfStale(); !rotated.empty())
+                std::printf("pairing PIN: %s\n", rotated.c_str());
+        }
         if (!relayEp)
             return;
-        const uint64_t now = nowUs();
         if (now - lastRegisterUs < 10'000'000)
             return;
         lastRegisterUs = now;
         uint8_t msg[24];
-        const size_t n = remoteflash::relay::writeRegister(msg, deviceId.c_str(), pin.c_str());
+        const auto pins = passwords.validPins();
+        const auto tempIt = std::find_if(pins.begin(), pins.end(), [](const Passwords::Pin& p) { return p.isTemp; });
+        if (tempIt == pins.end() || tempIt->value.size() != remoteflash::relay::kPinSize)
+            return;
+        const size_t n = remoteflash::relay::writeRegister(msg, deviceId.c_str(), tempIt->value.c_str());
         sock.send(*relayEp, {msg, n});
     };
 
@@ -348,7 +370,24 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             // While an encrypted session is live, plaintext key changes are
             // ignored; a returning client retries until the session timeout.
             const bool newSession = !haveKeys || clientPublic != hello.publicKey;
-            if (!alreadyEncrypted && deriveServerSessionKeys(keys, hostKeys, hello.publicKey, pin)) {
+            if (!alreadyEncrypted) {
+                altKeys.clear();
+                sessionUsedTempPin = false;
+                bool derived = false;
+                for (const auto& candidate : passwords.validPins()) {
+                    SessionKeys ck;
+                    if (!deriveServerSessionKeys(ck, hostKeys, hello.publicKey, candidate.value))
+                        continue;
+                    if (!derived) {
+                        keys = ck;
+                        sessionUsedTempPin = candidate.isTemp;
+                        derived = true;
+                    } else {
+                        altKeys.push_back({ck, candidate.isTemp});
+                    }
+                }
+                if (!derived)
+                    return;
                 clientPublic = hello.publicKey;
                 haveKeys = true;
                 if (newSession)
@@ -367,7 +406,20 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
 
         if (!haveKeys)
             return;
-        const size_t plainLen = decryptDatagram(plain, {buf, n}, keys.rx);
+        size_t plainLen = decryptDatagram(plain, {buf, n}, keys.rx);
+        if (!plainLen && !altKeys.empty()) {
+            // Perhaps the client authenticated with a different valid password
+            // than the first candidate. Promote whichever key material decrypts.
+            for (const auto& alt : altKeys) {
+                const size_t altLen = decryptDatagram(plain, {buf, n}, alt.keys.rx);
+                if (altLen) {
+                    keys = alt.keys;
+                    sessionUsedTempPin = alt.isTemp;
+                    plainLen = altLen;
+                    break;
+                }
+            }
+        }
         if (!plainLen)
             return;
         {
@@ -376,6 +428,15 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 std::printf("encrypted control channel established\r\n");
             state.encrypted = true;
             state.txKey = keys.tx;
+        }
+        if (sessionUsedTempPin) {
+            // One-time-use semantics: the temp PIN has now authenticated a
+            // session, so it expires. Already-derived session keys are
+            // unaffected; the next handshake needs the new PIN.
+            sessionUsedTempPin = false;
+            altKeys.clear();
+            if (const std::string rotated = passwords.rotateTempAfterUse(); !rotated.empty())
+                std::printf("pairing PIN: %s\n", rotated.c_str());
         }
 
         ByteReader r({plain, plainLen});

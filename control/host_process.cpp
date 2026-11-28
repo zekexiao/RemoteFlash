@@ -100,13 +100,11 @@ QString HostProcess::resolveExecutable() const {
 }
 
 bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                        const QString& pin, const QString& relay, bool forceRelay) {
+                        const QString& permanentPin, const QString& relay, bool forceRelay) {
     if (running_ || process_.state() != QProcess::NotRunning)
         return true;
 
-    const bool pinValid = pin.isEmpty() || (pin.size() == 6 && std::all_of(pin.begin(), pin.end(), [](QChar c) {
-                                               return c.isDigit();
-                                           }));
+    const bool pinValid = permanentPin.isEmpty() || (permanentPin.size() >= 4 && permanentPin.size() <= 32);
     if (port <= 0 || port > 65535 || fps <= 0 || fps > 1000 || bitrateMbps <= 0 || monitor < 0 || !pinValid ||
         (codec != QStringLiteral("hevc") && codec != QStringLiteral("h264"))) {
         appendLog(QStringLiteral("[界面] 参数无效，未启动后台"));
@@ -126,8 +124,12 @@ bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec
                      QStringLiteral("--monitor"), QString::number(monitor)};
     if (!adaptive)
         args << QStringLiteral("--no-adaptive");
-    if (!pin.isEmpty())
-        args << QStringLiteral("--pin") << pin;
+    // No --pin here on purpose: the host owns its temporary-PIN lifecycle
+    // (persistence, rotation) and prints it on stdout. The permanent password
+    // is the control center's contribution and goes in as --pin2.
+    if (!permanentPin.isEmpty())
+        args << QStringLiteral("--pin2") << permanentPin;
+    permanentPin_ = permanentPin;
     if (!relay.isEmpty())
         args << QStringLiteral("--relay") << relay;
     if (forceRelay)
@@ -151,6 +153,22 @@ void HostProcess::stop() {
     expectStop_ = true;
     appendLog(QStringLiteral("[界面] 停止后台进程"));
     process_.kill();
+}
+
+void HostProcess::rotatePin() {
+    if (process_.state() == QProcess::NotRunning)
+        return;
+    process_.write("rotate\n");
+}
+
+void HostProcess::setPermanentPinLive(const QString& pin) {
+    permanentPin_ = pin;
+    if (process_.state() == QProcess::NotRunning)
+        return;
+    if (pin.isEmpty())
+        process_.write("pin2\n");
+    else
+        process_.write("pin2 " + pin.toUtf8() + "\n");
 }
 
 void HostProcess::clearLog() {
