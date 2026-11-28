@@ -474,10 +474,8 @@ void StreamClient::netLoop() {
                 std::memcpy(blob.data() + 1, text.data(), text.size());
                 if (rtx.queue(blob)) {
                     textOut_.pop_front();
-                    std::fprintf(stderr, "textinput queued %zu bytes\n", text.size());
                 } else {
                     textOut_.clear();  // same drop policy; keystrokes must never stall the layer
-                    std::fprintf(stderr, "textinput DROPPED: reliable window full\n");
                 }
             }
         }

@@ -298,3 +298,17 @@ accepted everywhere (was: exactly 6 digits).
   real hardware before treating any color issue as a product bug.
 - PowerShell reads files as GBK by default: UTF-8 Kotlin/C++ sources display as
   mojibake in Get-Content but are fine on disk. Verify with python -X utf8 instead.
+- Android native stderr is invisible in logcat: fprintf(stderr) instrumentation
+  in shared session/core code produces NOTHING on Android. Use __android_log_print
+  for Android-side visibility, or reproduce the scenario with the desktop client
+  on loopback where stderr works.
+- Desktop client CLI requires --host/--password flags (no positional args) and
+  the password must pass the 4-32 char validation or the client prints usage and
+  exits silently. A test that "shows no output" may simply be a client that never
+  started - always verify the process actually connected before drawing conclusions
+  from missing log lines. Several hours of "reliable channel broken" debugging
+  traced back to exactly this measurement artifact; the channel was never broken.
+- adb shell input text types through composition/commit batches, which exercises
+  the keyboard diff sync in ways real IME typing does not. Transient composition
+  states currently get synced as text (host sees intermediate characters). If real
+  IME testing shows garbage, gate the sync on composition == null in SessionScreen.

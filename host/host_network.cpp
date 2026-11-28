@@ -526,7 +526,6 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             if (complete && !complete->empty() &&
                 static_cast<ReliableApp>((*complete)[0]) == ReliableApp::TextInput) {
                 std::string utf8(reinterpret_cast<const char*>(complete->data() + 1), complete->size() - 1);
-                std::fprintf(stderr, "textinput recv %zu bytes\n", utf8.size());
                 const std::wstring wide = utf8ToWide(utf8);
                 if (!wide.empty())
                     injectUnicodeText(wide.data(), wide.size());
