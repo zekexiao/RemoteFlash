@@ -1,0 +1,144 @@
+name: build-android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    env:
+      FLUTTER_VERSION: 3.47.5
+      # Flutter 3.47.5's default Android toolchain (compileSdk 36).
+      ANDROID_NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$android_home" ]; then
+            echo "Neither ANDROID_HOME nor ANDROID_SDK_ROOT is set" >&2
+            exit 1
+          fi
+          echo "ANDROID_HOME=$android_home" >> "$GITHUB_ENV"
+
+          sdkmanager="$android_home/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager" ]; then
+            sdkmanager=$(command -v sdkmanager || true)
+          fi
+          if [ -z "$sdkmanager" ]; then
+            echo "sdkmanager not found" >&2
+            exit 1
+          fi
+
+          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$sdkmanager" "platforms;android-36" "ndk;${ANDROID_NDK_VERSION}"
+
+      - name: Cache Android vcpkg dependencies
+        uses: actions/cache@v4
+        with:
+          path: mobile/vcpkg_installed
+          key: vcpkg-${{ hashFiles('vcpkg.json') }}-arm64-android-${{ env.ANDROID_NDK_VERSION }}
+
+      - name: Setup vcpkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=$(jq -r '."builtin-baseline"' vcpkg.json)
+          if [ -z "$baseline" ] || [ "$baseline" = "null" ]; then
+            echo "vcpkg.json is missing builtin-baseline" >&2
+            exit 1
+          fi
+
+          vcpkg_root="$RUNNER_TEMP/vcpkg"
+          mkdir -p "$vcpkg_root"
+          git -C "$vcpkg_root" init -q
+          git -C "$vcpkg_root" remote add origin https://github.com/microsoft/vcpkg.git
+          git -C "$vcpkg_root" fetch --depth 1 origin "$baseline"
+          git -C "$vcpkg_root" checkout -q --detach FETCH_HEAD
+          "$vcpkg_root/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_CI_ROOT=$vcpkg_root" >> "$GITHUB_ENV"
+
+      - name: Build Android native dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}"
+          test -f "$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+
+          # Run from the vcpkg checkout so the repository manifest does not put
+          # vcpkg into manifest mode; the Android APK only needs these two libs.
+          cd "$VCPKG_CI_ROOT"
+          ./vcpkg install libsodium libuv \
+            --triplet arm64-android \
+            --x-install-root="$GITHUB_WORKSPACE/mobile/vcpkg_installed" \
+            --clean-after-build
+
+      - name: Configure Flutter Android paths
+        shell: bash
+        working-directory: mobile/flutter_app/android
+        run: |
+          set -euo pipefail
+          flutter_root=$(flutter --version --machine | jq -r '.flutterRoot')
+          printf 'flutter.sdk=%s\nsdk.dir=%s\n' "$flutter_root" "$ANDROID_HOME" > local.properties
+
+      - name: Flutter dependencies
+        shell: bash
+        working-directory: mobile/flutter_app
+        run: flutter pub get
+
+      - name: Flutter tests
+        shell: bash
+        working-directory: mobile/flutter_app
+        run: flutter test
+
+      - name: Build release APK
+        shell: bash
+        working-directory: mobile/flutter_app
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Package APK
+        shell: bash
+        working-directory: mobile/flutter_app
+        run: |
+          set -euo pipefail
+          hash=$(git rev-parse --short HEAD)
+          apk="build/app/outputs/flutter-apk/app-release.apk"
+          out="remoteflash-alpha-${hash}.apk"
+          test -f "$apk"
+          cp "$apk" "$out"
+          sha256sum "$out" > "$out.sha256"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: remoteflash-alpha-android
+          path: |
+            mobile/flutter_app/remoteflash-alpha-*.apk
+            mobile/flutter_app/remoteflash-alpha-*.apk.sha256
+          retention-days: 30
