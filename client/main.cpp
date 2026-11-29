@@ -7,6 +7,9 @@
 #include <QQuickWindow>
 #include <QSystemTrayIcon>
 
+#include <iostream>
+#include <string>
+
 #include "connect_args.h"
 #include "qt_log.h"
 #include "remoteflash/log.h"
@@ -27,7 +30,14 @@ int main(int argc, char* argv[]) {
     parser.addHelpOption();
     remoteflashcli::addConnectOptions(parser);
     parser.process(app);
-    const remoteflashcli::ConnectArgs args = remoteflashcli::connectArgsFrom(parser);
+    remoteflashcli::ConnectArgs args = remoteflashcli::connectArgsFrom(parser);
+    if (parser.isSet(QStringLiteral("password-stdin"))) {
+        std::string line;
+        std::getline(std::cin, line);
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
+            line.pop_back();
+        args.password = QString::fromUtf8(line.c_str(), static_cast<qsizetype>(line.size()));
+    }
     // 4-32 chars: the 6-char rotating temporary password or a free-form permanent one.
     if (!args.passwordProvided || args.password.size() < 4 || args.password.size() > 32)
         parser.showHelp(2);

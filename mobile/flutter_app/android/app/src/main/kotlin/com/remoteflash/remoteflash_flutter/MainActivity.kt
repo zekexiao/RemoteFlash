@@ -1,11 +1,19 @@
 package com.remoteflash.remoteflash_flutter
 
 import android.media.MediaCodecList
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import android.view.Surface
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.view.TextureRegistry
 import io.flutter.plugin.common.MethodChannel
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
 
 // JNI shim entry point - everything except surface passing travels through
 // dart:ffi directly; a Surface jobject cannot cross that boundary.
@@ -39,6 +47,7 @@ class MainActivity : FlutterActivity() {
                     val surf = Surface(entry.surfaceTexture())
                     textureEntry = entry
                     surface = surf
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     NativeBridge.setSurface(handle, surf)
                     result.success(entry.id())
                 }
@@ -50,6 +59,31 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "filesDir" -> result.success(filesDir.absolutePath)
+                // Keystore-backed AES-256-GCM for secrets at rest (recents
+                // passwords). Output is base64 of 12-byte IV || ciphertext.
+                "encrypt" -> {
+                    try {
+                        val plain = (call.arguments as? String)?.toByteArray(Charsets.UTF_8)
+                            ?: throw IllegalArgumentException("string argument required")
+                        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                        cipher.init(Cipher.ENCRYPT_MODE, keystoreKey())
+                        val out = cipher.iv + cipher.doFinal(plain)
+                        result.success(Base64.encodeToString(out, Base64.NO_WRAP))
+                    } catch (e: Exception) {
+                        result.error("crypto", e.message, null)
+                    }
+                }
+                "decrypt" -> {
+                    try {
+                        val blob = Base64.decode(call.arguments as? String
+                            ?: throw IllegalArgumentException("string argument required"), Base64.NO_WRAP)
+                        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                        cipher.init(Cipher.DECRYPT_MODE, keystoreKey(), GCMParameterSpec(128, blob, 0, 12))
+                        result.success(String(cipher.doFinal(blob, 12, blob.size - 12), Charsets.UTF_8))
+                    } catch (e: Exception) {
+                        result.error("crypto", e.message, null)
+                    }
+                }
                 // kCodecCap bitmask: bit0 h264, bit1 hevc. Hardware decoders
                 // win; software is advertised only when no hardware exists.
                 "queryCodecCaps" -> {
@@ -76,7 +110,25 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun keystoreKey(): javax.crypto.SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getEntry("remoteflash_recents", null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(
+                "remoteflash_recents",
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return gen.generateKey()
+    }
+
     private fun releaseTexture() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         surface?.release()
         surface = null
         textureEntry?.release()

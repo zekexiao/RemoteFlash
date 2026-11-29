@@ -33,7 +33,7 @@ Item {
         clientPortField.text = String(settings.savedClientPort);
         relayField.text = settings.savedRelay;
         forceRelayBox.checked = settings.savedForceRelay;
-        permPasswordField.text = settings.savedPermanentPassword;
+        permPasswordField.text = settings.permanentPassword();
         tempModeBox.currentIndex = Math.max(0, Math.min(1, settings.savedTempPasswordMode));
     }
 
@@ -48,14 +48,18 @@ Item {
         settings.savedRelay = relayField.text.trim();
         settings.savedForceRelay = forceRelayBox.checked;
         const perm = permPasswordField.text;
-        if ((perm.length === 0 || perm.length >= 4) && perm !== settings.savedPermanentPassword) {
-            settings.savedPermanentPassword = perm;
+        if ((perm.length === 0 || perm.length >= 4) && perm !== settings.permanentPassword()) {
+            settings.setPermanentPassword(perm);
             backend.setPermanentPasswordLive(perm);
         }
         if (tempModeBox.currentIndex !== settings.savedTempPasswordMode) {
             settings.savedTempPasswordMode = tempModeBox.currentIndex;
             backend.setTempPasswordModeLive(tempModeBox.currentIndex);
         }
+        backend.applyConfig(settings.savedHostPort, settings.savedFps, settings.savedBitrate,
+                            settings.savedCodecIndex === 0 ? "hevc" : "h264",
+                            settings.savedMonitor, settings.savedAdaptive, settings.permanentPassword(),
+                            settings.savedRelay, settings.savedForceRelay, settings.savedTempPasswordMode);
     }
 
     Flickable {

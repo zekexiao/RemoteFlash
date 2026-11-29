@@ -139,6 +139,7 @@ private:
     bool forceRelay_ = false;
     QString statsText_;
     bool connected_ = false;
+    bool connectedEventEmitted_ = false;
     int decodedFps_ = 0;
     double bitrateMbps_ = 0.0;
     double rttMs_ = -1.0;

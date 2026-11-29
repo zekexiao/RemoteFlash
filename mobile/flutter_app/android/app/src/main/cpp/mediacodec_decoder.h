@@ -12,7 +12,7 @@ struct ANativeWindow;
 namespace remoteflash {
 
 // Hardware video decoder backed by Android MediaCodec. Output is configured
-// straight onto the ANativeWindow of the app's SurfaceView, so decoded
+// straight onto the ANativeWindow of the Flutter external texture's Surface, so decoded
 // pictures never touch the CPU: the codec renders them into the surface and
 // the compositor picks them up there - zero copies end to end.
 //
@@ -52,13 +52,19 @@ public:
     // latency accounting).
     FeedResult decode(const CompleteFrame& in, const std::function<void(uint64_t captureTsUs)>& onOutput);
 
-private:
+    // Drains whatever output is ready without feeding; for every output
+    // buffer released to the surface, onOutput fires as in decode().
     bool drain(const std::function<void(uint64_t captureTsUs)>& onOutput);
 
+    // Input frames queued whose output has not been released yet.
+    int pending() const { return pending_; }
+
+private:
     AMediaCodec* codec_ = nullptr;
     Codec codecType_ = Codec::Hevc;
     int width_ = 0;
     int height_ = 0;
+    int pending_ = 0;
 };
 
 }  // namespace remoteflash

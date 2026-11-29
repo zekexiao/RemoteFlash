@@ -42,19 +42,12 @@ extern "C" {
 using namespace remoteflash;
 using Microsoft::WRL::ComPtr;
 
-std::atomic<bool> g_run{true};
-
-// Client-driven session configuration (SessionConfig reliable message). Zero
-// means "no client preference"; the host's own configured limits always stay
-// the upper bound. Clipboard sync can be disabled per session.
-std::atomic<uint32_t> g_clientCapBitrateMbps{0};
-std::atomic<int> g_clientCapFps{0};
-std::atomic<bool> g_clipEnabled{false};  // until client config arrives
+HostSharedState g_shared;
 
 namespace {
 
 BOOL WINAPI onConsoleCtrl(DWORD) {
-    g_run = false;
+    g_shared.run = false;
     return TRUE;
 }
 
@@ -136,105 +129,16 @@ struct FrameDeleter {
 using FramePtr = std::unique_ptr<AVFrame, FrameDeleter>;
 
 
-}  // namespace
 
-int main(int argc, char** argv) {
-    Options opt;
-    if (!parseArgs(argc, argv, opt)) {
-        remoteflash::log::error("usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
-        return 2;
-    }
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
-    remoteflash::log::init("host");
-    if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
-        SetProcessDPIAware();
-    SetConsoleCtrlHandler(onConsoleCtrl, TRUE);
-    timeBeginPeriod(1);
-
-    if (!cryptoInit()) {
-        remoteflash::log::error("libsodium initialization failed\n");
-        return 1;
-    }
-    Passwords passwords;
-    passwords.init(opt.password);
-    if (opt.tempPasswordMode == "after-use")
-        passwords.setTempPasswordMode(Passwords::TempPasswordMode::AfterUse);
-    else if (opt.tempPasswordMode == "daily")
-        passwords.setTempPasswordMode(Passwords::TempPasswordMode::Daily);
-    passwords.setPermanent(opt.permanentPassword);
-    const auto initialPasswords = passwords.validPasswords();
-    for (const auto& p : initialPasswords) {
-        if (p.isTemp)
-            remoteflash::log::info("access password: %s\n", p.value.c_str());
-    }
-    // The control center talks to us over stdin: "rotate" hands out a fresh
-    // temporary password, "permanent <password>" sets or clears the permanent
-    // one live, and "tempmode after-use|daily" switches the expiration policy.
-    std::thread stdinThread([&passwords] {
-        std::string line;
-        while (std::getline(std::cin, line)) {
-            if (line == "rotate") {
-                if (const std::string rotated = passwords.rotateTemp(); !rotated.empty())
-                    remoteflash::log::info("access password: %s\n", rotated.c_str());
-            } else if (line.rfind("permanent ", 0) == 0) {
-                passwords.setPermanent(line.substr(10));
-            } else if (line == "permanent") {
-                passwords.setPermanent("");
-            } else if (line == "tempmode after-use" || line == "tempmode daily") {
-                const auto mode = line == "tempmode daily" ? Passwords::TempPasswordMode::Daily
-                                                           : Passwords::TempPasswordMode::AfterUse;
-                passwords.setTempPasswordMode(mode);
-                remoteflash::log::info("temporary password mode: %s\n", mode == Passwords::TempPasswordMode::Daily ? "daily" : "after-use");
-            }
-        }
-    });
-    stdinThread.detach();
-
-    std::string deviceId = opt.id;
-    if (deviceId.empty())
-        deviceId = loadOrCreateDeviceId();
-    remoteflash::log::info("device id: %s\n", deviceId.c_str());
-
-    HostIdentity identity;
-    identity.valid = loadOrCreateIdentityKey(identity.pk, identity.sk);
-    if (!identity.valid)
-        remoteflash::log::warn("no host identity key - handshake signatures disabled\n");
-
+struct HostPipeline {
+    const Options& opt;
+    UvSocket& sock;
+    ClientState& state;
+    SendStore& store;
+    SendStore* storePtr;
+    const uint16_t session;
+    std::atomic<uint64_t>& videoSeq;
     DxgiCapture capture;
-    if (!capture.init(opt.monitor))
-        return 1;
-    remoteflash::log::info("capturing %s\n", capture.description().c_str());
-
-    UvSocket sock;
-
-    std::optional<Endpoint> relayEp;
-    if (!opt.relay.empty()) {
-        std::string relayHost = opt.relay;
-        uint16_t relayPort = remoteflash::relay::kDefaultPort;
-        if (const auto colon = relayHost.rfind(':'); colon != std::string::npos) {
-            relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
-            relayHost.resize(colon);
-        }
-        relayEp = Endpoint::resolve(relayHost, relayPort);
-        if (!relayEp) {
-            remoteflash::log::error("cannot resolve master %s\n", opt.relay.c_str());
-            return 1;
-        }
-        remoteflash::log::info("registering with master %s every 10s\n", relayEp->toString().c_str());
-    }
-
-    ClientState state;
-    SendStore store;
-    ClipboardState clipState;
-    std::thread clipThread(clipboardThread, std::ref(clipState));
-    // A fresh session id per run tells the client that frame ids restarted.
-    const uint16_t session = static_cast<uint16_t>(nowUs() | 1);
-    std::atomic<uint64_t> videoSeq{0};
-    SendStore* storePtr = &store;
-    std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session, std::ref(videoSeq),
-                    capture.monitorRect(), std::ref(passwords), relayEp, deviceId, opt.forceRelay, std::ref(clipState),
-                    std::cref(identity));
-
     Nv12Converter converter;
     FfmpegEncoder encoder;
     FramePtr lastFrame;
@@ -247,29 +151,15 @@ int main(int argc, char** argv) {
     // dropped; the client re-asks on its own schedule.
     uint64_t lastKeyProducedUs = 0;
     uint64_t lastEncoderReinitUs = 0;
-    const auto consumeKeyRequest = [&](uint64_t ts) {
-        if (!std::exchange(pendingKey, false))
-            return false;
-        const uint64_t ref = std::max(lastKeyProducedUs, lastEncoderReinitUs);
-        if (ref != 0 && ts - ref < 400'000)
-            return false;
-        lastKeyProducedUs = ts;
-        return true;
-    };
     bool hadClient = false;
     uint32_t nextFrameId = 0;
     std::optional<uint32_t> lastSentId;
     uint64_t lastSendUs = 0, lastHealUs = 0, lastCaptureUs = 0, nextSendUs = 0;
-    const uint64_t maxBitrate = static_cast<uint64_t>(opt.bitrateMbps) * 1'000'000;
-    AdaptiveConfig adaptiveCfg;
-    adaptiveCfg.maxBitrate = maxBitrate;
-    adaptiveCfg.initialBitrate = std::min<uint64_t>(maxBitrate, 8'000'000);
-    adaptiveCfg.maxFps = opt.fps;
-    adaptiveCfg.minFps = std::min(30, opt.fps);
-    AdaptiveController adaptive(adaptiveCfg);
-    uint64_t targetBitrate = opt.adaptive ? adaptive.bitrate() : maxBitrate;
-    int targetFps = opt.fps;
-    uint64_t frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
+    const uint64_t maxBitrate;
+    AdaptiveController adaptive;
+    uint64_t targetBitrate;
+    int targetFps;
+    uint64_t frameIntervalUs;
     EncoderConfig encoderCfg;
     uint64_t encoderBitrate = 0;
     int encoderFps = 0;
@@ -279,39 +169,59 @@ int main(int argc, char** argv) {
     uint64_t statFrames = 0, statBytes = 0, statEncodeUs = 0, statSendFailures = 0, statConvertUs = 0,
              statStartUs = nowUs();
 
-    const auto reinitEncoder = [&] {
-        // FFmpeg's AMF wrapper ignores live bitrate changes. Reopening only
-        // the encoder/converter keeps the DXGI duplication session alive; the
-        // first submitted frame is forced to IDR so the decoder resynchronizes.
-        lastFrame.reset();
-        encoder.close();
-        converter.reset();
-        EncoderConfig cfg = encoderCfg;
-        cfg.bitrate = static_cast<int64_t>(targetBitrate);
-        cfg.fps = targetFps;
-        if (!converter.init(capture.device(), capture.context(), cfg.width, cfg.height, cfg.fps) ||
-            !encoder.init(capture.device(), cfg))
-            return false;
-        encoderCfg = cfg;
-        encoderBitrate = targetBitrate;
-        encoderFps = targetFps;
-        lastEncoderReinitUs = nowUs();
-        pendingKey = true;
-        remoteflash::log::info("encoder adapted: %.1f Mbps @ %d fps\n", static_cast<double>(targetBitrate) / 1e6, targetFps);
-        return true;
-    };
+    static AdaptiveConfig makeAdaptiveConfig(const Options& opt, uint64_t maxBitrate) {
+        AdaptiveConfig adaptiveCfg;
+        adaptiveCfg.maxBitrate = maxBitrate;
+        adaptiveCfg.initialBitrate = std::min<uint64_t>(maxBitrate, 8'000'000);
+        adaptiveCfg.maxFps = opt.fps;
+        adaptiveCfg.minFps = std::min(30, opt.fps);
+        return adaptiveCfg;
+    }
 
-    while (g_run) {
-        Endpoint client;
-        CryptoKey clientTxKey{};
-        bool clientEncrypted = false;
-        Feedback feedback{};
-        uint64_t feedbackSeq = 0;
+    HostPipeline(const Options& options, DxgiCapture&& capture_, UvSocket& sock_, ClientState& state_, SendStore& store_,
+                 uint16_t session_, std::atomic<uint64_t>& videoSeq_)
+        : opt(options),
+          sock(sock_),
+          state(state_),
+          store(store_),
+          storePtr(&store_),
+          session(session_),
+          videoSeq(videoSeq_),
+          capture(std::move(capture_)),
+          maxBitrate(static_cast<uint64_t>(opt.bitrateMbps) * 1'000'000),
+          adaptive(makeAdaptiveConfig(opt, maxBitrate)),
+          targetBitrate(opt.adaptive ? adaptive.bitrate() : maxBitrate),
+          targetFps(opt.fps),
+          frameIntervalUs(1'000'000 / static_cast<uint64_t>(targetFps)) {}
+
+    void run() {
+        while (g_shared.run) {
+            Endpoint client;
+            CryptoKey clientTxKey{};
+            bool clientEncrypted = false;
+            Feedback feedback{};
+            uint64_t feedbackSeq = 0;
+            if (!snapshotSession(client, clientTxKey, clientEncrypted, feedback, feedbackSeq))
+                continue;
+            updateTargets(feedback, feedbackSeq);
+            if (!adaptEncoder())
+                continue;
+            if (!ensurePipeline())
+                continue;
+            captureAndSubmit();
+            drainEncoder(client, clientTxKey);
+            printStats();
+        }
+    }
+
+    bool snapshotSession(Endpoint& client, CryptoKey& clientTxKey, bool& clientEncrypted, Feedback& feedback,
+                         uint64_t& feedbackSeq) {
         {
             std::lock_guard lk(state.m);
             const uint64_t now = nowUs();
             if (state.endpoint && now - state.lastHelloUs > kClientTimeoutUs) {
                 remoteflash::log::info("client timed out\n");
+                remoteflash::log::event("state", "listening");
                 state.endpoint.reset();
                 state.encrypted = false;
                 state.txKey = {};
@@ -341,9 +251,13 @@ int main(int argc, char** argv) {
         }
         if (!hadClient || !clientEncrypted) {
             Sleep(20);
-            continue;
+            return false;
         }
 
+        return true;
+    }
+
+    void updateTargets(const Feedback& feedback, uint64_t feedbackSeq) {
         if (opt.adaptive && feedbackSeq != seenFeedbackSeq) {
             seenFeedbackSeq = feedbackSeq;
             Feedback sample = feedback;
@@ -373,18 +287,56 @@ int main(int argc, char** argv) {
         // Client caps clamp whatever the adaptive controller (or the static
         // configuration) demands. The host's own limits were the ceiling when
         // the targets were produced, so the client can only tighten further.
-        if (const uint32_t capMbps = g_clientCapBitrateMbps.load()) {
+        if (const uint32_t capMbps = g_shared.clientCapBitrateMbps.load()) {
             const uint64_t cap = std::min<uint64_t>(maxBitrate, static_cast<uint64_t>(capMbps) * 1'000'000);
             if (targetBitrate > cap)
                 targetBitrate = cap;
         }
-        if (const int capFps = g_clientCapFps.load()) {
+        if (const int capFps = g_shared.clientCapFps.load()) {
             const int cap = std::min(opt.fps, capFps);
             if (targetFps > cap) {
                 targetFps = cap;
                 frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
             }
         }
+
+    }
+
+    bool consumeKeyRequest(uint64_t ts) {
+        if (!std::exchange(pendingKey, false))
+            return false;
+        const uint64_t ref = std::max(lastKeyProducedUs, lastEncoderReinitUs);
+        if (ref != 0 && ts - ref < 400'000)
+            return false;
+        lastKeyProducedUs = ts;
+        return true;
+
+    }
+
+    bool reinitEncoder() {
+        // FFmpeg's AMF wrapper ignores live bitrate changes. Reopening only
+        // the encoder/converter keeps the DXGI duplication session alive; the
+        // first submitted frame is forced to IDR so the decoder resynchronizes.
+        lastFrame.reset();
+        encoder.close();
+        converter.reset();
+        EncoderConfig cfg = encoderCfg;
+        cfg.bitrate = static_cast<int64_t>(targetBitrate);
+        cfg.fps = targetFps;
+        if (!converter.init(capture.device(), capture.context(), cfg.width, cfg.height, cfg.fps) ||
+            !encoder.init(capture.device(), cfg))
+            return false;
+        encoderCfg = cfg;
+        encoderBitrate = targetBitrate;
+        encoderFps = targetFps;
+        lastEncoderReinitUs = nowUs();
+        pendingKey = true;
+        remoteflash::log::info("encoder adapted: %.1f Mbps @ %d fps\n", static_cast<double>(targetBitrate) / 1e6, targetFps);
+        return true;
+
+    }
+
+    bool adaptEncoder() {
         if (pipelineReady && (targetBitrate != encoderBitrate || targetFps != encoderFps)) {
             const uint64_t now = nowUs();
             if (targetBitrate != encoderBitrate && encoder.setBitrate(static_cast<int64_t>(targetBitrate))) {
@@ -406,10 +358,14 @@ int main(int argc, char** argv) {
             if (significant && due && !reinitEncoder()) {
                 remoteflash::log::error("encoder adaptation failed, rebuilding the pipeline\n");
                 pipelineReady = false;
-                continue;
+                return false;
             }
         }
 
+        return true;
+    }
+
+    bool ensurePipeline() {
         if (pipelineReady) {
             uint8_t caps = 0;
             {
@@ -422,7 +378,7 @@ int main(int argc, char** argv) {
                     remoteflash::log::error("client cannot decode %s, renegotiating codec\n",
                                  encoderCfg.codec == Codec::Hevc ? "hevc" : "h264");
                     pipelineReady = false;
-                    continue;
+                    return false;
                 }
             }
         }
@@ -433,7 +389,7 @@ int main(int argc, char** argv) {
             converter.reset();
             if (!capture.duplicate()) {
                 Sleep(200);
-                continue;
+                return false;
             }
             // Codec negotiation: prefer the configured codec when the client
             // advertises support for it; otherwise pick the best mutual one.
@@ -467,52 +423,59 @@ int main(int argc, char** argv) {
                 !encoder.init(capture.device(), cfg)) {
                 remoteflash::log::error("failed to set up the encode pipeline, retrying\n");
                 Sleep(1000);
-                continue;
+                return false;
             }
             encoderCfg = cfg;
             encoderBitrate = targetBitrate;
             encoderFps = targetFps;
             lastEncoderReinitUs = nowUs();
+            remoteflash::log::event("state", "streaming");
             remoteflash::log::info("streaming %dx%d @ %d fps, %.1f Mbps (cap %d Mbps), %s\n", cfg.width, cfg.height, cfg.fps,
                         static_cast<double>(targetBitrate) / 1e6, opt.bitrateMbps, encoder.name().c_str());
             pipelineReady = true;
             pendingKey = true;
         }
 
-        const auto onPacket = [&](std::span<const uint8_t> data, bool key, uint64_t captureTsUs) {
-            const uint32_t id = nextFrameId++;
-            const FrameInfo info{id, key ? FrameType::Key : FrameType::Delta, encoderCfg.codec, captureTsUs};
-            store.push(info, data);
-            // Pace the fragments over the frame interval instead of bursting
-            // the whole frame into the socket at once: bursts overflow the
-            // queues of anything slower than a LAN switch.
-            const uint64_t paceRate = std::max(targetBitrate, encoderBitrate) * 5 / 4;  // 25% headroom
-            packetizeFrame(info, data, session, videoSeq, [&](std::span<const uint8_t> d) {
-                uint8_t encrypted[kMaxDatagram];
-                const size_t encryptedLen = encryptDatagram(encrypted, d, clientTxKey);
-                if (!encryptedLen) {
-                    ++statSendFailures;
-                    return;
-                }
-                const uint64_t intervalUs = static_cast<uint64_t>(encryptedLen) * 8 * 1'000'000 / paceRate;
-                uint64_t now = nowUs();
-                if (nextSendUs > now) {
-                    if (nextSendUs - now > 2000)
-                        Sleep(static_cast<DWORD>((nextSendUs - now - 1000) / 1000));
-                    while ((now = nowUs()) < nextSendUs)
-                        YieldProcessor();
-                }
-                sock.send(client, {encrypted, encryptedLen});
-                nextSendUs = std::max<uint64_t>(now, nextSendUs) + intervalUs;
-            });
-            lastSentId = id;
-            lastSendUs = nowUs();
-            ++statFrames;
-            statBytes += data.size();
-            hostBytesSinceFeedback += data.size();
-            statEncodeUs += lastSendUs - captureTsUs;
-        };
+        return true;
+    }
 
+    void sendPacket(std::span<const uint8_t> data, bool key, uint64_t captureTsUs, const Endpoint& client,
+                    const CryptoKey& clientTxKey) {
+        const uint32_t id = nextFrameId++;
+        const FrameInfo info{id, key ? FrameType::Key : FrameType::Delta, encoderCfg.codec, captureTsUs};
+        store.push(info, data);
+        // Pace the fragments over the frame interval instead of bursting
+        // the whole frame into the socket at once: bursts overflow the
+        // queues of anything slower than a LAN switch.
+        const uint64_t paceRate = std::max(targetBitrate, encoderBitrate) * 5 / 4;  // 25% headroom
+        packetizeFrame(info, data, session, videoSeq, [&](std::span<const uint8_t> d) {
+            uint8_t encrypted[kMaxDatagram];
+            const size_t encryptedLen = encryptDatagram(encrypted, d, clientTxKey);
+            if (!encryptedLen) {
+                ++statSendFailures;
+                return;
+            }
+            const uint64_t intervalUs = static_cast<uint64_t>(encryptedLen) * 8 * 1'000'000 / paceRate;
+            uint64_t now = nowUs();
+            if (nextSendUs > now) {
+                if (nextSendUs - now > 2000)
+                    Sleep(static_cast<DWORD>((nextSendUs - now - 1000) / 1000));
+                while ((now = nowUs()) < nextSendUs)
+                    YieldProcessor();
+            }
+            sock.send(client, {encrypted, encryptedLen});
+            nextSendUs = std::max<uint64_t>(now, nextSendUs) + intervalUs;
+        });
+        lastSentId = id;
+        lastSendUs = nowUs();
+        ++statFrames;
+        statBytes += data.size();
+        hostBytesSinceFeedback += data.size();
+        statEncodeUs += lastSendUs - captureTsUs;
+
+    }
+
+    void captureAndSubmit() {
         // Never wait for the encoder: submit frames as they are captured and
         // collect finished packets in between, at most 1 ms after they are ready.
         const bool busy = encoder.inFlight() > 0;
@@ -556,9 +519,18 @@ int main(int argc, char** argv) {
                 break;
             }
         }
+
+    }
+
+    void drainEncoder(const Endpoint& client, const CryptoKey& clientTxKey) {
+        const auto onPacket = [&](std::span<const uint8_t> data, bool key, uint64_t captureTsUs) {
+            sendPacket(data, key, captureTsUs, client, clientTxKey);
+        };
         if (pipelineReady && !encoder.poll(onPacket))
             pipelineReady = false;
+    }
 
+    void printStats() {
         if (const uint64_t now = nowUs(); now - statStartUs >= 1'000'000) {
             if (statFrames) {
                 const double secs = static_cast<double>(now - statStartUs) / 1e6;
@@ -577,10 +549,124 @@ int main(int argc, char** argv) {
             statFrames = statBytes = statEncodeUs = statConvertUs = 0;
             statStartUs = now;
         }
+
+    }
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Options opt;
+    if (!parseArgs(argc, argv, opt)) {
+        remoteflash::log::error("usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
+        return 2;
+    }
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    remoteflash::log::init("host");
+    if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+        SetProcessDPIAware();
+    SetConsoleCtrlHandler(onConsoleCtrl, TRUE);
+    timeBeginPeriod(1);
+
+    if (!cryptoInit()) {
+        remoteflash::log::error("libsodium initialization failed\n");
+        return 1;
+    }
+    Passwords passwords;
+    passwords.init(opt.password);
+    if (opt.tempPasswordMode == "after-use")
+        passwords.setTempPasswordMode(Passwords::TempPasswordMode::AfterUse);
+    else if (opt.tempPasswordMode == "daily")
+        passwords.setTempPasswordMode(Passwords::TempPasswordMode::Daily);
+    passwords.setPermanent(opt.permanentPassword);
+    const auto initialPasswords = passwords.validPasswords();
+    for (const auto& p : initialPasswords) {
+        if (p.isTemp) {
+            remoteflash::log::consoleOnly("access password: %s", p.value.c_str());
+            remoteflash::log::event("password", p.value.c_str());
+        }
+    }
+    // The control center talks to us over stdin: "rotate" hands out a fresh
+    // temporary password, "permanent <password>" sets or clears the permanent
+    // one live, and "tempmode after-use|daily" switches the expiration policy.
+    std::thread stdinThread([&passwords] {
+        std::string line;
+        while (std::getline(std::cin, line)) {
+            if (line == "quit") {
+                g_shared.run = false;
+            } else if (line == "rotate") {
+                if (const std::string rotated = passwords.rotateTemp(); !rotated.empty()) {
+                    remoteflash::log::consoleOnly("access password: %s", rotated.c_str());
+                    remoteflash::log::event("password", rotated.c_str());
+                }
+            } else if (line.rfind("permanent ", 0) == 0) {
+                passwords.setPermanent(line.substr(10));
+            } else if (line == "permanent") {
+                passwords.setPermanent("");
+            } else if (line == "tempmode after-use" || line == "tempmode daily") {
+                const auto mode = line == "tempmode daily" ? Passwords::TempPasswordMode::Daily
+                                                           : Passwords::TempPasswordMode::AfterUse;
+                passwords.setTempPasswordMode(mode);
+                remoteflash::log::info("temporary password mode: %s\n", mode == Passwords::TempPasswordMode::Daily ? "daily" : "after-use");
+            }
+        }
+        if (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE)
+            g_shared.run = false;  // parent-owned stdin closed: the owner died
+    });
+    stdinThread.detach();
+
+    std::string deviceId = opt.id;
+    if (deviceId.empty())
+        deviceId = loadOrCreateDeviceId();
+    remoteflash::log::info("device id: %s\n", deviceId.c_str());
+    remoteflash::log::event("device-id", deviceId.c_str());
+
+    HostIdentity identity;
+    identity.valid = loadOrCreateIdentityKey(identity.pk, identity.sk);
+    if (!identity.valid)
+        remoteflash::log::warn("no host identity key - handshake signatures disabled\n");
+
+    DxgiCapture capture;
+    if (!capture.init(opt.monitor))
+        return 1;
+    remoteflash::log::info("capturing %s\n", capture.description().c_str());
+    remoteflash::log::event("state", "capturing");
+
+    UvSocket sock;
+
+    std::optional<Endpoint> relayEp;
+    if (!opt.relay.empty()) {
+        std::string relayHost = opt.relay;
+        uint16_t relayPort = remoteflash::relay::kDefaultPort;
+        if (const auto colon = relayHost.rfind(':'); colon != std::string::npos) {
+            relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
+            relayHost.resize(colon);
+        }
+        relayEp = Endpoint::resolve(relayHost, relayPort);
+        if (!relayEp) {
+            remoteflash::log::error("cannot resolve master %s\n", opt.relay.c_str());
+            return 1;
+        }
+        remoteflash::log::info("registering with master %s every 10s\n", relayEp->toString().c_str());
+        remoteflash::log::event("relay", "registering");
     }
 
-    lastFrame.reset();
-    g_run = false;
+    ClientState state;
+    SendStore store;
+    ClipboardState clipState;
+    std::thread clipThread(clipboardThread, std::ref(clipState));
+    // A fresh session id per run tells the client that frame ids restarted.
+    const uint16_t session = static_cast<uint16_t>(nowUs() | 1);
+    std::atomic<uint64_t> videoSeq{0};
+    std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session, std::ref(videoSeq),
+                    capture.monitorRect(), std::ref(passwords), relayEp, deviceId, opt.forceRelay, std::ref(clipState),
+                    std::cref(identity));
+
+    HostPipeline pipeline(opt, std::move(capture), sock, state, store, session, videoSeq);
+    pipeline.run();
+
+    pipeline.lastFrame.reset();
+    g_shared.run = false;
     net.join();
     clipThread.join();
     timeEndPeriod(1);

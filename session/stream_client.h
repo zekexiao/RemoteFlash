@@ -16,6 +16,15 @@
 
 namespace remoteflash {
 
+enum SessionFail : int {
+    kSessionFailNone = 0,
+    kSessionFailHostKeyChanged = 1,
+    kSessionFailVersionMismatch = 2,
+    kSessionFailBadSignature = 3,
+    kSessionFailSocket = 4,
+    kSessionFailAuth = 5
+};
+
 // Counters are summed by the worker threads and drained by the UI once a second.
 struct ClientStats {
     std::atomic<uint64_t> framesDecoded{0};
@@ -36,6 +45,7 @@ struct ClientStats {
     std::atomic<uint32_t> cursorShape{0};
     std::atomic<int> videoWidth{0};
     std::atomic<int> videoHeight{0};
+    std::atomic<int> failReason{0};  // SessionFail: why the session is not up; cleared by valid traffic
 };
 
 // Platform-neutral remote session: receives the encrypted video stream,
@@ -130,6 +140,9 @@ private:
 
     UvSocket sock_;
     Endpoint host_;
+    std::string hostName_;
+    uint16_t hostPort_ = 0;
+    std::string relaySpec_;
     Endpoint relayEp_;  // remoteflash_master: control channel (lookup/pairing)
     bool relayEnabled_ = false;
     bool forceRelay_ = false;

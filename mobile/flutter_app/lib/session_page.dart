@@ -21,6 +21,7 @@ import 'package:flutter/services.dart';
 
 import 'geist.dart';
 import 'native_session.dart';
+import 'text_sync.dart';
 import 'virtual_keyboard.dart';
 
 // Windows scan codes for the structural keys a soft keyboard cannot express
@@ -99,6 +100,7 @@ class _SessionPageState extends State<SessionPage> {
     // is awaited before navigation, so the control channel is already live.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       c.setQuality(_quality.bitrateMbps, _quality.fps);
+      c.pushClipboard();
     });
   }
 
@@ -463,42 +465,14 @@ class _SessionPageState extends State<SessionPage> {
   // Diff-based keyboard sync: the host mirrors the same type/backspace
   // sequence, so transient composition text converges to exactly what the
   // IME finally commits. Skipping composition updates instead poisons the
-  // diff baseline and nothing is ever sent.
+  // diff baseline and nothing is ever sent. Everything - text, backspaces,
+  // Enter, Tab - travels as one ordered reliable text stream; the host maps
+  // the control characters to real keys.
   void _syncTypedText(String newText) {
-    var common = 0;
-    while (common < _typedSoFar.length &&
-        common < newText.length &&
-        _typedSoFar[common] == newText[common]) {
-      common++;
+    final edit = buildTextSync(_typedSoFar, newText);
+    for (final part in chunkText(edit)) {
+      c.postText(part);
     }
-    final deleted = _typedSoFar.length - common;
-    for (var i = 0; i < deleted; i++) {
-      c.key(scanBackspace, true);
-      c.key(scanBackspace, false);
-    }
-    final added = newText.substring(common);
-    final run = StringBuffer();
-    void flush() {
-      if (run.isNotEmpty) {
-        c.postText(run.toString());
-        run.clear();
-      }
-    }
-
-    for (final ch in added.split('')) {
-      if (ch == '\n') {
-        flush();
-        c.key(scanEnter, true);
-        c.key(scanEnter, false);
-      } else if (ch == '\t') {
-        flush();
-        c.key(scanTab, true);
-        c.key(scanTab, false);
-      } else {
-        run.write(ch);
-      }
-    }
-    flush();
     _typedSoFar = newText;
   }
 
@@ -716,7 +690,9 @@ class _SessionPageState extends State<SessionPage> {
                                             '${widget.controller.stats.width}x${widget.controller.stats.height} | '
                                             'rtt ${widget.controller.stats.rttMs.toStringAsFixed(1)} ms | '
                                             'dec ${widget.controller.stats.decodeMs.toStringAsFixed(1)} ms'
-                                      : '连接中…',
+                                      : (widget.controller.stats.failReason != 0
+                                          ? sessionFailMessage(widget.controller.stats.failReason)
+                                          : '连接中断，正在重连…'),
                                   style: const TextStyle(
                                     color: Color(0xFF40FF40),
                                     fontSize: 11,

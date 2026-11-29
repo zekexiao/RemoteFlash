@@ -123,6 +123,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             const bool haveDirect = state.endpoint && !(forwarderEp && *state.endpoint == *forwarderEp);
             if (!(fromRelay && haveDirect)) {
                 remoteflash::log::info("client connected: %s\r\n", from.toString().c_str());
+                remoteflash::log::event("state", "connected");
                 state.endpoint = from;
                 state.keyRequested = true;
             }
@@ -189,13 +190,16 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     // create a NAT mapping the relay cannot use to reach back in.
     uint64_t lastRegisterUs = 0;
     int consecutiveCollisions = 0;
+    bool relayRegisteredEventSent = false;
     uint64_t lastDailyCheckUs = 0;
     auto sendRegistration = [&] {
         const uint64_t now = nowUs();
         if (now - lastDailyCheckUs >= 60'000'000) {
             lastDailyCheckUs = now;
-            if (const std::string rotated = passwords.rotateTempIfStale(); !rotated.empty())
-                remoteflash::log::info("access password: %s\n", rotated.c_str());
+            if (const std::string rotated = passwords.rotateTempIfStale(); !rotated.empty()) {
+                remoteflash::log::consoleOnly("access password: %s", rotated.c_str());
+                remoteflash::log::event("password", rotated.c_str());
+            }
         }
         if (!relayEp)
             return;
@@ -254,9 +258,14 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 consecutiveCollisions = 0;
                 lastRegisterUs = 0;  // re-register immediately with the new id
                 remoteflash::log::info("device id: %s (regenerated after collision)\n", deviceId.c_str());
+                remoteflash::log::event("device-id", deviceId.c_str());
             }
         } else {
             consecutiveCollisions = 0;
+            if (!relayRegisteredEventSent) {
+                relayRegisteredEventSent = true;
+                remoteflash::log::event("relay", "registered");
+            }
         }
     };
 
@@ -546,8 +555,10 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             // date changes. Already-derived session keys are unaffected either way.
             sessionUsedTemp = false;
             altKeys.clear();
-            if (const std::string rotated = passwords.rotateTempAfterUse(); !rotated.empty())
-                remoteflash::log::info("access password: %s\n", rotated.c_str());
+            if (const std::string rotated = passwords.rotateTempAfterUse(); !rotated.empty()) {
+                remoteflash::log::consoleOnly("access password: %s", rotated.c_str());
+                remoteflash::log::event("password", rotated.c_str());
+            }
         }
 
         ByteReader r({plain, plainLen});
@@ -574,6 +585,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 std::lock_guard lk(state.m);
                 if (state.endpoint) {
                     remoteflash::log::info("client disconnected\n");
+                    remoteflash::log::event("state", "listening");
                     state.endpoint.reset();
                 }
                 state.encrypted = false;
@@ -624,10 +636,10 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 std::memcpy(&capFps, complete->data() + 5, 2);
                 const bool clipOn = ((*complete)[7] & 1) != 0;
                 if (capMbps >= 1 && capMbps <= 100)
-                    g_clientCapBitrateMbps.store(capMbps);
+                    g_shared.clientCapBitrateMbps.store(capMbps);
                 if (capFps >= 1 && capFps <= 240)
-                    g_clientCapFps.store(static_cast<int>(capFps));
-                g_clipEnabled.store(clipOn);
+                    g_shared.clientCapFps.store(static_cast<int>(capFps));
+                g_shared.clipEnabled.store(clipOn);
                 remoteflash::log::info("session config: bitrate cap %u Mbps, fps cap %u, clipboard %s\n", capMbps,
                              static_cast<unsigned>(capFps), clipOn ? "on" : "off");
             }
@@ -728,11 +740,22 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
 
     if (!sock.open(hostPort, handlePacket)) {
         remoteflash::log::error("cannot bind UDP port %u\n", hostPort);
-        g_run = false;
+        g_shared.run = false;
         return;
     }
     remoteflash::log::info("listening on UDP %u\n", hostPort);
-    while (g_run)
+    remoteflash::log::event("state", "listening");
+    while (g_shared.run)
         Sleep(50);
+    Endpoint byeTarget;
+    {
+        std::lock_guard lk(state.m);
+        if (state.endpoint && state.encrypted)
+            byeTarget = *state.endpoint;
+    }
+    if (byeTarget.ip && haveKeys) {
+        for (int i = 0; i < 3; ++i)
+            sendMessage(byeTarget, Bye{}, true);
+    }
     sock.close();
 }

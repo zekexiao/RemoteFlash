@@ -44,6 +44,7 @@ bool MediaCodecDecoder::init(Codec codec, ANativeWindow* window) {
     }
     codecType_ = codec;
     width_ = height_ = 0;
+    pending_ = 0;
     return true;
 }
 
@@ -54,6 +55,7 @@ void MediaCodecDecoder::close() {
         codec_ = nullptr;
     }
     width_ = height_ = 0;
+    pending_ = 0;
 }
 
 MediaCodecDecoder::FeedResult MediaCodecDecoder::decode(const CompleteFrame& in,
@@ -84,6 +86,7 @@ MediaCodecDecoder::FeedResult MediaCodecDecoder::decode(const CompleteFrame& in,
         LOGE("queueInputBuffer failed: %d", st);
         return FeedResult::Fatal;
     }
+    ++pending_;
     drain(onOutput);
     return FeedResult::Fed;
 }
@@ -108,6 +111,8 @@ bool MediaCodecDecoder::drain(const std::function<void(uint64_t)>& onOutput) {
         // Rendering to the configured surface: no buffer data ever leaves
         // the GPU. The timestamp round-trips the capture clock.
         AMediaCodec_releaseOutputBuffer(codec_, static_cast<size_t>(out), true);
+        if (pending_ > 0)
+            --pending_;
         if (onOutput)
             onOutput(static_cast<uint64_t>(info.presentationTimeUs));
     }

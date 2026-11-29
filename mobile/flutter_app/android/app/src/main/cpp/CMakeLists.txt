@@ -4,7 +4,7 @@ project(remoteflash_mobile CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Repo root is four directories up from this file: mobile/android/app/src/main/cpp.
+# Repo root is seven directories up from this file: mobile/flutter_app/android/app/src/main/cpp.
 get_filename_component(REMOTEFLASH_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../.." ABSOLUTE)
 
 # Dependencies (libsodium, libuv) are prebuilt static libs in the vcpkg

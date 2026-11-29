@@ -15,6 +15,11 @@ Item {
     property string initialPassword: ""
 
     property string page: "home"
+    property var pendingConnects: ({})
+
+    SecretStore {
+        id: secrets
+    }
 
     Settings {
         id: persisted
@@ -38,6 +43,11 @@ Item {
         // show them unconditionally.
         property string savedTempPassword: ""
         property string savedDeviceId: ""
+
+        function permanentPassword() { return secrets.unprotect(savedPermanentPassword); }
+        function setPermanentPassword(p) { savedPermanentPassword = secrets.protect(p); }
+        function tempPassword() { return secrets.unprotect(savedTempPassword); }
+        function setTempPassword(p) { savedTempPassword = secrets.protect(p); }
     }
 
     HostProcess {
@@ -45,7 +55,7 @@ Item {
 
         onPasswordChanged: {
             if (password.length > 0)
-                persisted.savedTempPassword = password;
+                persisted.setTempPassword(password);
         }
         onDeviceIdChanged: {
             if (deviceId.length > 0)
@@ -64,6 +74,20 @@ Item {
 
     SessionLauncher {
         id: sessions
+
+        onSessionConnected: function(skey) {
+            const pending = home.pendingConnects[skey];
+            if (pending) {
+                deviceModel.touch(pending.target, pending.password, pending.isId);
+                delete home.pendingConnects[skey];
+            }
+        }
+        onSessionEnded: function(skey, secs) {
+            deviceModel.recordDuration(skey, secs);
+        }
+        onLaunchFailed: function(target, reason) {
+            homeView.showConnectError("无法启动会话进程：" + reason);
+        }
     }
 
     TextEdit {
@@ -86,7 +110,8 @@ Item {
             return;
         }
         persisted.savedHost = target;
-        deviceModel.touch(target, password, isId);
+        const skey = (isId ? "id:" : "ip:") + target;
+        pendingConnects[skey] = { target: target, password: password, isId: isId };
         sessions.launch(target, isId ? "" : target, persisted.savedClientPort, password,
                         persisted.savedRelay, isId ? target : "", persisted.savedForceRelay);
     }
@@ -95,6 +120,8 @@ Item {
     // command line rather than the persisted settings.
     function connectFromCli(host, port, password, relay, id, forceRelay) {
         const target = id.length > 0 ? id : host;
+        const skey = (id.length > 0 ? "id:" : "ip:") + target;
+        pendingConnects[skey] = { target: target, password: password, isId: id.length > 0 };
         sessions.launch(target, host, port, password, relay, id, forceRelay);
     }
 
@@ -149,12 +176,16 @@ Item {
     }
 
     Component.onCompleted: {
+        if (persisted.savedPermanentPassword.length > 0 && persisted.savedPermanentPassword.indexOf("dpapi:") !== 0)
+            persisted.setPermanentPassword(persisted.savedPermanentPassword);
+        if (persisted.savedTempPassword.length > 0 && persisted.savedTempPassword.indexOf("dpapi:") !== 0)
+            persisted.setTempPassword(persisted.savedTempPassword);
         // The allow-remote toggle is persistent user intent: honor it at
         // startup so the machine stays shareable across app restarts.
         if (persisted.savedAllowRemote && hostBackend.available && !hostBackend.running) {
             hostBackend.start(persisted.savedHostPort, persisted.savedFps, persisted.savedBitrate,
                               persisted.savedCodecIndex === 0 ? "hevc" : "h264",
-                              persisted.savedMonitor, persisted.savedAdaptive, persisted.savedPermanentPassword,
+                              persisted.savedMonitor, persisted.savedAdaptive, persisted.permanentPassword(),
                               persisted.savedRelay, persisted.savedForceRelay, persisted.savedTempPasswordMode);
         }
     }

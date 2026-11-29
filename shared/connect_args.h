@@ -29,6 +29,7 @@ inline void addConnectOptions(QCommandLineParser& parser) {
         {QStringLiteral("port"), QStringLiteral("Host UDP port."), QStringLiteral("port"),
          QString::number(remoteflash::kDefaultPort)},
         {QStringLiteral("password"), QStringLiteral("Access password of the host (temporary or permanent)."), QStringLiteral("password")},
+        {QStringLiteral("password-stdin"), QStringLiteral("Read the access password from one stdin line.")},
         {QStringLiteral("relay"),
          QStringLiteral("Relay rendezvous server, host[:port]; direct connections fall back to it."),
          QStringLiteral("relay")},
@@ -46,7 +47,7 @@ inline ConnectArgs connectArgsFrom(const QCommandLineParser& parser) {
     args.relay = parser.value(QStringLiteral("relay"));
     args.id = parser.value(QStringLiteral("id"));
     args.forceRelay = parser.isSet(QStringLiteral("force-relay"));
-    args.passwordProvided = parser.isSet(QStringLiteral("password"));
+    args.passwordProvided = parser.isSet(QStringLiteral("password")) || parser.isSet(QStringLiteral("password-stdin"));
     args.hostProvided = parser.isSet(QStringLiteral("host"));
     return args;
 }

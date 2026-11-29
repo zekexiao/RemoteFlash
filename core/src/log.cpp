@@ -94,6 +94,34 @@ std::shared_ptr<spdlog::logger> logger() {
     return g_logger;
 }
 
+std::string format(const char* fmt, va_list ap) {
+    char stack[2048];
+    va_list apCopy;
+    va_copy(apCopy, ap);
+    const int needed = std::vsnprintf(stack, sizeof(stack), fmt, apCopy);
+    va_end(apCopy);
+    if (needed < 0)
+        return {};
+    if (static_cast<size_t>(needed) < sizeof(stack))
+        return std::string(stack, static_cast<size_t>(needed));
+    std::string heap(static_cast<size_t>(needed) + 1, '\0');
+    std::vsnprintf(heap.data(), heap.size(), fmt, ap);
+    heap.resize(static_cast<size_t>(needed));
+    return heap;
+}
+
+void writeConsoleLine(std::string_view text) {
+    std::string line(text);
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
+        line.pop_back();
+    line.push_back('\n');
+    // One fwrite is intentionally the whole line: concurrent console loggers
+    // may alternate lines but never split one.
+    std::lock_guard lk(g_mutex);
+    std::fwrite(line.data(), 1, line.size(), stdout);
+    std::fflush(stdout);
+}
+
 void write(spdlog::level::level_enum level, const char* fmt, va_list ap) {
     char stack[2048];
     va_list apCopy;
@@ -217,6 +245,25 @@ void error(const char* fmt, ...) {
     va_start(ap, fmt);
     write(spdlog::level::err, fmt, ap);
     va_end(ap);
+}
+
+void consoleOnly(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    const std::string text = format(fmt, ap);
+    va_end(ap);
+    if (!text.empty())
+        writeConsoleLine(text);
+}
+
+void event(const char* name, const char* value) {
+    std::string line = kEventPrefix;
+    line += name;
+    if (value && *value) {
+        line.push_back(' ');
+        line += value;
+    }
+    writeConsoleLine(line);
 }
 
 }  // namespace remoteflash::log

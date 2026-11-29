@@ -25,11 +25,18 @@ Forwarder hellos carry a unix timestamp + HMAC-SHA256 (libsodium) over the hello
 
 ## Multi-session model
 
-Three binaries, three roles: `remoteflash` (control center: sidebar, settings, history, share-backend management; no video pipeline at all), `remoteflash_client` (pure session process, one per connection, window lifetime is session lifetime), `remoteflash_host` (share backend). The control center is a per-user singleton (QLockFile + same-user QLocalServer activation handoff); later launches activate the existing window and forward any connection CLI arguments to it. `remoteflash_client` must not become a singleton because concurrent sessions are the multi-connection model. The control center spawns `remoteflash_client.exe` via `SessionLauncher` (QProcess + win32 window lookup for raise/close; `SetForegroundWindow` works because the control center is foreground when clicked). Closing the control center kills its session processes because QProcess destructor terminates children - sessions do not outlive the app. QML modules are split: `remoteflash` (client) vs `remoteflashmain` (control center) because two modules in one output directory cannot share a URI. Shared styling (Geist palette singleton, GeistButton/GeistField/NavItem/FieldLabel/StatusDot/CopyLink) lives in shared/qml/. qmlcache cannot emit output paths outside a module's source tree, so each target copies the files into its own build directory at configure time and compiles the copies with NO_CACHEGEN (they are tiny); each exe compiles its own copy under its own URI, so source reuse is total. Geist.qml is a singleton (QT_QML_SINGLETON_TYPE). The control center views are split into files: HomePage (shell+data wiring), Sidebar, HomeView, HistoryView, SettingsView. CLI parsing is shared in shared/connect_args.h (remoteflashcli::addConnectOptions/connectArgsFrom). All exes sit in one directory (build/win-release/bin); distribution is that folder after windeployqt.
+Three binaries, three roles: `remoteflash` (control center: sidebar, settings, devices, share-backend management; no video pipeline at all), `remoteflash_client` (pure session process, one per connection, window lifetime is session lifetime), `remoteflash_host` (share backend). The control center is a per-user singleton (QLockFile + same-user QLocalServer activation handoff); later launches activate the existing window and forward any connection CLI arguments to it. `remoteflash_client` must not become a singleton because concurrent sessions are the multi-connection model. The control center spawns `remoteflash_client.exe` via `SessionLauncher` (QProcess + win32 window lookup for raise/close; `SetForegroundWindow` works because the control center is foreground when clicked). Both child kinds are assigned to one kill-on-close job (`shared/child_job.h`), so host and session processes die even when the control center is force-killed. HostProcess additionally supervises a wanted host: unexpected exits restart it with 1/2/4/8/16/30 s backoff (reset after 60 s stable), `quit` over stdin is the graceful stop, and changed settings restart it through `applyConfig`. QML modules are split: `remoteflash` (client) vs `remoteflashmain` (control center) because two modules in one output directory cannot share a URI. Shared styling (Geist palette singleton, GeistButton/GeistField/NavItem/FieldLabel/StatusDot/CopyLink) lives in shared/qml/. qmlcache cannot emit output paths outside a module's source tree, so each target copies the files into its own build directory at configure time and compiles the copies with NO_CACHEGEN (they are tiny); each exe compiles its own copy under its own URI, so source reuse is total. Geist.qml is a singleton (QT_QML_SINGLETON_TYPE). The control center views are split into files: HomePage (shell+data wiring), Sidebar, HomeView, DevicesView, SettingsView. CLI parsing is shared in shared/connect_args.h (remoteflashcli::addConnectOptions/connectArgsFrom). All exes sit in one directory (build/win-release/bin); distribution is that folder after windeployqt.
 
 ## GUI structure
 
-The client is a sidebar-navigation app (`control/qml/Main.qml` with `control/qml/HomePage.qml`): a `page` property ("home"/"history"/"settings") switches the content area. Connection history lives in `control/history_model.h` (QML_ELEMENT `HistoryModel`), persisted as JSON via `QStandardPaths::AppDataLocation` — note this resolves to `%APPDATA%/remoteflash/remoteflash/` because both organization and application name are "remoteflash". PowerShell here-string python scripts handle raw Chinese fine, but never mix raw non-ASCII text with `\\uXXXX` escapes and `.encode().decode('unicode_escape')` — the escape decoding mangles UTF-8 multibyte characters into latin-1 mojibake.
+The control center is a sidebar-navigation app (`control/qml/Main.qml` with `control/qml/HomePage.qml`): a `page` property ("home"/"devices"/"settings") switches the content area. Devices and their connection history live in `control/device_model.h` (QML_ELEMENT `DeviceModel`), persisted as JSON via `QStandardPaths::AppDataLocation` — note this resolves to `%APPDATA%/remoteflash/remoteflash/` because both organization and application name are "remoteflash". PowerShell here-string python scripts handle raw Chinese fine, but never mix raw non-ASCII text with `\\uXXXX` escapes and `.encode().decode('unicode_escape')` — the escape decoding mangles UTF-8 multibyte characters into latin-1 mojibake.
+
+## Process glue and credential hardening (2026)
+
+- Host stdout carries `@event password/device-id/relay/state` lines for the control center; they are stdout-only and never written to log files. The temporary password appears only in `consoleOnly` plus its event, so `%APPDATA%/remoteflash/logs` never contains it.
+- Session passwords never appear on a child command line: SessionLauncher passes `--password-stdin`, writes one line, then closes stdin. Permanent passwords are DPAPI-protected in QSettings/devices.json (`dpapi:` prefix; legacy plaintext decrypts transparently and is rewritten on save).
+- Session processes emit `@event connected` once encryption/RTT is live. The control center defers `DeviceModel.touch` until that event (failed launches do not create history), reports `launchFailed`, and `sessionEnded` records duration into the parallel durations array shown as ` · N 分钟`.
+- The host supervision logic lives in control/host_process: unexpected exit restart backoff, graceful `quit` + 2 s kill fallback, and applyConfig restart. applyConfig comparison ignores the permanent password because it is live-updated over stdin.
 
 ## NAT hole punching
 
@@ -73,15 +80,17 @@ The Qt path is hardcoded in `CMakePresets.json`.
 ## Run
 
 ```powershell
-.\build\win-release\client\remoteflash_client.exe
+.\build\win-release\bin\remoteflash.exe
 ```
 
-Without arguments this opens the unified dashboard. The "共享本机" tab starts/stops a `remoteflash_host.exe` child process, shows its temporary password (hide/reveal, copy, manual refresh), a permanent-password editor, local IPv4 addresses, status, and newest-first log. The "远程控制" tab connects with a target (device id or address) plus either password kind. Closing the dashboard also terminates the child host it started.
+This opens the control-center dashboard. The home page starts/stops a `remoteflash_host.exe` child process, shows its temporary password (hide/reveal, copy, manual refresh), a permanent-password editor, local IPv4 addresses, status, and newest-first log; the same page connects to targets (device id or address) with either password kind. Closing the dashboard hides it to the tray; quitting it terminates the child host and session processes through the kill-on-close job.
 
-Direct-connect CLI mode is still available and skips the dashboard after loading:
+Direct-connect session mode is `remoteflash_client.exe`; without a valid password it prints help and exits:
 
 ```powershell
 .\build\win-release\bin\remoteflash_client.exe --host 127.0.0.1 --password abc123
+# or, avoiding the password on the command line:
+.\build\win-release\bin\remoteflash_client.exe --host 127.0.0.1 --password-stdin
 ```
 
 The console host remains useful for debugging or non-GUI setups:
@@ -90,7 +99,7 @@ The console host remains useful for debugging or non-GUI setups:
 .\build\win-release\bin\remoteflash_host.exe --fps 144 --bitrate 30 [--codec hevc|h264] [--monitor N] [--port N] [--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--no-adaptive]
 ```
 
-The host prints its persisted temporary password at startup (`access password: xxxxxx`). With adaptive control enabled (the default), `--bitrate` and `--fps` are caps: streaming starts at no more than 8 Mbps and probes upward. Use `--no-adaptive` for the old fixed-rate behavior.
+The host prints its persisted temporary password at startup (`access password: xxxxxx`) with `log::consoleOnly` - stdout only, never the log file - and emits it as `@event password <value>` for the control center. With adaptive control enabled (the default), `--bitrate` and `--fps` are caps: streaming starts at no more than 8 Mbps and probes upward. Use `--no-adaptive` for the old fixed-rate behavior.
 Clients must be given a unicast host address explicitly; LAN broadcast auto-discovery was removed.
 Both print stats once a second. Qt warnings only reach a redirected stderr with `QT_FORCE_STDERR_LOGGING=1`. The client post-build step copies `remoteflash_host.exe` beside `remoteflash_client.exe` and runs `windeployqt`, so the client output directory is the portable layout.
 
@@ -117,7 +126,7 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 
 All three Windows binaries log through `core/include/remoteflash/log.h` (`remoteflash::log::info/warn/error/debug`, printf-style, trailing newline optional). Implementation notes that matter:
 
-- Two sinks per process: a console sink with the bare `%v` pattern and a daily rotating file sink (`<app>_YYYY-MM-DD.log`, rolls at midnight) in `%APPDATA%/remoteflash/logs` (`$XDG_CONFIG_HOME/remoteflash/logs` or `~/.config` on Linux). The console half must stay byte-identical to the old printf output because the control center parses host stdout line by line (`access password:`, `device id:`, `listening on UDP`, ...) - never add timestamps or levels to the console pattern.
+- Two sinks per process: a console sink with the bare `%v` pattern and a daily rotating file sink (`<app>_YYYY-MM-DD.log`, rolls at midnight) in `%APPDATA%/remoteflash/logs` (`$XDG_CONFIG_HOME/remoteflash/logs` or `~/.config` on Linux). Machine-readable status is a separate stdout-only channel: `log::event(name, value)` writes `@event <name> [value]`; the control center consumes those lines and never shows them in the UI log. `log::consoleOnly` is for secrets (the temporary password) and never reaches the file sink. Ordinary human log lines are no longer a parsed protocol, so the console pattern only has to keep event lines intact.
 - Retention is 7 days: files older than that are pruned at startup, and an hourly background thread keeps pruning so long-running hosts do not accumulate logs forever.
 - The settings page has a log section (path display, open-in-Explorer, clear button) backed by control/log_manager.h -> `remoteflash::log::clearAll()`. Windows cannot delete files held open by a running process, so clearAll drops the calling process's own file sink first (its own history always goes), and reports other processes' locked files as a residue count; those age out via the 7-day pruning anyway.
 - GUI processes route qDebug/qWarning/qCritical (including Qt-internal warnings) into the same log via `shared/qt_log.h` `installQtLogHandler()`.
@@ -224,7 +233,7 @@ eset(); both endpoints reset Tx/Rx on the rising edge of session encryption so n
 Client-pushed, host-adaptive session configuration:
 
 - **Protocol**: SessionConfig reliable message (ReliableApp tag + bitrateCapMbps u32 + fpsCap u16 + flags u8, bit0=clipboard). Sent by the client right after encryption is established and re-pushed on every change.
-- **Host** (host/main.cpp): g_clientCapBitrateMbps / g_clientCapFps / g_clipEnabled atomics. Caps act as a ceiling on the adaptive controller (screen/encoder capability stays the upper bound); clamped each adaptation tick. g_clipEnabled **defaults to false** until the first config arrives - otherwise clipboard content copied in the ~2s window before config delivery would leak even when the user disabled sync.
+- **Host**: `HostSharedState g_shared` (host/shared_state.h) carries the clientCapBitrateMbps / clientCapFps / clipEnabled atomics. Caps act as a ceiling on the adaptive controller (screen/encoder capability stays the upper bound); clamped each adaptation tick. clipEnabled **defaults to false** until the first config arrives - otherwise clipboard content copied in the ~2s window before config delivery would leak even when the user disabled sync.
 - **Client**: session process reads/writes QSettings category sessioncfg, key per target (ip:<addr> or id:<deviceId>) with values bitrate/fps/clipboard. Same store shared with the control-center process (org/app both remoteflash).
 - **UI**: settings panel in the session window (RemoteView.qml) - bitrate presets (high def 8M / ultra 14M etc.), fps 30/60/100/120/144, clipboard sync toggle.
 - Verified: caps applied live (8M clamp observed while adaptation wanted 13.8M), registry-seeded per-target values pushed on connect, clipboard off blocks sync, on allows it. Same-machine clipboard tests are degenerate (shared physical clipboard, client monitor usually wins the race) - direction-level verification needs two real machines.
@@ -235,7 +244,7 @@ Client-pushed, host-adaptive session configuration:
 Three fixes, all verified with a delay/loss UDP proxy harness:
 
 - **Key frame storm throttle**: a stalled client re-asks for key frames constantly; each key frame is tens of times larger than a delta frame, so answering every request floods the exact link whose congestion caused the stall (self-sustaining collapse). Host now applies a 400 ms production cooldown (consumeKeyRequest in host/main.cpp, referenced against lastEncoderReinitUs since a reinit already implies a key frame); client scales its request interval to max(250ms, 2*RTT) instead of a fixed 100ms.
-- **Graceful disconnect (Bye message)**: client sends 3 copies on shutdown; host tears the session down immediately instead of after the 3s keepalive timeout, which also locked out a fast-reconnecting client.
+- **Graceful disconnect (Bye message)**: client sends 3 copies on shutdown; host tears the session down immediately instead of after the 3s keepalive timeout, which also locked out a fast-reconnecting client. Host shutdown now sends 3 encrypted Bye copies too; an AEAD-valid host Bye makes the client drop the session keys, log `client: host closed the session`, and immediately restart the plaintext handshake with a fresh key pair.
 - **Bye session-teardown bug (the "close does not stop" report)**: the redundant Bye copies 2/3 still decrypted after copy 1 had torn down the endpoint; the generic pre-switch path then re-armed state.encrypted, but the reset inside the Bye case no longer ran (endpoint already null). encrypted=true was orphaned permanently - the timeout requires an endpoint so it never fired - and every future plaintext hello was ignored: the host rejected new clients forever. Fix: Bye kills the session keys in the network thread (copies can no longer decrypt), reset no longer depends on endpoint state, plus defensive sweep for encrypted-without-endpoint.
 
 Testing weak networks: REMOTEFLASH_DROP_PERCENT hooks client-side video drops, but loopback RTT is too low to reproduce congestion collapse - use a delaying UDP proxy (client --port <proxy>) with realistic RTT (150-200ms) and loss (15-25%). stdout on the host is unbuffered via setvbuf; use stderr for diagnostics anyway.
@@ -265,6 +274,8 @@ moved, not restructured. The netLoop/networkThread functions still run on their
 own threads but only set up the callbacks and park: their frames hold the session
 state the callbacks close over, so the state machines (hole punching, relay
 upgrade, encryption handshake, reassembly) are untouched single-threaded code.
+Client DNS resolution runs at the top of netLoop (retrying every 2 s), not in
+start(), so the UI/Android caller thread never blocks in getaddrinfo.
 
 
 ## Passwords: temporary + permanent
@@ -279,13 +290,15 @@ input, not a verifier - see the crypto section):
   %APPDATA%/remoteflash/password.dat (the file's third line is the expiration
   mode). Two modes: `after-use` (default) rotates after its first successful use, and `daily` allows reuse until the
   local date changes. The date change is also a backstop in after-use mode, and manual refresh always rotates. Rotations
-  print `access password: xxxxxx` on stdout in the same format as startup, so the
-  control center picks them up with zero extra plumbing. The control-center setting is passed as
+  print `access password: xxxxxx` through consoleOnly plus `@event password`.
+  The control-center setting is passed as
   `--temp-password-mode after-use|daily` at launch and can switch live over stdin. `--password` overrides
   the whole lifecycle (fixed value, no rotation - standalone/testing).
 - **Permanent password** (4-32 chars, optional): owned by the control center
-  (QSettings), never rotates. Passed to the host as `--permanent-password`
-  at launch and updatable live over stdin. Direct and ID-mode connections
+  (QSettings, DPAPI-protected through `shared/secret_store.h`), never rotates. The control
+  center passes it to a running host as `permanent <password>` on stdin at startup and
+  when edited; the `--permanent-password` CLI flag remains for standalone use.
+  Direct and ID-mode connections
   authenticate with it fine.
 
   Rendezvous carries NO password at all: the only lookup key at the master
@@ -298,7 +311,8 @@ input, not a verifier - see the crypto section):
   tokens and ciphertext, nothing else.
 
 Host control channel: the control center talks to its host child over stdin,
-one command per line: `rotate` (fresh temporary password),
+one command per line: `quit` (graceful shutdown; EOF on pipe stdin also means the
+parent died and shuts the host down), `rotate` (fresh temporary password),
 `permanent <password>` / `permanent` (set/clear permanent), and
 `tempmode after-use` / `tempmode daily` (switch expiration policy). host/passwords.cpp
 is the lifecycle owner.
@@ -370,6 +384,33 @@ accepted everywhere (was: exactly 6 digits).
   carries the actual codec per frame, so clients adapt mid-stream. Android
   queries MediaCodecList in Kotlin; desktop advertises both unconditionally.
 
+- Session state reaches the UI through `ClientStats::failReason` (SessionFail enum
+  in session/stream_client.h, set by the net thread, cleared by valid traffic) plus
+  rttUs >= 0 as "connected"; `rf_state` packs both. The Flutter HomeTab waits on
+  `waitConnected` before opening the session page, so a wrong password / key change
+  / timeout is an error message, not a black screen. Auth failure is a heuristic:
+  KeyReply accepted but nothing decrypted for 4 s.
+- IME text sync is ONE ordered reliable stream: Dart sends a TextInput string in
+  which '\b' means backspace and '\n' / '\t' mean Enter / Tab; the host maps those
+  to real VK keys in injectUnicodeText. Never send backspaces as scan-code keys
+  next to text again - the Input channel and the reliable channel are unordered
+  relative to each other.
+- Decode loop (session_holder.h) drains MediaCodec output on pop timeouts too;
+  draining only after a feed left the last frame of a static screen undisplayed.
+  The decode thread owns its own ANativeWindow reference, swapped by generation
+  counter, not pointer equality.
+- rf_start / rf_stop / rf_destroy run through Isolate.run (they block);
+  SessionController.stop() is re-entrancy safe via a tracked future.
+- Backgrounding sends SessionConfig 1 Mbps / 5 fps, resume restores the preset and
+  requests a key frame. The host ignores a 0 cap (keeps the previous one), so the
+  "unlimited" preset is sent as 100 Mbps / 240 fps.
+- Recent-connection passwords are stored AES-GCM encrypted with an AndroidKeyStore
+  key (MainActivity encrypt/decrypt channel methods); legacy plaintext entries
+  migrate on load. Release signing reads android/key.properties when present,
+  otherwise falls back to debug signing.
+- Still open on mobile: createSurfaceTexture -> createSurfaceProducer migration
+  (needs real-device latency check), file transfer UI, host cursor shape, x86_64
+  ABI, CI release keystore, applicationId still com.remoteflash.remoteflash_flutter.
 ## Windows visual verification: DPI-aware capture is mandatory
 
 winshot.py captures a Qt window by title via PrintWindow. It MUST call

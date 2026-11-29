@@ -2,8 +2,10 @@
 // controller the UI drives. Surface passing is the one operation that cannot
 // cross ffi (a Surface jobject lives on the platform side), so texture
 // wiring goes through the method channel implemented in MainActivity.kt.
+// ignore_for_file: camel_case_types
 import 'dart:async';
 import 'dart:ffi' as ffi;
+import 'dart:isolate';
 import 'package:ffi/ffi.dart' as pkgffi;
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
@@ -41,6 +43,10 @@ typedef _cFreeStr = ffi.Void Function(ffi.Pointer<pkgffi.Utf8>);
 typedef _dFreeStr = void Function(ffi.Pointer<pkgffi.Utf8>);
 typedef _cStats = ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Int64>);
 typedef _dStats = int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Int64>);
+typedef _cState = ffi.Int32 Function(ffi.Pointer<ffi.Void>);
+typedef _dState = int Function(ffi.Pointer<ffi.Void>);
+typedef _cKeyReq = ffi.Void Function(ffi.Pointer<ffi.Void>);
+typedef _dKeyReq = void Function(ffi.Pointer<ffi.Void>);
 
 final _create = _lib.lookupFunction<_cCreate, _dCreate>('rf_create');
 final _destroy = _lib.lookupFunction<_cDestroy, _dDestroy>('rf_destroy');
@@ -57,6 +63,60 @@ final _postClip = _lib.lookupFunction<_cText, _dText>('rf_post_clipboard');
 final _fetchClip = _lib.lookupFunction<_cFetchClip, _dFetchClip>('rf_fetch_clipboard');
 final _freeStr = _lib.lookupFunction<_cFreeStr, _dFreeStr>('rf_free_string');
 final _fillStats = _lib.lookupFunction<_cStats, _dStats>('rf_fill_stats');
+final _state = _lib.lookupFunction<_cState, _dState>('rf_state');
+final _requestKeyFrame = _lib.lookupFunction<_cKeyReq, _dKeyReq>('rf_request_key_frame');
+
+// rf_start blocks on getaddrinfo and rf_stop/rf_destroy join threads, so
+// they must not run on the UI isolate. These are top-level on purpose: the
+// isolate closure may capture only sendable primitives, never `this`.
+Future<bool> _startOffThread(int addr, String host, int port, String password, String relay, String id,
+    bool forceRelay, int caps, String? stateDir) {
+  return Isolate.run(() {
+    final h = ffi.Pointer<ffi.Void>.fromAddress(addr);
+    final hostP = host.toNativeUtf8();
+    final passP = password.toNativeUtf8();
+    final relayP = relay.toNativeUtf8();
+    final idP = id.toNativeUtf8();
+    ffi.Pointer<pkgffi.Utf8>? stateDirP;
+    if (stateDir != null) {
+      stateDirP = stateDir.toNativeUtf8();
+      _setStateDir(h, stateDirP);
+    }
+    final ok = _start(h, hostP, port, passP, relayP, idP, forceRelay ? 1 : 0, caps) != 0;
+    if (stateDirP != null) pkgffi.malloc.free(stateDirP);
+    pkgffi.malloc.free(hostP);
+    pkgffi.malloc.free(passP);
+    pkgffi.malloc.free(relayP);
+    pkgffi.malloc.free(idP);
+    return ok;
+  });
+}
+
+Future<void> _stopOffThread(int addr) {
+  return Isolate.run(() {
+    final h = ffi.Pointer<ffi.Void>.fromAddress(addr);
+    _stop(h);
+    _destroy(h);
+  });
+}
+
+/// User-facing message for a SessionFail reason.
+String sessionFailMessage(int reason) {
+  switch (reason) {
+    case 1:
+      return '主机身份密钥已变更，已拒绝连接';
+    case 2:
+      return '协议版本不匹配，请同时升级两端';
+    case 3:
+      return '主机签名校验失败';
+    case 4:
+      return '无法打开网络套接字';
+    case 5:
+      return '密码错误或主机拒绝了连接';
+    default:
+      return '连接超时：主机无响应';
+  }
+}
 
 class SessionStats {
   int decodedFps = 0;
@@ -66,47 +126,40 @@ class SessionStats {
   double decodeMs = 0;
   double mbps = 0;
   bool connected = false;
+  int failReason = 0;
 }
 
-// One native session plus the polling/texture glue. Mirrors the Kotlin
-// SessionController's surface.
+// One native session plus the polling/texture glue the Flutter UI drives.
 class SessionController extends ChangeNotifier {
   static const _bridge = MethodChannel('remoteflash/bridge');
 
   ffi.Pointer<ffi.Void> _h = ffi.nullptr;
   Timer? _poll;
+  ffi.Pointer<ffi.Int64>? _statsBuf;
+  Future<void>? _stopping;
   int textureId = -1;
   final stats = SessionStats();
+  String? _lastClip;
+  int _qualityBitrate = 0;
+  int _qualityFps = 0;
 
   bool get active => _h != ffi.nullptr;
 
   Future<bool> start(String host, int port, String password, String relay, String id, bool forceRelay) async {
     await stop();
     final h = _create();
-    final hostP = host.toNativeUtf8();
-    final passP = password.toNativeUtf8();
-    final relayP = relay.toNativeUtf8();
-    final idP = id.toNativeUtf8();
     int caps = 0;
     try {
       caps = await _bridge.invokeMethod<int>('queryCodecCaps') ?? 0;
     } catch (_) {}
-    ffi.Pointer<pkgffi.Utf8>? stateDirP;
+    String? stateDir;
     try {
-      final stateDir = await _bridge.invokeMethod<String>('filesDir');
-      if (stateDir != null && stateDir.isNotEmpty) {
-        stateDirP = stateDir.toNativeUtf8();
-        _setStateDir(h, stateDirP);
-      }
+      final dir = await _bridge.invokeMethod<String>('filesDir');
+      if (dir != null && dir.isNotEmpty) stateDir = dir;
     } catch (_) {}
-    final ok = _start(h, hostP, port, passP, relayP, idP, forceRelay ? 1 : 0, caps) != 0;
-    if (stateDirP != null) pkgffi.malloc.free(stateDirP);
-    pkgffi.malloc.free(hostP);
-    pkgffi.malloc.free(passP);
-    pkgffi.malloc.free(relayP);
-    pkgffi.malloc.free(idP);
+    final ok = await _startOffThread(h.address, host, port, password, relay, id, forceRelay, caps, stateDir);
     if (!ok) {
-      _destroy(h);
+      await _stopOffThread(h.address);
       return false;
     }
     _h = h;
@@ -117,10 +170,11 @@ class SessionController extends ChangeNotifier {
     } catch (_) {
       textureId = -1;
     }
-    final buf = pkgffi.calloc<ffi.Int64>(16);
+    _statsBuf = pkgffi.calloc<ffi.Int64>(18);
     _poll = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_fillStats(_h, buf) == 0) return;
-      final v = List<int>.generate(16, (i) => buf[i]);
+      final buf = _statsBuf;
+      if (buf == null || _fillStats(_h, buf) == 0) return;
+      final v = List<int>.generate(18, (i) => buf[i]);
       final decoded = v[0];
       final bytes = v[2];
       final decodeTimeSum = v[6];
@@ -130,26 +184,71 @@ class SessionController extends ChangeNotifier {
       stats.rttMs = v[3] / 1000.0;
       stats.mbps = bytes * 8 / 1e6;
       stats.decodeMs = decoded > 0 ? decodeTimeSum / decoded / 1000.0 : 0;
-      stats.connected = stats.rttMs > 0 || decoded > 0;
+      stats.connected = v[16] == 1;
+      stats.failReason = v[17];
+      final t = fetchClipboard();
+      if (t != null && t != _lastClip) {
+        _lastClip = t;
+        Clipboard.setData(ClipboardData(text: t));
+      }
       notifyListeners();
     });
     return true;
   }
 
-  Future<void> stop() async {
+  /// True once the encrypted session is up; false on any reported failure
+  /// (retrying a wrong password only feeds the host's auth limiter), an
+  /// inactive session, or timeout.
+  Future<bool> waitConnected(Duration timeout) async {
+    final deadline = DateTime.now().add(timeout);
+    for (;;) {
+      if (!active) return false;
+      final state = _state(_h);
+      final reason = (state >> 8) & 0xff;
+      stats.failReason = reason;
+      if ((state & 1) != 0) return true;
+      if (reason != 0) return false;
+      if (DateTime.now().isAfter(deadline)) return false;
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+  }
+
+  Future<void> stop() {
+    if (_stopping != null) return _stopping!;
+    final h = _h;
+    _h = ffi.nullptr;
     _poll?.cancel();
     _poll = null;
-    if (_h != ffi.nullptr) {
-      try {
-        await _bridge.invokeMethod('releaseTexture', _h.address);
-      } catch (_) {}
-      _stop(_h);
-      _destroy(_h);
-      _h = ffi.nullptr;
+    final buf = _statsBuf;
+    _statsBuf = null;
+    if (buf != null) pkgffi.calloc.free(buf);
+    void resetState() {
+      textureId = -1;
+      stats.connected = false;
+      stats.failReason = 0;
+      stats.decodedFps = 0;
+      _lastClip = null;
     }
-    textureId = -1;
-    stats.connected = false;
-    notifyListeners();
+
+    if (h == ffi.nullptr) {
+      resetState();
+      notifyListeners();
+      return Future.value();
+    }
+    final fut = () async {
+      try {
+        try {
+          await _bridge.invokeMethod('releaseTexture', h.address);
+        } catch (_) {}
+        await _stopOffThread(h.address);
+      } finally {
+        resetState();
+        _stopping = null;
+        notifyListeners();
+      }
+    }();
+    _stopping = fut;
+    return fut;
   }
 
   void mouseMove(double x, double y) {
@@ -176,7 +275,26 @@ class SessionController extends ChangeNotifier {
   }
 
   void setQuality(int bitrateMbps, int fps) {
-    if (active) _setConfig(_h, bitrateMbps, fps);
+    _qualityBitrate = bitrateMbps;
+    _qualityFps = fps;
+    // The host treats 0 as "leave unchanged", so the unlimited presets are
+    // sent as ceilings high enough to never bite.
+    if (active) {
+      _setConfig(_h, bitrateMbps == 0 ? 100 : bitrateMbps, fps == 0 ? 240 : fps);
+    }
+  }
+
+  /// Backgrounding drops the session to a trickle; foregrounding restores
+  /// the remembered quality and asks for a key frame so the picture
+  /// recovers immediately.
+  void setBackground(bool bg) {
+    if (!active) return;
+    if (bg) {
+      _setConfig(_h, 1, 5);
+    } else {
+      _setConfig(_h, _qualityBitrate == 0 ? 100 : _qualityBitrate, _qualityFps == 0 ? 240 : _qualityFps);
+      _requestKeyFrame(_h);
+    }
   }
 
   String? fetchClipboard() {
@@ -186,6 +304,20 @@ class SessionController extends ChangeNotifier {
     final s = p.toDartString();
     _freeStr(p);
     return s;
+  }
+
+  /// Pushes the device clipboard to the host when it changed since the last
+  /// sync in either direction.
+  Future<void> pushClipboard() async {
+    if (!active) return;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text;
+      if (text != null && text.isNotEmpty && text != _lastClip) {
+        _lastClip = text;
+        postClipboard(text);
+      }
+    } catch (_) {}
   }
 
   void postClipboard(String text) {

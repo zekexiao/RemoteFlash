@@ -18,39 +18,11 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     stop();
     idMode_ = !id.empty();
     deviceId_ = id;
-    if (password.empty() || !cryptoInit()) {
-        remoteflash::log::error("client: missing password or crypto/socket initialization failed\n");
+    if (password.empty() || port == 0 || !cryptoInit()) {
+        remoteflash::log::error("client: missing password/port or crypto initialization failed\n");
         return false;
     }
-    // ID mode rendezvous purely through the relay; there is no direct address.
-    std::optional<Endpoint> ep;
-    if (!idMode_) {
-        ep = Endpoint::resolve(host, port);
-        if (!ep) {
-            remoteflash::log::error("client: cannot resolve %s:%u\n", host.c_str(), port);
-            return false;
-        }
-        if (ep->ip == 0xFFFFFFFFu) {
-            remoteflash::log::error("client: broadcast discovery was removed; specify a host address\n");
-            return false;
-        }
-    }
-    relayEnabled_ = false;
-    if (!relay.empty()) {
-        std::string relayHost = relay;
-        uint16_t relayPort = remoteflash::relay::kDefaultPort;
-        if (const auto colon = relayHost.rfind(':'); colon != std::string::npos) {
-            relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
-            relayHost.resize(colon);
-        }
-        const auto rep = Endpoint::resolve(relayHost, relayPort);
-        if (!rep) {
-            remoteflash::log::error("client: cannot resolve master %s\n", relay.c_str());
-            return false;
-        }
-        relayEp_ = *rep;
-        relayEnabled_ = true;
-    }
+    relayEnabled_ = !relay.empty();
     if (forceRelay_ && !relayEnabled_) {
         remoteflash::log::error("client: forced relay mode requires a discovery server\n");
         return false;
@@ -59,8 +31,13 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
         remoteflash::log::error("client: connecting by device id requires a discovery server\n");
         return false;
     }
-    host_ = ep.value_or(Endpoint{});
+    hostName_ = host;
+    hostPort_ = port;
+    relaySpec_ = relay;
+    relayEp_ = {};
+    host_ = {};
     password_ = std::move(password);
+    stats.failReason = kSessionFailNone;
     run_ = true;
     net_ = std::thread(&StreamClient::netLoop, this);
     return true;
@@ -71,10 +48,12 @@ void StreamClient::setStateDir(std::string dir) {
 }
 
 void StreamClient::stop() {
-    if (!run_.exchange(false))
-        return;
+    // The net thread may exit on its own (socket failure, fatal session error)
+    // leaving run_ false; the join must not depend on the flag.
+    run_ = false;
     queueCv_.notify_all();
-    net_.join();
+    if (net_.joinable())
+        net_.join();
     sock_.close();
     queue_.clear();
 }
@@ -145,7 +124,10 @@ void StreamClient::postText(const std::string& utf8) {
     if (utf8.empty() || utf8.size() > 1024)
         return;
     std::lock_guard lk(clipMutex_);
-    textOut_.push_back(utf8);
+    if (!textOut_.empty() && textOut_.back().size() + utf8.size() <= 1024)
+        textOut_.back() += utf8;
+    else
+        textOut_.push_back(utf8);
     while (textOut_.size() > 16)
         textOut_.pop_front();  // typing faster than the wire: stale keystrokes are worthless
 }

@@ -2,15 +2,22 @@
 
 #include <QAbstractListModel>
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <QProcess>
 #include <QtQml/qqmlregistration.h>
+
+#include <algorithm>
+
+#include "child_job.h"
+#include "remoteflash/log.h"
 
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
 
 // Owns the session processes spawned by the control center. Each session is a
-// separate remoteflash_client.exe --session process, so a decoder/driver crash takes
+// separate remoteflash_client.exe process, so a decoder/driver crash takes
 // down only that one window. The model feeds the sidebar session list; rows
 // disappear when the process exits for any reason.
 class SessionLauncher : public QAbstractListModel {
@@ -22,6 +29,29 @@ public:
     enum Roles { TargetRole = Qt::UserRole + 1, KeyRole };
 
     explicit SessionLauncher(QObject* parent = nullptr) : QAbstractListModel(parent) {}
+
+    ~SessionLauncher() override {
+        // Detach the removal handlers first: a process exiting during teardown
+        // would otherwise fire finished(), which mutates sessions_ out from
+        // under the loops below.
+        for (auto& s : sessions_)
+            s.process->disconnect(this);
+        closeAll();
+        QElapsedTimer timer;
+        timer.start();
+        for (auto& s : sessions_) {
+            const int remaining = static_cast<int>(std::max<qint64>(0, 1500 - timer.elapsed()));
+            if (remaining <= 0)
+                break;
+            s.process->waitForFinished(remaining);
+        }
+        for (auto& s : sessions_) {
+            if (s.process->state() != QProcess::NotRunning) {
+                s.process->kill();
+                s.process->waitForFinished(500);
+            }
+        }
+    }
 
     int rowCount(const QModelIndex& = {}) const override { return static_cast<int>(sessions_.size()); }
 
@@ -54,7 +84,7 @@ public:
             }
         }
 
-        QStringList args{QStringLiteral("--password"), password,
+        QStringList args{QStringLiteral("--password-stdin"),
                          QStringLiteral("--port"), QString::number(port)};
         if (!deviceId.isEmpty())
             args << QStringLiteral("--id") << deviceId;
@@ -69,15 +99,40 @@ public:
         auto* process = new QProcess(this);
         process->setProgram(QCoreApplication::applicationDirPath() + QStringLiteral("/remoteflash_client.exe"));
         process->setArguments(args);
+        process->setProcessChannelMode(QProcess::MergedChannels);
 
         const int row = static_cast<int>(sessions_.size());
         beginInsertRows({}, row, row);
-        sessions_.append({process, target, skey, nullptr});
+        sessions_.append({process, target, skey, nullptr, false, 0});
         endInsertRows();
         emit countChanged();
 
+        connect(process, &QProcess::started, this, [this, process, password] {
+            if (!remoteflash::assignToKillOnCloseJob(process->processId()))
+                remoteflash::log::warn("control: failed to assign session process %lld to kill-on-close job",
+                                       static_cast<long long>(process->processId()));
+            process->write(password.toUtf8() + "\n");
+            process->closeWriteChannel();
+        });
+        connect(process, &QProcess::readyReadStandardOutput, this, [this, process] { readSessionOutput(process); });
+        connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart)
+                return;
+            const QString target = targetFor(process);
+            const QString reason = process->errorString();
+            removeProcess(process);
+            emit launchFailed(target, reason);
+        });
         connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-                [this, process](int, QProcess::ExitStatus) { removeProcess(process); });
+                [this, process](int, QProcess::ExitStatus) {
+                    readSessionOutput(process);
+                    const int duration = finishDuration(process);
+                    const QString key = keyFor(process);
+                    const bool wasConnected = connectedFor(process);
+                    removeProcess(process);
+                    if (wasConnected)
+                        emit sessionEnded(key, duration);
+                });
         process->start();
         return true;
     }
@@ -116,14 +171,62 @@ public:
 
 signals:
     void countChanged();
+    void launchFailed(QString target, QString reason);
+    void sessionConnected(QString skey);
+    void sessionEnded(QString skey, int durationSecs);
 
 private:
     struct Session {
         QProcess* process;
         QString target;
         QString skey;
-        void* hwnd;  // cached HWND, looked up lazily
+        void* hwnd;
+        bool connected;
+        qint64 connectedAtMs;
     };
+
+    int indexOf(QProcess* process) const {
+        for (int i = 0; i < sessions_.size(); ++i)
+            if (sessions_[i].process == process)
+                return i;
+        return -1;
+    }
+
+    QString targetFor(QProcess* process) const {
+        const int i = indexOf(process);
+        return i >= 0 ? sessions_[i].target : QString();
+    }
+
+    QString keyFor(QProcess* process) const {
+        const int i = indexOf(process);
+        return i >= 0 ? sessions_[i].skey : QString();
+    }
+
+    bool connectedFor(QProcess* process) const {
+        const int i = indexOf(process);
+        return i >= 0 && sessions_[i].connected;
+    }
+
+    int finishDuration(QProcess* process) const {
+        const int i = indexOf(process);
+        if (i < 0 || !sessions_[i].connected)
+            return 0;
+        return static_cast<int>((QDateTime::currentMSecsSinceEpoch() - sessions_[i].connectedAtMs) / 1000);
+    }
+
+    void readSessionOutput(QProcess* process) {
+        const int i = indexOf(process);
+        if (i < 0)
+            return;
+        while (process->canReadLine()) {
+            const QString line = QString::fromUtf8(process->readLine()).trimmed();
+            if (line != QStringLiteral("@event connected") || sessions_[i].connected)
+                continue;
+            sessions_[i].connected = true;
+            sessions_[i].connectedAtMs = QDateTime::currentMSecsSinceEpoch();
+            emit sessionConnected(sessions_[i].skey);
+        }
+    }
 
     void removeProcess(QProcess* process) {
         for (int i = 0; i < sessions_.size(); ++i) {

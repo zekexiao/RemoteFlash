@@ -3,6 +3,7 @@
 #include <QProcess>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
 class HostProcess : public QObject {
@@ -39,6 +40,9 @@ public:
                            const QString& permanentPassword, const QString& relay, bool forceRelay = false,
                            int tempPasswordMode = 0);
     Q_INVOKABLE void stop();
+    Q_INVOKABLE void applyConfig(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
+                                 const QString& permanentPassword, const QString& relay, bool forceRelay = false,
+                                 int tempPasswordMode = 0);
     Q_INVOKABLE void clearLog();
     // stdin command channel to the host: rotate hands out a fresh temporary
     // password immediately; setPermanentPasswordLive updates the permanent password live
@@ -52,13 +56,36 @@ public:
 signals:
     void runningChanged();
     void executablePathChanged();
-    void passwordChanged();
-        void relayStateChanged();
+    void relayStateChanged();
     void deviceIdChanged();
+    void passwordChanged();
     void statusTextChanged();
     void logTextChanged();
 
 private:
+    struct Config {
+        int port = 0;
+        int fps = 0;
+        int bitrateMbps = 0;
+        QString codec;
+        int monitor = 0;
+        bool adaptive = true;
+        QString permanentPassword;
+        QString relay;
+        bool forceRelay = false;
+        int tempPasswordMode = 0;
+
+        bool sameIgnoringPermanent(const Config& o) const {
+            return port == o.port && fps == o.fps && bitrateMbps == o.bitrateMbps && codec == o.codec &&
+                   monitor == o.monitor && adaptive == o.adaptive && relay == o.relay && forceRelay == o.forceRelay &&
+                   tempPasswordMode == o.tempPasswordMode;
+        }
+    };
+
+    Config makeConfig(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
+                      const QString& permanentPassword, const QString& relay, bool forceRelay, int tempPasswordMode) const;
+    bool launch(const Config& config);
+    void gracefulStop();
     QString resolveExecutable() const;
     void appendLog(const QString& line);
     void handleOutputLine(const QString& line);
@@ -70,6 +97,9 @@ private:
     void setStatusText(const QString& status);
 
     QProcess process_;
+    QTimer restartTimer_;
+    QTimer killTimer_;
+    QTimer stableTimer_;
     QString executableOverride_;
     QString password_;
     QString deviceId_;
@@ -80,5 +110,10 @@ private:
     QStringList logLines_;
     bool running_ = false;
     bool expectStop_ = false;
+    bool wanted_ = false;
+    bool restartingForConfig_ = false;
+    int backoffIndex_ = 0;
     QString permanentPassword_;
+    Config config_;
+    Config pendingConfig_;
 };

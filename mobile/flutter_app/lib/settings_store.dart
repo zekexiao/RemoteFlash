@@ -1,9 +1,41 @@
 // Persistent app settings and recent-connection history, backed by
 // shared_preferences. Kept deliberately flat: the mobile client has a small
 // fixed set of tunables, so a typed wrapper beats a generic key-value bag.
+//
+// Passwords are never stored in plaintext: recents carry a 'pw' blob
+// encrypted through the platform keystore (see MainActivity.kt). When the
+// cipher is unavailable the password is dropped rather than written raw.
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+abstract class PasswordCipher {
+  Future<String?> encrypt(String plain);
+  Future<String?> decrypt(String blob);
+}
+
+class KeystoreCipher implements PasswordCipher {
+  static const _bridge = MethodChannel('remoteflash/bridge');
+
+  @override
+  Future<String?> encrypt(String plain) async {
+    try {
+      return await _bridge.invokeMethod<String>('encrypt', plain);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<String?> decrypt(String blob) async {
+    try {
+      return await _bridge.invokeMethod<String>('decrypt', blob);
+    } catch (_) {
+      return null;
+    }
+  }
+}
 
 class RecentConnection {
   final String target; // device id or host address, as typed
@@ -11,14 +43,6 @@ class RecentConnection {
   final int lastAtMs;
 
   const RecentConnection({required this.target, required this.password, required this.lastAtMs});
-
-  Map<String, dynamic> toJson() => {'target': target, 'password': password, 'lastAt': lastAtMs};
-
-  factory RecentConnection.fromJson(Map<String, dynamic> j) => RecentConnection(
-        target: j['target'] as String? ?? '',
-        password: j['password'] as String? ?? '',
-        lastAtMs: j['lastAt'] as int? ?? 0,
-      );
 }
 
 class SettingsStore extends ChangeNotifier {
@@ -29,11 +53,24 @@ class SettingsStore extends ChangeNotifier {
   static const _kRecents = 'recent_connections';
   static const _maxRecents = 8;
 
+  final PasswordCipher cipher;
+
+  SettingsStore({PasswordCipher? cipher}) : cipher = cipher ?? KeystoreCipher();
+
   String relayServer = '';
   bool forceRelay = false;
   int hostPort = 47800;
   int defaultQuality = 1;
   List<RecentConnection> recents = [];
+
+  Future<Map<String, dynamic>> _encodeRecent(RecentConnection e) async {
+    final j = <String, dynamic>{'target': e.target, 'lastAt': e.lastAtMs};
+    if (e.password.isNotEmpty) {
+      final blob = await cipher.encrypt(e.password);
+      if (blob != null) j['pw'] = blob;
+    }
+    return j;
+  }
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
@@ -41,17 +78,36 @@ class SettingsStore extends ChangeNotifier {
     forceRelay = p.getBool(_kForceRelay) ?? false;
     hostPort = p.getInt(_kPort) ?? 47800;
     defaultQuality = p.getInt(_kDefaultQuality) ?? 1;
+    var legacySeen = false;
     final raw = p.getString(_kRecents);
     if (raw != null && raw.isNotEmpty) {
       try {
-        recents = (jsonDecode(raw) as List)
-            .map((e) => RecentConnection.fromJson(e as Map<String, dynamic>))
-            .toList();
+        final loaded = <RecentConnection>[];
+        for (final e in jsonDecode(raw) as List) {
+          final j = e as Map<String, dynamic>;
+          var password = '';
+          final blob = j['pw'] as String?;
+          if (blob != null) {
+            password = await cipher.decrypt(blob) ?? '';
+          } else if (j['password'] is String) {
+            // Legacy plaintext entry: use it once, then the save below
+            // rewrites it encrypted (or drops it when encryption is out).
+            password = j['password'] as String;
+            legacySeen = true;
+          }
+          loaded.add(RecentConnection(
+            target: j['target'] as String? ?? '',
+            password: password,
+            lastAtMs: j['lastAt'] as int? ?? 0,
+          ));
+        }
+        recents = loaded;
       } catch (_) {
         recents = [];
       }
     }
     notifyListeners();
+    if (legacySeen) await _save();
   }
 
   Future<void> _save() async {
@@ -60,7 +116,11 @@ class SettingsStore extends ChangeNotifier {
     await p.setBool(_kForceRelay, forceRelay);
     await p.setInt(_kPort, hostPort);
     await p.setInt(_kDefaultQuality, defaultQuality);
-    await p.setString(_kRecents, jsonEncode(recents.map((e) => e.toJson()).toList()));
+    final encoded = <Map<String, dynamic>>[];
+    for (final e in recents) {
+      encoded.add(await _encodeRecent(e));
+    }
+    await p.setString(_kRecents, jsonEncode(encoded));
   }
 
   Future<void> setRelayServer(String v) async {

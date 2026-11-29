@@ -452,6 +452,10 @@ void VideoItem::updateStats() {
     const bool connected = rtt >= 0;
     const int decodedFps = static_cast<int>(std::min<uint64_t>(decoded, 100000));
     const double rttMs = rtt < 0 ? -1.0 : double(rtt) / 1000.0;
+    if (!connectedEventEmitted_ && connected && !connected_) {
+        connectedEventEmitted_ = true;
+        remoteflash::log::event("connected");
+    }
     if (connected != connected_ || decodedFps != decodedFps_ || mbps != bitrateMbps_ || rttMs != rttMs_) {
         connected_ = connected;
         decodedFps_ = decodedFps;

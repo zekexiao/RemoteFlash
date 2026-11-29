@@ -14,11 +14,26 @@ void injectUnicodeText(const wchar_t* text, size_t len) {
     std::vector<INPUT> batch;
     batch.reserve(len * 2);
     for (size_t i = 0; i < len; ++i) {
+        WORD vk = 0;
+        if (text[i] == L'\b')
+            vk = VK_BACK;
+        else if (text[i] == L'\t')
+            vk = VK_TAB;
+        else if (text[i] == L'\r' || text[i] == L'\n')
+            vk = VK_RETURN;
+        if (text[i] == L'\n' && i > 0 && text[i - 1] == L'\r')
+            continue;  // CRLF is one Enter
         for (int up = 0; up < 2; ++up) {
             INPUT in{};
             in.type = INPUT_KEYBOARD;
-            in.ki.wScan = text[i];
-            in.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0);
+            if (vk) {
+                in.ki.wVk = vk;
+                in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+                in.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+            } else {
+                in.ki.wScan = text[i];
+                in.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0);
+            }
             batch.push_back(in);
         }
         g_inpKeys += 1;

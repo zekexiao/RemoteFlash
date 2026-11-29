@@ -21,6 +21,12 @@ void info(const char* fmt, ...);
 void warn(const char* fmt, ...);
 void error(const char* fmt, ...);
 
+// Console-only machine/status channel. Neither function touches the file sink;
+// event lines are the control-center protocol, consoleOnly is for secrets.
+inline constexpr const char* kEventPrefix = "@event ";
+void consoleOnly(const char* fmt, ...);
+void event(const char* name, const char* value = nullptr);
+
 // %APPDATA%/remoteflash/logs on Windows, $XDG_CONFIG_HOME/remoteflash/logs
 // (or ~/.config) elsewhere.
 std::filesystem::path dir();

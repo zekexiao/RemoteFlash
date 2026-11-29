@@ -1,6 +1,6 @@
 // C ABI for dart:ffi - everything the Flutter UI drives except surface
 // passing (which must cross JNI because a Surface jobject cannot travel
-// through ffi). Mirrors the JNI binding surface of the Kotlin client.
+// through ffi).
 //
 // Memory rule: strings returned by rf_* are malloc'ed; Dart must release
 // them with rf_free_string.
@@ -109,6 +109,7 @@ __attribute__((visibility("default"))) void rf_free_string(char* p) {
 //   4 videoWidth  5 videoHeight  6 decodeTimeUs(sum)  7 decodedLatencyUs(sum)
 //   8 packetsLost  9 lossEvents  10 backlogDrops  11 nacksSent
 //   12 cursorX  13 cursorY  14 cursorVisible  15 cursorShape
+//   16 connected (rttUs >= 0)  17 failReason (SessionFail)
 __attribute__((visibility("default"))) int rf_fill_stats(void* h, int64_t* out) {
     auto* s = static_cast<SessionHolder*>(h);
     if (!s || !out)
@@ -130,7 +131,24 @@ __attribute__((visibility("default"))) int rf_fill_stats(void* h, int64_t* out) 
     out[13] = st.cursorY.load();
     out[14] = st.cursorVisible.load() ? 1 : 0;
     out[15] = st.cursorShape.load();
+    out[16] = st.rttUs.load() >= 0 ? 1 : 0;
+    out[17] = st.failReason.load();
     return 1;
+}
+
+// Packed session state for cheap polling: low bit = connected, high byte =
+// fail reason (SessionFail). 0 for a null handle.
+__attribute__((visibility("default"))) int rf_state(void* h) {
+    auto* s = static_cast<SessionHolder*>(h);
+    if (!s)
+        return 0;
+    auto& st = s->client.stats;
+    return (st.failReason.load() << 8) | (st.rttUs.load() >= 0 ? 1 : 0);
+}
+
+__attribute__((visibility("default"))) void rf_request_key_frame(void* h) {
+    if (auto* s = static_cast<SessionHolder*>(h))
+        s->client.requestKeyFrame();
 }
 
 }  // extern "C"

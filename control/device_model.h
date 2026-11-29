@@ -11,11 +11,13 @@
 #include <QStandardPaths>
 #include <QtQml/qqmlregistration.h>
 
+#include "secret_store.h"
+
 // Device-centric replacement for the flat connection history. A device is a
 // remote machine the user connects to: target (device ID or IP), an editable
 // display name, the saved password, one group and a free-form note. Every
-// connect appends a timestamp to the device's connection list - durations are
-// deliberately not recorded yet (needs a proper session-end data flow).
+// connect appends a timestamp to the device's connection list; session end
+// fills in the matching duration when the session process reports it.
 //
 // Connecting to a target auto-registers it (keyed by target+isId), so the
 // archive builds itself; the devices page only adds management dimensions.
@@ -37,6 +39,7 @@ public:
         QString group;
         QString note;
         QList<qint64> connections;  // most recent first
+        QList<int> durations;       // seconds, aligned with connections; 0 unknown
     };
 
     enum Roles {
@@ -76,8 +79,15 @@ public:
         case ConnectCountRole: return static_cast<int>(d.connections.size());
         case TimesRole: {
             QStringList out;
-            for (qint64 ts : d.connections)
-                out << formatTime(ts);
+            for (int i = 0; i < d.connections.size(); ++i) {
+                QString text = formatTime(d.connections[i]);
+                const int secs = i < d.durations.size() ? d.durations[i] : 0;
+                if (secs >= 60)
+                    text += QStringLiteral(" · %1 分钟").arg(secs / 60);
+                else if (secs > 0)
+                    text += QStringLiteral(" · 不到 1 分钟");
+                out << text;
+            }
             return out;
         }
         }
@@ -119,8 +129,12 @@ public:
         for (int i = 0; i < devices_.size(); ++i) {
             if (devices_[i].key == key) {
                 devices_[i].connections.prepend(QDateTime::currentMSecsSinceEpoch());
-                while (devices_[i].connections.size() > 50)
+                devices_[i].durations.prepend(0);
+                while (devices_[i].connections.size() > 50) {
                     devices_[i].connections.removeLast();
+                    if (devices_[i].durations.size() > devices_[i].connections.size())
+                        devices_[i].durations.removeLast();
+                }
                 if (!password.isEmpty())
                     devices_[i].password = password;
                 // Most-recent-first ordering: move to the top.
@@ -144,6 +158,7 @@ public:
         d.isId = isId;
         d.password = password;
         d.connections.prepend(QDateTime::currentMSecsSinceEpoch());
+        d.durations.prepend(0);
         beginInsertRows({}, 0, 0);
         devices_.prepend(d);
         endInsertRows();
@@ -205,6 +220,22 @@ public:
                 bump();
                 return;
             }
+        }
+    }
+
+    Q_INVOKABLE void recordDuration(const QString& key, int secs) {
+        for (int i = 0; i < devices_.size(); ++i) {
+            if (devices_[i].key != key)
+                continue;
+            while (devices_[i].durations.size() < devices_[i].connections.size())
+                devices_[i].durations.append(0);
+            if (!devices_[i].durations.isEmpty()) {
+                devices_[i].durations[0] = secs;
+                emit dataChanged(index(i), index(i));
+                save();
+                bump();
+            }
+            return;
         }
     }
 
@@ -302,13 +333,17 @@ private:
             o[QStringLiteral("name")] = d.name;
             o[QStringLiteral("target")] = d.target;
             o[QStringLiteral("isId")] = d.isId;
-            o[QStringLiteral("password")] = d.password;
+            o[QStringLiteral("password")] = remoteflash::secret::protect(d.password);
             o[QStringLiteral("group")] = d.group;
             o[QStringLiteral("note")] = d.note;
             QJsonArray times;
             for (qint64 ts : d.connections)
                 times.append(static_cast<double>(ts));
             o[QStringLiteral("connections")] = times;
+            QJsonArray durationValues;
+            for (int duration : d.durations)
+                durationValues.append(duration);
+            o[QStringLiteral("durations")] = durationValues;
             arr.append(o);
         }
         QJsonObject root;
@@ -336,11 +371,17 @@ private:
             d.name = o[QStringLiteral("name")].toString();
             d.target = o[QStringLiteral("target")].toString();
             d.isId = o[QStringLiteral("isId")].toBool();
-            d.password = o[QStringLiteral("password")].toString();
+            d.password = remoteflash::secret::unprotect(o[QStringLiteral("password")].toString());
             d.group = o[QStringLiteral("group")].toString();
             d.note = o[QStringLiteral("note")].toString();
             for (const auto& tv : o[QStringLiteral("connections")].toArray())
                 d.connections.append(static_cast<qint64>(tv.toDouble()));
+            for (const auto& dv : o[QStringLiteral("durations")].toArray())
+                d.durations.append(dv.toInt());
+            while (d.durations.size() < d.connections.size())
+                d.durations.append(0);
+            while (d.durations.size() > d.connections.size())
+                d.durations.removeLast();
             d.key = makeKey(d.target, d.isId);
             if (!d.target.isEmpty())
                 devices_.append(d);

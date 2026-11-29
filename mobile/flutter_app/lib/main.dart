@@ -39,10 +39,37 @@ class RootPage extends StatefulWidget {
   State<RootPage> createState() => _RootPageState();
 }
 
-class _RootPageState extends State<RootPage> {
+class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
   final _controller = SessionController();
   int _tab = 0;
   bool _inSession = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_inSession) return;
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+        _controller.setBackground(true);
+      case AppLifecycleState.resumed:
+        _controller.setBackground(false);
+        _controller.pushClipboard();
+      default:
+        break;
+    }
+  }
 
   void _openSession() => setState(() => _inSession = true);
 
@@ -200,12 +227,24 @@ class _HomeTabState extends State<HomeTab> {
       s.forceRelay,
     );
     if (!mounted) return;
+    if (!ok) {
+      setState(() {
+        _connecting = false;
+        _error = '连接失败：无法建立会话';
+      });
+      return;
+    }
+    final up = await widget.controller.waitConnected(const Duration(seconds: 15));
+    if (!mounted) return;
     setState(() => _connecting = false);
-    if (ok) {
+    if (up) {
       s.recordConnection(target, _password.text);
       widget.onConnected();
     } else {
-      setState(() => _error = '连接失败：无法建立会话');
+      final reason = widget.controller.stats.failReason;
+      await widget.controller.stop();
+      if (!mounted) return;
+      setState(() => _error = '连接失败：${sessionFailMessage(reason)}');
     }
   }
 

@@ -128,7 +128,7 @@ Item {
                                 view.settings.savedAllowRemote = true;
                                 view.backend.start(view.settings.savedHostPort, view.settings.savedFps, view.settings.savedBitrate,
                                                    view.settings.savedCodecIndex === 0 ? "hevc" : "h264",
-                                                   view.settings.savedMonitor, view.settings.savedAdaptive, view.settings.savedPermanentPassword,
+                                                   view.settings.savedMonitor, view.settings.savedAdaptive, view.settings.permanentPassword(),
                                                    view.settings.savedRelay, view.settings.savedForceRelay, view.settings.savedTempPasswordMode);
                             } else {
                                 view.settings.savedAllowRemote = false;
@@ -191,7 +191,7 @@ Item {
                     spacing: 4
 
                     Text {
-                        readonly property string raw: view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword
+                        readonly property string raw: view.backend.password.length > 0 ? view.backend.password : view.settings.tempPassword()
                         readonly property string grouped: raw.length === 6 ? raw.slice(0, 3) + " " + raw.slice(3) : raw
                         text: raw.length === 0 ? "—" : (passwordHidden ? "••• •••" : grouped)
                         color: Geist.ink
@@ -203,13 +203,13 @@ Item {
 
                     IconButton {
                         iconSource: "icons/icon-copy.svg"
-                        visible: (view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword).length > 0
-                        onClicked: view.copyRequested(view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword)
+                        visible: (view.backend.password.length > 0 ? view.backend.password : view.settings.tempPassword()).length > 0
+                        onClicked: view.copyRequested(view.backend.password.length > 0 ? view.backend.password : view.settings.tempPassword())
                     }
 
                     IconButton {
                         iconSource: passwordHidden ? "icons/icon-eye-off.svg" : "icons/icon-eye.svg"
-                        visible: (view.backend.password.length > 0 ? view.backend.password : view.settings.savedTempPassword).length > 0
+                        visible: (view.backend.password.length > 0 ? view.backend.password : view.settings.tempPassword()).length > 0
                         onClicked: passwordHidden = !passwordHidden
                     }
 

@@ -5,9 +5,12 @@
 #include <QFileInfo>
 #include <QHostAddress>
 #include <QNetworkInterface>
-#include <QRegularExpression>
 
 #include <algorithm>
+#include <iterator>
+
+#include "child_job.h"
+#include "remoteflash/log.h"
 
 namespace {
 
@@ -19,9 +22,15 @@ int addressRank(const QString& address) {
     return 2;
 }
 
+constexpr int kBackoffs[] = {1, 2, 4, 8, 16, 30};
+
 }  // namespace
 
 HostProcess::HostProcess(QObject* parent) : QObject(parent) {
+    restartTimer_.setSingleShot(true);
+    killTimer_.setSingleShot(true);
+    stableTimer_.setSingleShot(true);
+
     QStringList addresses;
     const auto allAddresses = QNetworkInterface::allAddresses();
     for (const QHostAddress& address : allAddresses) {
@@ -38,15 +47,33 @@ HostProcess::HostProcess(QObject* parent) : QObject(parent) {
     localAddresses_ = addresses.join(QStringLiteral("  "));
     statusText_ = available() ? QStringLiteral("后台未运行") : QStringLiteral("未找到 remoteflash_host.exe");
 
+    connect(&restartTimer_, &QTimer::timeout, this, [this] {
+        if (wanted_ && process_.state() == QProcess::NotRunning)
+            launch(config_);
+    });
+    connect(&killTimer_, &QTimer::timeout, this, [this] {
+        if (process_.state() != QProcess::NotRunning)
+            process_.kill();
+    });
+    connect(&stableTimer_, &QTimer::timeout, this, [this] { backoffIndex_ = 0; });
+
     connect(&process_, &QProcess::started, this, [this] {
+        if (!remoteflash::assignToKillOnCloseJob(process_.processId()))
+            remoteflash::log::warn("control: failed to assign host process %lld to kill-on-close job",
+                                   static_cast<long long>(process_.processId()));
         setRunning(true);
         setStatusText(QStringLiteral("后台已启动"));
         appendLog(QStringLiteral("[界面] 后台进程已启动"));
+        stableTimer_.start(60'000);
+        if (!permanentPassword_.isEmpty())
+            process_.write("permanent " + permanentPassword_.toUtf8() + "\n");
     });
     connect(&process_, &QProcess::readyReadStandardOutput, this, &HostProcess::readProcessOutput);
     connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             appendLog(QStringLiteral("[界面] 后台启动失败：%1").arg(process_.errorString()));
+            wanted_ = false;
+            restartTimer_.stop();
             setRunning(false);
             setStatusText(QStringLiteral("后台启动失败"));
         }
@@ -57,19 +84,44 @@ HostProcess::HostProcess(QObject* parent) : QObject(parent) {
                 setRunning(false);
                 setPassword(QString());
                 setRelayState(0);
-                if (expectStop_ || (exitStatus == QProcess::NormalExit && exitCode == 0))
-                    setStatusText(QStringLiteral("后台未运行"));
-                else
-                    setStatusText(QStringLiteral("后台异常退出（代码 %1）").arg(exitCode));
-                appendLog(QStringLiteral("[界面] 后台进程已退出，代码 %1").arg(exitCode));
+                stableTimer_.stop();
+                killTimer_.stop();
+
+                if (restartingForConfig_) {
+                    restartingForConfig_ = false;
+                    expectStop_ = false;
+                    appendLog(QStringLiteral("[界面] 后台进程已退出，代码 %1").arg(exitCode));
+                    if (wanted_)
+                        launch(pendingConfig_);
+                    return;
+                }
+
+                if (wanted_ && !expectStop_) {
+                    const int delay = kBackoffs[std::min(backoffIndex_, static_cast<int>(std::size(kBackoffs)) - 1)];
+                    backoffIndex_ = std::min(backoffIndex_ + 1, static_cast<int>(std::size(kBackoffs)) - 1);
+                    setStatusText(QStringLiteral("后台异常退出（代码 %1），%2 秒后重启").arg(exitCode).arg(delay));
+                    appendLog(QStringLiteral("[界面] 后台进程异常退出，代码 %1，%2 秒后重启").arg(exitCode).arg(delay));
+                    restartTimer_.start(delay * 1000);
+                } else {
+                    if (expectStop_ || (exitStatus == QProcess::NormalExit && exitCode == 0))
+                        setStatusText(QStringLiteral("后台未运行"));
+                    else
+                        setStatusText(QStringLiteral("后台异常退出（代码 %1）").arg(exitCode));
+                    appendLog(QStringLiteral("[界面] 后台进程已退出，代码 %1").arg(exitCode));
+                }
                 expectStop_ = false;
             });
 }
 
 HostProcess::~HostProcess() {
+    restartTimer_.stop();
+    killTimer_.stop();
     if (process_.state() != QProcess::NotRunning) {
-        process_.kill();
-        process_.waitForFinished(1000);
+        process_.write("quit\n");
+        if (!process_.waitForFinished(1500)) {
+            process_.kill();
+            process_.waitForFinished(1000);
+        }
     }
 }
 
@@ -99,14 +151,27 @@ QString HostProcess::resolveExecutable() const {
     return {};
 }
 
-bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                        const QString& permanentPassword, const QString& relay, bool forceRelay, int tempPasswordMode) {
-    if (running_ || process_.state() != QProcess::NotRunning)
-        return true;
+HostProcess::Config HostProcess::makeConfig(int port, int fps, int bitrateMbps, const QString& codec, int monitor,
+                                            bool adaptive, const QString& permanentPassword, const QString& relay,
+                                            bool forceRelay, int tempPasswordMode) const {
+    Config c;
+    c.port = port;
+    c.fps = fps;
+    c.bitrateMbps = bitrateMbps;
+    c.codec = codec;
+    c.monitor = monitor;
+    c.adaptive = adaptive;
+    c.permanentPassword = permanentPassword;
+    c.relay = relay;
+    c.forceRelay = forceRelay;
+    c.tempPasswordMode = tempPasswordMode;
+    return c;
+}
 
-    const bool passwordValid = permanentPassword.isEmpty() || (permanentPassword.size() >= 4 && permanentPassword.size() <= 32);
-    if (port <= 0 || port > 65535 || fps <= 0 || fps > 1000 || bitrateMbps <= 0 || monitor < 0 || !passwordValid ||
-        (codec != QStringLiteral("hevc") && codec != QStringLiteral("h264")) || tempPasswordMode < 0 || tempPasswordMode > 1) {
+bool HostProcess::launch(const Config& c) {
+    const bool passwordValid = c.permanentPassword.isEmpty() || (c.permanentPassword.size() >= 4 && c.permanentPassword.size() <= 32);
+    if (c.port <= 0 || c.port > 65535 || c.fps <= 0 || c.fps > 1000 || c.bitrateMbps <= 0 || c.monitor < 0 || !passwordValid ||
+        (c.codec != QStringLiteral("hevc") && c.codec != QStringLiteral("h264")) || c.tempPasswordMode < 0 || c.tempPasswordMode > 1) {
         appendLog(QStringLiteral("[界面] 参数无效，未启动后台"));
         setStatusText(QStringLiteral("参数无效"));
         return false;
@@ -119,22 +184,17 @@ bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec
         return false;
     }
 
-    QStringList args{QStringLiteral("--port"), QString::number(port), QStringLiteral("--fps"), QString::number(fps),
-                     QStringLiteral("--bitrate"), QString::number(bitrateMbps), QStringLiteral("--codec"), codec,
-                     QStringLiteral("--monitor"), QString::number(monitor)};
-    if (!adaptive)
+    QStringList args{QStringLiteral("--port"), QString::number(c.port), QStringLiteral("--fps"), QString::number(c.fps),
+                     QStringLiteral("--bitrate"), QString::number(c.bitrateMbps), QStringLiteral("--codec"), c.codec,
+                     QStringLiteral("--monitor"), QString::number(c.monitor)};
+    if (!c.adaptive)
         args << QStringLiteral("--no-adaptive");
-    // No --password here on purpose: the host owns its temporary-password lifecycle
-    // (persistence, rotation) and prints it on stdout. The permanent password
-    // is the control center's contribution and goes in as --permanent-password.
-    if (!permanentPassword.isEmpty())
-        args << QStringLiteral("--permanent-password") << permanentPassword;
     args << QStringLiteral("--temp-password-mode")
-         << (tempPasswordMode == 1 ? QStringLiteral("daily") : QStringLiteral("after-use"));
-    permanentPassword_ = permanentPassword;
-    if (!relay.isEmpty())
-        args << QStringLiteral("--relay") << relay;
-    if (forceRelay)
+         << (c.tempPasswordMode == 1 ? QStringLiteral("daily") : QStringLiteral("after-use"));
+    permanentPassword_ = c.permanentPassword;
+    if (!c.relay.isEmpty())
+        args << QStringLiteral("--relay") << c.relay;
+    if (c.forceRelay)
         args << QStringLiteral("--force-relay");
 
     setPassword(QString());
@@ -149,12 +209,48 @@ bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec
     return true;
 }
 
+bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
+                        const QString& permanentPassword, const QString& relay, bool forceRelay, int tempPasswordMode) {
+    if (running_ || process_.state() != QProcess::NotRunning)
+        return true;
+    restartTimer_.stop();
+    restartingForConfig_ = false;
+    config_ = makeConfig(port, fps, bitrateMbps, codec, monitor, adaptive, permanentPassword, relay, forceRelay,
+                         tempPasswordMode);
+    wanted_ = true;
+    return launch(config_);
+}
+
+void HostProcess::gracefulStop() {
+    expectStop_ = true;
+    process_.write("quit\n");
+    killTimer_.start(2000);
+}
+
 void HostProcess::stop() {
+    wanted_ = false;
+    restartingForConfig_ = false;
+    restartTimer_.stop();
     if (process_.state() == QProcess::NotRunning)
         return;
-    expectStop_ = true;
     appendLog(QStringLiteral("[界面] 停止后台进程"));
-    process_.kill();
+    gracefulStop();
+}
+
+void HostProcess::applyConfig(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
+                              const QString& permanentPassword, const QString& relay, bool forceRelay,
+                              int tempPasswordMode) {
+    if (!wanted_ || process_.state() == QProcess::NotRunning)
+        return;
+    Config next = makeConfig(port, fps, bitrateMbps, codec, monitor, adaptive, permanentPassword, relay, forceRelay,
+                             tempPasswordMode);
+    if (next.sameIgnoringPermanent(config_))
+        return;
+    appendLog(QStringLiteral("[界面] 设置已变更，重启后台"));
+    pendingConfig_ = next;
+    config_ = next;
+    restartingForConfig_ = true;
+    gracefulStop();
 }
 
 void HostProcess::rotatePassword() {
@@ -165,6 +261,7 @@ void HostProcess::rotatePassword() {
 
 void HostProcess::setPermanentPasswordLive(const QString& password) {
     permanentPassword_ = password;
+    config_.permanentPassword = password;
     if (process_.state() == QProcess::NotRunning)
         return;
     if (password.isEmpty())
@@ -174,6 +271,7 @@ void HostProcess::setPermanentPasswordLive(const QString& password) {
 }
 
 void HostProcess::setTempPasswordModeLive(int mode) {
+    config_.tempPasswordMode = mode;
     if (process_.state() == QProcess::NotRunning || mode < 0 || mode > 1)
         return;
     process_.write(mode == 1 ? "tempmode daily\n" : "tempmode after-use\n");
@@ -187,39 +285,39 @@ void HostProcess::clearLog() {
 
 void HostProcess::readProcessOutput() {
     while (process_.canReadLine())
-        handleOutputLine(QString::fromLocal8Bit(process_.readLine()).trimmed());
+        handleOutputLine(QString::fromUtf8(process_.readLine()).trimmed());
 }
 
 void HostProcess::handleOutputLine(const QString& line) {
     if (line.isEmpty())
         return;
+
+    if (line.startsWith(QStringLiteral("@event "))) {
+        const QString body = line.mid(QStringLiteral("@event ").size());
+        const int split = body.indexOf(QLatin1Char(' '));
+        const QString name = split < 0 ? body : body.left(split);
+        const QString value = split < 0 ? QString() : body.mid(split + 1);
+        if (name == QStringLiteral("password"))
+            setPassword(value);
+        else if (name == QStringLiteral("device-id"))
+            setDeviceId(value);
+        else if (name == QStringLiteral("relay") && value == QStringLiteral("registering"))
+            setRelayState(1);
+        else if (name == QStringLiteral("relay") && value == QStringLiteral("registered"))
+            setRelayState(2);
+        else if (name == QStringLiteral("state") && value == QStringLiteral("capturing"))
+            setStatusText(QStringLiteral("正在初始化采集"));
+        else if (name == QStringLiteral("state") && value == QStringLiteral("listening"))
+            setStatusText(QStringLiteral("等待客户端连接"));
+        else if (name == QStringLiteral("state") && value == QStringLiteral("connected"))
+            setStatusText(QStringLiteral("客户端已连接"));
+        else if (name == QStringLiteral("state") && value == QStringLiteral("streaming"))
+            setStatusText(QStringLiteral("正在推流"));
+        return;
+    }
+    if (line.startsWith(QStringLiteral("access password:")))
+        return;
     appendLog(line);
-
-    static const QRegularExpression passwordRe(QStringLiteral("access password: ([a-z0-9]{6})"));
-    const auto passwordMatch = passwordRe.match(line);
-    if (passwordMatch.hasMatch())
-        setPassword(passwordMatch.captured(1));
-
-    static const QRegularExpression idRe(QStringLiteral("device id: (\\d{9})"));
-    const auto idMatch = idRe.match(line);
-    if (idMatch.hasMatch())
-        setDeviceId(idMatch.captured(1));
-
-    if (line.startsWith(QStringLiteral("registering with relay")))
-        setRelayState(1);
-    else if (line.startsWith(QStringLiteral("registered id ")))
-        setRelayState(2);
-
-    if (line.startsWith(QStringLiteral("capturing ")))
-        setStatusText(QStringLiteral("正在初始化采集"));
-    else if (line.startsWith(QStringLiteral("listening on UDP")))
-        setStatusText(QStringLiteral("等待客户端连接"));
-    else if (line.startsWith(QStringLiteral("client connected")))
-        setStatusText(QStringLiteral("客户端已连接"));
-    else if (line.startsWith(QStringLiteral("streaming ")))
-        setStatusText(QStringLiteral("正在推流"));
-    else if (line.startsWith(QStringLiteral("client timed out")))
-        setStatusText(QStringLiteral("等待客户端连接"));
 }
 
 void HostProcess::appendLog(const QString& line) {

@@ -7,7 +7,7 @@
         android:largeScreens="true"
         android:xlargeScreens="true"/>
     <application
-        android:label="remoteflash_flutter"
+        android:label="RemoteFlash"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

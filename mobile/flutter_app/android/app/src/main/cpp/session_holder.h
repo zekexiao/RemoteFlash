@@ -1,5 +1,5 @@
-// Shared session holder for the Android mobile client (Kotlin and Flutter
-// embeddings alike). One holder per connection: the session runs its own
+// Shared session holder for the Android mobile client (Flutter embedding).
+// One holder per connection: the session runs its own
 // libuv network thread, the decode loop here feeds reassembled frames into
 // MediaCodec configured onto the ANativeWindow - compressed bytes in, pixels
 // on screen, nothing ever copied through the CPU.
@@ -12,8 +12,10 @@
 #include <android/native_window.h>
 
 #include <atomic>
+#include <deque>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 #include "mediacodec_decoder.h"
 #include "remoteflash/clock.h"
@@ -28,32 +30,91 @@ struct SessionHolder {
     std::atomic<bool> decodeRun{false};
     std::mutex windowMutex;
     ANativeWindow* window = nullptr;  // reference held; null when no surface
+    uint64_t windowGen = 0;           // guarded by windowMutex; bumped on every setWindow
 
     void decodeLoop() {
         remoteflash::MediaCodecDecoder decoder;
-        ANativeWindow* decoderWindow = nullptr;
+        ANativeWindow* own = nullptr;  // this thread's own reference to the current surface
+        uint64_t seenGen = 0;
         auto& stats = client.stats;
         bool awaitingKey = false;  // reference chain broken; skip until key frame
+        uint64_t lastFeedUs = 0;
+        std::deque<std::pair<uint64_t, uint64_t>> feedTimes;  // captureTsUs, feedUs
+
+        auto onOutput = [&](uint64_t captureTsUs) {
+            const uint64_t t1 = remoteflash::nowUs();
+            ++stats.framesDecoded;
+            while (!feedTimes.empty()) {
+                const auto front = feedTimes.front();
+                feedTimes.pop_front();
+                if (front.first == captureTsUs) {
+                    stats.decodeTimeUs += t1 - front.second;
+                    break;
+                }
+            }
+            const int64_t latency =
+                static_cast<int64_t>(t1) - static_cast<int64_t>(client.toLocalUs(captureTsUs));
+            const uint64_t latencyUs = static_cast<uint64_t>(std::max<int64_t>(latency, 0));
+            stats.decodedLatencyUs += latencyUs;
+            const uint64_t smooth = stats.currentDecodedLatencyUs.load();
+            stats.currentDecodedLatencyUs = smooth ? (smooth * 7 + latencyUs) / 8 : latencyUs;
+            ++stats.framesRendered;  // released to the surface == rendered here
+            stats.renderLatencyUs += latencyUs;
+        };
 
         while (decodeRun) {
-            remoteflash::CompleteFrame in;
-            if (!client.popCompressedFrame(in, 50))
-                continue;
-
-            ANativeWindow* window;
+            // Surface ownership: the decode thread holds its own reference,
+            // so a surface swap on the UI thread cannot yank the window the
+            // codec is configured onto. The generation counter - not the
+            // pointer - decides, because a recreated surface may reuse the
+            // same address.
+            ANativeWindow* fresh = nullptr;
+            bool changed = false;
             {
                 std::lock_guard lk(windowMutex);
-                window = this->window;
+                if (windowGen != seenGen) {
+                    seenGen = windowGen;
+                    fresh = window;
+                    if (fresh)
+                        ANativeWindow_acquire(fresh);
+                    changed = true;
+                }
             }
-            if (!window)
+            if (changed) {
+                decoder.close();
+                feedTimes.clear();
+                awaitingKey = false;
+                if (own)
+                    ANativeWindow_release(own);
+                own = fresh;
+            }
+
+            // While output is still owed, poll briefly and drain: the last
+            // frame of a static screen must not wait for the next input.
+            const uint64_t now = remoteflash::nowUs();
+            const int timeoutMs =
+                decoder.ready() && decoder.pending() > 0 && (now - lastFeedUs) < 200'000 ? 2 : 50;
+            remoteflash::CompleteFrame in;
+            if (!client.popCompressedFrame(in, timeoutMs)) {
+                if (decoder.ready()) {
+                    decoder.drain(onOutput);
+                    if (decoder.width() > 0) {
+                        stats.videoWidth = decoder.width();
+                        stats.videoHeight = decoder.height();
+                    }
+                }
+                continue;
+            }
+
+            if (!own)
                 continue;  // no surface yet; the stream restarts on a key frame
 
-            if (!decoder.ready() || decoder.codec() != in.codec || decoderWindow != window) {
-                if (in.type != remoteflash::FrameType::Key || !decoder.init(in.codec, window)) {
+            if (!decoder.ready() || decoder.codec() != in.codec) {
+                if (in.type != remoteflash::FrameType::Key || !decoder.init(in.codec, own)) {
                     client.requestKeyFrame();
                     continue;
                 }
-                decoderWindow = window;
+                feedTimes.clear();
                 awaitingKey = false;
                 RF_LOGI("decoder initialized for codec %d", static_cast<int>(in.codec));
             }
@@ -61,23 +122,11 @@ struct SessionHolder {
             if (awaitingKey && in.type != remoteflash::FrameType::Key)
                 continue;
 
-            const uint64_t t0 = remoteflash::nowUs();
-            const auto result = decoder.decode(in, [&](uint64_t captureTsUs) {
-                const uint64_t t1 = remoteflash::nowUs();
-                ++stats.framesDecoded;
-                const int64_t latency =
-                    static_cast<int64_t>(t1) - static_cast<int64_t>(client.toLocalUs(captureTsUs));
-                const uint64_t latencyUs = static_cast<uint64_t>(std::max<int64_t>(latency, 0));
-                stats.decodedLatencyUs += latencyUs;
-                const uint64_t smooth = stats.currentDecodedLatencyUs.load();
-                stats.currentDecodedLatencyUs = smooth ? (smooth * 7 + latencyUs) / 8 : latencyUs;
-                ++stats.framesRendered;  // released to the surface == rendered here
-                stats.renderLatencyUs += latencyUs;
-            });
+            const auto result = decoder.decode(in, onOutput);
             using FeedResult = remoteflash::MediaCodecDecoder::FeedResult;
             if (result == FeedResult::Fatal) {
                 decoder.close();
-                decoderWindow = nullptr;
+                feedTimes.clear();
                 awaitingKey = false;
                 client.requestKeyFrame();
                 continue;
@@ -94,14 +143,18 @@ struct SessionHolder {
                 continue;
             }
             awaitingKey = false;
-            const uint64_t t1 = remoteflash::nowUs();
-            stats.decodeTimeUs += t1 - t0;
+            lastFeedUs = remoteflash::nowUs();
+            feedTimes.push_back({in.captureTsUs, lastFeedUs});
+            while (feedTimes.size() > 64)
+                feedTimes.pop_front();
             if (decoder.width() > 0) {
                 stats.videoWidth = decoder.width();
                 stats.videoHeight = decoder.height();
             }
         }
         decoder.close();
+        if (own)
+            ANativeWindow_release(own);
     }
 
     void startDecode() {
@@ -122,6 +175,7 @@ struct SessionHolder {
         if (window)
             ANativeWindow_release(window);
         window = win;
+        ++windowGen;
     }
 
     void shutdown() {

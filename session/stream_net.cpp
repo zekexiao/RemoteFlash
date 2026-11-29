@@ -36,6 +36,57 @@ std::string knownHostsPath(const std::string& stateDir) {
 }  // namespace
 
 void StreamClient::netLoop() {
+    // DNS belongs to the network thread: start() must not block the caller on
+    // a slow resolver. Retry while the session is alive; a broadcast address is
+    // a configuration error and parks the thread instead of retrying forever.
+    auto sleepSlices = [&](uint64_t ms) {
+        for (uint64_t slept = 0; run_ && slept < ms; slept += 50)
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::min<uint64_t>(50, ms - slept)));
+    };
+    if (!idMode_) {
+        std::string lastResolveError;
+        for (;;) {
+            if (!run_)
+                return;
+            if (const auto ep = Endpoint::resolve(hostName_, hostPort_)) {
+                if (ep->ip == 0xFFFFFFFFu) {
+                    remoteflash::log::error("client: broadcast discovery was removed; specify a host address\n");
+                    while (run_)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    return;
+                }
+                host_ = *ep;
+                break;
+            }
+            if (lastResolveError != hostName_) {
+                lastResolveError = hostName_;
+                remoteflash::log::error("client: cannot resolve %s:%u\n", hostName_.c_str(), hostPort_);
+            }
+            sleepSlices(2000);
+        }
+    }
+    if (!relaySpec_.empty()) {
+        std::string relayHost = relaySpec_;
+        uint16_t relayPort = remoteflash::relay::kDefaultPort;
+        if (const auto colon = relayHost.rfind(':'); colon != std::string::npos) {
+            relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
+            relayHost.resize(colon);
+        }
+        std::string lastResolveError;
+        for (;;) {
+            if (!run_)
+                return;
+            if (const auto ep = Endpoint::resolve(relayHost, relayPort)) {
+                relayEp_ = *ep;
+                break;
+            }
+            if (lastResolveError != relayHost) {
+                lastResolveError = relayHost;
+                remoteflash::log::error("client: cannot resolve master %s\n", relaySpec_.c_str());
+            }
+            sleepSlices(2000);
+        }
+    }
     // Test hook: REMOTEFLASH_DROP_PERCENT=5 drops 5% of video packets.
     const int dropPercent = [] {
         const char* v = std::getenv("REMOTEFLASH_DROP_PERCENT");
@@ -59,6 +110,7 @@ void StreamClient::netLoop() {
     bool encrypted = false;
     ReplayWindow controlReplay, videoReplay;
     uint64_t lastValidUs = nowUs();
+    bool validSinceHandshake = false;
 
     // Reliable control layer: carries clipboard text today, file transfer
     // later. Tx/Rx live on the net thread; the UI thread hands clipboard
@@ -240,6 +292,7 @@ void StreamClient::netLoop() {
                         "client: host identity key CHANGED for id %s - reinstalled host or compromised "
                         "key supply; refusing to connect (delete %s to reset the pin)\n",
                         deviceId_.c_str(), knownHosts.c_str());
+                    stats.failReason = kSessionFailHostKeyChanged;
                     run_ = false;
                     return;
                 }
@@ -278,6 +331,7 @@ void StreamClient::netLoop() {
         if (!r.ok() || !r.rest().empty() || reply.clientPublicKey != keyPair.publicKey)
             return;
         if (reply.version != kProtocolVersion) {
+            stats.failReason = kSessionFailVersionMismatch;
             const uint64_t now = nowUs();
             if (now - lastVersionErrorUs >= 5'000'000) {
                 lastVersionErrorUs = now;
@@ -294,6 +348,7 @@ void StreamClient::netLoop() {
             buildHandshakeTranscript(transcript, reply);
             if (!reply.hasSignature ||
                 !identityVerify(reply.signature.data(), {transcript, sizeof(transcript)}, expectedHostKey->data())) {
+                stats.failReason = kSessionFailBadSignature;
                 remoteflash::log::warn("client: rejected KeyReply with missing/invalid host signature\n");
                 return;
             }
@@ -310,6 +365,7 @@ void StreamClient::netLoop() {
         }
         encrypted = true;
         lastValidUs = nowUs();
+        validSinceHandshake = false;
         reassembler = Reassembler();
         session.reset();
         nextVideoSeq = 0;
@@ -331,6 +387,9 @@ void StreamClient::netLoop() {
         remoteflash::log::info("client: upgraded to direct P2P path\n");
     }
     lastValidUs = nowUs();
+    validSinceHandshake = true;
+    if (stats.failReason.load() != 0)
+        stats.failReason = kSessionFailNone;
 
     ByteReader r({plain, plainLen});
     const PacketHeader ph = readPacketHeader(r);
@@ -399,6 +458,11 @@ void StreamClient::netLoop() {
             }
             break;
         }
+        case ControlType::Bye: {
+            remoteflash::log::info("client: host closed the session\n");
+            resetHandshake();
+            break;
+        }
         case ControlType::CursorPos: {
             const CursorPos pos = readCursorPos(r);
             if (!r.ok())
@@ -413,16 +477,16 @@ void StreamClient::netLoop() {
             const ReliableChunk chunk = readReliableChunk(r);
             if (!r.ok())
                 break;
-            auto complete = rrx.onChunk(chunk.messageId, chunk.fragIndex, chunk.fragCount, chunk.payload, nowUs());
+            auto completeMessage = rrx.onChunk(chunk.messageId, chunk.fragIndex, chunk.fragCount, chunk.payload, nowUs());
             // Ack immediately with the updated bitmap - even for duplicates
             // of completed messages, whose final acks may have been lost.
             uint8_t ack[32];
             const size_t an = writeReliableAck(ack, chunk.messageId, rrx.ackMask(chunk.messageId));
             if (an)
                 sendPayload({ack, an});
-            if (complete && !complete->empty() &&
-                static_cast<ReliableApp>((*complete)[0]) == ReliableApp::ClipboardText) {
-                std::string text(reinterpret_cast<const char*>(complete->data() + 1), complete->size() - 1);
+            if (completeMessage && !completeMessage->empty() &&
+                static_cast<ReliableApp>((*completeMessage)[0]) == ReliableApp::ClipboardText) {
+                std::string text(reinterpret_cast<const char*>(completeMessage->data() + 1), completeMessage->size() - 1);
                 if (text.size() <= kClipboardMaxBytes) {
                     remoteflash::log::info("client: clipboard received %zu bytes from host\n", text.size());
                     std::lock_guard lk(clipMutex_);
@@ -482,8 +546,12 @@ void StreamClient::netLoop() {
     }
     // A host restart means a new key pair. If authenticated traffic stops
     // authenticating/decrypting entirely, fall back to the plaintext Hello.
-    if (encrypted && now - lastValidUs > 4'000'000)
+    if (encrypted && now - lastValidUs > 4'000'000) {
+        // Host answered the handshake but nothing ever decrypted: wrong password.
+        if (!validSinceHandshake)
+            stats.failReason = kSessionFailAuth;
         resetHandshake();
+    }
     if (!encrypted) {
         // Never replay pre-connection input after the secure channel comes
         // up; it may contain secrets typed into the wrong window.
@@ -803,6 +871,7 @@ void StreamClient::netLoop() {
 
     if (!sock_.open(0, handlePacket)) {
         remoteflash::log::error("client: cannot open UDP socket\n");
+        stats.failReason = kSessionFailSocket;
         run_ = false;
         return;
     }

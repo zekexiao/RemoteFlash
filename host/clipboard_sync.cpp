@@ -63,7 +63,7 @@ void writeClipboardUtf8(const std::string& utf8) {
 
 void clipboardThread(ClipboardState& clip) {
     DWORD lastSeq = 0;
-    while (g_run) {
+    while (g_shared.run) {
         // Apply incoming remote texts first, so the echo they cause is
         // suppressed by lastKnown when the sequence number moves.
         {
@@ -71,7 +71,7 @@ void clipboardThread(ClipboardState& clip) {
             while (!clip.incoming.empty()) {
                 const std::string text = std::move(clip.incoming.front());
                 clip.incoming.pop_front();
-                if (!g_clipEnabled.load())
+                if (!g_shared.clipEnabled.load())
                     continue;
                 clip.lastKnown = text;
                 writeClipboardUtf8(text);
@@ -82,7 +82,7 @@ void clipboardThread(ClipboardState& clip) {
             lastSeq = seq;
             if (const auto text = readClipboardUtf8()) {
                 std::lock_guard lk(clip.m);
-                if (!g_clipEnabled.load()) {
+                if (!g_shared.clipEnabled.load()) {
                     clip.lastKnown = *text;  // track silently: no sync, but no backlog when re-enabled
                 } else if (*text != clip.lastKnown && !text->empty() && text->size() <= remoteflash::kClipboardMaxBytes) {
                     clip.lastKnown = *text;
