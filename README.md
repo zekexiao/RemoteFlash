@@ -49,9 +49,10 @@ REMOTEFLASH_PUBLIC_IP=<VPS公网IP> REMOTEFLASH_FORWARDER_SECRET=<随机长字�
 依赖：Windows + MSVC + Qt 6.7+ + vcpkg（ffmpeg/libsodium/libuv，见 `vcpkg.json`）。
 
 ```powershell
-cmake --preset win-release
-cmake --build --preset win-release
+.\dobuild.bat
 ```
+
+首次使用且尚无 `build/win-release` 时，先运行 `cmake --preset win-release`。脚本会完成编译和 CTest，日志保存在 `build_log.txt`。
 
 产物在 `build/win-release/bin/`：`remoteflash.exe`、`remoteflash_client.exe`、`remoteflash_host.exe` 及 Qt 运行时，整个目录拷走即可分发。
 

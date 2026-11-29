@@ -39,6 +39,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     bool haveKeys = false;
     bool handshakeEstablished = false;
     int handshakeTrialsLeft = 0;
+    uint64_t handshakeStartedUs = 0;
     AuthLimiter authLimiter;
     uint64_t lastVersionWarnUs = 0;
     // Alternate session keys, one per additional valid password. A password
@@ -324,6 +325,14 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     std::unordered_map<uint32_t, IncomingFile> files;
 
     bool wasEncrypted = false;
+    auto resetReliableSession = [&] {
+        rtx.reset();
+        rrx.reset();
+        g_shared.clipEnabled.store(false);
+        std::lock_guard lk(clip.m);
+        clip.outgoing.clear();
+        clip.incoming.clear();
+    };
     auto pumpReliable = [&] {
         bool encrypted = false;
         {
@@ -331,12 +340,15 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             encrypted = state.encrypted;
         }
         if (!encrypted) {
+            if (wasEncrypted)
+                resetReliableSession();
             wasEncrypted = false;
             return;
         }
         if (!wasEncrypted) {
-            // A fresh session must not inherit retransmissions or half-received
-            // messages from the previous one.
+            // The first decrypted packet may itself be SessionConfig, so only
+            // reset transport state here; permission is reset before a new
+            // plaintext handshake and on the encrypted falling edge.
             wasEncrypted = true;
             rtx.reset();
             rrx.reset();
@@ -344,7 +356,9 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
         const uint64_t now = nowUs();
         {
             std::lock_guard lk(clip.m);
-            while (!clip.outgoing.empty()) {
+            if (!g_shared.clipEnabled.load()) {
+                clip.outgoing.clear();
+            } else while (!clip.outgoing.empty()) {
                 const std::string& text = clip.outgoing.front();
                 std::vector<uint8_t> blob(1 + text.size());
                 blob[0] = static_cast<uint8_t>(ReliableApp::ClipboardText);
@@ -377,8 +391,11 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             rrx.sweep(now);
             for (auto it = files.begin(); it != files.end();) {
                 if (now - it->second.lastTouchedUs > 60'000'000) {
-                    remoteflash::log::warn("file transfer: %s incomplete, sender vanished - keeping partial file\n",
-                                 it->second.displayName.c_str());
+                    if (it->second.received == it->second.chunkCount)
+                        remoteflash::log::debug("file transfer: %s completion record expired\n", it->second.displayName.c_str());
+                    else
+                        remoteflash::log::warn("file transfer: %s incomplete, sender vanished - keeping partial file\n",
+                                     it->second.displayName.c_str());
                     it->second.out.close();
                     it = files.erase(it);
                 } else
@@ -454,12 +471,16 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                     }
                     return;
                 }
-                if (authLimiter.blocked(from.ip, now))
+                if (!authLimiter.allowHello(from.ip, now))
                     return;
                 const bool sameHandshake = haveKeys && !handshakeEstablished && clientPublic == hello.publicKey;
+                if (haveKeys && !handshakeEstablished && !sameHandshake && now - handshakeStartedUs < 2'000'000)
+                    return;
                 if (!sameHandshake) {
+                    resetReliableSession();
                     if (!generateKeyPair(handshakeKeys))
                         return;
+                    handshakeStartedUs = now;
                     altKeys.clear();
                     sessionUsedTemp = false;
                     bool derived = false;
@@ -601,6 +622,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             haveKeys = false;
             keys = {};
             clientPublic = {};
+            resetReliableSession();
             break;
         }
         case ControlType::Nack: {
@@ -640,6 +662,12 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 if (capFps >= 1 && capFps <= 240)
                     g_shared.clientCapFps.store(static_cast<int>(capFps));
                 g_shared.clipEnabled.store(clipOn);
+                if (!clipOn) {
+                    rtx.reset();
+                    std::lock_guard lk(clip.m);
+                    clip.outgoing.clear();
+                    clip.incoming.clear();
+                }
                 remoteflash::log::info("session config: bitrate cap %u Mbps, fps cap %u, clipboard %s\n", capMbps,
                              static_cast<unsigned>(capFps), clipOn ? "on" : "off");
             }

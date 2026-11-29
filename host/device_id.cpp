@@ -29,32 +29,42 @@ static std::string identityKeyPath() {
 
 bool loadOrCreateIdentityKey(uint8_t pk[32], uint8_t sk[64]) {
     const std::string path = identityKeyPath();
-    if (!path.empty()) {
+    if (path.empty())
+        return false;
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec)) {
+        if (ec)
+            return false;
         if (FILE* f = std::fopen(path.c_str(), "rb")) {
             uint8_t buf[96];
             const size_t n = std::fread(buf, 1, sizeof(buf), f);
             std::fclose(f);
-            if (n == sizeof(buf)) {
-                std::memcpy(pk, buf, 32);
-                std::memcpy(sk, buf + 32, 64);
-                return true;
-            }
+            if (n != sizeof(buf))
+                return false;
+            std::memcpy(pk, buf, 32);
+            std::memcpy(sk, buf + 32, 64);
+            uint8_t signature[kIdentitySignatureSize];
+            constexpr uint8_t validationMessage[] = {'r', 'e', 'm', 'o', 't', 'e', 'f', 'l', 'a', 's', 'h'};
+            return identitySign(signature, validationMessage, sk) &&
+                   identityVerify(signature, validationMessage, pk);
         }
+        return false;
     }
     if (!generateIdentityKeyPair(pk, sk))
         return false;
-    if (!path.empty()) {
-        const std::string dir = path.substr(0, path.find_last_of("\\"));
-        CreateDirectoryA(dir.c_str(), nullptr);
-        if (FILE* f = std::fopen(path.c_str(), "wb")) {
-            uint8_t buf[96];
-            std::memcpy(buf, pk, 32);
-            std::memcpy(buf + 32, sk, 64);
-            std::fwrite(buf, 1, sizeof(buf), f);
-            std::fclose(f);
-        }
-    }
-    return true;
+    const std::string dir = path.substr(0, path.find_last_of("\\"));
+    std::filesystem::create_directories(dir, ec);
+    if (ec)
+        return false;
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out)
+        return false;
+    uint8_t buf[96];
+    std::memcpy(buf, pk, 32);
+    std::memcpy(buf + 32, sk, 64);
+    out.write(reinterpret_cast<const char*>(buf), sizeof(buf));
+    out.close();
+    return static_cast<bool>(out);
 }
 
 std::string generateDeviceId() {

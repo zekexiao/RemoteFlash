@@ -138,6 +138,11 @@ void StreamClient::setSessionConfig(uint32_t bitrateCapMbps, int fpsCap, bool cl
     cfgFps_ = fpsCap;
     cfgClipboard_ = clipboardSync;
     ++cfgGeneration_;
+    if (!clipboardSync) {
+        std::lock_guard clipLk(clipMutex_);
+        clipOut_.clear();
+        clipIn_.reset();
+    }
 }
 
 void StreamClient::setCodecCaps(uint8_t caps) {

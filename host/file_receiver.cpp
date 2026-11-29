@@ -87,6 +87,14 @@ void handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, std::span
     const uint64_t expectedChunks = fileSize == 0 ? 0 : (fileSize + remoteflash::kFileChunkSize - 1) / remoteflash::kFileChunkSize;
     if (chunkCount != expectedChunks)
         return;  // inconsistent sender; refuse rather than write garbage
+    if (const auto existing = files.find(fileId); existing != files.end() &&
+        existing->second.chunkCount == chunkCount && existing->second.fileSize == fileSize &&
+        existing->second.displayName == name) {
+        existing->second.lastTouchedUs = nowUs();
+        remoteflash::log::info("file transfer: resuming %s (%llu bytes)\n", name.c_str(),
+                     static_cast<unsigned long long>(fileSize));
+        return;
+    }
 
     IncomingFile f;
     f.chunkCount = chunkCount;
@@ -109,7 +117,6 @@ void handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, std::span
     if (chunkCount == 0) {
         files[fileId].out.close();
         remoteflash::log::info("file transfer: %s complete (empty file)\n", name.c_str());
-        files.erase(fileId);
     }
 }
 
@@ -145,7 +152,6 @@ void handleFileChunk(std::unordered_map<uint32_t, IncomingFile>& files, std::spa
         f.out.close();
         remoteflash::log::info("file transfer: %s complete (%llu bytes)\n", f.displayName.c_str(),
                      static_cast<unsigned long long>(f.fileSize));
-        files.erase(it);
     }
 }
 

@@ -589,9 +589,13 @@ int main(int argc, char** argv) {
     // The control center talks to us over stdin: "rotate" hands out a fresh
     // temporary password, "permanent <password>" sets or clears the permanent
     // one live, and "tempmode after-use|daily" switches the expiration policy.
-    std::thread stdinThread([&passwords] {
-        std::string line;
-        while (std::getline(std::cin, line)) {
+    std::jthread stdinThread([&passwords](std::stop_token stop) {
+        const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+        if (GetFileType(input) != FILE_TYPE_PIPE)
+            return;
+        auto handleLine = [&passwords](std::string line) {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
             if (line == "quit") {
                 g_shared.run = false;
             } else if (line == "rotate") {
@@ -609,11 +613,31 @@ int main(int argc, char** argv) {
                 passwords.setTempPasswordMode(mode);
                 remoteflash::log::info("temporary password mode: %s\n", mode == Passwords::TempPasswordMode::Daily ? "daily" : "after-use");
             }
+        };
+        std::string pending;
+        while (!stop.stop_requested() && g_shared.run) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr))
+                break;
+            if (available == 0) {
+                Sleep(10);
+                continue;
+            }
+            char buffer[512];
+            DWORD count = 0;
+            if (!ReadFile(input, buffer, sizeof(buffer), &count, nullptr) || count == 0)
+                break;
+            pending.append(buffer, count);
+            for (;;) {
+                const size_t end = pending.find('\n');
+                if (end == std::string::npos)
+                    break;
+                handleLine(pending.substr(0, end));
+                pending.erase(0, end + 1);
+            }
         }
-        if (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE)
-            g_shared.run = false;  // parent-owned stdin closed: the owner died
+        g_shared.run = false;  // parent-owned stdin closed: the owner died
     });
-    stdinThread.detach();
 
     std::string deviceId = opt.id;
     if (deviceId.empty())
@@ -623,8 +647,13 @@ int main(int argc, char** argv) {
 
     HostIdentity identity;
     identity.valid = loadOrCreateIdentityKey(identity.pk, identity.sk);
-    if (!identity.valid)
-        remoteflash::log::warn("no host identity key - handshake signatures disabled\n");
+    if (!identity.valid) {
+        if (!opt.relay.empty()) {
+            remoteflash::log::error("relay mode requires a persistent host identity key\n");
+            return 1;
+        }
+        remoteflash::log::warn("no host identity key - direct-mode handshake signatures disabled\n");
+    }
 
     DxgiCapture capture;
     if (!capture.init(opt.monitor))

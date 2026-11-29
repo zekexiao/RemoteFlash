@@ -91,6 +91,14 @@ public:
 
     size_t inFlight() const { return msgs_.size(); }
 
+    // Drops in-flight messages whose first payload byte matches tag, leaving
+    // unrelated application traffic (for example file chunks) in flight.
+    void discardPayloadTag(uint8_t tag) {
+        std::erase_if(msgs_, [tag](const Msg& m) {
+            return !m.frags.empty() && !m.frags.front().empty() && m.frags.front().front() == tag;
+        });
+    }
+
     // Drops all in-flight messages (new session). Message ids keep climbing:
     // the peer may reset its receiver a moment later than we reset here, and
     // monotonic ids make that overlap harmless instead of silently dropping

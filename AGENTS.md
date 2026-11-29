@@ -72,8 +72,11 @@ Needs VS 2026 (MSVC), Ninja, Qt 6.10.3 `msvc2022_64` at `C:\Qt` with the `qtshad
 FFmpeg and libsodium come from the vcpkg manifest (`vcpkg.json`); the first configure builds them.
 
 ```powershell
-cmd /c '"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake --preset win-release && cmake --build --preset win-release && ctest --preset win-release'
+.\dobuild.bat
+if ($LASTEXITCODE -ne 0) { Get-Content build_log.txt; exit $LASTEXITCODE }
 ```
+
+`dobuild.bat` loads the MSVC environment, builds the `win-release` preset, and runs CTest; all output is saved to `build_log.txt`. Run `cmake --preset win-release` first only when the build tree does not exist yet.
 
 The Qt path is hardcoded in `CMakePresets.json`.
 

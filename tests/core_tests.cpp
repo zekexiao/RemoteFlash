@@ -582,6 +582,18 @@ static void testReliableCaps() {
     for (int i = 0; i < 8; ++i)
         CHECK(tx.queue(ok));
     CHECK(!tx.queue(ok));  // in-flight cap reached
+
+    ReliableTx tagged;
+    std::vector<uint8_t> clipboard{1, 2, 3};
+    std::vector<uint8_t> file{2, 4, 5};
+    CHECK(tagged.queue(clipboard));
+    CHECK(tagged.queue(file));
+    tagged.discardPayloadTag(1);
+    CHECK(tagged.inFlight() == 1);
+    Wire wire;
+    drainTx(tagged, wire, 0);
+    CHECK(wire.frags.size() == 1);
+    CHECK(wire.frags[0].payload == std::vector<uint8_t>({2, 4, 5}));
 }
 
 static void testReliableRxBounds() {
@@ -857,6 +869,19 @@ static void testAuthLimiter() {
     CHECK(evict.onFailure(2000, t0 + 2'000'000) == 0);  // insert #257 evicts oldestIp
     CHECK(evict.onFailure(oldestIp, t0 + 3'000'000) == 0);  // would block if its 4 failures survived
     CHECK(!evict.blocked(oldestIp, t0 + 3'000'001));
+
+    AuthLimiter hello;
+    for (int i = 0; i < 10; ++i)
+        CHECK(hello.allowHello(ip, t0 + i));
+    CHECK(!hello.allowHello(ip, t0 + 10));
+    CHECK(hello.allowHello(ip, t0 + 1'000'000));
+    CHECK(hello.allowHello(ip + 1, t0 + 1'000'000));
+
+    AuthLimiter blockedHello;
+    for (int i = 0; i < 5; ++i)
+        blockedHello.onFailure(ip, t0 + i);
+    CHECK(!blockedHello.allowHello(ip, t0 + 10));
+    CHECK(blockedHello.allowHello(ip, t0 + 1'000'010));
 }
 
 

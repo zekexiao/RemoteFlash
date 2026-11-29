@@ -127,6 +127,7 @@ void StreamClient::netLoop() {
     // put a chunk whose file it does not know yet.
     struct FileSend {
         std::ifstream in;
+        std::string name;
         uint32_t fileId = 0;
         uint64_t size = 0;
         uint32_t chunkCount = 0;
@@ -137,7 +138,22 @@ void StreamClient::netLoop() {
         std::unordered_map<uint32_t, uint32_t> msgChunk;  // reliable msg id -> chunk index
     };
     std::optional<FileSend> fileSend;
-    uint32_t nextFileId = 1;
+
+    auto queueFileMeta = [&](FileSend& fs) {
+        std::vector<uint8_t> meta(1 + 18 + fs.name.size());
+        meta[0] = static_cast<uint8_t>(ReliableApp::FileMeta);
+        std::memcpy(meta.data() + 1, &fs.fileId, 4);
+        std::memcpy(meta.data() + 5, &fs.chunkCount, 4);
+        std::memcpy(meta.data() + 9, &fs.size, 8);
+        const uint16_t nameLen = static_cast<uint16_t>(fs.name.size());
+        std::memcpy(meta.data() + 17, &nameLen, 2);
+        std::memcpy(meta.data() + 19, fs.name.data(), nameLen);
+        if (const auto id = rtx.queue(meta)) {
+            fs.metaMsgId = *id;
+            return true;
+        }
+        return false;
+    };
 
     // Path selection: try the direct route first, then fall back to the relay.
     enum class PathMode { Direct, LookupWait, Relay };
@@ -189,6 +205,14 @@ void StreamClient::netLoop() {
         pairedAtUs = nowUs();
         keys = {};
         generateKeyPair(keyPair);
+        if (fileSend) {
+            fileSend->metaAcked = false;
+            fileSend->metaMsgId = 0;
+            fileSend->nextChunk = 0;
+            fileSend->bytesAcked = 0;
+            fileSend->msgChunk.clear();
+            fileBytesDone.store(0);
+        }
         reassembler = Reassembler();
         session.reset();
         nextVideoSeq = 0;
@@ -488,9 +512,16 @@ void StreamClient::netLoop() {
                 static_cast<ReliableApp>((*completeMessage)[0]) == ReliableApp::ClipboardText) {
                 std::string text(reinterpret_cast<const char*>(completeMessage->data() + 1), completeMessage->size() - 1);
                 if (text.size() <= kClipboardMaxBytes) {
-                    remoteflash::log::info("client: clipboard received %zu bytes from host\n", text.size());
-                    std::lock_guard lk(clipMutex_);
-                    clipIn_ = std::move(text);
+                    bool clipboardEnabled = true;
+                    {
+                        std::lock_guard lk(cfgMutex_);
+                        clipboardEnabled = cfgClipboard_;
+                    }
+                    if (clipboardEnabled) {
+                        remoteflash::log::info("client: clipboard received %zu bytes from host\n", text.size());
+                        std::lock_guard lk(clipMutex_);
+                        clipIn_ = std::move(text);
+                    }
                 }
             }
             break;
@@ -650,6 +681,16 @@ void StreamClient::netLoop() {
     }
     reliableWasEncrypted = encrypted;
     if (encrypted) {
+        bool clipboardEnabled = true;
+        {
+            std::lock_guard lk(cfgMutex_);
+            clipboardEnabled = cfgClipboard_;
+        }
+        if (!clipboardEnabled) {
+            rtx.discardPayloadTag(static_cast<uint8_t>(ReliableApp::ClipboardText));
+            std::lock_guard lk(clipMutex_);
+            clipOut_.clear();
+        }
         // Reliable control traffic: drain queued clipboard texts into the
         // layer, then emit whatever fragments are due (initial bursts and
         // retransmissions of what the peer has not acked yet).
@@ -720,28 +761,19 @@ void StreamClient::netLoop() {
                     FileSend fs;
                     fs.in = std::move(in);
                     fs.in.seekg(0);
-                    fs.fileId = nextFileId++;
+                    fs.fileId = cryptoRandomUniform(std::numeric_limits<uint32_t>::max()) + 1;
                     fs.size = size;
                     fs.chunkCount = size == 0 ? 0 : static_cast<uint32_t>((size + kFileChunkSize - 1) / kFileChunkSize);
-                    // FileMeta: tag fileId(4) chunkCount(4) fileSize(8) nameLen(2) name
-                    const std::string name = std::filesystem::path(next).filename().string();
-                    const uint16_t nameLen = static_cast<uint16_t>(std::min(name.size(), kFileMetaMaxName));
-                    std::vector<uint8_t> meta(1 + 18 + nameLen);
-                    meta[0] = static_cast<uint8_t>(ReliableApp::FileMeta);
-                    std::memcpy(meta.data() + 1, &fs.fileId, 4);
-                    std::memcpy(meta.data() + 5, &fs.chunkCount, 4);
-                    std::memcpy(meta.data() + 9, &fs.size, 8);
-                    std::memcpy(meta.data() + 17, &nameLen, 2);
-                    std::memcpy(meta.data() + 19, name.data(), nameLen);
-                    if (const auto id = rtx.queue(meta)) {
-                        fs.metaMsgId = *id;
+                    fs.name = std::filesystem::path(next).filename().string();
+                    fs.name.resize(std::min(fs.name.size(), kFileMetaMaxName));
+                    if (queueFileMeta(fs)) {
                         {
                             std::lock_guard lk(fileMutex_);
-                            fileActiveName_ = name;
+                            fileActiveName_ = fs.name;
                         }
                         fileBytesDone.store(0);
                         fileBytesTotal.store(size);
-                        remoteflash::log::info("file transfer: sending %s (%llu bytes, %u chunks)\n", name.c_str(),
+                        remoteflash::log::info("file transfer: sending %s (%llu bytes, %u chunks)\n", fs.name.c_str(),
                                      static_cast<unsigned long long>(size), fs.chunkCount);
                         fileSend = std::move(fs);
                     }
@@ -749,6 +781,8 @@ void StreamClient::netLoop() {
                     remoteflash::log::warn("file transfer: cannot open %s, skipped\n", next.c_str());
             }
         }
+        if (fileSend && !fileSend->metaAcked && fileSend->metaMsgId == 0)
+            queueFileMeta(*fileSend);
         if (fileSend && fileSend->metaAcked) {
             while (fileSend->nextChunk < fileSend->chunkCount && rtx.inFlight() < 6) {
                 const uint32_t idx = fileSend->nextChunk;
