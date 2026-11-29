@@ -39,13 +39,20 @@ Window {
         id: windowAgent
     }
 
+    // Used both for the initial command line and for connection arguments
+    // forwarded by a later launch of the single-instance control center.
+    function connectFromCli(host, port, password, relay, id, forceRelay) {
+        homePage.navigateTo("home");
+        homePage.connectFromCli(host, port, password, relay, id, forceRelay);
+    }
+
     Component.onCompleted: {
         windowAgent.setup(root);
         x = Math.max(0, Screen.width / 2 - width / 2);
         y = Math.max(0, Screen.height / 2 - height / 2);
         visible = true;
         if (autoConnect)
-            homePage.connectFromCli(initialHost, initialPort, initialPassword, initialRelay, initialId, initialForceRelay);
+            root.connectFromCli(initialHost, initialPort, initialPassword, initialRelay, initialId, initialForceRelay);
     }
 
     // ---- custom titlebar ----
