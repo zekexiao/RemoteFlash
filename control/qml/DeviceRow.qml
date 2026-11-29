@@ -29,7 +29,7 @@ Rectangle {
     signal toggleExpand()
     signal connectRequested(string target, string password)
     signal editRequested()
-    signal deleteRequested()
+    signal deleteRequested(real x, real y)
     signal copyRequested(string text)
 
     readonly property int rowHeight: 54
@@ -260,11 +260,13 @@ Rectangle {
             Item { Layout.fillWidth: true }
 
             GeistButton {
+                id: deleteButton
                 text: "删除设备"
                 implicitHeight: 28
                 implicitWidth: 76
                 font.pixelSize: 12
-                onClicked: row.deleteRequested()
+                onClicked: row.deleteRequested(deleteButton.x + deleteButton.width / 2,
+                                               deleteButton.y + deleteButton.height)
             }
         }
     }

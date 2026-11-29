@@ -162,7 +162,14 @@ Item {
                             onToggleExpand: view.expandedKey = expanded ? "" : key
                             onConnectRequested: function(target, password) { view.connectRequested(target, password); }
                             onEditRequested: editDialog.openForEdit(key, rawName, target, isId, password, group, note)
-                            onDeleteRequested: view.model.removeDevice(key)
+                            onDeleteRequested: function(x, y) {
+                                const pos = mapToItem(view, x, y);
+                                confirmDelete.targetKey = key;
+                                confirmDelete.x = Math.max(8, Math.min(pos.x - confirmDelete.width / 2,
+                                                                       view.width - confirmDelete.width - 12));
+                                confirmDelete.y = pos.y + 6;
+                                confirmDelete.open();
+                            }
                             onCopyRequested: function(text) { copyHelper.copyText(text); }
                         }
                     }
@@ -203,6 +210,56 @@ Item {
             copyHelper.selectAll();
             copyHelper.copy();
             copyHelper.select(0, 0);
+        }
+    }
+
+    // ---- delete confirmation popup (opens next to the cursor) ----
+    Popup {
+        id: confirmDelete
+        property string targetKey: ""
+        padding: 10
+        width: 196
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        background: Rectangle {
+            color: "#ffffff"
+            radius: 8
+            border.color: Geist.line
+        }
+
+        contentItem: Column {
+            spacing: 10
+
+            Text {
+                text: "删除该设备？"
+                color: Geist.ink
+                font.pixelSize: 12
+            }
+
+            Row {
+                spacing: 8
+                anchors.right: parent.right
+
+                GeistButton {
+                    text: "取消"
+                    implicitHeight: 26
+                    implicitWidth: 52
+                    font.pixelSize: 12
+                    onClicked: confirmDelete.close()
+                }
+
+                GeistButton {
+                    text: "删除"
+                    primary: true
+                    implicitHeight: 26
+                    implicitWidth: 52
+                    font.pixelSize: 12
+                    onClicked: {
+                        view.model.removeDevice(confirmDelete.targetKey);
+                        confirmDelete.close();
+                    }
+                }
+            }
         }
     }
 
