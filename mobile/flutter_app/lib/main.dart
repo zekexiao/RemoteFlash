@@ -29,8 +29,8 @@ class RemoteflashApp extends StatelessWidget {
 }
 
 /// Root owns the session lifecycle. While a session is active it takes over
-/// the whole screen; otherwise the bottom navigation switches between the
-/// home (connect) tab and the settings tab.
+/// the whole screen; otherwise compact widths use bottom navigation and wide
+/// layouts use a navigation rail to switch home (connect) and settings.
 class RootPage extends StatefulWidget {
   final SettingsStore settings;
   const RootPage({super.key, required this.settings});
@@ -51,6 +51,66 @@ class _RootPageState extends State<RootPage> {
     setState(() => _inSession = false);
   }
 
+  Widget _tabStack() {
+    return IndexedStack(
+      index: _tab,
+      children: [
+        HomeTab(
+          controller: _controller,
+          settings: widget.settings,
+          onConnected: _openSession,
+        ),
+        SettingsTab(settings: widget.settings),
+      ],
+    );
+  }
+
+  Widget _navigationRail() {
+    return Container(
+      width: 88,
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(right: BorderSide(color: GeistColors.line)),
+      ),
+      child: NavigationRail(
+        backgroundColor: Colors.white,
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        labelType: NavigationRailLabelType.all,
+        useIndicator: false,
+        minWidth: 88,
+        groupAlignment: -1,
+        selectedIconTheme: const IconThemeData(
+          color: GeistColors.ink,
+          size: 20,
+        ),
+        unselectedIconTheme: const IconThemeData(
+          color: GeistColors.inkSecondary,
+          size: 20,
+        ),
+        selectedLabelTextStyle: const TextStyle(
+          color: GeistColors.ink,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+        unselectedLabelTextStyle: const TextStyle(
+          color: GeistColors.inkSecondary,
+          fontSize: 11,
+        ),
+        destinations: const [
+          NavigationRailDestination(
+            icon: Icon(Icons.home_outlined),
+            label: Text('主页'),
+          ),
+          NavigationRailDestination(
+            icon: Icon(Icons.settings_outlined),
+            label: Text('设置'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_inSession) {
@@ -60,6 +120,7 @@ class _RootPageState extends State<RootPage> {
         initialQuality: widget.settings.defaultQuality,
       );
     }
+    final useRail = MediaQuery.sizeOf(context).width >= 600;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
@@ -69,26 +130,26 @@ class _RootPageState extends State<RootPage> {
       ),
       child: Scaffold(
         body: SafeArea(
-          child: IndexedStack(
-            index: _tab,
-            children: [
-              HomeTab(
-                controller: _controller,
-                settings: widget.settings,
-                onConnected: _openSession,
+          child: useRail
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _navigationRail(),
+                    Expanded(child: _tabStack()),
+                  ],
+                )
+              : _tabStack(),
+        ),
+        bottomNavigationBar: useRail
+            ? null
+            : GeistBottomNavigationBar(
+                selectedIndex: _tab,
+                onSelected: (i) => setState(() => _tab = i),
+                destinations: const [
+                  GeistDestination(icon: Icons.home_outlined, label: '主页'),
+                  GeistDestination(icon: Icons.settings_outlined, label: '设置'),
+                ],
               ),
-              SettingsTab(settings: widget.settings),
-            ],
-          ),
-        ),
-        bottomNavigationBar: GeistBottomNavigationBar(
-          selectedIndex: _tab,
-          onSelected: (i) => setState(() => _tab = i),
-          destinations: const [
-            GeistDestination(icon: Icons.home_outlined, label: '主页'),
-            GeistDestination(icon: Icons.settings_outlined, label: '设置'),
-          ],
-        ),
       ),
     );
   }
@@ -169,125 +230,192 @@ class _HomeTabState extends State<HomeTab> {
     return '${t.month}/${t.day} $hm';
   }
 
+  List<Widget> _connectFormChildren() {
+    return [
+      const Text(
+        '远程控制',
+        style: TextStyle(
+          color: GeistColors.ink,
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const SizedBox(height: 16),
+      const GeistFieldLabel('设备 ID 或 IP 地址'),
+      GeistTextField(
+        controller: _target,
+        hint: '482 916 305 或 192.168.1.23',
+        monospace: true,
+        onChanged: (_) => setState(() {}),
+      ),
+      const SizedBox(height: 12),
+      const GeistFieldLabel('密码'),
+      GeistTextField(
+        controller: _password,
+        hint: '临时或长期密码',
+        obscureText: true,
+        monospace: true,
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) {
+          if (_canConnect) _connect();
+        },
+      ),
+      const SizedBox(height: 16),
+      GeistPrimaryButton(
+        text: _connecting ? '连接中…' : '连接',
+        onPressed: _canConnect ? _connect : null,
+      ),
+      if (_error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text(
+            _error!,
+            style: const TextStyle(color: GeistColors.danger, fontSize: 12),
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _recentRows(List<RecentConnection> recents) {
+    return [
+      for (final r in recents)
+        _RecentConnectionRow(
+          recent: r,
+          time: _fmtTime(r.lastAtMs),
+          connecting: _connecting,
+          onTap: () => _fillFromRecent(r),
+          onQuickConnect: () {
+            _fillFromRecent(r);
+            _connect();
+          },
+          onRemove: () => widget.settings.removeRecent(r.target),
+        ),
+    ];
+  }
+
+  Widget _connectCard(
+    List<RecentConnection> recents, {
+    required bool includeRecents,
+  }) {
+    return GeistCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ..._connectFormChildren(),
+          if (includeRecents && recents.isNotEmpty) ...[
+            Container(
+              height: 1,
+              margin: const EdgeInsets.only(top: 18),
+              color: GeistColors.line,
+            ),
+            const Padding(
+              padding: EdgeInsets.only(top: 10, bottom: 4),
+              child: Text(
+                '最近连接',
+                style: TextStyle(color: GeistColors.inkTertiary, fontSize: 11),
+              ),
+            ),
+            ..._recentRows(recents),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _recentsCard(List<RecentConnection> recents) {
+    return GeistCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '最近连接',
+            style: TextStyle(
+              color: GeistColors.ink,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (recents.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 18),
+              child: Center(
+                child: Text(
+                  '暂无最近连接',
+                  style: TextStyle(
+                    color: GeistColors.inkTertiary,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            )
+          else
+            ..._recentRows(recents),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: widget.settings,
       builder: (context, _) {
         final recents = widget.settings.recents;
-        return Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-              children: [
-                const Row(
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final twoPane = constraints.maxWidth >= 760;
+            return Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: twoPane ? 1100 : 560),
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 18,
+                  ),
                   children: [
-                    Text(
-                      'remoteflash',
-                      style: TextStyle(
-                        color: GeistColors.ink,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.2,
-                      ),
+                    const Row(
+                      children: [
+                        Text(
+                          'remoteflash',
+                          style: TextStyle(
+                            color: GeistColors.ink,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        Spacer(),
+                        Text(
+                          '控制端',
+                          style: TextStyle(
+                            color: GeistColors.inkTertiary,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
                     ),
-                    Spacer(),
-                    Text(
-                      '控制端',
-                      style: TextStyle(
-                        color: GeistColors.inkTertiary,
-                        fontSize: 11,
-                      ),
-                    ),
+                    const SizedBox(height: 18),
+                    if (twoPane)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            flex: 5,
+                            child: _connectCard(recents, includeRecents: false),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(flex: 4, child: _recentsCard(recents)),
+                        ],
+                      )
+                    else
+                      _connectCard(recents, includeRecents: true),
                   ],
                 ),
-                const SizedBox(height: 18),
-                GeistCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        '远程控制',
-                        style: TextStyle(
-                          color: GeistColors.ink,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      const GeistFieldLabel('设备 ID 或 IP 地址'),
-                      GeistTextField(
-                        controller: _target,
-                        hint: '482 916 305 或 192.168.1.23',
-                        monospace: true,
-                        onChanged: (_) => setState(() {}),
-                      ),
-                      const SizedBox(height: 12),
-                      const GeistFieldLabel('密码'),
-                      GeistTextField(
-                        controller: _password,
-                        hint: '临时或长期密码',
-                        obscureText: true,
-                        monospace: true,
-                        onChanged: (_) => setState(() {}),
-                        onSubmitted: (_) {
-                          if (_canConnect) _connect();
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      GeistPrimaryButton(
-                        text: _connecting ? '连接中…' : '连接',
-                        onPressed: _canConnect ? _connect : null,
-                      ),
-                      if (_error != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: Text(
-                            _error!,
-                            style: const TextStyle(
-                              color: GeistColors.danger,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      if (recents.isNotEmpty) ...[
-                        Container(
-                          height: 1,
-                          margin: const EdgeInsets.only(top: 18),
-                          color: GeistColors.line,
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.only(top: 10, bottom: 4),
-                          child: Text(
-                            '最近连接',
-                            style: TextStyle(
-                              color: GeistColors.inkTertiary,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ),
-                        for (final r in recents)
-                          _RecentConnectionRow(
-                            recent: r,
-                            time: _fmtTime(r.lastAtMs),
-                            connecting: _connecting,
-                            onTap: () => _fillFromRecent(r),
-                            onQuickConnect: () {
-                              _fillFromRecent(r);
-                              _connect();
-                            },
-                            onRemove: () =>
-                                widget.settings.removeRecent(r.target),
-                          ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -401,13 +529,16 @@ class _SettingsTabState extends State<SettingsTab> {
   @override
   Widget build(BuildContext context) {
     final s = widget.settings;
+    final contentMaxWidth = MediaQuery.sizeOf(context).width >= 700
+        ? 720.0
+        : 560.0;
     return AnimatedBuilder(
       animation: s,
       builder: (context, _) {
         return Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
+            constraints: BoxConstraints(maxWidth: contentMaxWidth),
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
               children: [

@@ -14,6 +14,7 @@
 // scan codes. Wire button numbering follows the host injector: 0 left,
 // 1 right, 2 middle.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -78,6 +79,11 @@ class _SessionPageState extends State<SessionPage> {
   double _cursorX = 0.5;
   double _cursorY = 0.5;
 
+  static const double _minZoom = 1.0;
+  static const double _maxZoom = 4.0;
+  double _zoom = 1.0;
+  Offset _pan = Offset.zero;
+
   @override
   void initState() {
     super.initState();
@@ -107,10 +113,18 @@ class _SessionPageState extends State<SessionPage> {
   Timer? _longPressTimer;
   bool _moved = false;
   bool _scrolling = false;
+  bool _pinching = false;
+  bool _multiTouchActive = false;
+  bool _touchContactValid = false;
   bool _longPressFired = false;
   bool _dragging = false;
-  bool _twoFingerTapped = false;
+  bool _twoFingerTapCandidate = false;
   double _scrollAccum = 0;
+  double _pinchStartSpan = 0;
+  Offset _pinchStartCenter = Offset.zero;
+  Offset? _lastTwoFingerCenter;
+  double _pinchStartZoom = 1.0;
+  Offset _pinchStartPan = Offset.zero;
   double _nx = 0, _ny = 0; // normalized position of the current contact
   Offset? _lastPos;
 
@@ -132,6 +146,103 @@ class _SessionPageState extends State<SessionPage> {
 
   SessionController get c => widget.controller;
 
+  Size get _videoSourceSize {
+    final width = widget.controller.stats.width;
+    final height = widget.controller.stats.height;
+    if (width > 0 && height > 0) {
+      return Size(width.toDouble(), height.toDouble());
+    }
+    return const Size(16, 9);
+  }
+
+  Size _fittedVideoSize(Size viewport) {
+    if (viewport.width <= 0 || viewport.height <= 0) return Size.zero;
+    return applyBoxFit(BoxFit.contain, _videoSourceSize, viewport).destination;
+  }
+
+  Offset _clampedPan(Offset pan, double zoom, Size viewport) {
+    final fitted = _fittedVideoSize(viewport);
+    final maxX = math.max(0.0, (fitted.width * zoom - viewport.width) / 2);
+    final maxY = math.max(0.0, (fitted.height * zoom - viewport.height) / 2);
+    return Offset(
+      pan.dx.clamp(-maxX, maxX).toDouble(),
+      pan.dy.clamp(-maxY, maxY).toDouble(),
+    );
+  }
+
+  Rect _videoRect(Size viewport) {
+    final fitted = _fittedVideoSize(viewport);
+    final pan = _clampedPan(_pan, _zoom, viewport);
+    return Rect.fromCenter(
+      center: viewport.center(Offset.zero) + pan,
+      width: fitted.width * _zoom,
+      height: fitted.height * _zoom,
+    );
+  }
+
+  Offset _normalizedVideoPosition(Offset position, Rect rect) {
+    if (rect.width <= 0 || rect.height <= 0) return const Offset(0.5, 0.5);
+    return Offset(
+      ((position.dx - rect.left) / rect.width).clamp(0.0, 1.0).toDouble(),
+      ((position.dy - rect.top) / rect.height).clamp(0.0, 1.0).toDouble(),
+    );
+  }
+
+  Offset _twoFingerCenter() {
+    final points = _pointers.values.take(2).toList();
+    return Offset(
+      (points[0].dx + points[1].dx) / 2,
+      (points[0].dy + points[1].dy) / 2,
+    );
+  }
+
+  double _twoFingerSpan() {
+    final points = _pointers.values.take(2).toList();
+    return (points[0] - points[1]).distance;
+  }
+
+  void _zoomAround(double targetZoom, Offset focal, Size viewport) {
+    final zoom = targetZoom.clamp(_minZoom, _maxZoom).toDouble();
+    final center = viewport.center(Offset.zero);
+    final currentPan = _clampedPan(_pan, _zoom, viewport);
+    final anchor = focal - center - currentPan;
+    final pan = focal - center - anchor * (zoom / _zoom);
+    setState(() {
+      _zoom = zoom;
+      _pan = _clampedPan(pan, zoom, viewport);
+    });
+  }
+
+  void _zoomBy(double factor, Size viewport) {
+    _zoomAround(_zoom * factor, viewport.center(Offset.zero), viewport);
+  }
+
+  void _resetZoom() {
+    setState(() {
+      _zoom = 1.0;
+      _pan = Offset.zero;
+    });
+  }
+
+  void _applyPinchTransform(
+    Offset currentCenter,
+    double currentSpan,
+    Size viewport,
+  ) {
+    if (_pinchStartSpan <= 0 || _pinchStartZoom <= 0) return;
+    final zoom = (_pinchStartZoom * currentSpan / _pinchStartSpan)
+        .clamp(_minZoom, _maxZoom)
+        .toDouble();
+    final viewportCenter = viewport.center(Offset.zero);
+    final anchor = _pinchStartCenter - viewportCenter - _pinchStartPan;
+    final pan =
+        currentCenter - viewportCenter - anchor * (zoom / _pinchStartZoom);
+    setState(() {
+      _zoom = zoom;
+      _pan = _clampedPan(pan, zoom, viewport);
+    });
+  }
+
   void _onPointerDown(PointerDownEvent e, Size size) {
     _pointers[e.pointer] = e.localPosition;
     if (_pointers.length == 1) {
@@ -139,39 +250,101 @@ class _SessionPageState extends State<SessionPage> {
       _downTime = DateTime.now();
       _moved = false;
       _scrolling = false;
+      _pinching = false;
+      _multiTouchActive = false;
       _longPressFired = false;
       _dragging = false;
-      _twoFingerTapped = false;
+      _twoFingerTapCandidate = false;
       _scrollAccum = 0;
       _lastPos = e.localPosition;
-      _nx = e.localPosition.dx / size.width;
-      _ny = e.localPosition.dy / size.height;
-      if (_mode == InputMode.touch) c.mouseMove(_nx, _ny);
+      final rect = _videoRect(size);
+      _touchContactValid = rect.contains(e.localPosition);
+      final normalized = _normalizedVideoPosition(e.localPosition, rect);
+      _nx = normalized.dx;
+      _ny = normalized.dy;
+      if (_mode == InputMode.touch && _touchContactValid) {
+        c.mouseMove(_nx, _ny);
+      }
       _longPressTimer?.cancel();
       _longPressTimer = Timer(const Duration(milliseconds: 550), () {
-        if (_moved || _scrolling) return;
+        if (_moved || _multiTouchActive) return;
         _longPressFired = true;
-        if (_mode == InputMode.touch) {
+        if (_mode == InputMode.touch && _touchContactValid) {
           c.mouseButton(1, true, _nx, _ny);
           c.mouseButton(1, false, _nx, _ny);
         }
       });
     } else if (_pointers.length == 2) {
-      _scrolling = true;
+      _multiTouchActive = true;
+      _scrolling = false;
+      _pinching = false;
+      _longPressTimer?.cancel();
+      _pinchStartSpan = math.max(1.0, _twoFingerSpan());
+      _pinchStartCenter = _twoFingerCenter();
+      _lastTwoFingerCenter = _pinchStartCenter;
+      _pinchStartZoom = _zoom;
+      _pinchStartPan = _clampedPan(_pan, _zoom, size);
+      _scrollAccum = 0;
       if (!_moved &&
           !_longPressFired &&
           DateTime.now().difference(_downTime).inMilliseconds < 300 &&
           _mode == InputMode.mouse) {
         // two fingers coming down together on a quiet touchpad: right click
-        _twoFingerTapped = true;
-        c.mouseButton(1, true, _cursorX, _cursorY);
-        c.mouseButton(1, false, _cursorX, _cursorY);
+        _twoFingerTapCandidate = true;
       }
     }
   }
 
+  void _onTwoFingerMove(Size size) {
+    if (_pointers.length < 2) return;
+    final center = _twoFingerCenter();
+    final span = _twoFingerSpan();
+    final startSpan = math.max(1.0, _pinchStartSpan);
+    final spanDelta = (span - startSpan).abs();
+    final centerDelta = center - _pinchStartCenter;
+    if (centerDelta.distance > 12) {
+      _moved = true;
+      _longPressTimer?.cancel();
+    }
+
+    if (!_pinching && !_scrolling) {
+      final spanRatio = spanDelta / startSpan;
+      if (spanRatio > 0.10 &&
+          spanDelta > 14 &&
+          spanDelta > centerDelta.dy.abs() * 0.35) {
+        _pinching = true;
+        _moved = true;
+        _twoFingerTapCandidate = false;
+      } else if (centerDelta.dy.abs() > 16 &&
+          centerDelta.dy.abs() > spanDelta * 1.5) {
+        _scrolling = true;
+        _moved = true;
+        _twoFingerTapCandidate = false;
+        _lastTwoFingerCenter = center;
+      }
+    }
+
+    if (_pinching) {
+      _applyPinchTransform(center, span, size);
+    } else if (_scrolling) {
+      final last = _lastTwoFingerCenter;
+      if (last != null) {
+        _scrollAccum += center.dy - last.dy;
+        if (_scrollAccum.abs() >= 40) {
+          c.wheel(_scrollAccum < 0 ? -120 : 120);
+          _scrollAccum = 0;
+        }
+      }
+    }
+    _lastTwoFingerCenter = center;
+  }
+
   void _onPointerMove(PointerMoveEvent e, Size size) {
     _pointers[e.pointer] = e.localPosition;
+    if (_multiTouchActive) {
+      _onTwoFingerMove(size);
+      return;
+    }
     final last = _lastPos;
     if (last == null) return;
     final pos = e.localPosition;
@@ -193,22 +366,22 @@ class _SessionPageState extends State<SessionPage> {
       c.mouseButton(0, true, _cursorX, _cursorY);
     }
 
-    if (_scrolling) {
-      _scrollAccum += dy;
-      if (_scrollAccum.abs() >= 40) {
-        c.wheel(_scrollAccum < 0 ? -120 : 120);
-        _scrollAccum = 0;
+    final rect = _videoRect(size);
+    if (_mode == InputMode.touch) {
+      if (_touchContactValid) {
+        final normalized = _normalizedVideoPosition(pos, rect);
+        _nx = normalized.dx;
+        _ny = normalized.dy;
+        c.mouseMove(_nx, _ny);
       }
-    } else if (_mode == InputMode.touch) {
-      _nx = pos.dx / size.width;
-      _ny = pos.dy / size.height;
-      c.mouseMove(_nx, _ny);
     } else if (dx != 0 || dy != 0) {
       // touchpad: relative movement with mild acceleration
       const sensitivity = 1.6;
+      final scaleWidth = math.max(1.0, rect.width);
+      final scaleHeight = math.max(1.0, rect.height);
       setState(() {
-        _cursorX = (_cursorX + dx / size.width * sensitivity).clamp(0.0, 1.0);
-        _cursorY = (_cursorY + dy / size.height * sensitivity).clamp(0.0, 1.0);
+        _cursorX = (_cursorX + dx / scaleWidth * sensitivity).clamp(0.0, 1.0);
+        _cursorY = (_cursorY + dy / scaleHeight * sensitivity).clamp(0.0, 1.0);
       });
       c.mouseMove(_cursorX, _cursorY);
     }
@@ -216,30 +389,44 @@ class _SessionPageState extends State<SessionPage> {
 
   void _onPointerUp(PointerUpEvent e) {
     _pointers.remove(e.pointer);
-    if (_pointers.isEmpty) {
-      _longPressTimer?.cancel();
-      final elapsed = DateTime.now().difference(_downTime).inMilliseconds;
-      if (!_moved &&
-          !_scrolling &&
-          !_longPressFired &&
-          !_twoFingerTapped &&
-          elapsed < 400) {
-        if (_mode == InputMode.touch) {
+    if (_pointers.isNotEmpty) return;
+    _longPressTimer?.cancel();
+    final elapsed = DateTime.now().difference(_downTime).inMilliseconds;
+    final twoFingerTap =
+        _twoFingerTapCandidate &&
+        !_moved &&
+        !_pinching &&
+        !_scrolling &&
+        elapsed < 400;
+    if (twoFingerTap) {
+      c.mouseButton(1, true, _cursorX, _cursorY);
+      c.mouseButton(1, false, _cursorX, _cursorY);
+    } else if (!_moved &&
+        !_multiTouchActive &&
+        !_longPressFired &&
+        elapsed < 400) {
+      if (_mode == InputMode.touch) {
+        if (_touchContactValid) {
           c.mouseButton(0, true, _nx, _ny);
           c.mouseButton(0, false, _nx, _ny);
-        } else {
-          c.mouseButton(0, true, _cursorX, _cursorY);
-          c.mouseButton(0, false, _cursorX, _cursorY);
         }
-      }
-      if (_dragging) {
+      } else {
+        c.mouseButton(0, true, _cursorX, _cursorY);
         c.mouseButton(0, false, _cursorX, _cursorY);
       }
-      _dragging = false;
-      _scrolling = false;
-      _lastPos = null;
-      _downPos = null;
     }
+    if (_dragging) {
+      c.mouseButton(0, false, _cursorX, _cursorY);
+    }
+    _dragging = false;
+    _scrolling = false;
+    _pinching = false;
+    _multiTouchActive = false;
+    _twoFingerTapCandidate = false;
+    _touchContactValid = false;
+    _lastTwoFingerCenter = null;
+    _lastPos = null;
+    _downPos = null;
   }
 
   // Diff-based keyboard sync: the host mirrors the same type/backspace
@@ -334,12 +521,16 @@ class _SessionPageState extends State<SessionPage> {
               final size = Size(constraints.maxWidth, constraints.maxHeight);
               final topInset = MediaQuery.of(context).padding.top;
               final bottomInset = MediaQuery.of(context).padding.bottom;
+              final videoRect = _videoRect(size);
               return Stack(
                 fit: StackFit.expand,
                 children: [
                   // ----- video texture -----
                   if (widget.controller.textureId >= 0)
-                    Texture(textureId: widget.controller.textureId),
+                    Positioned.fromRect(
+                      rect: videoRect,
+                      child: Texture(textureId: widget.controller.textureId),
+                    ),
 
                   // ----- input overlay -----
                   Listener(
@@ -360,7 +551,7 @@ class _SessionPageState extends State<SessionPage> {
                   if (_mode == InputMode.mouse)
                     IgnorePointer(
                       child: CustomPaint(
-                        painter: _CursorPainter(_cursorX, _cursorY),
+                        painter: _CursorPainter(_cursorX, _cursorY, videoRect),
                       ),
                     ),
 
@@ -485,6 +676,7 @@ class _SessionPageState extends State<SessionPage> {
                               });
                             },
                           ),
+                          _zoomMenu(size),
                           _qualityMenu(),
                           _barButton('断开', widget.onDisconnect, primary: true),
                         ],
@@ -500,9 +692,14 @@ class _SessionPageState extends State<SessionPage> {
                       right: 0,
                       child: SafeArea(
                         top: false,
-                        child: _kbMode == KeyboardMode.full
-                            ? VirtualKeyboard(sender: _keySender)
-                            : ShortcutPanel(sender: _keySender),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 920),
+                            child: _kbMode == KeyboardMode.full
+                                ? VirtualKeyboard(sender: _keySender)
+                                : ShortcutPanel(sender: _keySender),
+                          ),
+                        ),
                       ),
                     ),
 
@@ -550,6 +747,43 @@ class _SessionPageState extends State<SessionPage> {
             },
           );
         },
+      ),
+    );
+  }
+
+  Widget _zoomMenu(Size viewport) {
+    return PopupMenuButton<String>(
+      tooltip: '缩放',
+      onSelected: (action) {
+        if (action == 'in') {
+          _zoomBy(1.25, viewport);
+        } else if (action == 'out') {
+          _zoomBy(0.8, viewport);
+        } else if (action == 'reset') {
+          _resetZoom();
+        }
+      },
+      itemBuilder: (context) => [
+        const PopupMenuItem(
+          value: 'in',
+          child: Text('放大', style: TextStyle(fontSize: 14)),
+        ),
+        const PopupMenuItem(
+          value: 'out',
+          child: Text('缩小', style: TextStyle(fontSize: 14)),
+        ),
+        PopupMenuItem(
+          value: 'reset',
+          enabled: _zoom != 1.0,
+          child: const Text('还原', style: TextStyle(fontSize: 14)),
+        ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Text(
+          '${(_zoom * 100).round()}%',
+          style: const TextStyle(color: GeistColors.ink, fontSize: 13),
+        ),
       ),
     );
   }
@@ -609,12 +843,13 @@ class _SessionPageState extends State<SessionPage> {
 // Crosshair virtual cursor, visible on both dark and light content.
 class _CursorPainter extends CustomPainter {
   final double x, y;
-  _CursorPainter(this.x, this.y);
+  final Rect videoRect;
+  _CursorPainter(this.x, this.y, this.videoRect);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final px = x * size.width;
-    final py = y * size.height;
+    final px = videoRect.left + x * videoRect.width;
+    final py = videoRect.top + y * videoRect.height;
     final center = Offset(px, py);
     final black = Paint()..color = Colors.black;
     final white = Paint()..color = Colors.white;
@@ -624,5 +859,6 @@ class _CursorPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_CursorPainter old) => old.x != x || old.y != y;
+  bool shouldRepaint(_CursorPainter old) =>
+      old.x != x || old.y != y || old.videoRect != videoRect;
 }

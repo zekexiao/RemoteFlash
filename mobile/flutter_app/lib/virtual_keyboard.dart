@@ -175,6 +175,9 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
   Widget build(BuildContext context) {
     const rows = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
     final shifted = _armed.contains(scanShift);
+    final compact = MediaQuery.sizeOf(context).height < 500;
+    final keyHeight = compact ? 32.0 : 40.0;
+    final utilityHeight = compact ? 28.0 : 34.0;
     return Container(
       color: GeistColors.pageBg.withAlpha(245),
       padding: const EdgeInsets.all(4),
@@ -188,7 +191,7 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
               _key('F${f - 0x3A}', f, small: true),
             _key('Del', 0xE053, small: true),
             _key('⌫', 0x0E),
-          ], height: 34),
+          ], height: utilityHeight),
           for (var r = 0; r < rows.length; r++)
             _row([
               if (r == 3) _key('↑', 0xE048, small: true),
@@ -196,7 +199,7 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
                 _key(shifted ? ch.toUpperCase() : ch, charScan(ch)),
               if (r == 3) _key('↓', 0xE050, small: true),
               if (r == 1) _key('⏎', 0x1C, small: true),
-            ]),
+            ], height: keyHeight),
           _row([
             _mod(scanCtrl),
             _mod(scanShift),
@@ -205,7 +208,7 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
             _key(' ', 0x39, flex: 3),
             _key('←', 0xE04B, small: true),
             _key('→', 0xE04D, small: true),
-          ]),
+          ], height: keyHeight),
         ],
       ),
     );
@@ -243,35 +246,44 @@ class ShortcutPanel extends StatelessWidget {
     return Container(
       color: GeistColors.pageBg.withAlpha(245),
       padding: const EdgeInsets.all(6),
-      height: 210,
-      child: GridView.count(
-        crossAxisCount: 4,
-        childAspectRatio: 2.4,
-        mainAxisSpacing: 5,
-        crossAxisSpacing: 5,
-        children: [
-          for (final e in entries)
-            Material(
-              color: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(6),
-                side: const BorderSide(color: GeistColors.line),
-              ),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(6),
-                onTap: () => sender.combo(e.value.$1, e.value.$2),
-                child: Center(
-                  child: Text(
-                    e.key,
-                    style: const TextStyle(
-                      color: GeistColors.ink,
-                      fontSize: 12,
+      height: MediaQuery.sizeOf(context).height < 500 ? 150 : 210,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = constraints.maxWidth >= 820
+              ? 8
+              : constraints.maxWidth >= 560
+              ? 6
+              : 4;
+          return GridView.count(
+            crossAxisCount: columns,
+            childAspectRatio: 2.4,
+            mainAxisSpacing: 5,
+            crossAxisSpacing: 5,
+            children: [
+              for (final e in entries)
+                Material(
+                  color: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
+                    side: const BorderSide(color: GeistColors.line),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () => sender.combo(e.value.$1, e.value.$2),
+                    child: Center(
+                      child: Text(
+                        e.key,
+                        style: const TextStyle(
+                          color: GeistColors.ink,
+                          fontSize: 12,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

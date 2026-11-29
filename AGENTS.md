@@ -310,6 +310,8 @@ accepted everywhere (was: exactly 6 digits).
 - Emulator testing is fully automatable: adb install, am start, input tap/text
   (coordinates at 1080x2400: target field 535,941; password 535,1140; connect 535,1644
   after keyevent 4 dismisses keyboard), screencap+pull for visual state.
+  `adb emu rotate` exercises landscape/wide layouts; wait several seconds before
+  screencap because a capture during rotation can show a partial black frame.
 - Host loopback from emulator is 10.0.2.2. Password rotation races: use
   --permanent-password on host when testing multiple clients.
 - KNOWN ARTIFACT: emulator software codec renders green-shifted video (luma fine,
