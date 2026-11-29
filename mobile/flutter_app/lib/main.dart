@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'geist.dart';
 import 'native_session.dart';
 import 'session_page.dart';
 import 'settings_store.dart';
@@ -18,7 +21,8 @@ class RemoteflashApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'remoteflash',
-      theme: ThemeData.dark(useMaterial3: true),
+      debugShowCheckedModeBanner: false,
+      theme: buildGeistTheme(),
       home: RootPage(settings: settings),
     );
   }
@@ -56,27 +60,35 @@ class _RootPageState extends State<RootPage> {
         initialQuality: widget.settings.defaultQuality,
       );
     }
-    return Scaffold(
-      body: SafeArea(
-        child: IndexedStack(
-          index: _tab,
-          children: [
-            HomeTab(
-              controller: _controller,
-              settings: widget.settings,
-              onConnected: _openSession,
-            ),
-            SettingsTab(settings: widget.settings),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        systemNavigationBarColor: Colors.white,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
+        body: SafeArea(
+          child: IndexedStack(
+            index: _tab,
+            children: [
+              HomeTab(
+                controller: _controller,
+                settings: widget.settings,
+                onConnected: _openSession,
+              ),
+              SettingsTab(settings: widget.settings),
+            ],
+          ),
+        ),
+        bottomNavigationBar: GeistBottomNavigationBar(
+          selectedIndex: _tab,
+          onSelected: (i) => setState(() => _tab = i),
+          destinations: const [
+            GeistDestination(icon: Icons.home_outlined, label: '主页'),
+            GeistDestination(icon: Icons.settings_outlined, label: '设置'),
           ],
         ),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: '主页'),
-          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: '设置'),
-        ],
       ),
     );
   }
@@ -86,7 +98,12 @@ class HomeTab extends StatefulWidget {
   final SessionController controller;
   final SettingsStore settings;
   final VoidCallback onConnected;
-  const HomeTab({super.key, required this.controller, required this.settings, required this.onConnected});
+  const HomeTab({
+    super.key,
+    required this.controller,
+    required this.settings,
+    required this.onConnected,
+  });
 
   @override
   State<HomeTab> createState() => _HomeTabState();
@@ -98,7 +115,10 @@ class _HomeTabState extends State<HomeTab> {
   bool _connecting = false;
   String? _error;
 
-  bool get _canConnect => _target.text.trim().isNotEmpty && _password.text.length >= 4 && !_connecting;
+  bool get _canConnect =>
+      _target.text.trim().isNotEmpty &&
+      _password.text.length >= 4 &&
+      !_connecting;
 
   Future<void> _connect() async {
     setState(() {
@@ -142,7 +162,8 @@ class _HomeTabState extends State<HomeTab> {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(t.year, t.month, t.day);
-    final hm = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    final hm =
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
     if (day == today) return '今天 $hm';
     if (today.difference(day).inDays == 1) return '昨天 $hm';
     return '${t.month}/${t.day} $hm';
@@ -154,86 +175,199 @@ class _HomeTabState extends State<HomeTab> {
       animation: widget.settings,
       builder: (context, _) {
         final recents = widget.settings.recents;
-        return ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Text('remoteflash', style: Theme.of(context).textTheme.headlineMedium),
-            const SizedBox(height: 20),
-            TextField(
-              controller: _target,
-              decoration: const InputDecoration(
-                labelText: '设备 ID 或主机地址',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.computer),
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _password,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: '密码',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.key),
-              ),
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) {
-                if (_canConnect) _connect();
-              },
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _canConnect ? _connect : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(_connecting ? '连接中…' : '连接'),
-              ),
-            ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
-            if (recents.isNotEmpty) ...[
-              const SizedBox(height: 28),
-              Text('最近连接', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              for (final r in recents)
-                Card(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  clipBehavior: Clip.antiAlias,
-                  child: ListTile(
-                    leading: const Icon(Icons.history),
-                    title: Text(r.target),
-                    subtitle: Text(_fmtTime(r.lastAtMs)),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.bolt, color: Colors.amber),
-                          tooltip: '直接连接',
-                          onPressed: _connecting
-                              ? null
-                              : () {
-                                  _fillFromRecent(r);
-                                  _connect();
-                                },
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close, size: 20),
-                          tooltip: '删除',
-                          onPressed: () => widget.settings.removeRecent(r.target),
-                        ),
-                      ],
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+              children: [
+                const Row(
+                  children: [
+                    Text(
+                      'remoteflash',
+                      style: TextStyle(
+                        color: GeistColors.ink,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.2,
+                      ),
                     ),
-                    onTap: () => _fillFromRecent(r),
+                    Spacer(),
+                    Text(
+                      '控制端',
+                      style: TextStyle(
+                        color: GeistColors.inkTertiary,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                GeistCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '远程控制',
+                        style: TextStyle(
+                          color: GeistColors.ink,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      const GeistFieldLabel('设备 ID 或 IP 地址'),
+                      GeistTextField(
+                        controller: _target,
+                        hint: '482 916 305 或 192.168.1.23',
+                        monospace: true,
+                        onChanged: (_) => setState(() {}),
+                      ),
+                      const SizedBox(height: 12),
+                      const GeistFieldLabel('密码'),
+                      GeistTextField(
+                        controller: _password,
+                        hint: '临时或长期密码',
+                        obscureText: true,
+                        monospace: true,
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (_) {
+                          if (_canConnect) _connect();
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      GeistPrimaryButton(
+                        text: _connecting ? '连接中…' : '连接',
+                        onPressed: _canConnect ? _connect : null,
+                      ),
+                      if (_error != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: Text(
+                            _error!,
+                            style: const TextStyle(
+                              color: GeistColors.danger,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      if (recents.isNotEmpty) ...[
+                        Container(
+                          height: 1,
+                          margin: const EdgeInsets.only(top: 18),
+                          color: GeistColors.line,
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.only(top: 10, bottom: 4),
+                          child: Text(
+                            '最近连接',
+                            style: TextStyle(
+                              color: GeistColors.inkTertiary,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                        for (final r in recents)
+                          _RecentConnectionRow(
+                            recent: r,
+                            time: _fmtTime(r.lastAtMs),
+                            connecting: _connecting,
+                            onTap: () => _fillFromRecent(r),
+                            onQuickConnect: () {
+                              _fillFromRecent(r);
+                              _connect();
+                            },
+                            onRemove: () =>
+                                widget.settings.removeRecent(r.target),
+                          ),
+                      ],
+                    ],
                   ),
                 ),
-            ],
-          ],
+              ],
+            ),
+          ),
         );
       },
+    );
+  }
+}
+
+class _RecentConnectionRow extends StatelessWidget {
+  final RecentConnection recent;
+  final String time;
+  final bool connecting;
+  final VoidCallback onTap;
+  final VoidCallback onQuickConnect;
+  final VoidCallback onRemove;
+
+  const _RecentConnectionRow({
+    required this.recent,
+    required this.time,
+    required this.connecting,
+    required this.onTap,
+    required this.onQuickConnect,
+    required this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: onTap,
+          child: SizedBox(
+            height: 46,
+            child: Row(
+              children: [
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        recent.target,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: GeistColors.inkSecondary,
+                          fontSize: 13,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                      if (time.isNotEmpty)
+                        Text(
+                          time,
+                          style: const TextStyle(
+                            color: GeistColors.inkTertiary,
+                            fontSize: 11,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                GeistIconButton(
+                  icon: Icons.bolt,
+                  tooltip: '直接连接',
+                  color: GeistColors.accent,
+                  onPressed: connecting ? null : onQuickConnect,
+                ),
+                GeistIconButton(
+                  icon: Icons.close,
+                  tooltip: '删除',
+                  onPressed: onRemove,
+                ),
+                const SizedBox(width: 4),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -270,62 +404,109 @@ class _SettingsTabState extends State<SettingsTab> {
     return AnimatedBuilder(
       animation: s,
       builder: (context, _) {
-        return ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Text('设置', style: Theme.of(context).textTheme.headlineMedium),
-            const SizedBox(height: 20),
-            Text('中继', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _relay,
-              decoration: const InputDecoration(
-                labelText: '中继服务器地址',
-                hintText: 'host:port，留空表示未配置',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.cloud_outlined),
-              ),
-              onChanged: (v) => s.setRelayServer(v),
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+              children: [
+                const Text(
+                  '设置',
+                  style: TextStyle(
+                    color: GeistColors.ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                GeistCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const GeistSectionHeader('连接', subtitle: '本机作为控制端连接其他设备'),
+                      const SizedBox(height: 16),
+                      const GeistFieldLabel('中继服务器地址'),
+                      GeistTextField(
+                        controller: _relay,
+                        hint: 'host:port，留空表示未配置',
+                        monospace: true,
+                        onChanged: (v) => s.setRelayServer(v),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '强制走中继',
+                                  style: TextStyle(
+                                    color: GeistColors.ink,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  '跳过直连打洞，全部流量经中继转发',
+                                  style: TextStyle(
+                                    color: GeistColors.inkTertiary,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch(
+                            value: s.forceRelay,
+                            activeThumbColor: Colors.white,
+                            activeTrackColor: GeistColors.ink,
+                            onChanged: (v) => s.setForceRelay(v),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      const GeistFieldLabel('主机端口'),
+                      SizedBox(
+                        width: 130,
+                        child: GeistTextField(
+                          controller: _port,
+                          keyboardType: TextInputType.number,
+                          monospace: true,
+                          onChanged: (v) {
+                            final p = int.tryParse(v.trim());
+                            if (p != null && p > 0 && p < 65536) {
+                              s.setHostPort(p);
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                GeistCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const GeistSectionHeader('画质', subtitle: '新会话开始时应用'),
+                      const SizedBox(height: 16),
+                      GeistSegmentedControl<int>(
+                        segments: const [
+                          GeistSegment(0, '省流'),
+                          GeistSegment(1, '均衡'),
+                          GeistSegment(2, '原画'),
+                        ],
+                        selected: s.defaultQuality,
+                        onChanged: (v) => s.setDefaultQuality(v),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            SwitchListTile(
-              title: const Text('强制走中继'),
-              subtitle: const Text('跳过直连打洞，全部流量经中继转发'),
-              value: s.forceRelay,
-              onChanged: (v) => s.setForceRelay(v),
-            ),
-            const SizedBox(height: 16),
-            Text('连接', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _port,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: '主机端口',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.lan_outlined),
-              ),
-              onChanged: (v) {
-                final p = int.tryParse(v.trim());
-                if (p != null && p > 0 && p < 65536) s.setHostPort(p);
-              },
-            ),
-            const SizedBox(height: 16),
-            Text('画质', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            ListTile(
-              title: const Text('默认画质'),
-              subtitle: const Text('新会话开始时应用'),
-              trailing: SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(value: 0, label: Text('省流')),
-                  ButtonSegment(value: 1, label: Text('均衡')),
-                  ButtonSegment(value: 2, label: Text('原画')),
-                ],
-                selected: {s.defaultQuality},
-                onSelectionChanged: (v) => s.setDefaultQuality(v.first),
-              ),
-            ),
-          ],
+          ),
         );
       },
     );

@@ -46,6 +46,7 @@ target_link_libraries(remoteflash_session PUBLIC remoteflash_core)
 
 # JNI bridge + Android-native video pipeline.
 add_library(remoteflash_jni SHARED
+  android_log.cpp
   remoteflash_jni.cpp
   rf_ffi.cpp
   mediacodec_decoder.h mediacodec_decoder.cpp

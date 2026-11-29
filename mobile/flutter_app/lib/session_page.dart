@@ -14,7 +14,11 @@
 // scan codes. Wire button numbering follows the host injector: 0 left,
 // 1 right, 2 middle.
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'geist.dart';
 import 'native_session.dart';
 import 'virtual_keyboard.dart';
 
@@ -46,7 +50,12 @@ class SessionPage extends StatefulWidget {
   final SessionController controller;
   final VoidCallback onDisconnect;
   final int initialQuality;
-  const SessionPage({super.key, required this.controller, required this.onDisconnect, this.initialQuality = 1});
+  const SessionPage({
+    super.key,
+    required this.controller,
+    required this.onDisconnect,
+    this.initialQuality = 1,
+  });
 
   @override
   State<SessionPage> createState() => _SessionPageState();
@@ -56,8 +65,11 @@ class _SessionPageState extends State<SessionPage> {
   InputMode _mode = InputMode.touch;
   bool _keyboardOn = false;
   KeyboardMode _kbMode = KeyboardMode.ime;
-  late final KeySender _keySender = KeySender((scan, down) => c.key(scan, down));
-  late QualityPreset _quality = qualityPresets[widget.initialQuality.clamp(0, qualityPresets.length - 1)];
+  late final KeySender _keySender = KeySender(
+    (scan, down) => c.key(scan, down),
+  );
+  late QualityPreset _quality =
+      qualityPresets[widget.initialQuality.clamp(0, qualityPresets.length - 1)];
 
   // Virtual cursor for mouse mode, normalized over the video area. Seeded at
   // the center and steered by relative drags; local tracking is what makes
@@ -69,6 +81,14 @@ class _SessionPageState extends State<SessionPage> {
   @override
   void initState() {
     super.initState();
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        systemNavigationBarColor: Colors.black,
+        systemNavigationBarIconBrightness: Brightness.light,
+      ),
+    );
     // Apply the configured default quality once the session is up. start()
     // is awaited before navigation, so the control channel is already live.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -91,11 +111,19 @@ class _SessionPageState extends State<SessionPage> {
   bool _dragging = false;
   bool _twoFingerTapped = false;
   double _scrollAccum = 0;
-  double _nx = 0, _ny = 0;  // normalized position of the current contact
+  double _nx = 0, _ny = 0; // normalized position of the current contact
   Offset? _lastPos;
 
   @override
   void dispose() {
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        systemNavigationBarColor: Colors.white,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
+    );
     _longPressTimer?.cancel();
     _keysFocus.dispose();
     _keysController.dispose();
@@ -191,7 +219,11 @@ class _SessionPageState extends State<SessionPage> {
     if (_pointers.isEmpty) {
       _longPressTimer?.cancel();
       final elapsed = DateTime.now().difference(_downTime).inMilliseconds;
-      if (!_moved && !_scrolling && !_longPressFired && !_twoFingerTapped && elapsed < 400) {
+      if (!_moved &&
+          !_scrolling &&
+          !_longPressFired &&
+          !_twoFingerTapped &&
+          elapsed < 400) {
         if (_mode == InputMode.touch) {
           c.mouseButton(0, true, _nx, _ny);
           c.mouseButton(0, false, _nx, _ny);
@@ -300,6 +332,8 @@ class _SessionPageState extends State<SessionPage> {
           return LayoutBuilder(
             builder: (context, constraints) {
               final size = Size(constraints.maxWidth, constraints.maxHeight);
+              final topInset = MediaQuery.of(context).padding.top;
+              final bottomInset = MediaQuery.of(context).padding.bottom;
               return Stack(
                 fit: StackFit.expand,
                 children: [
@@ -313,7 +347,12 @@ class _SessionPageState extends State<SessionPage> {
                     onPointerDown: (e) => _onPointerDown(e, size),
                     onPointerMove: (e) => _onPointerMove(e, size),
                     onPointerUp: _onPointerUp,
-                    onPointerCancel: (e) => _onPointerUp(PointerUpEvent(pointer: e.pointer, position: e.localPosition)),
+                    onPointerCancel: (e) => _onPointerUp(
+                      PointerUpEvent(
+                        pointer: e.pointer,
+                        position: e.localPosition,
+                      ),
+                    ),
                     child: const SizedBox.expand(),
                   ),
 
@@ -340,7 +379,9 @@ class _SessionPageState extends State<SessionPage> {
                             onChanged: _syncTypedText,
                             showCursor: false,
                             style: const TextStyle(color: Colors.transparent),
-                            decoration: const InputDecoration(border: InputBorder.none),
+                            decoration: const InputDecoration(
+                              border: InputBorder.none,
+                            ),
                           ),
                         ),
                       ),
@@ -348,31 +389,49 @@ class _SessionPageState extends State<SessionPage> {
 
                   // ----- stats line -----
                   Positioned(
-                    top: 8,
+                    top: topInset + 44,
                     left: 8,
                     child: IgnorePointer(
-                      child: Text(
-                        widget.controller.stats.connected
-                            ? '${widget.controller.stats.decodedFps} fps | '
-                                '${widget.controller.stats.width}x${widget.controller.stats.height} | '
-                                'rtt ${widget.controller.stats.rttMs.toStringAsFixed(1)} ms | '
-                                'dec ${widget.controller.stats.decodeMs.toStringAsFixed(1)} ms'
-                            : '连接中…',
-                        style: const TextStyle(color: Colors.white70, fontSize: 11),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withAlpha(150),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          widget.controller.stats.connected
+                              ? '${widget.controller.stats.decodedFps} fps | '
+                                    '${widget.controller.stats.width}x${widget.controller.stats.height} | '
+                                    'rtt ${widget.controller.stats.rttMs.toStringAsFixed(1)} ms | '
+                                    'dec ${widget.controller.stats.decodeMs.toStringAsFixed(1)} ms'
+                              : '连接中…',
+                          style: const TextStyle(
+                            color: Color(0xFF40FF40),
+                            fontSize: 11,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
                       ),
                     ),
                   ),
 
                   // ----- control bar -----
                   Positioned(
-                    top: 6,
+                    top: topInset + 6,
                     right: 6,
                     child: Container(
                       decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.45),
+                        color: Colors.white.withAlpha(224),
                         borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: GeistColors.line),
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 3,
+                      ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -380,22 +439,54 @@ class _SessionPageState extends State<SessionPage> {
                             tooltip: '键盘',
                             onSelected: _selectKeyboardMode,
                             itemBuilder: (context) => const [
-                              PopupMenuItem(value: KeyboardMode.ime, child: Text('手机键盘')),
-                              PopupMenuItem(value: KeyboardMode.full, child: Text('全键盘')),
-                              PopupMenuItem(value: KeyboardMode.shortcuts, child: Text('快捷键')),
+                              PopupMenuItem(
+                                value: KeyboardMode.ime,
+                                child: Text(
+                                  '手机键盘',
+                                  style: TextStyle(fontSize: 14),
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: KeyboardMode.full,
+                                child: Text(
+                                  '全键盘',
+                                  style: TextStyle(fontSize: 14),
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: KeyboardMode.shortcuts,
+                                child: Text(
+                                  '快捷键',
+                                  style: TextStyle(fontSize: 14),
+                                ),
+                              ),
                             ],
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                              child: Text(_keyboardLabel, style: const TextStyle(color: Colors.white, fontSize: 13)),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 6,
+                              ),
+                              child: Text(
+                                _keyboardLabel,
+                                style: const TextStyle(
+                                  color: GeistColors.ink,
+                                  fontSize: 13,
+                                ),
+                              ),
                             ),
                           ),
-                          _barButton(_mode == InputMode.touch ? '触控' : '鼠标', () {
-                            setState(() {
-                              _mode = _mode == InputMode.touch ? InputMode.mouse : InputMode.touch;
-                            });
-                          }),
+                          _barButton(
+                            _mode == InputMode.touch ? '触控' : '鼠标',
+                            () {
+                              setState(() {
+                                _mode = _mode == InputMode.touch
+                                    ? InputMode.mouse
+                                    : InputMode.touch;
+                              });
+                            },
+                          ),
                           _qualityMenu(),
-                          _barButton('断开', widget.onDisconnect),
+                          _barButton('断开', widget.onDisconnect, primary: true),
                         ],
                       ),
                     ),
@@ -407,24 +498,31 @@ class _SessionPageState extends State<SessionPage> {
                       bottom: 0,
                       left: 0,
                       right: 0,
-                      child: _kbMode == KeyboardMode.full
-                          ? VirtualKeyboard(sender: _keySender)
-                          : ShortcutPanel(sender: _keySender),
+                      child: SafeArea(
+                        top: false,
+                        child: _kbMode == KeyboardMode.full
+                            ? VirtualKeyboard(sender: _keySender)
+                            : ShortcutPanel(sender: _keySender),
+                      ),
                     ),
 
                   // ----- mouse-mode button strip -----
                   if (_mode == InputMode.mouse)
                     Positioned(
-                      bottom: 18,
+                      bottom: bottomInset + 18,
                       left: 0,
                       right: 0,
                       child: Center(
                         child: Container(
                           decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.45),
+                            color: Colors.white.withAlpha(224),
                             borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: GeistColors.line),
                           ),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -464,31 +562,48 @@ class _SessionPageState extends State<SessionPage> {
         c.setQuality(p.bitrateMbps, p.fps);
       },
       itemBuilder: (context) => qualityPresets
-          .map((p) => PopupMenuItem(
-                value: p,
-                child: Text('${p.label}  ${p.bitrateMbps > 0 ? "${p.bitrateMbps}M/${p.fps}fps" : "不限"}'),
-              ))
+          .map(
+            (p) => PopupMenuItem(
+              value: p,
+              child: Text(
+                '${p.label}  ${p.bitrateMbps > 0 ? "${p.bitrateMbps}M/${p.fps}fps" : "不限"}',
+                style: const TextStyle(fontSize: 14),
+              ),
+            ),
+          )
           .toList(),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Text(_quality.label, style: const TextStyle(color: Colors.white, fontSize: 13)),
+        child: Text(
+          _quality.label,
+          style: const TextStyle(color: GeistColors.ink, fontSize: 13),
+        ),
       ),
     );
   }
 
-  Widget _barButton(String label, VoidCallback onPressed) {
+  Widget _barButton(
+    String label,
+    VoidCallback onPressed, {
+    bool primary = false,
+  }) {
     return TextButton(
       onPressed: onPressed,
       style: TextButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        foregroundColor: primary ? Colors.white : GeistColors.ink,
+        backgroundColor: primary ? GeistColors.ink : Colors.transparent,
+        overlayColor: primary ? Colors.white : Colors.black,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         minimumSize: Size.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
       ),
-      child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 13)),
+      child: Text(label, style: const TextStyle(fontSize: 13)),
     );
   }
 
-  Widget _stripButton(String label, VoidCallback onPressed) => _barButton(label, onPressed);
+  Widget _stripButton(String label, VoidCallback onPressed) =>
+      _barButton(label, onPressed);
 }
 
 // Crosshair virtual cursor, visible on both dark and light content.

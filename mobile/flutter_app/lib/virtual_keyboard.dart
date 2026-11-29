@@ -8,15 +8,40 @@
 // injector expects (high byte set -> KEYEVENTF_EXTENDEDKEY).
 import 'package:flutter/material.dart';
 
+import 'geist.dart';
+
 const scanCtrl = 0x1D;
 const scanShift = 0x2A;
 const scanAlt = 0x38;
 const scanWin = 0xE05B;
 
 const _letters = {
-  'q': 0x10, 'w': 0x11, 'e': 0x12, 'r': 0x13, 't': 0x14, 'y': 0x15, 'u': 0x16, 'i': 0x17, 'o': 0x18, 'p': 0x19,
-  'a': 0x1E, 's': 0x1F, 'd': 0x20, 'f': 0x21, 'g': 0x22, 'h': 0x23, 'j': 0x24, 'k': 0x25, 'l': 0x26,
-  'z': 0x2C, 'x': 0x2D, 'c': 0x2E, 'v': 0x2F, 'b': 0x30, 'n': 0x31, 'm': 0x32,
+  'q': 0x10,
+  'w': 0x11,
+  'e': 0x12,
+  'r': 0x13,
+  't': 0x14,
+  'y': 0x15,
+  'u': 0x16,
+  'i': 0x17,
+  'o': 0x18,
+  'p': 0x19,
+  'a': 0x1E,
+  's': 0x1F,
+  'd': 0x20,
+  'f': 0x21,
+  'g': 0x22,
+  'h': 0x23,
+  'j': 0x24,
+  'k': 0x25,
+  'l': 0x26,
+  'z': 0x2C,
+  'x': 0x2D,
+  'c': 0x2E,
+  'v': 0x2F,
+  'b': 0x30,
+  'n': 0x31,
+  'm': 0x32,
 };
 
 int letterScan(String ch) => _letters[ch]!;
@@ -60,7 +85,12 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
   // shift, which behaves the same - one-shot, like a phone keyboard).
   final Set<int> _armed = {};
 
-  static const _modLabels = {scanCtrl: 'Ctrl', scanShift: 'Shift', scanAlt: 'Alt', scanWin: 'Win'};
+  static const _modLabels = {
+    scanCtrl: 'Ctrl',
+    scanShift: 'Shift',
+    scanAlt: 'Alt',
+    scanWin: 'Win',
+  };
 
   void _keyTap(int scan) {
     if (_armed.isEmpty) {
@@ -77,15 +107,24 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
       child: Padding(
         padding: const EdgeInsets.all(1.5),
         child: Material(
-          color: const Color(0xFF2A2A2E),
-          borderRadius: BorderRadius.circular(5),
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(5),
+            side: const BorderSide(color: GeistColors.line),
+          ),
           child: InkWell(
             borderRadius: BorderRadius.circular(5),
             onTap: () => _keyTap(scan),
             child: Center(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Text(label, style: TextStyle(color: Colors.white, fontSize: small ? 11 : 14)),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: GeistColors.ink,
+                    fontSize: small ? 11 : 14,
+                  ),
+                ),
               ),
             ),
           ),
@@ -97,16 +136,27 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
   Widget _mod(int scan) {
     final on = _armed.contains(scan);
     return Expanded(
+      flex: 10,
       child: Padding(
         padding: const EdgeInsets.all(1.5),
         child: Material(
-          color: on ? const Color(0xFF5B5BD6) : const Color(0xFF3A3A3E),
-          borderRadius: BorderRadius.circular(5),
+          color: on ? GeistColors.ink : const Color(0xFFF5F5F5),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(5),
+            side: BorderSide(color: on ? GeistColors.ink : GeistColors.line),
+          ),
           child: InkWell(
             borderRadius: BorderRadius.circular(5),
-            onTap: () => setState(() => on ? _armed.remove(scan) : _armed.add(scan)),
+            onTap: () =>
+                setState(() => on ? _armed.remove(scan) : _armed.add(scan)),
             child: Center(
-              child: Text(_modLabels[scan]!, style: TextStyle(color: on ? Colors.white : Colors.white70, fontSize: 12)),
+              child: Text(
+                _modLabels[scan]!,
+                style: TextStyle(
+                  color: on ? Colors.white : GeistColors.inkSecondary,
+                  fontSize: 12,
+                ),
+              ),
             ),
           ),
         ),
@@ -115,7 +165,10 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
   }
 
   Widget _row(List<Widget> keys, {double height = 40}) {
-    return SizedBox(height: height, child: Row(children: keys));
+    return SizedBox(
+      height: height,
+      child: Row(children: keys),
+    );
   }
 
   @override
@@ -123,7 +176,7 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
     const rows = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
     final shifted = _armed.contains(scanShift);
     return Container(
-      color: const Color(0xFF1A1A1E),
+      color: GeistColors.pageBg.withAlpha(245),
       padding: const EdgeInsets.all(4),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -131,7 +184,8 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
           _row([
             _key('Esc', scanEscKey, small: true),
             _key('Tab', 0x0F, small: true),
-            for (final f in [0x3B, 0x3C, 0x3D, 0x3E]) _key('F${f - 0x3A}', f, small: true),
+            for (final f in [0x3B, 0x3C, 0x3D, 0x3E])
+              _key('F${f - 0x3A}', f, small: true),
             _key('Del', 0xE053, small: true),
             _key('⌫', 0x0E),
           ], height: 34),
@@ -187,9 +241,9 @@ class ShortcutPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final entries = _shortcuts.entries.toList();
     return Container(
-      color: const Color(0xFF1A1A1E),
+      color: GeistColors.pageBg.withAlpha(245),
       padding: const EdgeInsets.all(6),
-      height: 190,
+      height: 210,
       child: GridView.count(
         crossAxisCount: 4,
         childAspectRatio: 2.4,
@@ -198,12 +252,23 @@ class ShortcutPanel extends StatelessWidget {
         children: [
           for (final e in entries)
             Material(
-              color: const Color(0xFF2A2A2E),
-              borderRadius: BorderRadius.circular(6),
+              color: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(6),
+                side: const BorderSide(color: GeistColors.line),
+              ),
               child: InkWell(
                 borderRadius: BorderRadius.circular(6),
                 onTap: () => sender.combo(e.value.$1, e.value.$2),
-                child: Center(child: Text(e.key, style: const TextStyle(color: Colors.white, fontSize: 12))),
+                child: Center(
+                  child: Text(
+                    e.key,
+                    style: const TextStyle(
+                      color: GeistColors.ink,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
               ),
             ),
         ],
