@@ -184,6 +184,12 @@ eset(); both endpoints reset Tx/Rx on the rising edge of session encryption so n
 - Incremental linking is off (/INCREMENTAL:NO); --no-compiler-runtime keeps the vcredist installer out - machines need the MSVC runtime installed (practically universal).
 
 
+## Installer packaging and CI (2026)
+
+- `packaging/windows/remoteflash.iss` is the Inno Setup 6 script: it packs the whole portable `build/win-release/bin` layout (minus tests, relay servers, junk logs) and bundles `vc_redist.x64.exe` when present, installing it silently - the loose-DLL runtime is excluded by windeployqt (`--no-compiler-runtime`). Output: `remoteflash-alpha-<shortsha>-setup.exe` in `packaging/windows/Output/`. Local build: `powershell -File packaging/windows/build_installer.ps1` (hash defaults to `git rev-parse --short HEAD`). The AppId GUID is fixed - never change it.
+- `.github/workflows/build-windows.yml` builds on windows-latest (Qt 6.10.3 via install-qt-action, msvc-dev-cmd, vcpkg). The `vcpkg_installed` tree is cached keyed on `vcpkg.json` because compiling ffmpeg takes most of an hour; a cache hit makes dependency setup a no-op. Every push to main rebuilds the rolling `alpha` prerelease: the old release+tag is deleted and recreated with the hash-named installer plus its `.sha256`. Artifacts are also kept on the workflow run for 30 days.
+- Alpha is the only channel for now - the project is pre-release. When stable releases start, add tag-triggered versioning and stop deleting the rolling release.
+
 ## Per-session connection settings (2026)
 
 Client-pushed, host-adaptive session configuration:

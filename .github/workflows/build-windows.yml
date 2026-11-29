@@ -1,0 +1,106 @@
+name: build-windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Alpha channel: every main-branch build replaces the rolling "alpha" prerelease
+# with an installer named after its commit hash.
+
+permissions:
+  contents: write
+
+concurrency:
+  group: alpha-release
+  cancel-in-progress: true
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    env:
+      QT_VERSION: 6.10.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
+          modules: qtshadertools
+          cache: true
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Setup vcpkg
+        shell: pwsh
+        run: |
+          if (-not $env:VCPKG_ROOT -or -not (Test-Path "$env:VCPKG_ROOT\vcpkg.exe")) {
+            git clone --depth 1 https://github.com/microsoft/vcpkg.git C:\vcpkg
+            & C:\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+            "VCPKG_ROOT=C:\vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
+          } else {
+            "using runner vcpkg at $env:VCPKG_ROOT"
+          }
+
+      # ffmpeg+libsodium+libuv take very long to compile; restore them verbatim.
+      # The installed tree is always at the same absolute path on the runner,
+      # so a cache hit makes the vcpkg step a no-op.
+      - name: Cache vcpkg installed tree
+        uses: actions/cache@v4
+        with:
+          path: vcpkg_installed
+          key: vcpkg-${{ hashFiles('vcpkg.json') }}-x64-windows
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          $qt = (qmake -query QT_INSTALL_PREFIX) -replace '\\', '/'
+          cmake --preset win-release "-DCMAKE_PREFIX_PATH=$qt"
+
+      - name: Build
+        run: cmake --build --preset win-release
+
+      - name: Test
+        run: ctest --preset win-release
+
+      - name: Download vc_redist
+        shell: pwsh
+        run: |
+          curl.exe -L -o build\win-release\bin\vc_redist.x64.exe https://aka.ms/vs/17/release/vc_redist.x64.exe
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $hash = git rev-parse --short HEAD
+          "HASH=$hash" | Out-File -FilePath $env:GITHUB_ENV -Append
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DBuildHash=$hash packaging\windows\remoteflash.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          $setup = Get-Item "packaging\windows\Output\remoteflash-alpha-$hash-setup.exe"
+          $sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path "$($setup.FullName).sha256" -Value "$sha  $($setup.Name)"
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: remoteflash-alpha-${{ env.HASH }}
+          path: packaging/windows/Output/remoteflash-alpha-*
+          retention-days: 30
+
+      - name: Update rolling alpha prerelease
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete alpha --yes --cleanup-tag 2>$null
+          $setup = "packaging/windows/Output/remoteflash-alpha-$($env:HASH)-setup.exe"
+          gh release create alpha --prerelease `
+            --title "alpha ($($env:HASH))" `
+            --notes "Continuous alpha build of commit $($env:HASH). Not a stable release." `
+            $setup "$setup.sha256"

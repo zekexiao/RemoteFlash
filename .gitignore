@@ -25,3 +25,5 @@ hostout.txt
 hosterr.txt
 cliout.txt
 clierr.txt
+
+packaging/windows/Output/
