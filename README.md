@@ -99,3 +99,7 @@ tests/      core 单元测试
 ## 文档
 
 `AGENTS.md` 记录了面向开发者的架构细节：协议设计、NAT 打洞流程、多进程模型、中继拆分、Docker 部署的网络注意事项等。
+
+## 许可证
+
+本项目采用 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0-only）发布。修改后的版本再分发时必须继续以 AGPLv3 提供对应源代码；如果修改版通过网络向用户提供服务，也必须向这些用户提供对应源代码。商业使用本身不被禁止。
