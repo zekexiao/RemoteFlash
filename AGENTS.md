@@ -33,7 +33,7 @@ The client is a sidebar-navigation app (`control/qml/Main.qml` with `control/qml
 
 ## NAT hole punching
 
-Relay pairing is only the rendezvous: `tf_relay` sends `PeerInfo` (magic `RFR1`, type 4) with each peer public endpoint to the other side. The client then dual-sends its hellos (relayed + direct at the host public endpoint, 500 ms cadence for 15 s), and the host sends tiny punch datagrams (`RFR1` type 5) towards the client public endpoint for 10 s — required because the host otherwise never sends first, so its NAT would drop inbound direct traffic. Hello processing on the host prefers direct-sourced hellos over relayed ones so the endpoint cannot flap back and forth during the transition; even after encryption is up via the relay, any AEAD-valid datagram arriving on the direct path upgrades the session endpoint (`upgraded to direct P2P path`), which is safe because only the real host can produce valid ciphertext. Symmetric NATs where the punch never lands simply stay on the relay silently. On loopback the punch always succeeds, which makes the upgrade path testable with the standard three-process loopback setup but says nothing about real NAT behaviour — that still needs two machines behind separate NATs.
+Relay pairing is only the rendezvous: `tf_relay` sends `PeerInfo` (magic `TFR1`, type 4) with each peer public endpoint to the other side. The client then dual-sends its hellos (relayed + direct at the host public endpoint, 500 ms cadence for 15 s), and the host sends tiny punch datagrams (`TFR1` type 5) towards the client public endpoint for 10 s — required because the host otherwise never sends first, so its NAT would drop inbound direct traffic. Hello processing on the host prefers direct-sourced hellos over relayed ones so the endpoint cannot flap back and forth during the transition; even after encryption is up via the relay, any AEAD-valid datagram arriving on the direct path upgrades the session endpoint (`upgraded to direct P2P path`), which is safe because only the real host can produce valid ciphertext. Symmetric NATs where the punch never lands simply stay on the relay silently. On loopback the punch always succeeds, which makes the upgrade path testable with the standard three-process loopback setup but says nothing about real NAT behaviour — that still needs two machines behind separate NATs.
 
 Forced relay mode (`--force-relay` on both sides, or the settings-dialog checkbox) disables the direct path entirely: the client starts in relay lookup immediately, ignores PeerInfo, and never upgrades; the host ignores PeerInfo and drops every datagram not sourced from the relay endpoint, so no direct path can form even if the peer punches. Forcing requires a configured relay on both sides. Use it when the peer IP must stay hidden or when testing the relay path itself.
 
@@ -47,7 +47,7 @@ Endpoints classify their own NAT once at startup (core/include/remoteflash/nat_p
 
 ## Host identity keys and handshake signatures (2026)
 
-Hosts hold a persistent ed25519 identity (`%APPDATA%/remoteflash/identity.key`, created on first run next to device.id). Registration carries the public key (Register v2), the master stores it per device id and hands it to clients in LookupReply v2. The host signs every KeyReply over the handshake transcript (server||client X25519 keys); clients in id mode REQUIRE a valid signature - this closes the real hole that the plaintext Hello/KeyReply exchange had against anyone positioned on the relay path (forwarder, network injector). Clients also pin the key TOFU-style per device id in `%APPDATA%/remoteflash/known_hosts`; a changed key refuses the connection with a loud log (reinstalled host or compromised key supply - delete the pin line to reset). Direct `--host` mode has no key supply and stays unverified. Remaining gap by design: the rendezvous messages themselves are unsigned, so a network attacker who consistently wins the injection race can substitute a zero key (downgrade) or a wrong key (first-seed MITM, since TOFU trusts the first key seen). Closing that needs master-signed control messages / server key pinning, which is the deliberate next step. Mixed-version note: pre-signature clients cannot parse the signed KeyReply size and will not connect to new hosts; endpoints must be upgraded together.
+Hosts hold a persistent ed25519 identity (`%APPDATA%/remoteflash/identity.key`, created on first run next to device.id). Registration carries the public key (Register v2), the master stores it per device id and hands it to clients in LookupReply v2. The host signs every KeyReply over the 65-byte handshake transcript (server X25519 key || client X25519 key || protocol version); clients in id mode REQUIRE a valid signature whenever either the master supplied a key or a TOFU pin exists - this closes the real hole that the plaintext Hello/KeyReply exchange had against anyone positioned on the relay path (forwarder, network injector), including a zero-key/v1 downgrade when a pin exists. Clients pin the key TOFU-style per device id in `%APPDATA%/remoteflash/known_hosts` (Android: `known_hosts` in the app files dir, passed through `rf_set_state_dir`); a changed key refuses the connection with a loud log (reinstalled host or compromised key supply - delete the pin line to reset). Direct `--host` mode has no key supply and stays unverified. Remaining gap by design: the rendezvous messages themselves are unsigned, so a network attacker who consistently wins the injection race can substitute a wrong key for first-seed MITM (TOFU trusts the first key seen). Closing that needs master-signed control messages / server key pinning, which is the deliberate next step. Endpoints must be upgraded together: the versioned Hello/KeyReply wire format is incompatible with pre-v2 peers.
 
 ## Layout
 
@@ -106,8 +106,9 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 
 - All datagrams have a plaintext 12-byte packet header. After pairing, everything after that header is ChaCha20-Poly1305 ciphertext plus a 16-byte tag.
 - The header is both the AEAD additional data and the 12-byte nonce. Using the whole header (not only `packet_seq`) prevents nonce reuse across the independent control/video sequence spaces.
-- Handshake stays inside the UDP control channel: the client Hello carries an X25519 public key; the host replies with plaintext KeyReply containing the host public key and an echo of the client key. Only those two messages are plaintext.
-- Session keys use libsodium `crypto_kx_client/server_session_keys`, then are mixed with the password using keyed `crypto_generichash`. A wrong password therefore produces undecryptable traffic and never connects. This is not MITM-proof by design (LAN threat model); the 6-char temporary password has about 30 bits of entropy but rotates after every use, and the permanent password is user-chosen.
+- Handshake stays inside the UDP control channel: the client Hello carries an X25519 public key and `kProtocolVersion` (currently 2); the host replies with plaintext KeyReply containing a fresh per-handshake ephemeral host public key, an echo of the client key, and the version byte (signed transcripts cover all 65 bytes). Only those two messages are plaintext. A missing/mismatched hello version gets no key derivation; a mismatched flagged hello gets an unsigned zero-key KeyReply so the peer can diagnose the version mismatch.
+- The host accepts plaintext hellos in the `kPlaintextHelloSize`..+3 range (codec caps, NAT type, version are the optional bytes); exact per-flag length is still enforced by the parser. Password guessing is limited per source IP by `AuthLimiter`: each pending handshake admits three decrypt failures, repeated failures block handshakes with exponential backoff capped at 30 s, and success clears the source.
+- Session keys use libsodium `crypto_kx_client/server_session_keys`, then are mixed with the password using keyed `crypto_generichash`. A wrong password therefore produces undecryptable traffic and never connects. Rendezvous-mode handshake signatures provide MITM protection as described above; the 6-char temporary password has about 30 bits of entropy but rotates after every use, and the permanent password is user-chosen.
 - Inbound encrypted control/video traffic passes a 64-packet sliding replay window per channel. This is especially important for input injection.
 - If encrypted traffic cannot be authenticated for four seconds (for example after a host restart), the client generates a fresh X25519 key pair and restarts the plaintext handshake.
 - `kMaxVideoPayload` is deliberately 1348 bytes: 1400 MTU budget minus 12-byte packet header, 24-byte video header, and 16-byte AEAD tag.
@@ -156,7 +157,8 @@ All three Windows binaries log through `core/include/remoteflash/log.h` (`remote
 - Control messages (`core/include/remoteflash/relay_protocol.h`) start with magic `TFR1` so the relay infrastructure can tell them apart from opaque remoteflash traffic. Hosts send `Register{id}` every 10 s **from the same socket that receives client traffic** — a separate socket would create a NAT mapping the master cannot use to push PairOffer. Clients send `LookupId`; on a hit the master mints a pairing token, tells both sides which forwarder to use, and the forwarder relays all non-control datagrams verbatim in both directions while hole punching is attempted.
 - The relay is zero-knowledge: remoteflash traffic is end-to-end encrypted before it reaches the relay, so pairing is only a rendezvous hint. Registrations expire after 35 s without heartbeat, pairings after 90 s idle.
 - The relay needs large UDP buffers (8 MB via uv_recv/send_buffer_size); default buffers dropped keyframe bursts even on loopback. Forwarding uses uv_udp_try_send: a congested kernel buffer drops the datagram instead of queueing it, which is correct because the remoteflash protocol already treats it as ordinary recoverable loss and relay-side queueing would only add latency.
-- Client fallback (`stream_client.cpp`): after 4 s without successful authentication on the direct path, the client sends a Lookup to the relay; on `LookupReply Ok` it simply retargets all traffic at the relay endpoint. No other protocol change — the host replies to whatever address packets arrive from.
+- Client fallback (`stream_client.cpp`): after 4 s without successful authentication on the direct path, the client sends a Lookup to the relay; on `LookupReply Ok` it retargets traffic at the forwarder endpoint. If encryption is not up within 5 s after pairing (lost/deferred PairOffer), the client looks the id up again and adopts the fresh token/forwarder. No other protocol change — the host replies to whatever address packets arrive from.
+- A PairOffer or PeerInfo arriving while the host has a live encrypted session must not disturb it. The host stashes the newest PairOffer for up to 30 s and applies it only once no live session remains; PeerInfo during a live session is ignored.
 - CLI: `remoteflash_host --relay host[:port]`, `remoteflash_client --relay host[:port]` (default relay port 47810). GUI: relay address lives in the settings dialog (shared by both roles); the dashboard passes it to both the embedded host process and remote connections.
 - Verified on loopback with the direct path deliberately broken (wrong port): fallback kicks in after ~4 s, pairs through the relay, and the encrypted stream runs clean (0 loss / 0 nacks / 0 rtx).
 ## Device ids and rendezvous
@@ -214,6 +216,7 @@ eset(); both endpoints reset Tx/Rx on the rising edge of session encryption so n
 
 - `packaging/windows/remoteflash.iss` is the Inno Setup 6 script: it packs the whole portable `build/win-release/bin` layout (minus tests, relay servers, junk logs) and bundles `vc_redist.x64.exe` when present, installing it silently - the loose-DLL runtime is excluded by windeployqt (`--no-compiler-runtime`). Output: `remoteflash-alpha-<shortsha>-setup.exe` in `packaging/windows/Output/`. Local build: `powershell -File packaging/windows/build_installer.ps1` (hash defaults to `git rev-parse --short HEAD`). The AppId GUID is fixed - never change it.
 - `.github/workflows/build-windows.yml` builds on windows-latest (Qt 6.10.3 via install-qt-action, msvc-dev-cmd, vcpkg). The `vcpkg_installed` tree is cached keyed on `vcpkg.json` because compiling ffmpeg takes most of an hour; a cache hit makes dependency setup a no-op. Every push to main rebuilds the rolling `alpha` prerelease: the old release+tag is deleted and recreated with the hash-named installer plus its `.sha256`. Artifacts are also kept on the workflow run for 30 days.
+- `.github/workflows/build-android.yml` builds the Flutter Android client on ubuntu-latest. It installs the Flutter-pinned Android SDK/NDK, compiles libsodium+libuv with the arm64-android vcpkg triplet into the cached `mobile/vcpkg_installed` tree, runs `flutter test` (`mobile/flutter_app/test`) before `flutter build apk --release --target-platform android-arm64`, and uploads the hash-named APK plus `.sha256` as a 30-day artifact. It is not attached to the rolling alpha release yet because release signing is still the debug-key TODO in `android/app/build.gradle.kts`.
 - Alpha is the only channel for now - the project is pre-release. When stable releases start, add tag-triggered versioning and stop deleting the rolling release.
 
 ## Per-session connection settings (2026)
@@ -273,7 +276,7 @@ Two password kinds authenticate sessions (the password is a key-derivation
 input, not a verifier - see the crypto section):
 
 - **Temporary password** (6 lowercase alphanumeric chars, no 0/o/1/l/i lookalikes): owned by the host, persisted in
-  %APPDATA%/remoteflash/password.dat (pre-rename installs migrate pin.dat once; the file's third line is the expiration
+  %APPDATA%/remoteflash/password.dat (the file's third line is the expiration
   mode). Two modes: `after-use` (default) rotates after its first successful use, and `daily` allows reuse until the
   local date changes. The date change is also a backstop in after-use mode, and manual refresh always rotates. Rotations
   print `access password: xxxxxx` on stdout in the same format as startup, so the
@@ -316,7 +319,8 @@ accepted everywhere (was: exactly 6 digits).
 - `mobile/flutter_app/`: Flutter control-end client. dart:ffi bindings (rf_ffi.cpp)
   wrap the same C++ core; decode is still MediaCodec zero-copy, outputting to a
   SurfaceTextureEntry texture registered with the Flutter engine (no GPU->CPU copy
-  despite the framework). MainActivity owns the texture/surface bridging.
+  despite the framework). MainActivity owns the texture/surface bridging and supplies
+  filesDir so native code can store known_hosts through rf_set_state_dir.
   (Replaced the earlier Kotlin/Compose client, which was removed.)
 - Deps: libsodium/libuv prebuilt in `mobile/vcpkg_installed/arm64-android`
   (vcpkg arm64-android triplet), linked by direct archive path in CMakeLists
@@ -353,11 +357,12 @@ accepted everywhere (was: exactly 6 digits).
   the keyboard diff sync in ways real IME typing does not. Transient composition
   states currently get synced as text (host sees intermediate characters). If real
   IME testing shows garbage, gate the sync on composition == null in SessionScreen.
-- The host accepts plaintext hellos only at one exact datagram length (a
-  security gate so encrypted traffic can never be mistaken for a handshake).
-  ANY change to the hello wire format must update kPlaintextHelloSize handling
-  in host_network.cpp or the handshake silently dies - this cost a full
-  debugging round when codec caps added one byte.
+- The host accepts plaintext hellos only in the tight kPlaintextHelloSize..+3
+  length range (a security gate so encrypted traffic can never be mistaken for
+  a handshake), with exact per-flag length enforced after parsing. ANY change
+  to the hello wire format must update kPlaintextHelloSize handling in
+  host_network.cpp or the handshake silently dies - this cost a full debugging
+  round when codec caps added one byte.
 - Codec negotiation: client advertises kCodecCap* bitmask in every hello
   (hardware decoders preferred, software advertised only when no hardware
   exists). Host prefers its configured codec when the client supports it,

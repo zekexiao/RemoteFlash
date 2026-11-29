@@ -3,12 +3,16 @@
 #include <cstring>
 #include <numeric>
 #include <atomic>
+#include <filesystem>
+#include <fstream>
 #include <thread>
 #include <vector>
 
 #include "remoteflash/adaptive.h"
+#include "remoteflash/auth_limiter.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/crypto.h"
+#include "remoteflash/known_hosts.h"
 #include "remoteflash/mailbox.h"
 #include "remoteflash/nat_probe.h"
 #include "remoteflash/packetizer.h"
@@ -580,6 +584,25 @@ static void testReliableCaps() {
     CHECK(!tx.queue(ok));  // in-flight cap reached
 }
 
+static void testReliableRxBounds() {
+    ReliableRx rx;
+    std::vector<uint8_t> oversize(kReliableFragPayload + 1, 1);
+    CHECK(!rx.onChunk(42, 0, 1, oversize, 0));
+    CHECK(rx.ackMask(42) == 0);
+
+    std::vector<uint8_t> shortNonFinal(100, 2);
+    CHECK(!rx.onChunk(43, 0, 2, shortNonFinal, 0));
+    CHECK(rx.ackMask(43) == 0);
+
+    std::vector<uint8_t> full(kReliableFragPayload, 3);
+    std::vector<uint8_t> tail(10, 4);
+    CHECK(!rx.onChunk(44, 0, 2, full, 0));
+    auto complete = rx.onChunk(44, 1, 2, tail, 0);
+    CHECK(complete.has_value());
+    CHECK(complete && complete->size() == kReliableFragPayload + 10);
+    CHECK(rx.ackMask(44) == 3);
+}
+
 static void testIdentitySignVerify() {
     uint8_t pk[32], sk[64];
     CHECK(generateIdentityKeyPair(pk, sk));
@@ -693,9 +716,8 @@ static void testKeyReplySignatureRoundTrip() {
     CHECK(generateIdentityKeyPair(pk, sk));
 
     KeyReply reply{serverKeys.publicKey, clientKeys.publicKey};
-    uint8_t transcript[64];
-    std::memcpy(transcript, serverKeys.publicKey.data(), 32);
-    std::memcpy(transcript + 32, clientKeys.publicKey.data(), 32);
+    uint8_t transcript[kHandshakeTranscriptSize];
+    buildHandshakeTranscript(transcript, reply);
     reply.hasSignature = identitySign(reply.signature.data(), {transcript, sizeof(transcript)}, sk);
     CHECK(reply.hasSignature);
 
@@ -703,24 +725,140 @@ static void testKeyReplySignatureRoundTrip() {
     ByteWriter w(msg);
     write(w, reply);
     CHECK(w.ok());
+    CHECK(w.size() == 1 + 2 * kHandshakeKeySize + 1 + kHandshakeSignatureSize);
     ByteReader r({msg, w.size()});
     CHECK(r.get<uint8_t>() == static_cast<uint8_t>(ControlType::KeyReply));
     const KeyReply copy = readKeyReply(r);
     CHECK(r.ok());
     CHECK(r.rest().empty());
     CHECK(copy.hasSignature);
+    CHECK(copy.version == kProtocolVersion);
     CHECK(identityVerify(copy.signature.data(), {transcript, sizeof(transcript)}, pk));
 
     // An unsigned reply parses with hasSignature false.
-    KeyReply legacy{serverKeys.publicKey, clientKeys.publicKey};
+    KeyReply unsignedReply{serverKeys.publicKey, clientKeys.publicKey};
     ByteWriter w2(msg);
-    write(w2, legacy);
+    write(w2, unsignedReply);
     ByteReader r2({msg, w2.size()});
     r2.get<uint8_t>();
     const KeyReply copy2 = readKeyReply(r2);
     CHECK(r2.ok() && r2.rest().empty());
     CHECK(!copy2.hasSignature);
+    CHECK(copy2.version == kProtocolVersion);
 }
+
+static void testHelloRoundTrip() {
+    Hello in;
+    in.flags = kHelloRequestKeyFrame | kHelloHasLastFrame | kHelloHasKey | kHelloHasCodecCaps | kHelloHasNatType |
+               kHelloHasVersion;
+    in.lastFrameId = 123456;
+    for (size_t i = 0; i < in.publicKey.size(); ++i)
+        in.publicKey[i] = static_cast<uint8_t>(i + 1);
+    in.codecCaps = kCodecCapH264 | kCodecCapHevc;
+    in.natType = 3;
+    in.version = kProtocolVersion;
+    uint8_t msg[64];
+    ByteWriter w(msg);
+    write(w, in);
+    CHECK(w.ok());
+    CHECK(w.size() == 1 + 1 + 4 + kHandshakeKeySize + 1 + 1 + 1);
+    ByteReader r({msg, w.size()});
+    CHECK(r.get<uint8_t>() == static_cast<uint8_t>(ControlType::Hello));
+    const Hello out = readHello(r);
+    CHECK(r.ok() && r.rest().empty());
+    CHECK(out.flags == in.flags);
+    CHECK(out.lastFrameId == in.lastFrameId);
+    CHECK(out.publicKey == in.publicKey);
+    CHECK(out.codecCaps == in.codecCaps);
+    CHECK(out.natType == in.natType);
+    CHECK(out.version == kProtocolVersion);
+}
+
+static void testKnownHosts() {
+    std::array<uint8_t, 32> a{}, b{};
+    a[0] = 1;
+    b[0] = 2;
+    std::optional<std::array<uint8_t, 32>> expected;
+
+    CHECK(decideHostKey(std::nullopt, std::nullopt, expected) == HostKeyDecision::Unverified);
+    CHECK(!expected);
+    CHECK(decideHostKey(std::nullopt, a, expected) == HostKeyDecision::Verify);
+    CHECK(expected && *expected == a);
+    CHECK(decideHostKey(a, std::nullopt, expected) == HostKeyDecision::Verify);
+    CHECK(expected && *expected == a);
+    CHECK(decideHostKey(a, b, expected) == HostKeyDecision::Refuse);
+
+    const auto path = (std::filesystem::temp_directory_path() / "remoteflash_known_hosts_test").string();
+    std::filesystem::remove(path);
+    saveHostKeyPin(path, "123456789", a);
+    auto loaded = loadHostKeyPin(path, "123456789");
+    CHECK(loaded && *loaded == a);
+    saveHostKeyPin(path, "123456789", b);
+    loaded = loadHostKeyPin(path, "123456789");
+    CHECK(loaded && *loaded == b);
+    std::ifstream in(path);
+    int lines = 0;
+    std::string line;
+    while (std::getline(in, line))
+        ++lines;
+    in.close();
+    CHECK(lines == 1);
+    std::filesystem::remove(path);
+}
+
+static void testAuthLimiter() {
+    AuthLimiter limiter;
+    constexpr uint32_t ip = 0x7f000001;
+    constexpr uint64_t t0 = 1'000'000;
+    for (int i = 0; i < 4; ++i) {
+        CHECK(limiter.onFailure(ip, t0 + i) == 0);
+        CHECK(!limiter.blocked(ip, t0 + i + 1));
+    }
+    CHECK(limiter.onFailure(ip, t0 + 10) == 1);
+    CHECK(limiter.blocked(ip, t0 + 999'999));
+    CHECK(!limiter.blocked(ip, t0 + 1'000'010));
+
+    uint32_t seen[8] = {};
+    for (int i = 5; i < 35; ++i) {
+        const uint32_t secs = limiter.onFailure(ip, t0 + 2'000'000 + i);
+        if (i == 5) seen[0] = secs;
+        if (i == 9) seen[1] = secs;
+        if (i == 14) seen[2] = secs;
+        if (i == 19) seen[3] = secs;
+        if (i == 24) seen[4] = secs;
+        if (i == 29) seen[5] = secs;
+        if (i == 34) seen[6] = secs;
+    }
+    CHECK(seen[0] == 1 && seen[1] == 2 && seen[2] == 4 && seen[3] == 8);
+    CHECK(seen[4] == 16 && seen[5] == 30 && seen[6] == 30);
+
+    limiter.onSuccess(ip);
+    CHECK(!limiter.blocked(ip, t0 + 3'000'000));
+    CHECK(limiter.onFailure(ip, t0 + 3'000'001) == 0);
+
+    AuthLimiter decay;
+    for (int i = 0; i < 4; ++i)
+        CHECK(decay.onFailure(ip, t0 + i) == 0);
+    CHECK(decay.onFailure(ip, t0 + 10ull * 60 * 1'000'000 + 10) == 0);
+    CHECK(!decay.blocked(ip, t0 + 10ull * 60 * 1'000'000 + 11));
+
+    AuthLimiter other;
+    for (int i = 0; i < 5; ++i)
+        other.onFailure(ip, t0 + i);
+    CHECK(other.blocked(ip, t0 + 10));
+    CHECK(!other.blocked(ip + 1, t0 + 10));
+
+    AuthLimiter evict;
+    constexpr uint32_t oldestIp = 1000;
+    for (int i = 0; i < 4; ++i)
+        CHECK(evict.onFailure(oldestIp, t0 + i) == 0);
+    for (uint32_t x = 1; x <= 255; ++x)
+        CHECK(evict.onFailure(1000 + x, t0 + 1'000'000 + x) == 0);
+    CHECK(evict.onFailure(2000, t0 + 2'000'000) == 0);  // insert #257 evicts oldestIp
+    CHECK(evict.onFailure(oldestIp, t0 + 3'000'000) == 0);  // would block if its 4 failures survived
+    CHECK(!evict.blocked(oldestIp, t0 + 3'000'001));
+}
+
 
 
 int main() {
@@ -745,9 +883,13 @@ int main() {
     testReliableSimpleRoundTrip();
     testReliableLossReorderDuplicate();
     testReliableCaps();
+    testReliableRxBounds();
     testIdentitySignVerify();
     testNatProbeClassification();
     testKeyReplySignatureRoundTrip();
+    testHelloRoundTrip();
+    testKnownHosts();
+    testAuthLimiter();
     if (g_failures == 0)
         std::printf("all core tests passed\n");
     return g_failures == 0 ? 0 : 1;

@@ -25,6 +25,11 @@ __attribute__((visibility("default"))) void rf_destroy(void* h) {
     }
 }
 
+__attribute__((visibility("default"))) void rf_set_state_dir(void* h, const char* dir) {
+    if (auto* s = static_cast<SessionHolder*>(h); s && dir)
+        s->client.setStateDir(dir);
+}
+
 __attribute__((visibility("default"))) int rf_start(void* h, const char* host, int port, const char* password,
                                                     const char* relay, const char* id, int forceRelay,
                                                     int codecCaps) {

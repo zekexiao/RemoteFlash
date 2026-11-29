@@ -120,6 +120,10 @@ public:
                                                 std::span<const uint8_t> payload, uint64_t nowUs) {
         if (fragCount == 0 || fragCount > kReliableMaxFrags || fragIndex >= fragCount)
             return std::nullopt;
+        if (payload.empty() || payload.size() > kReliableFragPayload)
+            return std::nullopt;
+        if (fragIndex != fragCount - 1 && payload.size() != kReliableFragPayload)
+            return std::nullopt;  // a non-final fragment must be full; malformed sender
         if (doneMasks_.count(messageId))
             return std::nullopt;  // duplicate of an already delivered message; the ack still goes out
 
@@ -137,8 +141,6 @@ public:
                         payload.size());
             if (fragIndex == fragCount - 1)
                 inc.lastLen = payload.size();
-            else if (payload.size() != kReliableFragPayload)
-                return std::nullopt;  // a non-final fragment must be full; malformed sender
         }
 
         const uint64_t full = fragCount == 64 ? ~0ull : ((1ull << fragCount) - 1);

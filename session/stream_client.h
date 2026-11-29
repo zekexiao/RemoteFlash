@@ -61,6 +61,10 @@ public:
                const std::string& relay = "", const std::string& id = "", bool forceRelay = false);
     void stop();
 
+    // Directory for per-device state (known_hosts today). Call before start;
+    // empty falls back to the platform default (%APPDATA% on Windows).
+    void setStateDir(std::string dir);
+
     // Platform decode-loop interface. popCompressedFrame blocks up to
     // timeoutMs for the next reassembled compressed frame; returns false on
     // timeout or shutdown. requestKeyFrame drops everything queued and asks
@@ -132,6 +136,7 @@ private:
     bool idMode_ = false;
     std::string deviceId_;
     std::string password_;
+    std::string stateDir_;
     std::thread net_;
     std::atomic<bool> run_{false};
 

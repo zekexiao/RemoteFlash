@@ -49,6 +49,7 @@ class MainActivity : FlutterActivity() {
                     releaseTexture()
                     result.success(null)
                 }
+                "filesDir" -> result.success(filesDir.absolutePath)
                 // kCodecCap bitmask: bit0 h264, bit1 hevc. Hardware decoders
                 // win; software is advertised only when no hardware exists.
                 "queryCodecCaps" -> {

@@ -61,11 +61,9 @@ void Passwords::init(const std::string& fixed) {
     // File format: password, creation date, expiration mode. The mode line is
     // optional because pre-mode installs wrote only the first two. Anything
     // damaged or missing means a fresh one; losing one is a nuisance, never a
-    // failure. Pre-rename installs stored it as pin.dat: read that once and
-    // carry the password forward so handed-out passwords survive the upgrade.
+    // failure.
     const std::string p = path();
     if (!p.empty()) {
-        const std::string legacy = p.substr(0, p.find_last_of('\\') + 1) + "pin.dat";
         struct Stored {
             std::string password;
             std::string date;
@@ -88,12 +86,10 @@ void Passwords::init(const std::string& fixed) {
             return true;
         };
         Stored stored;
-        if (readStore(p, stored) || readStore(legacy, stored)) {
+        if (readStore(p, stored)) {
             temp_ = stored.password;
             createdDate_ = stored.date;
             tempPasswordMode_ = stored.mode;
-            std::error_code ec;
-            std::filesystem::remove(legacy, ec);
             persistLocked();
             return;
         }

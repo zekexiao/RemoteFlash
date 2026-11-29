@@ -66,6 +66,10 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     return true;
 }
 
+void StreamClient::setStateDir(std::string dir) {
+    stateDir_ = std::move(dir);
+}
+
 void StreamClient::stop() {
     if (!run_.exchange(false))
         return;

@@ -195,10 +195,10 @@ void HostProcess::handleOutputLine(const QString& line) {
         return;
     appendLog(line);
 
-    static const QRegularExpression pinRe(QStringLiteral("access password: ([a-z0-9]{6})"));
-    const auto pinMatch = pinRe.match(line);
-    if (pinMatch.hasMatch())
-        setPassword(pinMatch.captured(1));
+    static const QRegularExpression passwordRe(QStringLiteral("access password: ([a-z0-9]{6})"));
+    const auto passwordMatch = passwordRe.match(line);
+    if (passwordMatch.hasMatch())
+        setPassword(passwordMatch.captured(1));
 
     static const QRegularExpression idRe(QStringLiteral("device id: (\\d{9})"));
     const auto idMatch = idRe.match(line);

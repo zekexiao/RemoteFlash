@@ -13,6 +13,7 @@
 namespace remoteflash {
 
 inline constexpr uint16_t kDefaultPort = 47800;
+inline constexpr uint8_t kProtocolVersion = 2;
 inline constexpr size_t kMaxDatagram = 1400;
 inline constexpr size_t kPacketHeaderSize = 12;
 inline constexpr size_t kVideoHeaderSize = 24;
@@ -79,6 +80,7 @@ inline constexpr uint8_t kHelloHasLastFrame = 1 << 1;
 inline constexpr uint8_t kHelloHasKey = 1 << 2;
 inline constexpr uint8_t kHelloHasCodecCaps = 1 << 3;
 inline constexpr uint8_t kHelloHasNatType = 1 << 4;
+inline constexpr uint8_t kHelloHasVersion = 1 << 5;
 
 // Decode capabilities the client advertises in Hello (bitmask). A bit means
 // the client can decode that codec well - hardware accelerated where the
@@ -114,21 +116,29 @@ struct Hello {
     std::array<uint8_t, kHandshakeKeySize> publicKey{};
     uint8_t codecCaps = 0;
     uint8_t natType = 0;  // remoteflash::NatType as detected by the client; 0 = unknown/not reported
+    uint8_t version = 0;
 };
 
 // Host -> client key exchange response. The echoed client key binds the reply
 // to one particular Hello. The optional ed25519 signature covers both public
-// keys concatenated (server || client) and is produced with the host
-// long-term identity key registered at the master; clients in rendezvous
-// mode require and verify it, so nobody along the plaintext handshake path
-// can substitute keys.
+// keys and the protocol version concatenated (server || client || version) and
+// is produced with the host long-term identity key registered at the master;
+// clients in rendezvous mode require and verify it, so nobody along the
+// plaintext handshake path can substitute keys.
 inline constexpr size_t kHandshakeSignatureSize = 64;
 struct KeyReply {
     std::array<uint8_t, kHandshakeKeySize> serverPublicKey{};
     std::array<uint8_t, kHandshakeKeySize> clientPublicKey{};
     std::array<uint8_t, kHandshakeSignatureSize> signature{};
     bool hasSignature = false;
+    uint8_t version = kProtocolVersion;
 };
+inline constexpr size_t kHandshakeTranscriptSize = 2 * kHandshakeKeySize + 1;
+inline void buildHandshakeTranscript(uint8_t out[kHandshakeTranscriptSize], const KeyReply& r) {
+    std::memcpy(out, r.serverPublicKey.data(), kHandshakeKeySize);
+    std::memcpy(out + kHandshakeKeySize, r.clientPublicKey.data(), kHandshakeKeySize);
+    out[2 * kHandshakeKeySize] = r.version;
+}
 
 struct Ping {
     uint64_t clientTsUs = 0;
@@ -289,12 +299,15 @@ inline void write(ByteWriter& w, const Hello& m) {
         w.put(m.codecCaps);
     if (m.flags & kHelloHasNatType)
         w.put(m.natType);
+    if (m.flags & kHelloHasVersion)
+        w.put(m.version);
 }
 
 inline void write(ByteWriter& w, const KeyReply& m) {
     w.put(static_cast<uint8_t>(ControlType::KeyReply));
     w.putBytes({m.serverPublicKey.data(), m.serverPublicKey.size()});
     w.putBytes({m.clientPublicKey.data(), m.clientPublicKey.size()});
+    w.put(m.version);
     if (m.hasSignature)
         w.putBytes({m.signature.data(), m.signature.size()});
 }
@@ -337,13 +350,15 @@ inline Hello readHello(ByteReader& r) {
         m.codecCaps = r.get<uint8_t>();
     if ((m.flags & kHelloHasNatType) && r.ok())
         m.natType = r.get<uint8_t>();
+    if ((m.flags & kHelloHasVersion) && r.ok())
+        m.version = r.get<uint8_t>();
     return m;
 }
 
 inline KeyReply readKeyReply(ByteReader& r) {
     KeyReply m;
     const auto rest = r.rest();
-    if (rest.size() < 2 * kHandshakeKeySize) {
+    if (rest.size() < 2 * kHandshakeKeySize + 1) {
         r.fail();
         return {};
     }
@@ -351,6 +366,7 @@ inline KeyReply readKeyReply(ByteReader& r) {
         return {};
     std::memcpy(m.serverPublicKey.data(), rest.data(), kHandshakeKeySize);
     std::memcpy(m.clientPublicKey.data(), rest.data() + kHandshakeKeySize, kHandshakeKeySize);
+    m.version = r.get<uint8_t>();
     if (r.rest().size() >= kHandshakeSignatureSize) {
         std::memcpy(m.signature.data(), r.rest().data(), kHandshakeSignatureSize);
         r.take(kHandshakeSignatureSize);

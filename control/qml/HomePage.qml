@@ -17,12 +17,6 @@ Item {
     property string page: "home"
 
     Settings {
-        id: legacyPersisted
-        category: "remoteflash"
-        property string savedPermanentPin: ""
-    }
-
-    Settings {
         id: persisted
         category: "remoteflash"
         property string savedHost: ""
@@ -155,10 +149,6 @@ Item {
     }
 
     Component.onCompleted: {
-        if (persisted.savedPermanentPassword.length === 0 && legacyPersisted.savedPermanentPin.length > 0) {
-            persisted.savedPermanentPassword = legacyPersisted.savedPermanentPin;
-            legacyPersisted.savedPermanentPin = "";
-        }
         // The allow-remote toggle is persistent user intent: honor it at
         // startup so the machine stays shareable across app restarts.
         if (persisted.savedAllowRemote && hostBackend.available && !hostBackend.running) {

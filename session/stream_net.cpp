@@ -13,6 +13,7 @@
 #include "remoteflash/log.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/crypto.h"
+#include "remoteflash/known_hosts.h"
 #include "remoteflash/nat_probe.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/relay_protocol.h"
@@ -23,89 +24,14 @@ namespace remoteflash {
 
 namespace {
 
-// TOFU pinning of host identity keys, one line per device id in
-// %APPDATA%/remoteflash/known_hosts ("<id> <hex key>"). The master already
-// supplies the key at lookup time; the pin is what catches the key changing
-// between sessions, which means either a reinstalled host or a master/key
-// compromise - the user decides which by knowing whether they reinstalled.
-std::string knownHostsPath() {
+std::string knownHostsPath(const std::string& stateDir) {
+    if (!stateDir.empty())
+        return stateDir + "/known_hosts";
     if (const char* appdata = std::getenv("APPDATA"))
         return std::string(appdata) + "\\remoteflash\\known_hosts";
     return {};
 }
 
-std::string hexKey(const uint8_t* key, size_t n) {
-    static constexpr char digits[] = "0123456789abcdef";
-    std::string out(n * 2, '0');
-    for (size_t i = 0; i < n; ++i) {
-        out[i * 2] = digits[key[i] >> 4];
-        out[i * 2 + 1] = digits[key[i] & 15];
-    }
-    return out;
-}
-
-std::optional<std::array<uint8_t, 32>> loadHostKeyPin(const std::string& deviceId) {
-    const std::string path = knownHostsPath();
-    if (path.empty())
-        return std::nullopt;
-    std::ifstream in(path);
-    std::string line;
-    while (std::getline(in, line)) {
-        if (line.size() >= 10 + 64 && line.compare(0, deviceId.size(), deviceId) == 0 && line[deviceId.size()] == ' ') {
-            std::array<uint8_t, 32> key{};
-            const std::string hex = line.substr(deviceId.size() + 1, 64);
-            if (hex.size() < 64)
-                continue;
-            bool ok = true;
-            for (size_t i = 0; i < 32 && ok; ++i) {
-                unsigned v = 0;
-                for (const char c : hex.substr(i * 2, 2)) {
-                    if (c >= '0' && c <= '9')
-                        v = v * 16 + static_cast<unsigned>(c - '0');
-                    else if (c >= 'a' && c <= 'f')
-                        v = v * 16 + static_cast<unsigned>(c - 'a' + 10);
-                    else
-                        ok = false;
-                }
-                key[i] = static_cast<uint8_t>(v);
-            }
-            if (ok)
-                return key;
-        }
-    }
-    return std::nullopt;
-}
-
-void saveHostKeyPin(const std::string& deviceId, const std::array<uint8_t, 32>& key) {
-    const std::string path = knownHostsPath();
-    if (path.empty())
-        return;
-    std::vector<std::string> lines;
-    bool replaced = false;
-    {
-        std::ifstream in(path);
-        std::string line;
-        while (std::getline(in, line)) {
-            if (line.size() >= deviceId.size() + 1 && line.compare(0, deviceId.size(), deviceId) == 0 &&
-                line[deviceId.size()] == ' ') {
-                if (!replaced) {
-                    lines.push_back(deviceId + " " + hexKey(key.data(), key.size()));
-                    replaced = true;
-                }
-                continue;
-            }
-            if (!line.empty())
-                lines.push_back(line);
-        }
-    }
-    if (!replaced)
-        lines.push_back(deviceId + " " + hexKey(key.data(), key.size()));
-    std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
-    std::ofstream out(path, std::ios::trunc);
-    for (const auto& l : lines)
-        out << l << "\n";
-}
 
 }  // namespace
 
@@ -182,6 +108,7 @@ void StreamClient::netLoop() {
     std::optional<Endpoint> forwarderEp;
     uint8_t pairToken[remoteflash::relay::kTokenSize] = {};
     uint64_t lastBindUs = 0;
+    uint64_t pairedAtUs = 0;
 
     // NAT behavior probe: classified once at startup against the master; only
     // a symmetric verdict changes behavior (the hellos still go out, but the
@@ -192,17 +119,22 @@ void StreamClient::netLoop() {
     if (relayEnabled_ && !forceRelay_)
         natProbe.start(relayEp_, nowUs());
 
-    // Host identity verification. In rendezvous mode the master supplies the
-    // host long-term public key with the pairing; the KeyReply signature is
-    // then mandatory. A mismatch against the TOFU pin aborts the connection:
-    // either the host was reinstalled or the key supply chain is compromised,
-    // and silently continuing is the one wrong answer.
-    std::optional<std::array<uint8_t, 32>> expectedHostKey;
-    bool pinChecked = false;
+    // Host identity verification. In rendezvous mode the master normally
+    // supplies the host long-term public key with the pairing; a TOFU pin is
+    // enough on its own, so a zero-key/downgraded lookup cannot bypass the
+    // mandatory KeyReply signature. A mismatch against the pin aborts the
+    // connection: either the host was reinstalled or the key supply chain is
+    // compromised, and silently continuing is the one wrong answer.
+    const std::string knownHosts = knownHostsPath(stateDir_);
+    const auto pinnedHostKey = idMode_ ? loadHostKeyPin(knownHosts, deviceId_) : std::optional<std::array<uint8_t, 32>>{};
+    std::optional<std::array<uint8_t, 32>> expectedHostKey = pinnedHostKey;
     bool hostKeySaved = false;
+    bool pinOnlyWarned = false;
+    uint64_t lastVersionErrorUs = 0;
 
     auto resetHandshake = [&] {
         encrypted = false;
+        pairedAtUs = nowUs();
         keys = {};
         generateKeyPair(keyPair);
         reassembler = Reassembler();
@@ -295,25 +227,27 @@ void StreamClient::netLoop() {
                 std::memcpy(pairToken, buf + 6, remoteflash::relay::kTokenSize);
                 forwarderEp = fwd;
                 lastBindUs = 0;  // bind immediately on the next hello
+                std::optional<std::array<uint8_t, 32>> suppliedKey;
                 if (n >= remoteflash::relay::kLookupReplyOkV2Size) {
                     std::array<uint8_t, 32> key{};
                     std::memcpy(key.data(), buf + 6 + remoteflash::relay::kTokenSize + 6, key.size());
                     static const std::array<uint8_t, 32> zero{};
-                    if (key != zero) {
-                        expectedHostKey = key;
-                        if (!pinChecked) {
-                            pinChecked = true;
-                            if (const auto pin = loadHostKeyPin(deviceId_); pin && *pin != key) {
-                                remoteflash::log::error(
-                                    "client: host identity key CHANGED for id %s - reinstalled host or compromised "
-                                    "key supply; refusing to connect (delete %s to reset the pin)\n",
-                                    deviceId_.c_str(), knownHostsPath().c_str());
-                                run_ = false;
-                                return;
-                            }
-                        }
-                    }
+                    if (key != zero)
+                        suppliedKey = key;
                 }
+                if (decideHostKey(pinnedHostKey, suppliedKey, expectedHostKey) == HostKeyDecision::Refuse) {
+                    remoteflash::log::error(
+                        "client: host identity key CHANGED for id %s - reinstalled host or compromised "
+                        "key supply; refusing to connect (delete %s to reset the pin)\n",
+                        deviceId_.c_str(), knownHosts.c_str());
+                    run_ = false;
+                    return;
+                }
+                if (!suppliedKey && pinnedHostKey && !pinOnlyWarned) {
+                    pinOnlyWarned = true;
+                    remoteflash::log::warn("master supplied no identity key; verifying against the pinned key\n");
+                }
+                pairedAtUs = nowUs();
                 if (pathMode != PathMode::Relay || host_ != fwd) {
                     host_ = fwd;
                     pathMode = PathMode::Relay;
@@ -330,7 +264,7 @@ void StreamClient::netLoop() {
         return;
 
     if (!encrypted) {
-        constexpr size_t kKeyReplySize = static_cast<int>(kPacketHeaderSize) + 1 + 2 * kHandshakeKeySize;
+        constexpr size_t kKeyReplySize = static_cast<int>(kPacketHeaderSize) + 1 + 2 * kHandshakeKeySize + 1;
         const bool fromKnown = from == host_ || (hostDirectEp && from == *hostDirectEp);
         if (!fromKnown || (n != static_cast<size_t>(kKeyReplySize) &&
                            n != static_cast<size_t>(kKeyReplySize) + kHandshakeSignatureSize))
@@ -343,13 +277,21 @@ void StreamClient::netLoop() {
         const KeyReply reply = readKeyReply(r);
         if (!r.ok() || !r.rest().empty() || reply.clientPublicKey != keyPair.publicKey)
             return;
+        if (reply.version != kProtocolVersion) {
+            const uint64_t now = nowUs();
+            if (now - lastVersionErrorUs >= 5'000'000) {
+                lastVersionErrorUs = now;
+                remoteflash::log::error("protocol version mismatch: host v%u, client v%u - upgrade both endpoints\n",
+                              reply.version, kProtocolVersion);
+            }
+            return;
+        }
         if (expectedHostKey) {
             // Rendezvous mode: the master vouched for an identity key, so the
             // signature over the handshake transcript is mandatory. Anything
             // less is either a downgrade attempt or a misbehaving host.
-            uint8_t transcript[64];
-            std::memcpy(transcript, reply.serverPublicKey.data(), 32);
-            std::memcpy(transcript + 32, reply.clientPublicKey.data(), 32);
+            uint8_t transcript[kHandshakeTranscriptSize];
+            buildHandshakeTranscript(transcript, reply);
             if (!reply.hasSignature ||
                 !identityVerify(reply.signature.data(), {transcript, sizeof(transcript)}, expectedHostKey->data())) {
                 remoteflash::log::warn("client: rejected KeyReply with missing/invalid host signature\n");
@@ -357,7 +299,7 @@ void StreamClient::netLoop() {
             }
             if (!hostKeySaved) {
                 hostKeySaved = true;
-                saveHostKeyPin(deviceId_, *expectedHostKey);
+                saveHostKeyPin(knownHosts, deviceId_, *expectedHostKey);
             }
         }
         if (!deriveClientSessionKeys(keys, keyPair, reply.serverPublicKey, password_))
@@ -555,6 +497,10 @@ void StreamClient::netLoop() {
     // lookup key the master could legitimately know.
     if (relayEnabled_ && idMode_ && !encrypted) {
         const bool lookupExpired = pathMode == PathMode::LookupWait && now - lookupSentUs >= 2'000'000;
+        if (pathMode == PathMode::Relay && now - pairedAtUs > 5'000'000) {
+            pathMode = PathMode::LookupWait;
+            lookupSentUs = 0;  // re-lookup immediately; the PairOffer may have been lost
+        }
         if (lookupExpired) {
             uint8_t msg[24];
             const size_t sz = remoteflash::relay::writeLookupId(msg, deviceId_.c_str());
@@ -574,8 +520,9 @@ void StreamClient::netLoop() {
         static_cast<uint64_t>(std::max<int64_t>(250'000, rttForKey > 0 ? 2 * rttForKey : 250'000));
     if (now - lastHelloUs >= 500'000 || (needKey && now - lastKeyReqUs >= keyReqIntervalUs)) {
         Hello h;
-        h.flags |= kHelloHasKey;
+        h.flags |= kHelloHasKey | kHelloHasVersion;
         h.publicKey = keyPair.publicKey;
+        h.version = kProtocolVersion;
         if (const uint8_t caps = codecCaps_.load()) {
             h.flags |= kHelloHasCodecCaps;
             h.codecCaps = caps;

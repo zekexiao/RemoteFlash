@@ -151,8 +151,7 @@ int main(int argc, char** argv) {
     SetConsoleCtrlHandler(onConsoleCtrl, TRUE);
     timeBeginPeriod(1);
 
-    KeyPair hostKeys;
-    if (!cryptoInit() || !generateKeyPair(hostKeys)) {
+    if (!cryptoInit()) {
         remoteflash::log::error("libsodium initialization failed\n");
         return 1;
     }
@@ -233,8 +232,8 @@ int main(int argc, char** argv) {
     std::atomic<uint64_t> videoSeq{0};
     SendStore* storePtr = &store;
     std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session, std::ref(videoSeq),
-                    capture.monitorRect(), std::cref(hostKeys), std::ref(passwords), relayEp, deviceId, opt.forceRelay,
-                    std::ref(clipState), std::cref(identity));
+                    capture.monitorRect(), std::ref(passwords), relayEp, deviceId, opt.forceRelay, std::ref(clipState),
+                    std::cref(identity));
 
     Nv12Converter converter;
     FfmpegEncoder encoder;

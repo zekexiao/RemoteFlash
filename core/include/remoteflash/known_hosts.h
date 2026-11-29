@@ -1,0 +1,111 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <vector>
+
+// TOFU pinning of host identity keys, one line per device id in a known_hosts
+// file ("<id> <hex key>"). The master normally supplies the key at lookup
+// time; the pin is what catches the key changing between sessions, which
+// means either a reinstalled host or a master/key compromise - the user
+// decides which by knowing whether they reinstalled.
+namespace remoteflash {
+
+inline std::string hexKey(const uint8_t* key, size_t n) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out(n * 2, '0');
+    for (size_t i = 0; i < n; ++i) {
+        out[i * 2] = digits[key[i] >> 4];
+        out[i * 2 + 1] = digits[key[i] & 15];
+    }
+    return out;
+}
+
+inline std::optional<std::array<uint8_t, 32>> loadHostKeyPin(const std::string& path, const std::string& deviceId) {
+    if (path.empty())
+        return std::nullopt;
+    std::ifstream in(path);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.size() >= deviceId.size() + 1 + 64 && line.compare(0, deviceId.size(), deviceId) == 0 &&
+            line[deviceId.size()] == ' ') {
+            std::array<uint8_t, 32> key{};
+            const std::string hex = line.substr(deviceId.size() + 1, 64);
+            bool ok = true;
+            for (size_t i = 0; i < 32 && ok; ++i) {
+                unsigned v = 0;
+                for (const char c : hex.substr(i * 2, 2)) {
+                    if (c >= '0' && c <= '9')
+                        v = v * 16 + static_cast<unsigned>(c - '0');
+                    else if (c >= 'a' && c <= 'f')
+                        v = v * 16 + static_cast<unsigned>(c - 'a' + 10);
+                    else
+                        ok = false;
+                }
+                key[i] = static_cast<uint8_t>(v);
+            }
+            if (ok)
+                return key;
+        }
+    }
+    return std::nullopt;
+}
+
+inline void saveHostKeyPin(const std::string& path, const std::string& deviceId, const std::array<uint8_t, 32>& key) {
+    if (path.empty())
+        return;
+    std::vector<std::string> lines;
+    bool replaced = false;
+    {
+        std::ifstream in(path);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.size() >= deviceId.size() + 1 && line.compare(0, deviceId.size(), deviceId) == 0 &&
+                line[deviceId.size()] == ' ') {
+                if (!replaced) {
+                    lines.push_back(deviceId + " " + hexKey(key.data(), key.size()));
+                    replaced = true;
+                }
+                continue;
+            }
+            if (!line.empty())
+                lines.push_back(line);
+        }
+    }
+    if (!replaced)
+        lines.push_back(deviceId + " " + hexKey(key.data(), key.size()));
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    std::ofstream out(path, std::ios::trunc);
+    for (const auto& l : lines)
+        out << l << "\n";
+}
+
+enum class HostKeyDecision { Unverified, Verify, Refuse };
+
+// supplied is nullopt when the master carried no key (v1 reply or all-zero).
+// A pin alone is still enough to demand a signature: refusing to verify just
+// because the key supply was downgraded would make the pin worthless exactly
+// in the attack it exists for.
+inline HostKeyDecision decideHostKey(const std::optional<std::array<uint8_t, 32>>& pinned,
+                                     const std::optional<std::array<uint8_t, 32>>& supplied,
+                                     std::optional<std::array<uint8_t, 32>>& expected) {
+    expected.reset();
+    if (pinned && supplied && *pinned != *supplied)
+        return HostKeyDecision::Refuse;
+    if (supplied) {
+        expected = *supplied;
+        return HostKeyDecision::Verify;
+    }
+    if (pinned) {
+        expected = *pinned;
+        return HostKeyDecision::Verify;
+    }
+    return HostKeyDecision::Unverified;
+}
+
+}  // namespace remoteflash

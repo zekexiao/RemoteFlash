@@ -5,7 +5,7 @@
 import 'dart:async';
 import 'dart:ffi' as ffi;
 import 'package:ffi/ffi.dart' as pkgffi;
-import 'package:ffi/ffi.dart' show toNativeUtf8;
+import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -15,6 +15,8 @@ typedef _cCreate = ffi.Pointer<ffi.Void> Function();
 typedef _dCreate = ffi.Pointer<ffi.Void> Function();
 typedef _cDestroy = ffi.Void Function(ffi.Pointer<ffi.Void>);
 typedef _dDestroy = void Function(ffi.Pointer<ffi.Void>);
+typedef _cStateDir = ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>);
+typedef _dStateDir = void Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>);
 typedef _cStart = ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>, ffi.Int32,
     ffi.Pointer<pkgffi.Utf8>, ffi.Pointer<pkgffi.Utf8>, ffi.Pointer<pkgffi.Utf8>, ffi.Int32, ffi.Int32);
 typedef _dStart = int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>, int,
@@ -42,6 +44,7 @@ typedef _dStats = int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Int64>);
 
 final _create = _lib.lookupFunction<_cCreate, _dCreate>('rf_create');
 final _destroy = _lib.lookupFunction<_cDestroy, _dDestroy>('rf_destroy');
+final _setStateDir = _lib.lookupFunction<_cStateDir, _dStateDir>('rf_set_state_dir');
 final _start = _lib.lookupFunction<_cStart, _dStart>('rf_start');
 final _stop = _lib.lookupFunction<_cStop, _dStop>('rf_stop');
 final _move = _lib.lookupFunction<_cMove, _dMove>('rf_mouse_move');
@@ -88,7 +91,16 @@ class SessionController extends ChangeNotifier {
     try {
       caps = await _bridge.invokeMethod<int>('queryCodecCaps') ?? 0;
     } catch (_) {}
+    ffi.Pointer<pkgffi.Utf8>? stateDirP;
+    try {
+      final stateDir = await _bridge.invokeMethod<String>('filesDir');
+      if (stateDir != null && stateDir.isNotEmpty) {
+        stateDirP = stateDir.toNativeUtf8();
+        _setStateDir(h, stateDirP);
+      }
+    } catch (_) {}
     final ok = _start(h, hostP, port, passP, relayP, idP, forceRelay ? 1 : 0, caps) != 0;
+    if (stateDirP != null) pkgffi.malloc.free(stateDirP);
     pkgffi.malloc.free(hostP);
     pkgffi.malloc.free(passP);
     pkgffi.malloc.free(relayP);

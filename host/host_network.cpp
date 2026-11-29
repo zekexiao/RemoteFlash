@@ -17,6 +17,7 @@
 #include "passwords.h"
 #include "utf8_conv.h"
 #include "shared_state.h"
+#include "remoteflash/auth_limiter.h"
 #include "remoteflash/log.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/nat_probe.h"
@@ -26,16 +27,20 @@
 #include "remoteflash/replay_window.h"
 
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
-                   std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, Passwords& passwords,
-                   std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip,
-                   const HostIdentity& identity) {
+                   std::atomic<uint64_t>& videoSeq, RECT monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
+                   std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity) {
     uint8_t plain[kMaxDatagram + 64];
     uint64_t seq = 0;
     std::deque<uint32_t> seenIds;
     std::unordered_set<uint32_t> seenSet;
     SessionKeys keys;
+    KeyPair handshakeKeys;
     CryptoKey clientPublic{};
     bool haveKeys = false;
+    bool handshakeEstablished = false;
+    int handshakeTrialsLeft = 0;
+    AuthLimiter authLimiter;
+    uint64_t lastVersionWarnUs = 0;
     // Alternate session keys, one per additional valid password. A password
     // is a key derivation input rather than a verifier, so the only way to learn which
     // password a client used is to try decrypting with each. Candidates are
@@ -82,6 +87,23 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     std::optional<Endpoint> forwarderEp;
     uint8_t pairToken[remoteflash::relay::kTokenSize] = {};
     uint64_t pairOfferUs = 0, lastBindUs = 0;
+    struct PendingPairOffer {
+        uint8_t token[remoteflash::relay::kTokenSize] = {};
+        Endpoint forwarder{};
+        uint64_t receivedUs = 0;
+    };
+    std::optional<PendingPairOffer> pendingPairOffer;
+    auto liveSession = [&] {
+        std::lock_guard lk(state.m);
+        return state.endpoint && state.encrypted;
+    };
+    auto applyPairOffer = [&](const uint8_t* token, const Endpoint& fwd) {
+        std::memcpy(pairToken, token, remoteflash::relay::kTokenSize);
+        forwarderEp = fwd;
+        pairOfferUs = nowUs();
+        lastBindUs = 0;  // bind immediately
+        remoteflash::log::info("paired via forwarder %s\n", fwd.toString().c_str());
+    };
 
     // NAT behavior probe: classify once at startup so punch traffic can be
     // skipped when it cannot possibly help. Forced relay never punches, so
@@ -198,14 +220,20 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             std::memcpy(&fwd.ip, data + 5 + remoteflash::relay::kTokenSize, 4);
             fwd.port = static_cast<uint16_t>((data[5 + remoteflash::relay::kTokenSize + 4] << 8) |
                                              data[5 + remoteflash::relay::kTokenSize + 5]);
-            std::memcpy(pairToken, data + 5, remoteflash::relay::kTokenSize);
-            forwarderEp = fwd;
-            pairOfferUs = nowUs();
-            lastBindUs = 0;  // bind immediately
-            remoteflash::log::info("paired via forwarder %s\n", fwd.toString().c_str());
+            if (liveSession()) {
+                PendingPairOffer pending;
+                std::memcpy(pending.token, data + 5, remoteflash::relay::kTokenSize);
+                pending.forwarder = fwd;
+                pending.receivedUs = nowUs();
+                pendingPairOffer = pending;  // newest wins
+            } else {
+                applyPairOffer(data + 5, fwd);
+            }
             return;
         }
         if (!forceRelay && n >= remoteflash::relay::kPeerInfoSize && static_cast<remoteflash::relay::Type>(data[4]) == remoteflash::relay::Type::PeerInfo) {
+            if (liveSession())
+                return;
             // The relay just paired us with a client: punch towards its public
             // endpoint for a while so its direct hellos can pass our NAT.
             Endpoint ep;
@@ -376,15 +404,16 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             return;
 
         // The only plaintext message after startup is a key-carrying Hello.
-        // It has one exact length, so encrypted traffic cannot be mistaken for it.
+        // Its length varies only with the one-byte optional fields, so
+        // encrypted traffic cannot be mistaken for it.
         bool plaintextHello = false;
         Hello hello;
         constexpr int kPlaintextHelloSize = static_cast<int>(kPacketHeaderSize) + 1 + 1 + 4 + kHandshakeKeySize;
-        // +1/+2: codec caps and the NAT type byte are one byte each. The size
-        // gate still applies per variant; probe.rest().empty() rejects any
-        // trailing bytes the flags did not account for, so a flagged hello
-        // missing its extra byte (or an unflagged one carrying garbage) fails.
-        if (n >= static_cast<size_t>(kPlaintextHelloSize) && n <= static_cast<size_t>(kPlaintextHelloSize) + 2 &&
+        // +1/+2/+3: codec caps, the NAT type byte and the protocol version are
+        // one byte each. probe.rest().empty() rejects any trailing bytes the
+        // flags did not account for, so a flagged hello missing its extra byte
+        // (or an unflagged one carrying garbage) fails.
+        if (n >= static_cast<size_t>(kPlaintextHelloSize) && n <= static_cast<size_t>(kPlaintextHelloSize) + 3 &&
             outerPayload[0] == static_cast<uint8_t>(ControlType::Hello)) {
             ByteReader probe(outerPayload);
             probe.get<uint8_t>();
@@ -399,42 +428,64 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             }
             // While an encrypted session is live, plaintext key changes are
             // ignored; a returning client retries until the session timeout.
-            const bool newSession = !haveKeys || clientPublic != hello.publicKey;
             if (!alreadyEncrypted) {
-                altKeys.clear();
-                sessionUsedTemp = false;
-                bool derived = false;
-                for (const auto& candidate : passwords.validPasswords()) {
-                    SessionKeys ck;
-                    if (!deriveServerSessionKeys(ck, hostKeys, hello.publicKey, candidate.value))
-                        continue;
-                    if (!derived) {
-                        keys = ck;
-                        sessionUsedTemp = candidate.isTemp;
-                        derived = true;
-                    } else {
-                        altKeys.push_back({ck, candidate.isTemp});
+                const uint64_t now = nowUs();
+                if (!(hello.flags & kHelloHasVersion) || hello.version != kProtocolVersion) {
+                    if (now - lastVersionWarnUs >= 5'000'000) {
+                        lastVersionWarnUs = now;
+                        remoteflash::log::warn("client protocol version %u unsupported, host speaks %u\n",
+                                     (hello.flags & kHelloHasVersion) ? hello.version : 0, kProtocolVersion);
+                    }
+                    if (hello.flags & kHelloHasVersion) {
+                        KeyReply reply;
+                        reply.serverPublicKey = {};
+                        reply.clientPublicKey = hello.publicKey;
+                        reply.version = kProtocolVersion;
+                        sendMessage(from, reply, false);
+                    }
+                    return;
+                }
+                if (authLimiter.blocked(from.ip, now))
+                    return;
+                const bool sameHandshake = haveKeys && !handshakeEstablished && clientPublic == hello.publicKey;
+                if (!sameHandshake) {
+                    if (!generateKeyPair(handshakeKeys))
+                        return;
+                    altKeys.clear();
+                    sessionUsedTemp = false;
+                    bool derived = false;
+                    for (const auto& candidate : passwords.validPasswords()) {
+                        SessionKeys ck;
+                        if (!deriveServerSessionKeys(ck, handshakeKeys, hello.publicKey, candidate.value))
+                            continue;
+                        if (!derived) {
+                            keys = ck;
+                            sessionUsedTemp = candidate.isTemp;
+                            derived = true;
+                        } else {
+                            altKeys.push_back({ck, candidate.isTemp});
+                        }
+                    }
+                    if (!derived)
+                        return;
+                    clientPublic = hello.publicKey;
+                    haveKeys = true;
+                    handshakeEstablished = false;
+                    handshakeTrialsLeft = 3;
+                    controlReplay.reset();
+                    {
+                        std::lock_guard lk(state.m);
+                        state.encrypted = false;
+                        state.txKey = keys.tx;
                     }
                 }
-                if (!derived)
-                    return;
-                clientPublic = hello.publicKey;
-                haveKeys = true;
-                if (newSession)
-                    controlReplay.reset();
-                {
-                    std::lock_guard lk(state.m);
-                    state.encrypted = false;
-                    state.txKey = keys.tx;
-                }
-                KeyReply reply{hostKeys.publicKey, clientPublic};
+                KeyReply reply{handshakeKeys.publicKey, clientPublic};
                 if (identity.valid) {
-                    // The transcript binds both ephemeral keys; the client
-                    // verifies this against the identity key the master
-                    // handed out, so the plaintext exchange cannot be MITMed.
-                    uint8_t transcript[64];
-                    std::memcpy(transcript, hostKeys.publicKey.data(), 32);
-                    std::memcpy(transcript + 32, clientPublic.data(), 32);
+                    // The transcript binds both ephemeral keys and the protocol
+                    // version; the client verifies this against the identity key
+                    // the master handed out, so the plaintext exchange cannot be MITMed.
+                    uint8_t transcript[kHandshakeTranscriptSize];
+                    buildHandshakeTranscript(transcript, reply);
                     reply.hasSignature =
                         identitySign(reply.signature.data(), {transcript, sizeof(transcript)}, identity.sk);
                 }
@@ -445,6 +496,9 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
         }
 
         if (!haveKeys)
+            return;
+        const uint64_t now = nowUs();
+        if (!handshakeEstablished && authLimiter.blocked(from.ip, now))
             return;
         size_t plainLen = decryptDatagram(plain, {buf, n}, keys.rx);
         if (!plainLen && !altKeys.empty()) {
@@ -460,8 +514,25 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 }
             }
         }
-        if (!plainLen)
+        if (!plainLen) {
+            if (!handshakeEstablished) {
+                --handshakeTrialsLeft;
+                if (const uint32_t secs = authLimiter.onFailure(from.ip, now); secs > 0)
+                    remoteflash::log::warn("authentication failures from %s: handshakes blocked for %u s\n",
+                                 from.toString().c_str(), secs);
+                if (handshakeTrialsLeft <= 0) {
+                    haveKeys = false;
+                    keys = {};
+                    altKeys.clear();
+                    clientPublic = {};
+                }
+            }
             return;
+        }
+        if (!handshakeEstablished) {
+            handshakeEstablished = true;
+            authLimiter.onSuccess(from.ip);
+        }
         {
             std::lock_guard lk(state.m);
             if (!state.encrypted)
@@ -601,7 +672,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 if (!r.ok())
                     break;
                 if (seenSet.count(e.id))
-                    return;
+                    continue;
                 seenSet.insert(e.id);
                 seenIds.push_back(e.id);
                 if (e.type == InputType::MouseButton)
@@ -638,6 +709,15 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
         if (natProbe.done() && !natTypeLogged) {
             natTypeLogged = true;
             remoteflash::log::info("nat type: %s\n", natTypeName(natProbe.type()));
+        }
+        if (pendingPairOffer) {
+            const uint64_t now = nowUs();
+            if (now - pendingPairOffer->receivedUs >= 30'000'000) {
+                pendingPairOffer.reset();
+            } else if (!liveSession()) {
+                applyPairOffer(pendingPairOffer->token, pendingPairOffer->forwarder);
+                pendingPairOffer.reset();
+            }
         }
         pollCursor();
         sendRegistration();
