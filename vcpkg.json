@@ -11,5 +11,6 @@
     "libsodium",
     "libuv",
     "spdlog"
-  ]
+  ],
+  "builtin-baseline": "940f58770cee8e2011bfb4847fb2bd70057301a8"
 }

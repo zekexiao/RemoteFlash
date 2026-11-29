@@ -37,13 +37,30 @@ jobs:
       - name: Setup vcpkg
         shell: pwsh
         run: |
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json)."builtin-baseline"
+          if (-not $baseline) { throw "vcpkg.json is missing builtin-baseline" }
+
           if (-not $env:VCPKG_ROOT -or -not (Test-Path "$env:VCPKG_ROOT\vcpkg.exe")) {
-            git clone --depth 1 https://github.com/microsoft/vcpkg.git C:\vcpkg
-            & C:\vcpkg\bootstrap-vcpkg.bat -disableMetrics
-            "VCPKG_ROOT=C:\vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
+            $vcpkgRoot = "C:\vcpkg"
+            New-Item -ItemType Directory -Force $vcpkgRoot | Out-Null
+            git -C $vcpkgRoot init -q
+            git -C $vcpkgRoot remote add origin https://github.com/microsoft/vcpkg.git
+            git -C $vcpkgRoot fetch --depth 1 origin $baseline
+            if ($LASTEXITCODE -ne 0) { throw "failed to fetch vcpkg baseline $baseline" }
+            git -C $vcpkgRoot checkout -q --detach FETCH_HEAD
+            & "$vcpkgRoot\bootstrap-vcpkg.bat" -disableMetrics
+            if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
           } else {
-            "using runner vcpkg at $env:VCPKG_ROOT"
+            $vcpkgRoot = $env:VCPKG_ROOT
+            "using runner vcpkg at $vcpkgRoot"
           }
+
+          git -C $vcpkgRoot cat-file -e "$baseline^{commit}" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            git -C $vcpkgRoot fetch --depth 1 origin $baseline
+            if ($LASTEXITCODE -ne 0) { throw "failed to fetch vcpkg baseline $baseline" }
+          }
+          "VCPKG_ROOT=$vcpkgRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       # ffmpeg+libsodium+libuv take very long to compile; restore them verbatim.
       # The installed tree is always at the same absolute path on the runner,
