@@ -1,4 +1,5 @@
 find_package(unofficial-sodium CONFIG REQUIRED)
+find_package(spdlog CONFIG REQUIRED)
 
 # libuv comes from vcpkg on Windows developer machines and from the system
 # package manager inside the Linux Docker build; support both.
@@ -19,10 +20,11 @@ add_library(remoteflash_core STATIC
   src/packetizer.cpp
   src/reassembler.cpp
   src/udp_socket.cpp
+  src/log.cpp
   src/uv_socket.cpp
 )
 target_include_directories(remoteflash_core PUBLIC include)
-target_link_libraries(remoteflash_core PUBLIC unofficial-sodium::sodium $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv>)
+target_link_libraries(remoteflash_core PUBLIC unofficial-sodium::sodium spdlog::spdlog $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv>)
 if(WIN32)
   target_link_libraries(remoteflash_core PUBLIC ws2_32)
 endif()

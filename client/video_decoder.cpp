@@ -11,6 +11,8 @@ extern "C" {
 #include <libavutil/hwcontext_d3d11va.h>
 }
 
+#include "remoteflash/log.h"
+
 namespace remoteflash {
 
 namespace {
@@ -18,7 +20,7 @@ namespace {
 void logAvError(const char* what, int err) {
     char buf[AV_ERROR_MAX_STRING_SIZE] = {};
     av_strerror(err, buf, sizeof(buf));
-    std::fprintf(stderr, "decoder: %s: %s\n", what, buf);
+    remoteflash::log::error("decoder: %s: %s\n", what, buf);
 }
 
 // Number of pictures the renderer may hold on to beyond the decoder's needs.
@@ -44,7 +46,7 @@ AVPixelFormat getFormat(AVCodecContext* c, const AVPixelFormat* fmts) {
         c->hw_frames_ctx = frames;
         return AV_PIX_FMT_D3D11;
     }
-    std::fprintf(stderr, "decoder: no D3D11 hardware decoding for this stream\n");
+    remoteflash::log::error("decoder: no D3D11 hardware decoding for this stream\n");
     return AV_PIX_FMT_NONE;
 }
 

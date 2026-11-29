@@ -3,6 +3,7 @@
 #include <d3d10.h>
 
 #include <cstdio>
+#include "remoteflash/log.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -32,7 +33,7 @@ bool DxgiCapture::init(int monitorIndex) {
         }
     }
     if (!found) {
-        std::fprintf(stderr, "capture: monitor %d not found (%d available)\n", monitorIndex, index);
+        remoteflash::log::error("capture: monitor %d not found (%d available)\n", monitorIndex, index);
         return false;
     }
 
@@ -49,7 +50,7 @@ bool DxgiCapture::init(int monitorIndex) {
                                          D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, levels,
                                          ARRAYSIZE(levels), D3D11_SDK_VERSION, &device_, nullptr, &context_);
     if (FAILED(hr)) {
-        std::fprintf(stderr, "capture: D3D11CreateDevice failed 0x%08lx\n", static_cast<unsigned long>(hr));
+        remoteflash::log::error("capture: D3D11CreateDevice failed 0x%08lx\n", static_cast<unsigned long>(hr));
         return false;
     }
     // The encoder uses this device from inside FFmpeg/the vendor runtime.

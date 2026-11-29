@@ -17,6 +17,7 @@
 #include "passwords.h"
 #include "utf8_conv.h"
 #include "shared_state.h"
+#include "remoteflash/log.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/packetizer.h"
 #include "remoteflash/relay_protocol.h"
@@ -89,7 +90,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             const bool fromRelay = forwarderEp && from == *forwarderEp;
             const bool haveDirect = state.endpoint && !(forwarderEp && *state.endpoint == *forwarderEp);
             if (!(fromRelay && haveDirect)) {
-                std::printf("client connected: %s\r\n", from.toString().c_str());
+                remoteflash::log::info("client connected: %s\r\n", from.toString().c_str());
                 state.endpoint = from;
                 state.keyRequested = true;
             }
@@ -160,7 +161,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
         if (now - lastDailyCheckUs >= 60'000'000) {
             lastDailyCheckUs = now;
             if (const std::string rotated = passwords.rotateTempIfStale(); !rotated.empty())
-                std::printf("access password: %s\n", rotated.c_str());
+                remoteflash::log::info("access password: %s\n", rotated.c_str());
         }
         if (!relayEp)
             return;
@@ -188,7 +189,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             forwarderEp = fwd;
             pairOfferUs = nowUs();
             lastBindUs = 0;  // bind immediately
-            std::printf("paired via forwarder %s\n", fwd.toString().c_str());
+            remoteflash::log::info("paired via forwarder %s\n", fwd.toString().c_str());
             return;
         }
         if (!forceRelay && n >= remoteflash::relay::kPeerInfoSize && static_cast<remoteflash::relay::Type>(data[4]) == remoteflash::relay::Type::PeerInfo) {
@@ -200,7 +201,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             punchEp = ep;
             punchUntilUs = nowUs() + 10'000'000;
             lastPunchUs = 0;
-            std::printf("hole punching towards %s\n", ep.toString().c_str());
+            remoteflash::log::info("hole punching towards %s\n", ep.toString().c_str());
             return;
         }
         if (n < remoteflash::relay::kRegisterAckSize || static_cast<remoteflash::relay::Type>(data[4]) != remoteflash::relay::Type::RegisterAck)
@@ -211,7 +212,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 persistDeviceId(deviceId);
                 consecutiveCollisions = 0;
                 lastRegisterUs = 0;  // re-register immediately with the new id
-                std::printf("device id: %s (regenerated after collision)\n", deviceId.c_str());
+                remoteflash::log::info("device id: %s (regenerated after collision)\n", deviceId.c_str());
             }
         } else {
             consecutiveCollisions = 0;
@@ -289,7 +290,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 blob[0] = static_cast<uint8_t>(ReliableApp::ClipboardText);
                 std::memcpy(blob.data() + 1, text.data(), text.size());
                 if (rtx.queue(blob)) {
-                    std::fprintf(stderr, "clipboard: sending %zu bytes to client\n", text.size());
+                    remoteflash::log::info("clipboard: sending %zu bytes to client\n", text.size());
                     clip.outgoing.pop_front();
                 }
                 else {
@@ -316,7 +317,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             rrx.sweep(now);
             for (auto it = files.begin(); it != files.end();) {
                 if (now - it->second.lastTouchedUs > 60'000'000) {
-                    std::fprintf(stderr, "file transfer: %s incomplete, sender vanished - keeping partial file\n",
+                    remoteflash::log::warn("file transfer: %s incomplete, sender vanished - keeping partial file\n",
                                  it->second.displayName.c_str());
                     it->second.out.close();
                     it = files.erase(it);
@@ -429,7 +430,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
         {
             std::lock_guard lk(state.m);
             if (!state.encrypted)
-                std::printf("encrypted control channel established\r\n");
+                remoteflash::log::info("encrypted control channel established\r\n");
             state.encrypted = true;
             state.txKey = keys.tx;
         }
@@ -440,7 +441,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             sessionUsedTemp = false;
             altKeys.clear();
             if (const std::string rotated = passwords.rotateTempAfterUse(); !rotated.empty())
-                std::printf("access password: %s\n", rotated.c_str());
+                remoteflash::log::info("access password: %s\n", rotated.c_str());
         }
 
         ByteReader r({plain, plainLen});
@@ -466,7 +467,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             {
                 std::lock_guard lk(state.m);
                 if (state.endpoint) {
-                    std::printf("client disconnected\n");
+                    remoteflash::log::info("client disconnected\n");
                     state.endpoint.reset();
                 }
                 state.encrypted = false;
@@ -521,7 +522,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 if (capFps >= 1 && capFps <= 240)
                     g_clientCapFps.store(static_cast<int>(capFps));
                 g_clipEnabled.store(clipOn);
-                std::fprintf(stderr, "session config: bitrate cap %u Mbps, fps cap %u, clipboard %s\n", capMbps,
+                remoteflash::log::info("session config: bitrate cap %u Mbps, fps cap %u, clipboard %s\n", capMbps,
                              static_cast<unsigned>(capFps), clipOn ? "on" : "off");
             }
             if (complete && !complete->empty() &&
@@ -541,7 +542,7 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                 static_cast<ReliableApp>((*complete)[0]) == ReliableApp::ClipboardText) {
                 std::string text(reinterpret_cast<const char*>(complete->data() + 1), complete->size() - 1);
                 if (text.size() <= remoteflash::kClipboardMaxBytes) {
-                    std::fprintf(stderr, "clipboard: received %zu bytes from client\n", text.size());
+                    remoteflash::log::info("clipboard: received %zu bytes from client\n", text.size());
                     std::lock_guard lk(clip.m);
                     clip.incoming.push_back(std::move(text));
                     while (clip.incoming.size() > 4)
@@ -599,11 +600,11 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     }, 2);
 
     if (!sock.open(hostPort, handlePacket)) {
-        std::fprintf(stderr, "cannot bind UDP port %u\n", hostPort);
+        remoteflash::log::error("cannot bind UDP port %u\n", hostPort);
         g_run = false;
         return;
     }
-    std::printf("listening on UDP %u\n", hostPort);
+    remoteflash::log::info("listening on UDP %u\n", hostPort);
     while (g_run)
         Sleep(50);
     sock.close();

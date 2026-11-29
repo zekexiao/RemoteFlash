@@ -394,7 +394,10 @@ static void testUvSocket() {
     CHECK(to.has_value());
     const uint8_t msg[] = {1, 2, 3, 4};
     client.send(*to, msg);
-    for (int i = 0; i < 100 && echoReceived.load() == 0; ++i)
+    // Wait for both the echo and the first housekeeping tick: the first tick
+    // fires one interval (2 ms) after the loop thread starts, while loopback
+    // echo can complete faster than that - waiting only for the echo is a race.
+    for (int i = 0; i < 100 && (echoReceived.load() == 0 || housekeepingTicks.load() == 0); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     CHECK(echoReceived.load() >= 1);
     CHECK(housekeepingTicks.load() > 0);

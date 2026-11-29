@@ -98,6 +98,17 @@ Both print stats once a second. Qt warnings only reach a redirected stderr with 
 - If encrypted traffic cannot be authenticated for four seconds (for example after a host restart), the client generates a fresh X25519 key pair and restarts the plaintext handshake.
 - `kMaxVideoPayload` is deliberately 1348 bytes: 1400 MTU budget minus 12-byte packet header, 24-byte video header, and 16-byte AEAD tag.
 
+## Logging (spdlog)
+
+All three Windows binaries log through `core/include/remoteflash/log.h` (`remoteflash::log::info/warn/error/debug`, printf-style, trailing newline optional). Implementation notes that matter:
+
+- Two sinks per process: a console sink with the bare `%v` pattern and a daily rotating file sink (`<app>_YYYY-MM-DD.log`, rolls at midnight) in `%APPDATA%/remoteflash/logs` (`$XDG_CONFIG_HOME/remoteflash/logs` or `~/.config` on Linux). The console half must stay byte-identical to the old printf output because the control center parses host stdout line by line (`access password:`, `device id:`, `listening on UDP`, ...) - never add timestamps or levels to the console pattern.
+- Retention is 7 days: files older than that are pruned at startup, and an hourly background thread keeps pruning so long-running hosts do not accumulate logs forever.
+- The settings page has a log section (path display, open-in-Explorer, clear button) backed by control/log_manager.h -> `remoteflash::log::clearAll()`. Windows cannot delete files held open by a running process, so clearAll drops the calling process's own file sink first (its own history always goes), and reports other processes' locked files as a residue count; those age out via the 7-day pruning anyway.
+- GUI processes route qDebug/qWarning/qCritical (including Qt-internal warnings) into the same log via `shared/qt_log.h` `installQtLogHandler()`.
+- Logging before init() still reaches the console with no file copy, so unit tests need no setup.
+- Logs flush on every message: volume is low (stats once per second) and crash forensics need the tail.
+
 ## Conventions and gotchas
 
 - Source files use CRLF line endings.

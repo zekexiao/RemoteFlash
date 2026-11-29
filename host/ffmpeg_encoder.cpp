@@ -13,6 +13,8 @@ extern "C" {
 #include <libavutil/opt.h>
 }
 
+#include "remoteflash/log.h"
+
 namespace remoteflash {
 
 namespace {
@@ -23,7 +25,7 @@ constexpr unsigned kVendorNvidia = 0x10DE;
 void logAvError(const char* what, int err) {
     char buf[AV_ERROR_MAX_STRING_SIZE] = {};
     av_strerror(err, buf, sizeof(buf));
-    std::fprintf(stderr, "encoder: %s: %s\n", what, buf);
+    remoteflash::log::error("encoder: %s: %s\n", what, buf);
 }
 
 }  // namespace

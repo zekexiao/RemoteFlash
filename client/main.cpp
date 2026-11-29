@@ -8,6 +8,8 @@
 #include <QSystemTrayIcon>
 
 #include "connect_args.h"
+#include "qt_log.h"
+#include "remoteflash/log.h"
 
 // remoteflash_client is a pure session process: one process per remote connection,
 // spawned by the remoteflash control center (or by hand for scripting). The
@@ -18,6 +20,8 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setApplicationName(QStringLiteral("remoteflash"));
     QCoreApplication::setOrganizationName(QStringLiteral("remoteflash"));
     QQuickStyle::setStyle(QStringLiteral("Material"));
+    remoteflash::log::init("client");
+    remoteflash::installQtLogHandler();
 
     QCommandLineParser parser;
     parser.addHelpOption();

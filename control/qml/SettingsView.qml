@@ -10,8 +10,13 @@ Item {
     id: view
 
     required property var settings  // persisted Settings object
+
     required property var backend   // HostProcess (disables port while running)
     property bool permPasswordHidden: true
+
+    LogManager {
+        id: logManager
+    }
 
     function intFrom(text, fallback) {
         const n = parseInt(text, 10);
@@ -308,6 +313,101 @@ Item {
                                 color: Geist.inkTertiary
                                 font.pixelSize: 10
                                 leftPadding: 26
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- log section ----
+            Rectangle {
+                Layout.fillWidth: true
+                radius: 10
+                color: "#ffffff"
+                border.color: Geist.line
+                implicitHeight: logColumn.implicitHeight + 1
+
+                ColumnLayout {
+                    id: logColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.margins: 18
+                        Layout.topMargin: 13
+                        Layout.bottomMargin: 10
+                        spacing: 2
+
+                        Text {
+                            text: "日志"
+                            color: Geist.ink
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+
+                        Text {
+                            text: "各进程的运行日志，保留最近 7 天，过期自动删除"
+                            color: Geist.inkTertiary
+                            font.pixelSize: 11
+                        }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; height: 1; color: Geist.line }
+
+                    FormRow {
+                        label: "日志目录"
+                        last: true
+
+                        ColumnLayout {
+                            spacing: 8
+
+                            Text {
+                                text: logManager.logDir
+                                color: Geist.inkTertiary
+                                font.pixelSize: 11
+                                font.family: "Consolas"
+                                elide: Text.ElideMiddle
+                                Layout.fillWidth: true
+                            }
+
+                            RowLayout {
+                                spacing: 8
+
+                                GeistButton {
+                                    text: "打开目录"
+                                    implicitHeight: 28
+                                    implicitWidth: 86
+                                    onClicked: logManager.openLogDir()
+                                }
+
+                                GeistButton {
+                                    id: clearButton
+                                    text: "清除日志"
+                                    implicitHeight: 28
+                                    implicitWidth: 86
+                                    onClicked: {
+                                        const locked = logManager.clearLogs();
+                                        clearFeedback.text = locked === 0
+                                            ? "已清除全部日志文件"
+                                            : "已清除，" + locked + " 个文件正被运行中的进程占用";
+                                        feedbackTimer.restart();
+                                    }
+                                }
+
+                                Text {
+                                    id: clearFeedback
+                                    color: Geist.inkTertiary
+                                    font.pixelSize: 11
+                                    visible: text.length > 0
+                                }
+
+                                Timer {
+                                    id: feedbackTimer
+                                    interval: 4000
+                                    onTriggered: clearFeedback.text = ""
+                                }
                             }
                         }
                     }

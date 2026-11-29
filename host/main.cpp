@@ -30,6 +30,7 @@ extern "C" {
 
 #include <iostream>
 #include "shared_state.h"
+#include "remoteflash/log.h"
 #include "remoteflash/adaptive.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/crypto.h"
@@ -135,11 +136,11 @@ using FramePtr = std::unique_ptr<AVFrame, FrameDeleter>;
 int main(int argc, char** argv) {
     Options opt;
     if (!parseArgs(argc, argv, opt)) {
-        std::fprintf(stderr,
-                     "usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--password xxxxxx] [--permanent-password pw] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
+        remoteflash::log::error("usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--password xxxxxx] [--permanent-password pw] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    remoteflash::log::init("host");
     if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
         SetProcessDPIAware();
     SetConsoleCtrlHandler(onConsoleCtrl, TRUE);
@@ -147,7 +148,7 @@ int main(int argc, char** argv) {
 
     KeyPair hostKeys;
     if (!cryptoInit() || !generateKeyPair(hostKeys)) {
-        std::fprintf(stderr, "libsodium initialization failed\n");
+        remoteflash::log::error("libsodium initialization failed\n");
         return 1;
     }
     Passwords passwords;
@@ -156,7 +157,7 @@ int main(int argc, char** argv) {
     const auto initialPasswords = passwords.validPasswords();
     for (const auto& p : initialPasswords) {
         if (p.isTemp)
-            std::printf("access password: %s\n", p.value.c_str());
+            remoteflash::log::info("access password: %s\n", p.value.c_str());
     }
     // The control center talks to us over stdin: "rotate" hands out a fresh
     // temporary password, "permanent <password>" sets or clears the permanent
@@ -166,7 +167,7 @@ int main(int argc, char** argv) {
         while (std::getline(std::cin, line)) {
             if (line == "rotate") {
                 if (const std::string rotated = passwords.rotateTemp(); !rotated.empty())
-                    std::printf("access password: %s\n", rotated.c_str());
+                    remoteflash::log::info("access password: %s\n", rotated.c_str());
             } else if (line.rfind("permanent ", 0) == 0) {
                 passwords.setPermanent(line.substr(10));
             } else if (line == "permanent") {
@@ -179,12 +180,12 @@ int main(int argc, char** argv) {
     std::string deviceId = opt.id;
     if (deviceId.empty())
         deviceId = loadOrCreateDeviceId();
-    std::printf("device id: %s\n", deviceId.c_str());
+    remoteflash::log::info("device id: %s\n", deviceId.c_str());
 
     DxgiCapture capture;
     if (!capture.init(opt.monitor))
         return 1;
-    std::printf("capturing %s\n", capture.description().c_str());
+    remoteflash::log::info("capturing %s\n", capture.description().c_str());
 
     UvSocket sock;
 
@@ -198,10 +199,10 @@ int main(int argc, char** argv) {
         }
         relayEp = Endpoint::resolve(relayHost, relayPort);
         if (!relayEp) {
-            std::fprintf(stderr, "cannot resolve master %s\n", opt.relay.c_str());
+            remoteflash::log::error("cannot resolve master %s\n", opt.relay.c_str());
             return 1;
         }
-        std::printf("registering with master %s every 10s\n", relayEp->toString().c_str());
+        remoteflash::log::info("registering with master %s every 10s\n", relayEp->toString().c_str());
     }
 
     ClientState state;
@@ -278,7 +279,7 @@ int main(int argc, char** argv) {
         encoderFps = targetFps;
         lastEncoderReinitUs = nowUs();
         pendingKey = true;
-        std::printf("encoder adapted: %.1f Mbps @ %d fps\n", static_cast<double>(targetBitrate) / 1e6, targetFps);
+        remoteflash::log::info("encoder adapted: %.1f Mbps @ %d fps\n", static_cast<double>(targetBitrate) / 1e6, targetFps);
         return true;
     };
 
@@ -292,7 +293,7 @@ int main(int argc, char** argv) {
             std::lock_guard lk(state.m);
             const uint64_t now = nowUs();
             if (state.endpoint && now - state.lastHelloUs > kClientTimeoutUs) {
-                std::printf("client timed out\n");
+                remoteflash::log::info("client timed out\n");
                 state.endpoint.reset();
                 state.encrypted = false;
                 state.txKey = {};
@@ -346,7 +347,7 @@ int main(int argc, char** argv) {
                 targetBitrate = newBitrate;
                 targetFps = newFps;
                 frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
-                std::printf("adapt target: %.1f Mbps @ %d fps (loss %.1f%%, frames lost %u, rtt %.1f ms, latency %.1f ms)\n",
+                remoteflash::log::info("adapt target: %.1f Mbps @ %d fps (loss %.1f%%, frames lost %u, rtt %.1f ms, latency %.1f ms)\n",
                             static_cast<double>(targetBitrate) / 1e6, targetFps, lossPct, sample.framesLost,
                             sample.rttUs / 1000.0, sample.latencyUs / 1000.0);
             }
@@ -373,7 +374,7 @@ int main(int argc, char** argv) {
                 // the keyframe churn of a full encoder reopen.
                 encoderBitrate = targetBitrate;
                 lastEncoderReinitUs = now;
-                std::printf("encoder bitrate adapted: %.1f Mbps\n", static_cast<double>(targetBitrate) / 1e6);
+                remoteflash::log::info("encoder bitrate adapted: %.1f Mbps\n", static_cast<double>(targetBitrate) / 1e6);
             }
             const uint64_t diff = targetBitrate > encoderBitrate ? targetBitrate - encoderBitrate : encoderBitrate - targetBitrate;
             const bool significant = targetFps != encoderFps || diff > std::max<uint64_t>(250'000, encoderBitrate / 10);
@@ -385,7 +386,7 @@ int main(int argc, char** argv) {
             // couple of seconds when the target is going down.
             const bool due = downward ? sinceReinit > 2'000'000 : sinceReinit > 6'000'000;
             if (significant && due && !reinitEncoder()) {
-                std::fprintf(stderr, "encoder adaptation failed, rebuilding the pipeline\n");
+                remoteflash::log::error("encoder adaptation failed, rebuilding the pipeline\n");
                 pipelineReady = false;
                 continue;
             }
@@ -400,7 +401,7 @@ int main(int argc, char** argv) {
             if (caps != 0) {
                 const uint8_t wantCur = encoderCfg.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
                 if (!(caps & wantCur)) {
-                    std::fprintf(stderr, "client cannot decode %s, renegotiating codec\n",
+                    remoteflash::log::error("client cannot decode %s, renegotiating codec\n",
                                  encoderCfg.codec == Codec::Hevc ? "hevc" : "h264");
                     pipelineReady = false;
                     continue;
@@ -446,7 +447,7 @@ int main(int argc, char** argv) {
             cfg.vendorId = capture.vendorId();
             if (!converter.init(capture.device(), capture.context(), cfg.width, cfg.height, cfg.fps) ||
                 !encoder.init(capture.device(), cfg)) {
-                std::fprintf(stderr, "failed to set up the encode pipeline, retrying\n");
+                remoteflash::log::error("failed to set up the encode pipeline, retrying\n");
                 Sleep(1000);
                 continue;
             }
@@ -454,7 +455,7 @@ int main(int argc, char** argv) {
             encoderBitrate = targetBitrate;
             encoderFps = targetFps;
             lastEncoderReinitUs = nowUs();
-            std::printf("streaming %dx%d @ %d fps, %.1f Mbps (cap %d Mbps), %s\n", cfg.width, cfg.height, cfg.fps,
+            remoteflash::log::info("streaming %dx%d @ %d fps, %.1f Mbps (cap %d Mbps), %s\n", cfg.width, cfg.height, cfg.fps,
                         static_cast<double>(targetBitrate) / 1e6, opt.bitrateMbps, encoder.name().c_str());
             pipelineReady = true;
             pendingKey = true;
@@ -515,7 +516,7 @@ int main(int argc, char** argv) {
                 capture.release();
                 statConvertUs += nowUs() - ts;
                 if (!ok || !encoder.submit(frame.get(), consumeKeyRequest(ts), ts)) {
-                    std::fprintf(stderr, "convert/encode failed, rebuilding the pipeline\n");
+                    remoteflash::log::error("convert/encode failed, rebuilding the pipeline\n");
                     pipelineReady = false;
                     break;
                 }
@@ -543,7 +544,7 @@ int main(int argc, char** argv) {
         if (const uint64_t now = nowUs(); now - statStartUs >= 1'000'000) {
             if (statFrames) {
                 const double secs = static_cast<double>(now - statStartUs) / 1e6;
-                std::printf("fps %.1f  %.1f Mbps  adapt %.1f Mbps @ %d fps  convert %.2f ms  capture->sent %.2f ms  send failures %llu  rtx %llu unk %llu  inp mov/btn/key %llu/%llu/%llu\n", static_cast<double>(statFrames) / secs,
+                remoteflash::log::info("fps %.1f  %.1f Mbps  adapt %.1f Mbps @ %d fps  convert %.2f ms  capture->sent %.2f ms  send failures %llu  rtx %llu unk %llu  inp mov/btn/key %llu/%llu/%llu\n", static_cast<double>(statFrames) / secs,
                             static_cast<double>(statBytes) * 8 / 1e6 / secs,
                             static_cast<double>(targetBitrate) / 1e6, targetFps,
                             static_cast<double>(statConvertUs) / 1000.0 / static_cast<double>(statFrames),

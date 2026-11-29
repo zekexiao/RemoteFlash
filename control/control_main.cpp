@@ -9,6 +9,8 @@
 #include <QWKQuick/qwkquickglobal.h>
 
 #include "connect_args.h"
+#include "qt_log.h"
+#include "remoteflash/log.h"
 
 namespace {
 // Intercepts the window close button and redirects it to hide-to-tray: the
@@ -45,6 +47,8 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setApplicationName(QStringLiteral("remoteflash"));
     QCoreApplication::setOrganizationName(QStringLiteral("remoteflash"));
     QQuickStyle::setStyle(QStringLiteral("Material"));
+    remoteflash::log::init("control");
+    remoteflash::installQtLogHandler();
 
     QCommandLineParser parser;
     parser.addHelpOption();

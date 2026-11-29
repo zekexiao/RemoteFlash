@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "remoteflash/log.h"
 #include "remoteflash/crypto.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/relay_protocol.h"
@@ -18,7 +19,7 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     idMode_ = !id.empty();
     deviceId_ = id;
     if (password.empty() || !cryptoInit()) {
-        std::fprintf(stderr, "client: missing password or crypto/socket initialization failed\n");
+        remoteflash::log::error("client: missing password or crypto/socket initialization failed\n");
         return false;
     }
     // ID mode rendezvous purely through the relay; there is no direct address.
@@ -26,11 +27,11 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     if (!idMode_) {
         ep = Endpoint::resolve(host, port);
         if (!ep) {
-            std::fprintf(stderr, "client: cannot resolve %s:%u\n", host.c_str(), port);
+            remoteflash::log::error("client: cannot resolve %s:%u\n", host.c_str(), port);
             return false;
         }
         if (ep->ip == 0xFFFFFFFFu) {
-            std::fprintf(stderr, "client: broadcast discovery was removed; specify a host address\n");
+            remoteflash::log::error("client: broadcast discovery was removed; specify a host address\n");
             return false;
         }
     }
@@ -44,18 +45,18 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
         }
         const auto rep = Endpoint::resolve(relayHost, relayPort);
         if (!rep) {
-            std::fprintf(stderr, "client: cannot resolve master %s\n", relay.c_str());
+            remoteflash::log::error("client: cannot resolve master %s\n", relay.c_str());
             return false;
         }
         relayEp_ = *rep;
         relayEnabled_ = true;
     }
     if (forceRelay_ && !relayEnabled_) {
-        std::fprintf(stderr, "client: forced relay mode requires a discovery server\n");
+        remoteflash::log::error("client: forced relay mode requires a discovery server\n");
         return false;
     }
     if (idMode_ && !relayEnabled_) {
-        std::fprintf(stderr, "client: connecting by device id requires a discovery server\n");
+        remoteflash::log::error("client: connecting by device id requires a discovery server\n");
         return false;
     }
     host_ = ep.value_or(Endpoint{});

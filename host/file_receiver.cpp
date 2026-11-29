@@ -8,6 +8,7 @@
 #include <filesystem>
 
 #include "utf8_conv.h"
+#include "remoteflash/log.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/reliable.h"
@@ -102,12 +103,12 @@ void handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, std::span
         f.out.seekp(static_cast<std::streamoff>(fileSize) - 1);
         f.out.put('\0');
     }
-    std::fprintf(stderr, "file transfer: receiving %s (%llu bytes, %u chunks) -> %ls\n", name.c_str(),
+    remoteflash::log::info("file transfer: receiving %s (%llu bytes, %u chunks) -> %ls\n", name.c_str(),
                  static_cast<unsigned long long>(fileSize), chunkCount, path.filename().wstring().c_str());
     files[fileId] = std::move(f);
     if (chunkCount == 0) {
         files[fileId].out.close();
-        std::fprintf(stderr, "file transfer: %s complete (empty file)\n", name.c_str());
+        remoteflash::log::info("file transfer: %s complete (empty file)\n", name.c_str());
         files.erase(fileId);
     }
 }
@@ -142,7 +143,7 @@ void handleFileChunk(std::unordered_map<uint32_t, IncomingFile>& files, std::spa
     f.lastTouchedUs = nowUs();
     if (f.received == f.chunkCount) {
         f.out.close();
-        std::fprintf(stderr, "file transfer: %s complete (%llu bytes)\n", f.displayName.c_str(),
+        remoteflash::log::info("file transfer: %s complete (%llu bytes)\n", f.displayName.c_str(),
                      static_cast<unsigned long long>(f.fileSize));
         files.erase(it);
     }

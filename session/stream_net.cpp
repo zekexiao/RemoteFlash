@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "remoteflash/log.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/crypto.h"
 #include "remoteflash/protocol.h"
@@ -158,7 +159,7 @@ void StreamClient::netLoop() {
             ep.port = static_cast<uint16_t>((buf[9] << 8) | buf[10]);
             hostDirectEp = ep;
             punchUntilUs = nowUs() + 15'000'000;
-            std::fprintf(stderr, "client: hole punching towards %s\n", ep.toString().c_str());
+            remoteflash::log::info("client: hole punching towards %s\n", ep.toString().c_str());
         } else if (static_cast<remoteflash::relay::Type>(buf[4]) == remoteflash::relay::Type::LookupReply) {
             const auto status = static_cast<remoteflash::relay::Status>(buf[5]);
             if (status == remoteflash::relay::Status::Ok && n >= remoteflash::relay::kLookupReplyOkSize) {
@@ -172,7 +173,7 @@ void StreamClient::netLoop() {
                 if (pathMode != PathMode::Relay || host_ != fwd) {
                     host_ = fwd;
                     pathMode = PathMode::Relay;
-                    std::fprintf(stderr, "client: paired through forwarder %s\n", fwd.toString().c_str());
+                    remoteflash::log::info("client: paired through forwarder %s\n", fwd.toString().c_str());
                 }
             } else if (pathMode == PathMode::LookupWait) {
                 pathMode = PathMode::Direct;
@@ -201,7 +202,7 @@ void StreamClient::netLoop() {
             return;
         if (hostDirectEp && from == *hostDirectEp && host_ != from) {
             host_ = from;
-            std::fprintf(stderr, "client: upgraded to direct P2P path\n");
+            remoteflash::log::info("client: upgraded to direct P2P path\n");
         }
         encrypted = true;
         lastValidUs = nowUs();
@@ -223,7 +224,7 @@ void StreamClient::netLoop() {
         // AEAD-valid traffic on the punched path proves the direct route:
         // only the real host can produce it, so adopt the endpoint.
         host_ = from;
-        std::fprintf(stderr, "client: upgraded to direct P2P path\n");
+        remoteflash::log::info("client: upgraded to direct P2P path\n");
     }
     lastValidUs = nowUs();
 
@@ -319,7 +320,7 @@ void StreamClient::netLoop() {
                 static_cast<ReliableApp>((*complete)[0]) == ReliableApp::ClipboardText) {
                 std::string text(reinterpret_cast<const char*>(complete->data() + 1), complete->size() - 1);
                 if (text.size() <= kClipboardMaxBytes) {
-                    std::fprintf(stderr, "client: clipboard received %zu bytes from host\n", text.size());
+                    remoteflash::log::info("client: clipboard received %zu bytes from host\n", text.size());
                     std::lock_guard lk(clipMutex_);
                     clipIn_ = std::move(text);
                 }
@@ -385,7 +386,7 @@ void StreamClient::netLoop() {
             const size_t sz = remoteflash::relay::writeLookupId(msg, deviceId_.c_str());
             sock_.send(relayEp_, {msg, sz});
             lookupSentUs = now;
-            std::fprintf(stderr, "client: looking up device id at master\n");
+            remoteflash::log::info("client: looking up device id at master\n");
         }
     }
 
@@ -547,12 +548,12 @@ void StreamClient::netLoop() {
                         }
                         fileBytesDone.store(0);
                         fileBytesTotal.store(size);
-                        std::fprintf(stderr, "file transfer: sending %s (%llu bytes, %u chunks)\n", name.c_str(),
+                        remoteflash::log::info("file transfer: sending %s (%llu bytes, %u chunks)\n", name.c_str(),
                                      static_cast<unsigned long long>(size), fs.chunkCount);
                         fileSend = std::move(fs);
                     }
                 } else
-                    std::fprintf(stderr, "file transfer: cannot open %s, skipped\n", next.c_str());
+                    remoteflash::log::warn("file transfer: cannot open %s, skipped\n", next.c_str());
             }
         }
         if (fileSend && fileSend->metaAcked) {
@@ -576,7 +577,7 @@ void StreamClient::netLoop() {
                     break;
             }
             if (fileSend->nextChunk == fileSend->chunkCount && fileSend->msgChunk.empty()) {
-                std::fprintf(stderr, "file transfer: upload complete\n");
+                remoteflash::log::info("file transfer: upload complete\n");
                 fileSend.reset();
                 {
                     std::lock_guard lk(fileMutex_);
@@ -676,7 +677,7 @@ void StreamClient::netLoop() {
     }, 2);
 
     if (!sock_.open(0, handlePacket)) {
-        std::fprintf(stderr, "client: cannot open UDP socket\n");
+        remoteflash::log::error("client: cannot open UDP socket\n");
         run_ = false;
         return;
     }

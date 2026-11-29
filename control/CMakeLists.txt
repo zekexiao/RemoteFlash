@@ -101,6 +101,7 @@ qt_add_qml_module(remoteflash
     qml/icons/nav-devices.svg
   SOURCES
     host_process.h host_process.cpp
+    log_manager.h
     device_model.h
     relay_probe.h
     session_launcher.h

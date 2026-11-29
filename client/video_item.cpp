@@ -22,6 +22,7 @@ extern "C" {
 
 #include "desktop_decoder.h"
 #include "stream_client.h"
+#include "remoteflash/log.h"
 #include "remoteflash/clock.h"
 
 using Microsoft::WRL::ComPtr;
@@ -473,7 +474,7 @@ void VideoItem::updateStats() {
                      .arg(s.nacksSent.load())
                      .arg(s.backlogDrops.load());
     emit statsTextChanged();
-    std::printf("%s\n", qPrintable(QString(statsText_).replace(QLatin1Char('\n'), QStringLiteral(" | "))));
+    remoteflash::log::info("%s\n", qPrintable(QString(statsText_).replace(QLatin1Char('\n'), QStringLiteral(" | "))));
     std::fflush(stdout);
 }
 
