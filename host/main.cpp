@@ -67,6 +67,7 @@ struct Options {
     bool adaptive = true;
     std::string password;
     std::string permanentPassword;
+    std::string tempPasswordMode;
     std::string relay;
     std::string id;
     bool forceRelay = false;
@@ -96,6 +97,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
             o.password = argv[++i];
         else if (a == "--permanent-password" && v)
             o.permanentPassword = argv[++i];
+        else if (a == "--temp-password-mode" && v)
+            o.tempPasswordMode = argv[++i];
         else if (a == "--relay" && v)
             o.relay = argv[++i];
         else if (a == "--id" && v)
@@ -118,6 +121,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
         if (o.id.size() != remoteflash::relay::kIdSize || !remoteflash::relay::validId(o.id.c_str()))
             return false;
     }
+    if (!o.tempPasswordMode.empty() && o.tempPasswordMode != "after-use" && o.tempPasswordMode != "daily")
+        return false;
     if (o.forceRelay && o.relay.empty())
         return false;
     return o.fps > 0 && o.fps <= 1000 && o.bitrateMbps > 0 && o.port != 0;
@@ -136,7 +141,7 @@ using FramePtr = std::unique_ptr<AVFrame, FrameDeleter>;
 int main(int argc, char** argv) {
     Options opt;
     if (!parseArgs(argc, argv, opt)) {
-        remoteflash::log::error("usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--password xxxxxx] [--permanent-password pw] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
+        remoteflash::log::error("usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -153,6 +158,10 @@ int main(int argc, char** argv) {
     }
     Passwords passwords;
     passwords.init(opt.password);
+    if (opt.tempPasswordMode == "after-use")
+        passwords.setTempPasswordMode(Passwords::TempPasswordMode::AfterUse);
+    else if (opt.tempPasswordMode == "daily")
+        passwords.setTempPasswordMode(Passwords::TempPasswordMode::Daily);
     passwords.setPermanent(opt.permanentPassword);
     const auto initialPasswords = passwords.validPasswords();
     for (const auto& p : initialPasswords) {
@@ -161,7 +170,7 @@ int main(int argc, char** argv) {
     }
     // The control center talks to us over stdin: "rotate" hands out a fresh
     // temporary password, "permanent <password>" sets or clears the permanent
-    // one live.
+    // one live, and "tempmode after-use|daily" switches the expiration policy.
     std::thread stdinThread([&passwords] {
         std::string line;
         while (std::getline(std::cin, line)) {
@@ -172,6 +181,11 @@ int main(int argc, char** argv) {
                 passwords.setPermanent(line.substr(10));
             } else if (line == "permanent") {
                 passwords.setPermanent("");
+            } else if (line == "tempmode after-use" || line == "tempmode daily") {
+                const auto mode = line == "tempmode daily" ? Passwords::TempPasswordMode::Daily
+                                                           : Passwords::TempPasswordMode::AfterUse;
+                passwords.setTempPasswordMode(mode);
+                remoteflash::log::info("temporary password mode: %s\n", mode == Passwords::TempPasswordMode::Daily ? "daily" : "after-use");
             }
         }
     });

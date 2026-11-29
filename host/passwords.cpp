@@ -12,6 +12,16 @@ namespace {
 
 constexpr size_t kTempLength = 6;
 
+const char* tempPasswordModeName(Passwords::TempPasswordMode mode) {
+    switch (mode) {
+    case Passwords::TempPasswordMode::AfterUse:
+        return "after-use";
+    case Passwords::TempPasswordMode::Daily:
+        return "daily";
+    }
+    return "after-use";
+}
+
 }  // namespace
 
 std::string Passwords::path() const {
@@ -48,24 +58,40 @@ void Passwords::init(const std::string& fixed) {
         fixed_ = true;
         return;
     }
-    // File format: two lines, the password and the creation date. Anything
+    // File format: password, creation date, expiration mode. The mode line is
+    // optional because pre-mode installs wrote only the first two. Anything
     // damaged or missing means a fresh one; losing one is a nuisance, never a
     // failure. Pre-rename installs stored it as pin.dat: read that once and
     // carry the password forward so handed-out passwords survive the upgrade.
     const std::string p = path();
     if (!p.empty()) {
         const std::string legacy = p.substr(0, p.find_last_of('\\') + 1) + "pin.dat";
-        std::string password, date;
-        const auto readStore = [&](const std::string& file) {
-            std::ifstream in(file);
-            return in && std::getline(in, password) && std::getline(in, date) &&
-                   password.size() == kTempLength &&
-                   password.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") == std::string::npos &&
-                   !date.empty();
+        struct Stored {
+            std::string password;
+            std::string date;
+            TempPasswordMode mode = TempPasswordMode::AfterUse;
         };
-        if (readStore(p) || readStore(legacy)) {
-            temp_ = password;
-            createdDate_ = date;
+        const auto readStore = [&](const std::string& file, Stored& stored) {
+            std::ifstream in(file);
+            if (!in || !std::getline(in, stored.password) || !std::getline(in, stored.date) ||
+                stored.password.size() != kTempLength ||
+                stored.password.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string::npos ||
+                stored.date.empty())
+                return false;
+            std::string mode;
+            if (!std::getline(in, mode) || mode.empty() || mode == "after-use")
+                stored.mode = TempPasswordMode::AfterUse;
+            else if (mode == "daily")
+                stored.mode = TempPasswordMode::Daily;
+            else
+                return false;
+            return true;
+        };
+        Stored stored;
+        if (readStore(p, stored) || readStore(legacy, stored)) {
+            temp_ = stored.password;
+            createdDate_ = stored.date;
+            tempPasswordMode_ = stored.mode;
             std::error_code ec;
             std::filesystem::remove(legacy, ec);
             persistLocked();
@@ -87,7 +113,21 @@ void Passwords::persistLocked() const {
     }
     std::ofstream out(p, std::ios::trunc);
     if (out)
-        out << temp_ << '\n' << createdDate_ << '\n';
+        out << temp_ << '\n' << createdDate_ << '\n' << tempPasswordModeName(tempPasswordMode_) << '\n';
+}
+
+void Passwords::setTempPasswordMode(TempPasswordMode mode) {
+    std::lock_guard lk(m_);
+    if (tempPasswordMode_ == mode)
+        return;
+    tempPasswordMode_ = mode;
+    if (!fixed_)
+        persistLocked();
+}
+
+Passwords::TempPasswordMode Passwords::tempPasswordMode() const {
+    std::lock_guard lk(m_);
+    return tempPasswordMode_;
 }
 
 std::vector<Passwords::Entry> Passwords::validPasswords() const {
@@ -100,8 +140,7 @@ std::vector<Passwords::Entry> Passwords::validPasswords() const {
     return out;
 }
 
-std::string Passwords::rotateTemp() {
-    std::lock_guard lk(m_);
+std::string Passwords::rotateTempLocked() {
     if (fixed_)
         return {};
     temp_ = generateTemp();
@@ -110,21 +149,23 @@ std::string Passwords::rotateTemp() {
     return temp_;
 }
 
+std::string Passwords::rotateTemp() {
+    std::lock_guard lk(m_);
+    return rotateTempLocked();
+}
+
 std::string Passwords::rotateTempIfStale() {
     std::lock_guard lk(m_);
-    if (fixed_ || createdDate_ == todayString())
+    if (createdDate_ == todayString())
         return {};
-    temp_ = generateTemp();
-    createdDate_ = todayString();
-    persistLocked();
-    return temp_;
+    return rotateTempLocked();
 }
 
 std::string Passwords::rotateTempAfterUse() {
-    // Same as rotateTemp; it exists as a separate name so the call site reads
-    // as the policy it implements, and so a future grace period touches one
-    // function instead of the call sites.
-    return rotateTemp();
+    std::lock_guard lk(m_);
+    if (tempPasswordMode_ != TempPasswordMode::AfterUse)
+        return {};
+    return rotateTempLocked();
 }
 
 void Passwords::setPermanent(std::string password) {

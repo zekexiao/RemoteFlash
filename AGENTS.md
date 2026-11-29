@@ -73,7 +73,7 @@ Direct-connect CLI mode is still available and skips the dashboard after loading
 The console host remains useful for debugging or non-GUI setups:
 
 ```powershell
-.\build\win-release\bin\remoteflash_host.exe --fps 144 --bitrate 30 [--codec hevc|h264] [--monitor N] [--port N] [--password xxxxxx] [--permanent-password pw] [--no-adaptive]
+.\build\win-release\bin\remoteflash_host.exe --fps 144 --bitrate 30 [--codec hevc|h264] [--monitor N] [--port N] [--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--no-adaptive]
 ```
 
 The host prints its persisted temporary password at startup (`access password: xxxxxx`). With adaptive control enabled (the default), `--bitrate` and `--fps` are caps: streaming starts at no more than 8 Mbps and probes upward. Use `--no-adaptive` for the old fixed-rate behavior.
@@ -258,10 +258,12 @@ Two password kinds authenticate sessions (the password is a key-derivation
 input, not a verifier - see the crypto section):
 
 - **Temporary password** (6 lowercase alphanumeric chars, no 0/o/1/l/i lookalikes): owned by the host, persisted in
-  %APPDATA%/remoteflash/password.dat (pre-rename installs migrate pin.dat once), rotates after its first successful use
-  (one-time-use), when the local date changes, or on manual refresh. Rotations
+  %APPDATA%/remoteflash/password.dat (pre-rename installs migrate pin.dat once; the file's third line is the expiration
+  mode). Two modes: `after-use` (default) rotates after its first successful use, and `daily` allows reuse until the
+  local date changes. The date change is also a backstop in after-use mode, and manual refresh always rotates. Rotations
   print `access password: xxxxxx` on stdout in the same format as startup, so the
-  control center picks them up with zero extra plumbing. `--password` overrides
+  control center picks them up with zero extra plumbing. The control-center setting is passed as
+  `--temp-password-mode after-use|daily` at launch and can switch live over stdin. `--password` overrides
   the whole lifecycle (fixed value, no rotation - standalone/testing).
 - **Permanent password** (4-32 chars, optional): owned by the control center
   (QSettings), never rotates. Passed to the host as `--permanent-password`
@@ -278,8 +280,9 @@ input, not a verifier - see the crypto section):
   tokens and ciphertext, nothing else.
 
 Host control channel: the control center talks to its host child over stdin,
-one command per line: `rotate` (fresh temporary password) and
-`permanent <password>` / `permanent` (set/clear permanent). host/passwords.cpp
+one command per line: `rotate` (fresh temporary password),
+`permanent <password>` / `permanent` (set/clear permanent), and
+`tempmode after-use` / `tempmode daily` (switch expiration policy). host/passwords.cpp
 is the lifecycle owner.
 
 Multi-password handshake: the password mixes into the X25519 key derivation, so
@@ -287,8 +290,8 @@ the host cannot know which password a client used before decrypting. At hello
 time it derives session keys for every valid password (two at most); if the
 first encrypted control packet fails with the primary keys it tries the
 alternates and promotes whichever decrypts. Only the first packet of a
-session ever takes the fallback path. Rotation-on-use fires when the winning
-key material came from the temporary password.
+session ever takes the fallback path. In after-use mode, rotation-on-use fires
+when the winning key material came from the temporary password.
 
 The client neither knows nor cares which kind it was given - 4-32 chars are
 accepted everywhere (was: exactly 6 digits).

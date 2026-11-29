@@ -34,6 +34,7 @@ Item {
         relayField.text = settings.savedRelay;
         forceRelayBox.checked = settings.savedForceRelay;
         permPasswordField.text = settings.savedPermanentPassword;
+        tempModeBox.currentIndex = Math.max(0, Math.min(1, settings.savedTempPasswordMode));
     }
 
     function applyValues() {
@@ -50,6 +51,10 @@ Item {
         if ((perm.length === 0 || perm.length >= 4) && perm !== settings.savedPermanentPassword) {
             settings.savedPermanentPassword = perm;
             backend.setPermanentPasswordLive(perm);
+        }
+        if (tempModeBox.currentIndex !== settings.savedTempPasswordMode) {
+            settings.savedTempPasswordMode = tempModeBox.currentIndex;
+            backend.setTempPasswordModeLive(tempModeBox.currentIndex);
         }
     }
 
@@ -131,6 +136,29 @@ Item {
                             IconButton {
                                 iconSource: view.permPasswordHidden ? "icons/icon-eye-off.svg" : "icons/icon-eye.svg"
                                 onClicked: view.permPasswordHidden = !view.permPasswordHidden
+                            }
+                        }
+                    }
+
+                    FormRow {
+                        label: "临时密码"
+                        labelSub: "自动更新"
+
+                        ColumnLayout {
+                            spacing: 4
+
+                            GeistComboBox {
+                                id: tempModeBox
+                                Layout.fillWidth: true
+                                implicitHeight: 30
+                                font.pixelSize: 12
+                                model: ["连接成功后更新", "每天更新"]
+                            }
+
+                            Text {
+                                text: tempModeBox.currentIndex === 1 ? "当天内可重复连接，跨天后自动更新" : "首次成功连接后自动更新"
+                                color: Geist.inkTertiary
+                                font.pixelSize: 10
                             }
                         }
                     }

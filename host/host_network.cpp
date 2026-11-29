@@ -435,9 +435,9 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             state.txKey = keys.tx;
         }
         if (sessionUsedTemp) {
-            // One-time-use semantics: the temporary password has now
-            // authenticated a session, so it expires. Already-derived session
-            // keys are unaffected; the next handshake needs the new password.
+            // In after-use mode the temporary password has now authenticated a
+            // session, so it expires. Daily mode keeps it reusable until the
+            // date changes. Already-derived session keys are unaffected either way.
             sessionUsedTemp = false;
             altKeys.clear();
             if (const std::string rotated = passwords.rotateTempAfterUse(); !rotated.empty())

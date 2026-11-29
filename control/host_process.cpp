@@ -100,13 +100,13 @@ QString HostProcess::resolveExecutable() const {
 }
 
 bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                        const QString& permanentPassword, const QString& relay, bool forceRelay) {
+                        const QString& permanentPassword, const QString& relay, bool forceRelay, int tempPasswordMode) {
     if (running_ || process_.state() != QProcess::NotRunning)
         return true;
 
     const bool passwordValid = permanentPassword.isEmpty() || (permanentPassword.size() >= 4 && permanentPassword.size() <= 32);
     if (port <= 0 || port > 65535 || fps <= 0 || fps > 1000 || bitrateMbps <= 0 || monitor < 0 || !passwordValid ||
-        (codec != QStringLiteral("hevc") && codec != QStringLiteral("h264"))) {
+        (codec != QStringLiteral("hevc") && codec != QStringLiteral("h264")) || tempPasswordMode < 0 || tempPasswordMode > 1) {
         appendLog(QStringLiteral("[界面] 参数无效，未启动后台"));
         setStatusText(QStringLiteral("参数无效"));
         return false;
@@ -129,6 +129,8 @@ bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec
     // is the control center's contribution and goes in as --permanent-password.
     if (!permanentPassword.isEmpty())
         args << QStringLiteral("--permanent-password") << permanentPassword;
+    args << QStringLiteral("--temp-password-mode")
+         << (tempPasswordMode == 1 ? QStringLiteral("daily") : QStringLiteral("after-use"));
     permanentPassword_ = permanentPassword;
     if (!relay.isEmpty())
         args << QStringLiteral("--relay") << relay;
@@ -169,6 +171,12 @@ void HostProcess::setPermanentPasswordLive(const QString& password) {
         process_.write("permanent\n");
     else
         process_.write("permanent " + password.toUtf8() + "\n");
+}
+
+void HostProcess::setTempPasswordModeLive(int mode) {
+    if (process_.state() == QProcess::NotRunning || mode < 0 || mode > 1)
+        return;
+    process_.write(mode == 1 ? "tempmode daily\n" : "tempmode after-use\n");
 }
 
 void HostProcess::clearLog() {

@@ -129,7 +129,7 @@ Item {
                                 view.backend.start(view.settings.savedHostPort, view.settings.savedFps, view.settings.savedBitrate,
                                                    view.settings.savedCodecIndex === 0 ? "hevc" : "h264",
                                                    view.settings.savedMonitor, view.settings.savedAdaptive, view.settings.savedPermanentPassword,
-                                                   view.settings.savedRelay, view.settings.savedForceRelay);
+                                                   view.settings.savedRelay, view.settings.savedForceRelay, view.settings.savedTempPasswordMode);
                             } else {
                                 view.settings.savedAllowRemote = false;
                                 view.backend.stop();
@@ -146,9 +146,8 @@ Item {
                 }
 
                 // Credentials render unconditionally: the host persists its
-                // temporary password across restarts (rotating only on use),
-                // so the cached copies in settings stay accurate while the
-                // backend is off.
+                // temporary password across restarts, so the cached copies in
+                // settings stay accurate while the backend is off.
                 Text {
                     text: "设备 ID"
                     color: Geist.inkTertiary

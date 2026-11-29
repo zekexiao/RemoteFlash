@@ -36,15 +36,18 @@ public:
     QString localAddresses() const { return localAddresses_; }
 
     Q_INVOKABLE bool start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                           const QString& permanentPassword, const QString& relay, bool forceRelay = false);
+                           const QString& permanentPassword, const QString& relay, bool forceRelay = false,
+                           int tempPasswordMode = 0);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void clearLog();
     // stdin command channel to the host: rotate hands out a fresh temporary
     // password immediately; setPermanentPasswordLive updates the permanent password live
-    // (empty clears it). Both are no-ops when the host is not running; the
-    // launch-time value comes from the start() argument either way.
+    // (empty clears it); setTempPasswordModeLive switches expiration policy
+    // (0 after-use, 1 daily). All are no-ops when the host is not running; the
+    // launch-time values come from the start() arguments either way.
     Q_INVOKABLE void rotatePassword();
     Q_INVOKABLE void setPermanentPasswordLive(const QString& password);
+    Q_INVOKABLE void setTempPasswordModeLive(int mode);
 
 signals:
     void runningChanged();

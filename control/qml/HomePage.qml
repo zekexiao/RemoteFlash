@@ -36,11 +36,12 @@ Item {
         property string savedRelay: ""
         property bool savedForceRelay: false
         property string savedPermanentPassword: ""
+        property int savedTempPasswordMode: 0  // 0 after-use, 1 daily
         property bool savedAllowRemote: false
         // Cached copies of the host-owned credentials. The host persists its
-        // temporary password across restarts (rotating only on use), so the
-        // last-seen values stay accurate while the backend is off - which is
-        // what lets the home card show them unconditionally.
+        // temporary password across restarts, so the last-seen values stay
+        // accurate while the backend is off - which is what lets the home card
+        // show them unconditionally.
         property string savedTempPassword: ""
         property string savedDeviceId: ""
     }
@@ -164,7 +165,7 @@ Item {
             hostBackend.start(persisted.savedHostPort, persisted.savedFps, persisted.savedBitrate,
                               persisted.savedCodecIndex === 0 ? "hevc" : "h264",
                               persisted.savedMonitor, persisted.savedAdaptive, persisted.savedPermanentPassword,
-                              persisted.savedRelay, persisted.savedForceRelay);
+                              persisted.savedRelay, persisted.savedForceRelay, persisted.savedTempPasswordMode);
         }
     }
 }
