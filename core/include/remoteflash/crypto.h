@@ -33,6 +33,23 @@ bool deriveClientSessionKeys(SessionKeys& out, const KeyPair& clientKeys, const 
 bool deriveServerSessionKeys(SessionKeys& out, const KeyPair& serverKeys, const CryptoKey& clientPublicKey,
                              std::string_view password);
 
+// Host long-term identity (ed25519). The secret key never leaves the host;
+// the public key is registered with the master alongside the device id and
+// reaches clients through LookupReply. The host signs its handshake key
+// exchange with it, which closes the MITM hole the plaintext Hello/KeyReply
+// exchange otherwise has against anyone in a position to relay or inject
+// traffic (forwarder, network attacker) - only registration-time key swaps
+// by the master itself remain, which client-side key pinning detects.
+inline constexpr size_t kIdentityPublicKeySize = 32;   // crypto_sign_PUBLICKEYBYTES
+inline constexpr size_t kIdentitySecretKeySize = 64;   // crypto_sign_SECRETKEYBYTES
+inline constexpr size_t kIdentitySignatureSize = 64;   // crypto_sign_BYTES
+
+bool generateIdentityKeyPair(uint8_t pk[kIdentityPublicKeySize], uint8_t sk[kIdentitySecretKeySize]);
+bool identitySign(uint8_t sig[kIdentitySignatureSize], std::span<const uint8_t> msg,
+                  const uint8_t sk[kIdentitySecretKeySize]);
+bool identityVerify(const uint8_t sig[kIdentitySignatureSize], std::span<const uint8_t> msg,
+                    const uint8_t pk[kIdentityPublicKeySize]);
+
 // Encrypts/decrypts a whole datagram. The 12-byte packet header stays
 // plaintext, is the AEAD associated data, and is also the nonce. Including
 // the channel byte avoids nonce reuse across the independent per-channel

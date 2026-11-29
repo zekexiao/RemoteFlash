@@ -97,4 +97,27 @@ size_t decryptDatagram(std::span<uint8_t> out, std::span<const uint8_t> encrypte
     return kPacketHeaderSize + static_cast<size_t>(plainLen);
 }
 
+bool generateIdentityKeyPair(uint8_t pk[kIdentityPublicKeySize], uint8_t sk[kIdentitySecretKeySize]) {
+    if (!cryptoInit())
+        return false;
+    crypto_sign_keypair(pk, sk);
+    return true;
+}
+
+bool identitySign(uint8_t sig[kIdentitySignatureSize], std::span<const uint8_t> msg,
+                  const uint8_t sk[kIdentitySecretKeySize]) {
+    if (!cryptoInit())
+        return false;
+    unsigned long long sigLen = 0;
+    return crypto_sign_detached(sig, &sigLen, msg.data(), static_cast<unsigned long long>(msg.size()), sk) == 0 &&
+           sigLen == kIdentitySignatureSize;
+}
+
+bool identityVerify(const uint8_t sig[kIdentitySignatureSize], std::span<const uint8_t> msg,
+                    const uint8_t pk[kIdentityPublicKeySize]) {
+    if (!cryptoInit())
+        return false;
+    return crypto_sign_verify_detached(sig, msg.data(), static_cast<unsigned long long>(msg.size()), pk) == 0;
+}
+
 }  // namespace remoteflash

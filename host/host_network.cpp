@@ -19,6 +19,7 @@
 #include "shared_state.h"
 #include "remoteflash/log.h"
 #include "remoteflash/clock.h"
+#include "remoteflash/nat_probe.h"
 #include "remoteflash/packetizer.h"
 #include "remoteflash/relay_protocol.h"
 #include "remoteflash/reliable.h"
@@ -26,7 +27,8 @@
 
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
                    std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, Passwords& passwords,
-                   std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip) {
+                   std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip,
+                   const HostIdentity& identity) {
     uint8_t plain[kMaxDatagram + 64];
     uint64_t seq = 0;
     std::deque<uint32_t> seenIds;
@@ -81,6 +83,14 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     uint8_t pairToken[remoteflash::relay::kTokenSize] = {};
     uint64_t pairOfferUs = 0, lastBindUs = 0;
 
+    // NAT behavior probe: classify once at startup so punch traffic can be
+    // skipped when it cannot possibly help. Forced relay never punches, so
+    // probing is pointless there.
+    NatProbe natProbe;
+    bool natTypeLogged = false;
+    if (relayEp && !forceRelay)
+        natProbe.start(*relayEp, nowUs());
+
     auto updateHello = [&](const Hello& h, const Endpoint& from) {
         std::lock_guard lk(state.m);
         if (state.endpoint != from) {
@@ -98,6 +108,8 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
         state.lastHelloUs = nowUs();
         if (h.flags & kHelloHasCodecCaps)
             state.codecCaps = h.codecCaps;
+        if (h.flags & kHelloHasNatType)
+            state.clientNatType = h.natType;
         state.keyRequested |= (h.flags & kHelloRequestKeyFrame) != 0;
         state.lastFrameId = (h.flags & kHelloHasLastFrame) ? std::optional(h.lastFrameId) : std::nullopt;
     };
@@ -168,8 +180,9 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
         if (now - lastRegisterUs < 10'000'000)
             return;
         lastRegisterUs = now;
-        uint8_t msg[24];
-        const size_t n = remoteflash::relay::writeRegister(msg, deviceId.c_str());
+        uint8_t msg[64];
+        const size_t n = identity.valid ? remoteflash::relay::writeRegisterV2(msg, deviceId.c_str(), identity.pk)
+                                        : remoteflash::relay::writeRegister(msg, deviceId.c_str());
         sock.send(*relayEp, {msg, n});
     };
 
@@ -222,6 +235,16 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     auto sendPunch = [&] {
         if (!punchEp)
             return;
+        // Punching is hopeless only when both sides sit behind symmetric
+        // NATs: neither endpoint the master observed is reachable, and even
+        // punch-source adoption cannot help because the client's own mapping
+        // is destination-dependent too. In every other combination the
+        // traffic is cheap insurance, so keep punching.
+        if (natProbe.done() && natProbe.type() == NatType::Symmetric) {
+            std::lock_guard lk(state.m);
+            if (state.clientNatType == static_cast<uint8_t>(NatType::Symmetric))
+                return;
+        }
         const uint64_t now = nowUs();
         if (now > punchUntilUs) {
             punchEp.reset();
@@ -331,6 +354,8 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     // touches (keys, replay window, forwarder pairing, reliable pump state)
     // is single-threaded there, exactly as it was on the manual poll thread.
     auto handlePacket = [&](const Endpoint& from, const uint8_t* buf, size_t n) {
+        if (relayEp && from.ip == relayEp->ip && natProbe.feed(from, buf, n))
+            return;
         if (n >= 5 && relayEp && from == *relayEp && remoteflash::relay::isControl(buf, n)) {
             handleRelayControl(buf, n);
             return;
@@ -355,11 +380,11 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
         bool plaintextHello = false;
         Hello hello;
         constexpr int kPlaintextHelloSize = static_cast<int>(kPacketHeaderSize) + 1 + 1 + 4 + kHandshakeKeySize;
-        // +1: a hello carrying codec caps is one byte longer. The exact-size
+        // +1/+2: codec caps and the NAT type byte are one byte each. The size
         // gate still applies per variant; probe.rest().empty() rejects any
         // trailing bytes the flags did not account for, so a flagged hello
-        // missing its caps byte (or an unflagged one carrying garbage) fails.
-        if ((n == kPlaintextHelloSize || n == kPlaintextHelloSize + 1) &&
+        // missing its extra byte (or an unflagged one carrying garbage) fails.
+        if (n >= static_cast<size_t>(kPlaintextHelloSize) && n <= static_cast<size_t>(kPlaintextHelloSize) + 2 &&
             outerPayload[0] == static_cast<uint8_t>(ControlType::Hello)) {
             ByteReader probe(outerPayload);
             probe.get<uint8_t>();
@@ -402,7 +427,17 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
                     state.encrypted = false;
                     state.txKey = keys.tx;
                 }
-                const KeyReply reply{hostKeys.publicKey, clientPublic};
+                KeyReply reply{hostKeys.publicKey, clientPublic};
+                if (identity.valid) {
+                    // The transcript binds both ephemeral keys; the client
+                    // verifies this against the identity key the master
+                    // handed out, so the plaintext exchange cannot be MITMed.
+                    uint8_t transcript[64];
+                    std::memcpy(transcript, hostKeys.publicKey.data(), 32);
+                    std::memcpy(transcript + 32, clientPublic.data(), 32);
+                    reply.hasSignature =
+                        identitySign(reply.signature.data(), {transcript, sizeof(transcript)}, identity.sk);
+                }
                 sendMessage(from, reply, false);
                 updateHello(hello, from);
             }
@@ -592,6 +627,18 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     // functions, same order, finer cadence than the 10 ms receive timeout
     // used to allow.
     sock.setHousekeeping([&] {
+        if (natProbe.started() && !natProbe.done()) {
+            Endpoint dest[2];
+            uint8_t probes[2][remoteflash::relay::kNatProbeSize];
+            if (const int count = natProbe.poll(nowUs(), dest, probes)) {
+                for (int i = 0; i < count; ++i)
+                    sock.send(dest[i], {probes[i], remoteflash::relay::kNatProbeSize});
+            }
+        }
+        if (natProbe.done() && !natTypeLogged) {
+            natTypeLogged = true;
+            remoteflash::log::info("nat type: %s\n", natTypeName(natProbe.type()));
+        }
         pollCursor();
         sendRegistration();
         sendPunch();

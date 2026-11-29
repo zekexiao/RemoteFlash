@@ -32,12 +32,22 @@ using relayd::endpointKey;
 using relayd::endpointText;
 
 constexpr auto kBindingIdleTtl = std::chrono::seconds(90);
+// A pairing slot whose owner has been silent this long may be taken over by a
+// new endpoint presenting the same token. Live endpoints rebind every 1-2 s,
+// so this only fires when a NAT remapping moved the endpoint - without it the
+// relayed path stayed dead until the 90 s idle expiry.
+constexpr auto kSlotReplaceAfterSilence = std::chrono::seconds(15);
 constexpr size_t kMaxBindings = 8192;
+// Rate limit on new bindings per source IP: presenting random tokens is the
+// one way to fill the binding table, so cap how fast one address may create.
+constexpr int kMaxNewBindingsPerWindow = 20;
+constexpr auto kNewBindingWindow = std::chrono::seconds(10);
 
 struct Binding {
     sockaddr_storage a{}, b{};      // the two endpoints that presented the token
     bool hasA = false, hasB = false;
     Clock::time_point lastActive{};
+    Clock::time_point lastActiveA{}, lastActiveB{};  // per-side liveness for slot replacement
 };
 
 struct Server {
@@ -52,7 +62,25 @@ struct Server {
     uint32_t advertiseNbo = 0;  // 0 = master uses the source address of the hello
     std::map<std::string, Binding> bindings;        // token hex -> endpoints
     std::map<std::string, std::string> tokenByEndpoint;  // endpoint key -> token hex
+    std::map<std::string, std::pair<int, Clock::time_point>> newBindingsByIp;  // ip key -> (count, window start)
 };
+
+// Fixed-window rate limiter keyed by source IP (address bytes only, not the
+// port). Returns true when the creation of a new binding from this address
+// is within budget.
+bool newBindingAllowed(Server& srv, const sockaddr* from) {
+    if (from->sa_family != AF_INET)
+        return true;
+    const std::string key(reinterpret_cast<const char*>(&reinterpret_cast<const sockaddr_in*>(from)->sin_addr), 4);
+    const auto t = Clock::now();
+    auto& e = srv.newBindingsByIp[key];
+    if (t - e.second > kNewBindingWindow)
+        e = {0, t};
+    if (e.first >= kMaxNewBindingsPerWindow)
+        return false;
+    ++e.first;
+    return true;
+}
 
 Clock::time_point now() {
     return Clock::now();
@@ -79,13 +107,19 @@ void sweep(uv_timer_t* timer) {
             ++it;
         }
     }
+    for (auto it = srv.newBindingsByIp.begin(); it != srv.newBindingsByIp.end();) {
+        if (t - it->second.second > kNewBindingWindow)
+            it = srv.newBindingsByIp.erase(it);
+        else
+            ++it;
+    }
 }
 
 void heartbeat(uv_timer_t* timer) {
     auto& srv = *static_cast<Server*>(timer->data);
     if (!srv.hasMaster)
         return;
-    uint8_t msg[16];
+    uint8_t msg[64];  // kForwarderHelloSize is 51 with the timestamp and HMAC
     const uint16_t port = srv.advertisePort ? srv.advertisePort : srv.listenPort;
     uint8_t portNbo[2] = {static_cast<uint8_t>(port >> 8), static_cast<uint8_t>(port & 0xff)};
     uint8_t adv[4];
@@ -102,12 +136,13 @@ void onBind(Server& srv, const uint8_t* data, size_t size, const sockaddr* from,
     const auto t = now();
     auto it = srv.bindings.find(token);
     if (it == srv.bindings.end()) {
-        if (srv.bindings.size() >= kMaxBindings)
+        if (srv.bindings.size() >= kMaxBindings || !newBindingAllowed(srv, from))
             return;
         Binding b;
         std::memcpy(&b.a, from, relayd::endpointLen(from));
         b.hasA = true;
         b.lastActive = t;
+        b.lastActiveA = t;
         srv.bindings[token] = b;
         srv.tokenByEndpoint[fromKey] = token;
         return;
@@ -117,20 +152,35 @@ void onBind(Server& srv, const uint8_t* data, size_t size, const sockaddr* from,
     const bool isB = b.hasB && endpointKey(reinterpret_cast<const sockaddr*>(&b.b)) == fromKey;
     if (isA || isB) {
         b.lastActive = t;
+        (isA ? b.lastActiveA : b.lastActiveB) = t;
         return;
     }
     if (!b.hasB) {
         std::memcpy(&b.b, from, relayd::endpointLen(from));
         b.hasB = true;
         b.lastActive = t;
+        b.lastActiveB = t;
         srv.tokenByEndpoint[fromKey] = token;
         std::printf("paired %s with %s (token %s...)\n", endpointText(from).c_str(),
                     endpointText(reinterpret_cast<const sockaddr*>(&b.a)).c_str(), token.substr(0, 8).c_str());
         return;
     }
-    // Both slots are owned by other endpoints. A rebind from a stranger is
-    // either endpoint churn (NAT remapping) or noise; either way the
-    // established pairing wins and the established endpoints keep working.
+    // Both slots are owned by other endpoints. Normally the established
+    // pairing wins - except when one owner has gone silent, which is what a
+    // NAT remapping of that endpoint looks like: its traffic simply stops
+    // arriving from the old address. Hand the dead slot to the newcomer so
+    // the relayed session heals instead of dying with the old mapping.
+    const bool deadA = t - b.lastActiveA > kSlotReplaceAfterSilence;
+    const bool deadB = t - b.lastActiveB > kSlotReplaceAfterSilence;
+    if (!deadA && !deadB)
+        return;
+    sockaddr_storage& slot = deadA ? b.a : b.b;
+    srv.tokenByEndpoint.erase(endpointKey(reinterpret_cast<const sockaddr*>(&slot)));
+    std::memcpy(&slot, from, relayd::endpointLen(from));
+    (deadA ? b.lastActiveA : b.lastActiveB) = t;
+    b.lastActive = t;
+    srv.tokenByEndpoint[fromKey] = token;
+    std::printf("slot replaced for %s after peer silence (token %s...)\n", endpointText(from).c_str(), token.substr(0, 8).c_str());
 }
 
 void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr* from, unsigned) {
@@ -160,6 +210,7 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
     if (!(isA ? b.hasB : b.hasA))
         return;
     b.lastActive = now();
+    (isA ? b.lastActiveA : b.lastActiveB) = b.lastActive;
     relayd::sendTo(srv.socket, data, size, reinterpret_cast<const sockaddr*>(&peer));
 }
 

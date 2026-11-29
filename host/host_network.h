@@ -97,11 +97,20 @@ struct ClientState {
     Feedback feedback{};
     uint64_t feedbackSeq = 0;
     uint8_t codecCaps = 0;  // kCodecCap* bitmask from the client's hello; 0 = unknown
+    uint8_t clientNatType = 0;  // remoteflash::NatType from the client's hello; 0 = unknown
 };
 
 constexpr uint64_t kClientTimeoutUs = 3'000'000;
 
+// Long-term ed25519 identity: signs the handshake KeyReply and is registered
+// at the master with the device id. Invalid only if key generation failed.
+struct HostIdentity {
+    uint8_t pk[32] = {};
+    uint8_t sk[64] = {};
+    bool valid = false;
+};
 
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
                    std::atomic<uint64_t>& videoSeq, RECT monRect, const KeyPair& hostKeys, Passwords& passwords,
-                   std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip);
+                   std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip,
+                   const HostIdentity& identity);

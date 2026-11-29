@@ -35,10 +35,18 @@ using relayd::endpointText;
 constexpr auto kRegistrationTtl = std::chrono::seconds(35);
 constexpr auto kForwarderTtl = std::chrono::seconds(20);
 constexpr size_t kMaxRegistrations = 4096;
+// Per-source-IP control datagram budget. Legitimate traffic is tiny (one
+// register per 10 s per host, one lookup per 2 s while pairing), so even a
+// large corporate NAT sharing one public IP stays far below this; the limit
+// exists purely to keep floods from burning CPU and filling the tables.
+constexpr int kMaxControlPerIpPerWindow = 60;
+constexpr auto kControlWindow = std::chrono::seconds(1);
 
 struct Registration {
     sockaddr_storage endpoint{};
     Clock::time_point lastSeen{};
+    uint8_t hostKey[remoteflash::relay::kIdentityKeySize] = {};  // zero: legacy v1 registration
+    bool hasKey = false;
 };
 
 struct Forwarder {
@@ -48,12 +56,31 @@ struct Forwarder {
 
 struct Server {
     uv_udp_t socket{};
+    uv_udp_t probeSocket{};  // port+1: NAT behavior probing (second source endpoint)
+    bool probeActive = false;
     uv_timer_t sweepTimer{};
     std::string forwarderSecret;                     // empty: open registration
     std::map<std::string, Registration> hostsById;   // device id (9 digits) -> registration
     std::map<std::string, Forwarder> forwarders;     // endpoint key -> forwarder
     size_t nextForwarder = 0;                        // round-robin cursor
+    std::map<std::string, std::pair<int, Clock::time_point>> controlByIp;  // rate limiter state
 };
+
+// Fixed-window rate limit on control datagrams, keyed by source address only.
+// Returns false when the datagram should be dropped silently.
+bool controlAllowed(Server& srv, const sockaddr* from) {
+    if (from->sa_family != AF_INET)
+        return true;
+    const std::string key(reinterpret_cast<const char*>(&reinterpret_cast<const sockaddr_in*>(from)->sin_addr), 4);
+    const auto t = Clock::now();
+    auto& e = srv.controlByIp[key];
+    if (t - e.second > kControlWindow)
+        e = {0, t};
+    if (e.first >= kMaxControlPerIpPerWindow)
+        return false;
+    ++e.first;
+    return true;
+}
 
 Clock::time_point now() {
     return Clock::now();
@@ -78,6 +105,31 @@ void sweep(uv_timer_t* timer) {
             ++it;
         }
     }
+    for (auto it = srv.controlByIp.begin(); it != srv.controlByIp.end();) {
+        if (t - it->second.second > kControlWindow * 5)
+            it = srv.controlByIp.erase(it);
+        else
+            ++it;
+    }
+}
+
+// NAT behavior probe: answer from the socket the probe arrived on, echoing
+// the cookie plus the observed source endpoint. A probe hitting the main
+// socket additionally triggers a copy sent from the secondary socket - if
+// that copy arrives at the endpoint at all, the NAT passed traffic from a
+// source endpoint it had never sent to (endpoint-independent filtering).
+void onNatProbe(Server& srv, const uint8_t* data, size_t size, const sockaddr* from, bool secondary) {
+    if (size < remoteflash::relay::kNatProbeSize || from->sa_family != AF_INET)
+        return;
+    const auto* a = reinterpret_cast<const sockaddr_in*>(from);
+    uint8_t reply[16];
+    const size_t n = remoteflash::relay::writeNatReply(reply, data + 5, reinterpret_cast<const uint8_t*>(&a->sin_addr),
+                                                       reinterpret_cast<const uint8_t*>(&a->sin_port));
+    if (secondary && !srv.probeActive)
+        return;
+    relayd::sendTo(secondary ? srv.probeSocket : srv.socket, reply, n, from);
+    if (!secondary && srv.probeActive)
+        relayd::sendTo(srv.probeSocket, reply, n, from);
 }
 
 void onForwarderHello(Server& srv, const uint8_t* data, size_t size, const sockaddr* from) {
@@ -132,8 +184,13 @@ void onRegister(Server& srv, const uint8_t* data, size_t size, const sockaddr* f
         const bool isNew = reg.lastSeen == Clock::time_point{};
         std::memcpy(&reg.endpoint, from, endpointLen(from));
         reg.lastSeen = t;
+        if (size >= remoteflash::relay::kRegisterV2Size) {
+            std::memcpy(reg.hostKey, data + 5 + remoteflash::relay::kIdSize, remoteflash::relay::kIdentityKeySize);
+            reg.hasKey = true;
+        }
         if (isNew)
-            std::printf("registered id %s at %s\n", id.c_str(), endpointText(from).c_str());
+            std::printf("registered id %s at %s%s\n", id.c_str(), endpointText(from).c_str(),
+                        reg.hasKey ? " (with identity key)" : "");
     }
     relayd::sendTo(srv.socket, ack, remoteflash::relay::writeRegisterAck(ack, remoteflash::relay::Status::Ok), from);
 }
@@ -182,9 +239,12 @@ void onLookup(Server& srv, const uint8_t* data, size_t size, const sockaddr* fro
     const auto* fwdIp = reinterpret_cast<const uint8_t*>(&fwd.sin_addr);
     const auto* fwdPort = reinterpret_cast<const uint8_t*>(&fwd.sin_port);
 
-    // Client: token + forwarder, so it can bind and start talking.
-    uint8_t reply[32];
-    relayd::sendTo(srv.socket, reply, remoteflash::relay::writeLookupReplyOk(reply, token, fwdIp, fwdPort), from);
+    // Client: token + forwarder + the host identity key, so it can bind,
+    // start talking and verify the handshake signature. Legacy registrations
+    // without a key pair as before, with a zeroed key the client treats as
+    // unverifiable.
+    uint8_t reply[64];
+    relayd::sendTo(srv.socket, reply, remoteflash::relay::writeLookupReplyOkV2(reply, token, fwdIp, fwdPort, it->second.hostKey), from);
     // Host: same instructions, pushed over the registration channel whose NAT
     // mapping the heartbeats keep open.
     uint8_t offer[32];
@@ -219,6 +279,8 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
     // noise (misdirected video traffic belongs to the forwarders) and dropped.
     if (!remoteflash::relay::isControl(data, size))
         return;
+    if (!controlAllowed(srv, from))
+        return;
     const auto type = static_cast<remoteflash::relay::Type>(data[4]);
     switch (type) {
     case remoteflash::relay::Type::Register:
@@ -230,9 +292,25 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
     case remoteflash::relay::Type::ForwarderHello:
         onForwarderHello(srv, data, size, from);
         break;
+    case remoteflash::relay::Type::NatProbe:
+        onNatProbe(srv, data, size, from, false);
+        break;
     default:
         break;
     }
+}
+
+// The probe socket only ever answers NAT probes. Everything else is noise.
+void onProbeRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr* from, unsigned) {
+    auto& srv = *static_cast<Server*>(handle->data);
+    if (nread <= 0 || !from)
+        return;
+    const auto* data = reinterpret_cast<const uint8_t*>(buf->base);
+    const auto size = static_cast<size_t>(nread);
+    if (!remoteflash::relay::isControl(data, size) ||
+        static_cast<remoteflash::relay::Type>(data[4]) != remoteflash::relay::Type::NatProbe)
+        return;
+    onNatProbe(srv, data, size, from, true);
 }
 
 }  // namespace
@@ -255,6 +333,16 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::printf("remoteflash_master listening on UDP %u (discovery only)\n", port);
+
+    // NAT probing needs a second source endpoint; without it endpoints simply
+    // classify as "unknown" and hole punching keeps its default behavior.
+    uv_udp_init(uv_default_loop(), &srv.probeSocket);
+    srv.probeSocket.data = &srv;
+    srv.probeActive = relayd::startSocket(srv.probeSocket, port + remoteflash::relay::kNatProbePortOffset, onProbeRecv);
+    if (srv.probeActive)
+        std::printf("nat probe socket listening on UDP %u\n", static_cast<unsigned>(port) + remoteflash::relay::kNatProbePortOffset);
+    else
+        std::fprintf(stderr, "warning: cannot bind UDP %u, NAT probing degraded\n", static_cast<unsigned>(port) + remoteflash::relay::kNatProbePortOffset);
 
     uv_timer_init(uv_default_loop(), &srv.sweepTimer);
     srv.sweepTimer.data = &srv;

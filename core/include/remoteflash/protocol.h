@@ -78,6 +78,7 @@ inline constexpr uint8_t kHelloRequestKeyFrame = 1 << 0;
 inline constexpr uint8_t kHelloHasLastFrame = 1 << 1;
 inline constexpr uint8_t kHelloHasKey = 1 << 2;
 inline constexpr uint8_t kHelloHasCodecCaps = 1 << 3;
+inline constexpr uint8_t kHelloHasNatType = 1 << 4;
 
 // Decode capabilities the client advertises in Hello (bitmask). A bit means
 // the client can decode that codec well - hardware accelerated where the
@@ -112,13 +113,21 @@ struct Hello {
     uint32_t lastFrameId = 0;
     std::array<uint8_t, kHandshakeKeySize> publicKey{};
     uint8_t codecCaps = 0;
+    uint8_t natType = 0;  // remoteflash::NatType as detected by the client; 0 = unknown/not reported
 };
 
 // Host -> client key exchange response. The echoed client key binds the reply
-// to one particular Hello.
+// to one particular Hello. The optional ed25519 signature covers both public
+// keys concatenated (server || client) and is produced with the host
+// long-term identity key registered at the master; clients in rendezvous
+// mode require and verify it, so nobody along the plaintext handshake path
+// can substitute keys.
+inline constexpr size_t kHandshakeSignatureSize = 64;
 struct KeyReply {
     std::array<uint8_t, kHandshakeKeySize> serverPublicKey{};
     std::array<uint8_t, kHandshakeKeySize> clientPublicKey{};
+    std::array<uint8_t, kHandshakeSignatureSize> signature{};
+    bool hasSignature = false;
 };
 
 struct Ping {
@@ -278,12 +287,16 @@ inline void write(ByteWriter& w, const Hello& m) {
         w.putBytes({m.publicKey.data(), m.publicKey.size()});
     if (m.flags & kHelloHasCodecCaps)
         w.put(m.codecCaps);
+    if (m.flags & kHelloHasNatType)
+        w.put(m.natType);
 }
 
 inline void write(ByteWriter& w, const KeyReply& m) {
     w.put(static_cast<uint8_t>(ControlType::KeyReply));
     w.putBytes({m.serverPublicKey.data(), m.serverPublicKey.size()});
     w.putBytes({m.clientPublicKey.data(), m.clientPublicKey.size()});
+    if (m.hasSignature)
+        w.putBytes({m.signature.data(), m.signature.size()});
 }
 
 // Client -> host graceful disconnect. No payload; three copies are sent so
@@ -322,6 +335,8 @@ inline Hello readHello(ByteReader& r) {
     }
     if ((m.flags & kHelloHasCodecCaps) && r.ok())
         m.codecCaps = r.get<uint8_t>();
+    if ((m.flags & kHelloHasNatType) && r.ok())
+        m.natType = r.get<uint8_t>();
     return m;
 }
 
@@ -336,6 +351,11 @@ inline KeyReply readKeyReply(ByteReader& r) {
         return {};
     std::memcpy(m.serverPublicKey.data(), rest.data(), kHandshakeKeySize);
     std::memcpy(m.clientPublicKey.data(), rest.data() + kHandshakeKeySize, kHandshakeKeySize);
+    if (r.rest().size() >= kHandshakeSignatureSize) {
+        std::memcpy(m.signature.data(), r.rest().data(), kHandshakeSignatureSize);
+        r.take(kHandshakeSignatureSize);
+        m.hasSignature = true;
+    }
     return m;
 }
 

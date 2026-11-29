@@ -23,6 +23,8 @@ services:
     command: ["remoteflash_master", "--forwarder-secret", "${REMOTEFLASH_FORWARDER_SECRET:-remoteflash-dev-secret}"]
     ports:
       - "47810:47810/udp"
+      # 47812 = master port + 2: NAT behavior probe socket (endpoints derive it)
+      - "47812:47812/udp"
     restart: unless-stopped
 
   forwarder1:
@@ -58,11 +60,11 @@ services:
       - --advertise-ip
       - ${REMOTEFLASH_PUBLIC_IP:-127.0.0.1}
       - --advertise-port
-      - "47812"
+      - "47813"
     ports:
       # The container listens on 47811 internally; the public port differs,
       # hence --advertise-port above.
-      - "47812:47811/udp"
+      - "47813:47811/udp"
     depends_on:
       - master
     restart: unless-stopped

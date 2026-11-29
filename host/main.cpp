@@ -196,6 +196,11 @@ int main(int argc, char** argv) {
         deviceId = loadOrCreateDeviceId();
     remoteflash::log::info("device id: %s\n", deviceId.c_str());
 
+    HostIdentity identity;
+    identity.valid = loadOrCreateIdentityKey(identity.pk, identity.sk);
+    if (!identity.valid)
+        remoteflash::log::warn("no host identity key - handshake signatures disabled\n");
+
     DxgiCapture capture;
     if (!capture.init(opt.monitor))
         return 1;
@@ -229,7 +234,7 @@ int main(int argc, char** argv) {
     SendStore* storePtr = &store;
     std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session, std::ref(videoSeq),
                     capture.monitorRect(), std::cref(hostKeys), std::ref(passwords), relayEp, deviceId, opt.forceRelay,
-                    std::ref(clipState));
+                    std::ref(clipState), std::cref(identity));
 
     Nv12Converter converter;
     FfmpegEncoder encoder;

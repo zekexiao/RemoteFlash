@@ -13,12 +13,101 @@
 #include "remoteflash/log.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/crypto.h"
+#include "remoteflash/nat_probe.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/relay_protocol.h"
 #include "remoteflash/reliable.h"
 #include "remoteflash/replay_window.h"
 
 namespace remoteflash {
+
+namespace {
+
+// TOFU pinning of host identity keys, one line per device id in
+// %APPDATA%/remoteflash/known_hosts ("<id> <hex key>"). The master already
+// supplies the key at lookup time; the pin is what catches the key changing
+// between sessions, which means either a reinstalled host or a master/key
+// compromise - the user decides which by knowing whether they reinstalled.
+std::string knownHostsPath() {
+    if (const char* appdata = std::getenv("APPDATA"))
+        return std::string(appdata) + "\\remoteflash\\known_hosts";
+    return {};
+}
+
+std::string hexKey(const uint8_t* key, size_t n) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out(n * 2, '0');
+    for (size_t i = 0; i < n; ++i) {
+        out[i * 2] = digits[key[i] >> 4];
+        out[i * 2 + 1] = digits[key[i] & 15];
+    }
+    return out;
+}
+
+std::optional<std::array<uint8_t, 32>> loadHostKeyPin(const std::string& deviceId) {
+    const std::string path = knownHostsPath();
+    if (path.empty())
+        return std::nullopt;
+    std::ifstream in(path);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.size() >= 10 + 64 && line.compare(0, deviceId.size(), deviceId) == 0 && line[deviceId.size()] == ' ') {
+            std::array<uint8_t, 32> key{};
+            const std::string hex = line.substr(deviceId.size() + 1, 64);
+            if (hex.size() < 64)
+                continue;
+            bool ok = true;
+            for (size_t i = 0; i < 32 && ok; ++i) {
+                unsigned v = 0;
+                for (const char c : hex.substr(i * 2, 2)) {
+                    if (c >= '0' && c <= '9')
+                        v = v * 16 + static_cast<unsigned>(c - '0');
+                    else if (c >= 'a' && c <= 'f')
+                        v = v * 16 + static_cast<unsigned>(c - 'a' + 10);
+                    else
+                        ok = false;
+                }
+                key[i] = static_cast<uint8_t>(v);
+            }
+            if (ok)
+                return key;
+        }
+    }
+    return std::nullopt;
+}
+
+void saveHostKeyPin(const std::string& deviceId, const std::array<uint8_t, 32>& key) {
+    const std::string path = knownHostsPath();
+    if (path.empty())
+        return;
+    std::vector<std::string> lines;
+    bool replaced = false;
+    {
+        std::ifstream in(path);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.size() >= deviceId.size() + 1 && line.compare(0, deviceId.size(), deviceId) == 0 &&
+                line[deviceId.size()] == ' ') {
+                if (!replaced) {
+                    lines.push_back(deviceId + " " + hexKey(key.data(), key.size()));
+                    replaced = true;
+                }
+                continue;
+            }
+            if (!line.empty())
+                lines.push_back(line);
+        }
+    }
+    if (!replaced)
+        lines.push_back(deviceId + " " + hexKey(key.data(), key.size()));
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    std::ofstream out(path, std::ios::trunc);
+    for (const auto& l : lines)
+        out << l << "\n";
+}
+
+}  // namespace
 
 void StreamClient::netLoop() {
     // Test hook: REMOTEFLASH_DROP_PERCENT=5 drops 5% of video packets.
@@ -94,6 +183,24 @@ void StreamClient::netLoop() {
     uint8_t pairToken[remoteflash::relay::kTokenSize] = {};
     uint64_t lastBindUs = 0;
 
+    // NAT behavior probe: classified once at startup against the master; only
+    // a symmetric verdict changes behavior (the hellos still go out, but the
+    // classification is reported to the host, which stops punching when both
+    // sides are symmetric). Forced relay never punches, so skip probing.
+    NatProbe natProbe;
+    bool natTypeLogged = false;
+    if (relayEnabled_ && !forceRelay_)
+        natProbe.start(relayEp_, nowUs());
+
+    // Host identity verification. In rendezvous mode the master supplies the
+    // host long-term public key with the pairing; the KeyReply signature is
+    // then mandatory. A mismatch against the TOFU pin aborts the connection:
+    // either the host was reinstalled or the key supply chain is compromised,
+    // and silently continuing is the one wrong answer.
+    std::optional<std::array<uint8_t, 32>> expectedHostKey;
+    bool pinChecked = false;
+    bool hostKeySaved = false;
+
     auto resetHandshake = [&] {
         encrypted = false;
         keys = {};
@@ -148,6 +255,24 @@ void StreamClient::netLoop() {
     // exactly as it was on the manual poll thread. This function itself only
     // parks: the frame keeps the state alive for the callbacks.
     auto handlePacket = [&](const Endpoint& from, const uint8_t* buf, size_t n) {
+    if (relayEnabled_ && from.ip == relayEp_.ip && natProbe.feed(from, buf, n))
+        return;
+    // Punch datagrams arrive straight from the host. Normally their source is
+    // the endpoint PeerInfo already told us; when the host sits behind a
+    // symmetric NAT the master-observed endpoint is useless and the punch
+    // source is the ONLY endpoint that works - adopt it. Restricted to the
+    // same IP as the PeerInfo endpoint so random noise cannot redirect hellos;
+    // worst case for a spoofed punch is hellos going nowhere.
+    if (!forceRelay_ && idMode_ && hostDirectEp && n >= remoteflash::relay::kPunchSize &&
+        remoteflash::relay::isControl(buf, n) &&
+        static_cast<remoteflash::relay::Type>(buf[4]) == remoteflash::relay::Type::Punch) {
+        if (from.ip == hostDirectEp->ip && from != *hostDirectEp) {
+            hostDirectEp = from;
+            punchUntilUs = nowUs() + 15'000'000;
+            remoteflash::log::info("client: adopted punch source %s (symmetric host NAT)\n", from.toString().c_str());
+        }
+        return;
+    }
     // Relay control replies are plaintext pairing hints, not remoteflash
     // traffic; intercept them before the datagram size gate.
     if (relayEnabled_ && n >= remoteflash::relay::kHeaderSize + 1 && from == relayEp_ &&
@@ -170,6 +295,25 @@ void StreamClient::netLoop() {
                 std::memcpy(pairToken, buf + 6, remoteflash::relay::kTokenSize);
                 forwarderEp = fwd;
                 lastBindUs = 0;  // bind immediately on the next hello
+                if (n >= remoteflash::relay::kLookupReplyOkV2Size) {
+                    std::array<uint8_t, 32> key{};
+                    std::memcpy(key.data(), buf + 6 + remoteflash::relay::kTokenSize + 6, key.size());
+                    static const std::array<uint8_t, 32> zero{};
+                    if (key != zero) {
+                        expectedHostKey = key;
+                        if (!pinChecked) {
+                            pinChecked = true;
+                            if (const auto pin = loadHostKeyPin(deviceId_); pin && *pin != key) {
+                                remoteflash::log::error(
+                                    "client: host identity key CHANGED for id %s - reinstalled host or compromised "
+                                    "key supply; refusing to connect (delete %s to reset the pin)\n",
+                                    deviceId_.c_str(), knownHostsPath().c_str());
+                                run_ = false;
+                                return;
+                            }
+                        }
+                    }
+                }
                 if (pathMode != PathMode::Relay || host_ != fwd) {
                     host_ = fwd;
                     pathMode = PathMode::Relay;
@@ -188,7 +332,8 @@ void StreamClient::netLoop() {
     if (!encrypted) {
         constexpr size_t kKeyReplySize = static_cast<int>(kPacketHeaderSize) + 1 + 2 * kHandshakeKeySize;
         const bool fromKnown = from == host_ || (hostDirectEp && from == *hostDirectEp);
-        if (!fromKnown || n != static_cast<size_t>(kKeyReplySize))
+        if (!fromKnown || (n != static_cast<size_t>(kKeyReplySize) &&
+                           n != static_cast<size_t>(kKeyReplySize) + kHandshakeSignatureSize))
             return;
         ByteReader r({buf, n});
         const PacketHeader ph = readPacketHeader(r);
@@ -198,6 +343,23 @@ void StreamClient::netLoop() {
         const KeyReply reply = readKeyReply(r);
         if (!r.ok() || !r.rest().empty() || reply.clientPublicKey != keyPair.publicKey)
             return;
+        if (expectedHostKey) {
+            // Rendezvous mode: the master vouched for an identity key, so the
+            // signature over the handshake transcript is mandatory. Anything
+            // less is either a downgrade attempt or a misbehaving host.
+            uint8_t transcript[64];
+            std::memcpy(transcript, reply.serverPublicKey.data(), 32);
+            std::memcpy(transcript + 32, reply.clientPublicKey.data(), 32);
+            if (!reply.hasSignature ||
+                !identityVerify(reply.signature.data(), {transcript, sizeof(transcript)}, expectedHostKey->data())) {
+                remoteflash::log::warn("client: rejected KeyReply with missing/invalid host signature\n");
+                return;
+            }
+            if (!hostKeySaved) {
+                hostKeySaved = true;
+                saveHostKeyPin(deviceId_, *expectedHostKey);
+            }
+        }
         if (!deriveClientSessionKeys(keys, keyPair, reply.serverPublicKey, password_))
             return;
         if (hostDirectEp && from == *hostDirectEp && host_ != from) {
@@ -364,6 +526,18 @@ void StreamClient::netLoop() {
     }
 
     const uint64_t now = nowUs();
+    if (natProbe.started() && !natProbe.done()) {
+        Endpoint dest[2];
+        uint8_t probes[2][remoteflash::relay::kNatProbeSize];
+        if (const int count = natProbe.poll(now, dest, probes)) {
+            for (int i = 0; i < count; ++i)
+                sock_.send(dest[i], {probes[i], remoteflash::relay::kNatProbeSize});
+        }
+    }
+    if (natProbe.done() && !natTypeLogged) {
+        natTypeLogged = true;
+        remoteflash::log::info("client: nat type: %s\n", natTypeName(natProbe.type()));
+    }
     // A host restart means a new key pair. If authenticated traffic stops
     // authenticating/decrypting entirely, fall back to the plaintext Hello.
     if (encrypted && now - lastValidUs > 4'000'000)
@@ -405,6 +579,10 @@ void StreamClient::netLoop() {
         if (const uint8_t caps = codecCaps_.load()) {
             h.flags |= kHelloHasCodecCaps;
             h.codecCaps = caps;
+        }
+        if (natProbe.done() && natProbe.type() != NatType::Unknown) {
+            h.flags |= kHelloHasNatType;
+            h.natType = static_cast<uint8_t>(natProbe.type());
         }
         if (needKey)
             h.flags |= kHelloRequestKeyFrame;

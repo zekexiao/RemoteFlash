@@ -38,6 +38,9 @@ namespace remoteflash::relay {
 
 inline constexpr uint16_t kDefaultPort = 47810;           // remoteflash_master
 inline constexpr uint16_t kDefaultForwarderPort = 47811;  // remoteflash_forwarder
+// The master's NAT-probe socket sits at master-port + 2. +1 is the forwarder
+// default port, which coexists with the master in same-machine deployments.
+inline constexpr uint16_t kNatProbePortOffset = 2;
 inline constexpr uint8_t kMagic[4] = {'T', 'F', 'R', '1'};
 inline constexpr size_t kIdSize = 9;   // ASCII digits
 inline constexpr size_t kTokenSize = 16;  // random bytes, pairing credential
@@ -52,6 +55,8 @@ enum class Type : uint8_t {
     ForwarderHello = 8,
     PairOffer = 9,
     Bind = 10,
+    NatProbe = 11,
+    NatReply = 12,
 };
 
 enum class Status : uint8_t {
@@ -62,13 +67,22 @@ enum class Status : uint8_t {
 };
 
 inline constexpr size_t kHeaderSize = 5;  // magic + type
+inline constexpr size_t kIdentityKeySize = 32;  // ed25519 public key of a registered host
 inline constexpr size_t kRegisterSize = kHeaderSize + kIdSize;
+// Register v2 appends the host long-term identity key. The master accepts
+// both forms; v1 registrations simply pair without a verifiable identity.
+inline constexpr size_t kRegisterV2Size = kRegisterSize + kIdentityKeySize;
 inline constexpr size_t kRegisterAckSize = kHeaderSize + 1;
 inline constexpr size_t kLookupIdSize = kHeaderSize + kIdSize;
 inline constexpr size_t kLookupReplySize = kHeaderSize + 1;  // failure form
 // Successful lookup: status plus the pairing token and the forwarder endpoint
 // (IPv4 address + port, both network order).
 inline constexpr size_t kLookupReplyOkSize = kHeaderSize + 1 + kTokenSize + 6;
+// v2 appends the host identity key the master knows from registration, so the
+// client can verify the handshake signature and nobody along the relay path
+// (master, forwarder, network attacker) can MITM the plaintext key exchange
+// without the host key itself having been swapped at registration time.
+inline constexpr size_t kLookupReplyOkV2Size = kLookupReplyOkSize + kIdentityKeySize;
 // Authenticated registration: port + advertise-ip + unix timestamp (8 LE) +
 // HMAC-SHA256 over everything after the type byte, keyed with the shared
 // forwarder secret. Masters configured without a secret accept any hello.
@@ -92,6 +106,14 @@ inline size_t writeRegister(uint8_t* out, const char id[kIdSize]) {
     out[4] = static_cast<uint8_t>(Type::Register);
     std::memcpy(out + 5, id, kIdSize);
     return kRegisterSize;
+}
+
+inline size_t writeRegisterV2(uint8_t* out, const char id[kIdSize], const uint8_t hostKey[kIdentityKeySize]) {
+    std::memcpy(out, kMagic, 4);
+    out[4] = static_cast<uint8_t>(Type::Register);
+    std::memcpy(out + 5, id, kIdSize);
+    std::memcpy(out + 5 + kIdSize, hostKey, kIdentityKeySize);
+    return kRegisterV2Size;
 }
 
 inline size_t writeLookupId(uint8_t* out, const char id[kIdSize]) {
@@ -147,6 +169,13 @@ inline size_t writeLookupReplyOk(uint8_t* out, const uint8_t token[kTokenSize], 
     return kLookupReplyOkSize;
 }
 
+inline size_t writeLookupReplyOkV2(uint8_t* out, const uint8_t token[kTokenSize], const uint8_t fwdIpNbo[4],
+                                   const uint8_t fwdPortNbo[2], const uint8_t hostKey[kIdentityKeySize]) {
+    const size_t n = writeLookupReplyOk(out, token, fwdIpNbo, fwdPortNbo);
+    std::memcpy(out + n, hostKey, kIdentityKeySize);
+    return n + kIdentityKeySize;
+}
+
 inline size_t writePairOffer(uint8_t* out, const uint8_t token[kTokenSize], const uint8_t fwdIpNbo[4],
                              const uint8_t fwdPortNbo[2]) {
     std::memcpy(out, kMagic, 4);
@@ -180,6 +209,34 @@ inline size_t writeForwarderHello(uint8_t* out, const uint8_t listenPortNbo[2], 
     std::memcpy(out + 7, advertiseIpNbo, 4);
     std::memset(out + kForwarderHelloTsOffset, 0, 8 + 32);
     return kForwarderHelloSize;
+}
+
+// NAT behavior probing (STUN-lite). The master listens on a second UDP socket
+// at port+1 purely for this. A probe carries a random 4-byte cookie; the reply
+// echoes it plus the source endpoint the master observed (network order).
+// - Probe sent to the main port is answered from the main port, and a copy is
+//   also sent from the secondary socket: receiving that copy proves the NAT
+//   passes unsolicited inbound traffic (endpoint-independent filtering).
+// - Probing both ports from one local socket and comparing the observed
+//   endpoints detects endpoint-dependent mapping (symmetric NAT), where hole
+//   punching cannot work.
+inline constexpr size_t kNatProbeSize = kHeaderSize + 4;
+inline constexpr size_t kNatReplySize = kHeaderSize + 4 + 6;
+
+inline size_t writeNatProbe(uint8_t* out, const uint8_t cookie[4]) {
+    std::memcpy(out, kMagic, 4);
+    out[4] = static_cast<uint8_t>(Type::NatProbe);
+    std::memcpy(out + 5, cookie, 4);
+    return kNatProbeSize;
+}
+
+inline size_t writeNatReply(uint8_t* out, const uint8_t cookie[4], const uint8_t ipNbo[4], const uint8_t portNbo[2]) {
+    std::memcpy(out, kMagic, 4);
+    out[4] = static_cast<uint8_t>(Type::NatReply);
+    std::memcpy(out + 5, cookie, 4);
+    std::memcpy(out + 9, ipNbo, 4);
+    std::memcpy(out + 13, portNbo, 2);
+    return kNatReplySize;
 }
 
 }  // namespace remoteflash::relay

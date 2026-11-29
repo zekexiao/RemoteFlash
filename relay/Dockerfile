@@ -29,6 +29,6 @@ RUN apt-get update \
 COPY --from=build /src/build/bin/remoteflash_master /usr/local/bin/remoteflash_master
 COPY --from=build /src/build/bin/remoteflash_forwarder /usr/local/bin/remoteflash_forwarder
 
-# 47810/udp: master discovery. 47811/udp: forwarder data plane.
-EXPOSE 47810/udp 47811/udp
+# 47810/udp: master discovery. 47811/udp: forwarder data plane. 47812/udp: master NAT probe.
+EXPOSE 47810/udp 47811/udp 47812/udp
 CMD ["remoteflash_master"]

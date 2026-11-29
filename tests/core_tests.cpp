@@ -10,9 +10,11 @@
 #include "remoteflash/clock.h"
 #include "remoteflash/crypto.h"
 #include "remoteflash/mailbox.h"
+#include "remoteflash/nat_probe.h"
 #include "remoteflash/packetizer.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/reassembler.h"
+#include "remoteflash/relay_protocol.h"
 #include "remoteflash/reliable.h"
 #include "remoteflash/replay_window.h"
 #include "remoteflash/udp_socket.h"
@@ -578,6 +580,148 @@ static void testReliableCaps() {
     CHECK(!tx.queue(ok));  // in-flight cap reached
 }
 
+static void testIdentitySignVerify() {
+    uint8_t pk[32], sk[64];
+    CHECK(generateIdentityKeyPair(pk, sk));
+    const char* msg = "handshake transcript";
+    uint8_t sig[64];
+    CHECK(identitySign(sig, {reinterpret_cast<const uint8_t*>(msg), strlen(msg)}, sk));
+    CHECK(identityVerify(sig, {reinterpret_cast<const uint8_t*>(msg), strlen(msg)}, pk));
+    // Wrong message, wrong key, corrupted signature all fail.
+    CHECK(!identityVerify(sig, {reinterpret_cast<const uint8_t*>("handshake transcripx"), strlen(msg)}, pk));
+    uint8_t pk2[32], sk2[64];
+    CHECK(generateIdentityKeyPair(pk2, sk2));
+    CHECK(!identityVerify(sig, {reinterpret_cast<const uint8_t*>(msg), strlen(msg)}, pk2));
+    sig[0] ^= 1;
+    CHECK(!identityVerify(sig, {reinterpret_cast<const uint8_t*>(msg), strlen(msg)}, pk));
+}
+
+// Drives a NatProbe with scripted replies. The probe datagrams produced by
+// poll() carry the cookies, so the helper extracts them to craft replies.
+struct NatProbeHarness {
+    NatProbe probe;
+    Endpoint master;
+    uint8_t cookieA[4] = {}, cookieB[4] = {};
+    Endpoint destA, destB;
+
+    explicit NatProbeHarness(uint64_t t0) {
+        master = *Endpoint::resolve("10.0.0.1", relay::kDefaultPort);
+        probe.start(master, t0);
+        Endpoint dest[2];
+        uint8_t out[2][relay::kNatProbeSize];
+        CHECK(probe.poll(t0, dest, out) == 2);
+        destA = dest[0];
+        destB = dest[1];
+        std::memcpy(cookieA, out[0] + 5, 4);
+        std::memcpy(cookieB, out[1] + 5, 4);
+        CHECK(destA.port == master.port);
+        CHECK(destB.port == master.port + relay::kNatProbePortOffset);
+    }
+
+    void reply(uint8_t cookie[4], const Endpoint& from, uint8_t observedIpByte, uint16_t observedPort) {
+        uint8_t ip[4] = {1, 2, 3, observedIpByte};
+        uint8_t port[2] = {static_cast<uint8_t>(observedPort >> 8), static_cast<uint8_t>(observedPort & 0xff)};
+        uint8_t msg[16];
+        const size_t n = relay::writeNatReply(msg, cookie, ip, port);
+        CHECK(probe.feed(from, msg, n));
+    }
+};
+
+static void testNatProbeClassification() {
+    constexpr uint64_t t0 = 10'000'000;
+
+    // Symmetric: endpoint-dependent mapping detected as soon as both replies are in.
+    {
+        NatProbeHarness h(t0);
+        h.reply(h.cookieA, h.destA, 4, 5000);
+        h.reply(h.cookieB, h.destB, 4, 6000);
+        Endpoint dest[2];
+        uint8_t out[2][relay::kNatProbeSize];
+        h.probe.poll(t0 + 100'000, dest, out);
+        CHECK(h.probe.done());
+        CHECK(h.probe.type() == NatType::Symmetric);
+    }
+
+    // Full cone: same mapping plus the unsolicited copy from the secondary socket.
+    {
+        NatProbeHarness h(t0);
+        Endpoint secondary = *Endpoint::resolve("10.0.0.1", relay::kDefaultPort + relay::kNatProbePortOffset);
+        h.reply(h.cookieA, h.destA, 4, 5000);
+        h.reply(h.cookieB, h.destB, 4, 5000);
+        h.reply(h.cookieA, secondary, 4, 5000);  // the filtering-test copy
+        Endpoint dest[2];
+        uint8_t out[2][relay::kNatProbeSize];
+        h.probe.poll(t0 + 100'000, dest, out);
+        CHECK(h.probe.done());
+        CHECK(h.probe.type() == NatType::FullCone);
+    }
+
+    // Restricted cone: same mapping, no copy, classification waits out the window.
+    {
+        NatProbeHarness h(t0);
+        h.reply(h.cookieA, h.destA, 4, 5000);
+        h.reply(h.cookieB, h.destB, 4, 5000);
+        Endpoint dest[2];
+        uint8_t out[2][relay::kNatProbeSize];
+        h.probe.poll(t0 + 1'100'000, dest, out);   // round 2
+        h.probe.poll(t0 + 2'200'000, dest, out);   // round 3
+        h.probe.poll(t0 + 2'600'000, dest, out);   // window not closed yet
+        CHECK(!h.probe.done());
+        h.probe.poll(t0 + 4'000'000, dest, out);   // 1.5 s after round 3
+        CHECK(h.probe.done());
+        CHECK(h.probe.type() == NatType::RestrictedCone);
+    }
+
+    // No replies at all: unknown - old master or blocked UDP, never a wrong verdict.
+    {
+        NatProbeHarness h(t0);
+        Endpoint dest[2];
+        uint8_t out[2][relay::kNatProbeSize];
+        h.probe.poll(t0 + 1'100'000, dest, out);
+        h.probe.poll(t0 + 2'200'000, dest, out);
+        h.probe.poll(t0 + 4'000'000, dest, out);
+        CHECK(h.probe.done());
+        CHECK(h.probe.type() == NatType::Unknown);
+    }
+}
+
+static void testKeyReplySignatureRoundTrip() {
+    KeyPair serverKeys, clientKeys;
+    CHECK(generateKeyPair(serverKeys));
+    CHECK(generateKeyPair(clientKeys));
+    uint8_t pk[32], sk[64];
+    CHECK(generateIdentityKeyPair(pk, sk));
+
+    KeyReply reply{serverKeys.publicKey, clientKeys.publicKey};
+    uint8_t transcript[64];
+    std::memcpy(transcript, serverKeys.publicKey.data(), 32);
+    std::memcpy(transcript + 32, clientKeys.publicKey.data(), 32);
+    reply.hasSignature = identitySign(reply.signature.data(), {transcript, sizeof(transcript)}, sk);
+    CHECK(reply.hasSignature);
+
+    uint8_t msg[256];
+    ByteWriter w(msg);
+    write(w, reply);
+    CHECK(w.ok());
+    ByteReader r({msg, w.size()});
+    CHECK(r.get<uint8_t>() == static_cast<uint8_t>(ControlType::KeyReply));
+    const KeyReply copy = readKeyReply(r);
+    CHECK(r.ok());
+    CHECK(r.rest().empty());
+    CHECK(copy.hasSignature);
+    CHECK(identityVerify(copy.signature.data(), {transcript, sizeof(transcript)}, pk));
+
+    // An unsigned reply parses with hasSignature false.
+    KeyReply legacy{serverKeys.publicKey, clientKeys.publicKey};
+    ByteWriter w2(msg);
+    write(w2, legacy);
+    ByteReader r2({msg, w2.size()});
+    r2.get<uint8_t>();
+    const KeyReply copy2 = readKeyReply(r2);
+    CHECK(r2.ok() && r2.rest().empty());
+    CHECK(!copy2.hasSignature);
+}
+
 
 int main() {
     testHeaderRoundTrip();
@@ -601,6 +745,9 @@ int main() {
     testReliableSimpleRoundTrip();
     testReliableLossReorderDuplicate();
     testReliableCaps();
+    testIdentitySignVerify();
+    testNatProbeClassification();
+    testKeyReplySignatureRoundTrip();
     if (g_failures == 0)
         std::printf("all core tests passed\n");
     return g_failures == 0 ? 0 : 1;

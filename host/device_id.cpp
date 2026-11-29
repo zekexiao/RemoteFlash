@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 
@@ -17,6 +18,43 @@ std::string deviceIdPath() {
     if (!appdata)
         return {};
     return std::string(appdata) + "\\remoteflash\\device.id";
+}
+
+static std::string identityKeyPath() {
+    const char* appdata = std::getenv("APPDATA");
+    if (!appdata)
+        return {};
+    return std::string(appdata) + "\\remoteflash\\identity.key";
+}
+
+bool loadOrCreateIdentityKey(uint8_t pk[32], uint8_t sk[64]) {
+    const std::string path = identityKeyPath();
+    if (!path.empty()) {
+        if (FILE* f = std::fopen(path.c_str(), "rb")) {
+            uint8_t buf[96];
+            const size_t n = std::fread(buf, 1, sizeof(buf), f);
+            std::fclose(f);
+            if (n == sizeof(buf)) {
+                std::memcpy(pk, buf, 32);
+                std::memcpy(sk, buf + 32, 64);
+                return true;
+            }
+        }
+    }
+    if (!generateIdentityKeyPair(pk, sk))
+        return false;
+    if (!path.empty()) {
+        const std::string dir = path.substr(0, path.find_last_of("\\"));
+        CreateDirectoryA(dir.c_str(), nullptr);
+        if (FILE* f = std::fopen(path.c_str(), "wb")) {
+            uint8_t buf[96];
+            std::memcpy(buf, pk, 32);
+            std::memcpy(buf + 32, sk, 64);
+            std::fwrite(buf, 1, sizeof(buf), f);
+            std::fclose(f);
+        }
+    }
+    return true;
 }
 
 std::string generateDeviceId() {
