@@ -546,359 +546,424 @@ class _SessionPageState extends State<SessionPage> {
     }
   }
 
+  bool _disconnectDialogOpen = false;
+
+  Future<void> _confirmDisconnect() async {
+    if (_disconnectDialogOpen) return;
+    _disconnectDialogOpen = true;
+    final disconnect = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: GeistColors.line),
+        ),
+        title: const Text(
+          '断开连接？',
+          style: TextStyle(
+            color: GeistColors.ink,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        content: const Text(
+          '当前远程会话仍在运行，断开后将返回主页。',
+          style: TextStyle(color: GeistColors.inkSecondary, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text(
+              '取消',
+              style: TextStyle(color: GeistColors.inkSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text(
+              '断开连接',
+              style: TextStyle(
+                color: GeistColors.danger,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    _disconnectDialogOpen = false;
+    if (disconnect == true && mounted) {
+      widget.onDisconnect();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     // The video viewport shrinks when a keyboard occupies the bottom: the
     // device IME through resizeToAvoidBottomInset, the on-screen panels by
     // living in this Column. The fit/clamp math only ever sees the leftover
     // constraints, so the picture is pushed up instead of being covered.
-    return Scaffold(
-      backgroundColor: Colors.black,
-      resizeToAvoidBottomInset: true,
-      body: Column(
-        children: [
-          Expanded(
-            child: AnimatedBuilder(
-              animation: widget.controller,
-              builder: (context, _) {
-                return LayoutBuilder(
-                  builder: (context, constraints) {
-                    final size = Size(
-                      constraints.maxWidth,
-                      constraints.maxHeight,
-                    );
-                    final topInset = MediaQuery.of(context).padding.top;
-                    final bottomInset = MediaQuery.of(context).padding.bottom;
-                    final videoRect = _videoRect(size);
-                    return Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        // ----- video texture -----
-                        if (widget.controller.textureId >= 0)
-                          Positioned.fromRect(
-                            rect: _fittedRect(size),
-                            child: Transform(
-                              transform: _zoomMatrix(size),
-                              child: Texture(
-                                textureId: widget.controller.textureId,
-                                filterQuality: FilterQuality.medium,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _confirmDisconnect();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        resizeToAvoidBottomInset: true,
+        body: Column(
+          children: [
+            Expanded(
+              child: AnimatedBuilder(
+                animation: widget.controller,
+                builder: (context, _) {
+                  return LayoutBuilder(
+                    builder: (context, constraints) {
+                      final size = Size(
+                        constraints.maxWidth,
+                        constraints.maxHeight,
+                      );
+                      final topInset = MediaQuery.of(context).padding.top;
+                      final bottomInset = MediaQuery.of(context).padding.bottom;
+                      final videoRect = _videoRect(size);
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // ----- video texture -----
+                          if (widget.controller.textureId >= 0)
+                            Positioned.fromRect(
+                              rect: _fittedRect(size),
+                              child: Transform(
+                                transform: _zoomMatrix(size),
+                                child: Texture(
+                                  textureId: widget.controller.textureId,
+                                  filterQuality: FilterQuality.medium,
+                                ),
                               ),
                             ),
-                          ),
 
-                        // ----- input overlay -----
-                        Listener(
-                          behavior: HitTestBehavior.opaque,
-                          onPointerDown: (e) => _onPointerDown(e, size),
-                          onPointerMove: (e) => _onPointerMove(e, size),
-                          onPointerUp: _onPointerUp,
-                          onPointerCancel: (e) => _onPointerUp(
-                            PointerUpEvent(
-                              pointer: e.pointer,
-                              position: e.localPosition,
-                            ),
-                          ),
-                          child: const SizedBox.expand(),
-                        ),
-
-                        // ----- virtual cursor (mouse mode) -----
-                        if (_mode == InputMode.mouse)
-                          IgnorePointer(
-                            child: CustomPaint(
-                              painter: _CursorPainter(
-                                _cursorX,
-                                _cursorY,
-                                videoRect,
+                          // ----- input overlay -----
+                          Listener(
+                            behavior: HitTestBehavior.opaque,
+                            onPointerDown: (e) => _onPointerDown(e, size),
+                            onPointerMove: (e) => _onPointerMove(e, size),
+                            onPointerUp: _onPointerUp,
+                            onPointerCancel: (e) => _onPointerUp(
+                              PointerUpEvent(
+                                pointer: e.pointer,
+                                position: e.localPosition,
                               ),
                             ),
+                            child: const SizedBox.expand(),
                           ),
 
-                        // ----- hidden text field feeding the keyboard -----
-                        if (_keyboardOn)
-                          Center(
-                            child: SizedBox(
-                              width: 1,
-                              height: 1,
-                              child: Opacity(
-                                opacity: 0.01,
-                                child: TextField(
-                                  controller: _keysController,
-                                  focusNode: _keysFocus,
-                                  autofocus: false,
-                                  onChanged: _syncTypedText,
-                                  showCursor: false,
+                          // ----- virtual cursor (mouse mode) -----
+                          if (_mode == InputMode.mouse)
+                            IgnorePointer(
+                              child: CustomPaint(
+                                painter: _CursorPainter(
+                                  _cursorX,
+                                  _cursorY,
+                                  videoRect,
+                                ),
+                              ),
+                            ),
+
+                          // ----- hidden text field feeding the keyboard -----
+                          if (_keyboardOn)
+                            Center(
+                              child: SizedBox(
+                                width: 1,
+                                height: 1,
+                                child: Opacity(
+                                  opacity: 0.01,
+                                  child: TextField(
+                                    controller: _keysController,
+                                    focusNode: _keysFocus,
+                                    autofocus: false,
+                                    onChanged: _syncTypedText,
+                                    showCursor: false,
+                                    style: const TextStyle(
+                                      color: Colors.transparent,
+                                    ),
+                                    decoration: const InputDecoration(
+                                      border: InputBorder.none,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                          // ----- stats line -----
+                          Positioned(
+                            top: topInset + 44,
+                            left: 8,
+                            child: IgnorePointer(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withAlpha(150),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  widget.controller.stats.connected
+                                      ? '${widget.controller.stats.decodedFps} fps | '
+                                            '${widget.controller.stats.width}x${widget.controller.stats.height} | '
+                                            'rtt ${widget.controller.stats.rttMs.toStringAsFixed(1)} ms | '
+                                            'dec ${widget.controller.stats.decodeMs.toStringAsFixed(1)} ms'
+                                      : '连接中…',
                                   style: const TextStyle(
-                                    color: Colors.transparent,
-                                  ),
-                                  decoration: const InputDecoration(
-                                    border: InputBorder.none,
+                                    color: Color(0xFF40FF40),
+                                    fontSize: 11,
+                                    fontFamily: 'monospace',
                                   ),
                                 ),
                               ),
                             ),
                           ),
 
-                        // ----- stats line -----
-                        Positioned(
-                          top: topInset + 44,
-                          left: 8,
-                          child: IgnorePointer(
+                          // ----- control bar -----
+                          Positioned(
+                            top: topInset + 6,
+                            right: 6,
                             child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 4,
-                              ),
                               decoration: BoxDecoration(
-                                color: Colors.black.withAlpha(150),
-                                borderRadius: BorderRadius.circular(6),
+                                color: Colors.white.withAlpha(224),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: GeistColors.line),
                               ),
-                              child: Text(
-                                widget.controller.stats.connected
-                                    ? '${widget.controller.stats.decodedFps} fps | '
-                                          '${widget.controller.stats.width}x${widget.controller.stats.height} | '
-                                          'rtt ${widget.controller.stats.rttMs.toStringAsFixed(1)} ms | '
-                                          'dec ${widget.controller.stats.decodeMs.toStringAsFixed(1)} ms'
-                                    : '连接中…',
-                                style: const TextStyle(
-                                  color: Color(0xFF40FF40),
-                                  fontSize: 11,
-                                  fontFamily: 'monospace',
-                                ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 3,
                               ),
-                            ),
-                          ),
-                        ),
-
-                        // ----- control bar -----
-                        Positioned(
-                          top: topInset + 6,
-                          right: 6,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: Colors.white.withAlpha(224),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: GeistColors.line),
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 3,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                PopupMenuButton<KeyboardMode>(
-                                  tooltip: '键盘',
-                                  onSelected: _selectKeyboardMode,
-                                  itemBuilder: (context) => const [
-                                    PopupMenuItem(
-                                      value: KeyboardMode.ime,
-                                      child: Text(
-                                        '手机键盘',
-                                        style: TextStyle(fontSize: 14),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  PopupMenuButton<KeyboardMode>(
+                                    tooltip: '键盘',
+                                    onSelected: _selectKeyboardMode,
+                                    itemBuilder: (context) => const [
+                                      PopupMenuItem(
+                                        value: KeyboardMode.ime,
+                                        child: Text(
+                                          '手机键盘',
+                                          style: TextStyle(fontSize: 14),
+                                        ),
                                       ),
-                                    ),
-                                    PopupMenuItem(
-                                      value: KeyboardMode.full,
-                                      child: Text(
-                                        '全键盘',
-                                        style: TextStyle(fontSize: 14),
+                                      PopupMenuItem(
+                                        value: KeyboardMode.full,
+                                        child: Text(
+                                          '全键盘',
+                                          style: TextStyle(fontSize: 14),
+                                        ),
                                       ),
-                                    ),
-                                    PopupMenuItem(
-                                      value: KeyboardMode.shortcuts,
-                                      child: Text(
-                                        '快捷键',
-                                        style: TextStyle(fontSize: 14),
+                                      PopupMenuItem(
+                                        value: KeyboardMode.shortcuts,
+                                        child: Text(
+                                          '快捷键',
+                                          style: TextStyle(fontSize: 14),
+                                        ),
                                       ),
-                                    ),
-                                  ],
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 6,
-                                    ),
-                                    child: Text(
-                                      _keyboardLabel,
-                                      style: const TextStyle(
-                                        color: GeistColors.ink,
-                                        fontSize: 13,
+                                    ],
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 6,
+                                      ),
+                                      child: Text(
+                                        _keyboardLabel,
+                                        style: const TextStyle(
+                                          color: GeistColors.ink,
+                                          fontSize: 13,
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                                _barButton(
-                                  _mode == InputMode.touch ? '触控' : '鼠标',
-                                  () {
-                                    setState(() {
-                                      _mode = _mode == InputMode.touch
-                                          ? InputMode.mouse
-                                          : InputMode.touch;
-                                    });
-                                  },
-                                ),
-                                _zoomMenu(size),
-                                _qualityMenu(),
-                                _barButton(
-                                  '断开',
-                                  widget.onDisconnect,
-                                  primary: true,
-                                ),
-                              ],
+                                  _barButton(
+                                    _mode == InputMode.touch ? '触控' : '鼠标',
+                                    () {
+                                      setState(() {
+                                        _mode = _mode == InputMode.touch
+                                            ? InputMode.mouse
+                                            : InputMode.touch;
+                                      });
+                                    },
+                                  ),
+                                  _zoomMenu(size),
+                                  _qualityMenu(),
+                                  _barButton(
+                                    '断开',
+                                    widget.onDisconnect,
+                                    primary: true,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
 
-                        // ----- IME keyboard dismiss pill -----
-                        if (_keyboardOn && _kbMode == KeyboardMode.ime)
-                          Positioned(
-                            right: 8,
-                            bottom: bottomInset + 8,
-                            child: GestureDetector(
-                              onTap: _dismissKeyboard,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withAlpha(224),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: GeistColors.line),
-                                ),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.keyboard_hide,
-                                      size: 16,
-                                      color: GeistColors.ink,
-                                    ),
-                                    SizedBox(width: 4),
-                                    Text(
-                                      '收起键盘',
-                                      style: TextStyle(
+                          // ----- IME keyboard dismiss pill -----
+                          if (_keyboardOn && _kbMode == KeyboardMode.ime)
+                            Positioned(
+                              right: 8,
+                              bottom: bottomInset + 8,
+                              child: GestureDetector(
+                                onTap: _dismissKeyboard,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withAlpha(224),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: GeistColors.line),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.keyboard_hide,
+                                        size: 16,
                                         color: GeistColors.ink,
-                                        fontSize: 12,
                                       ),
-                                    ),
-                                  ],
+                                      SizedBox(width: 4),
+                                      Text(
+                                        '收起键盘',
+                                        style: TextStyle(
+                                          color: GeistColors.ink,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
 
-                        // ----- mouse-mode button strip -----
-                        if (_mode == InputMode.mouse)
-                          Positioned(
-                            bottom: bottomInset + 18,
-                            left: 0,
-                            right: 0,
-                            child: Center(
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withAlpha(224),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: GeistColors.line),
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    _stripButton('左键', () {
-                                      c.mouseButton(
-                                        0,
-                                        true,
-                                        _cursorX,
-                                        _cursorY,
-                                      );
-                                      c.mouseButton(
-                                        0,
-                                        false,
-                                        _cursorX,
-                                        _cursorY,
-                                      );
-                                    }),
-                                    _stripButton('中键', () {
-                                      c.mouseButton(
-                                        2,
-                                        true,
-                                        _cursorX,
-                                        _cursorY,
-                                      );
-                                      c.mouseButton(
-                                        2,
-                                        false,
-                                        _cursorX,
-                                        _cursorY,
-                                      );
-                                    }),
-                                    _stripButton('右键', () {
-                                      c.mouseButton(
-                                        1,
-                                        true,
-                                        _cursorX,
-                                        _cursorY,
-                                      );
-                                      c.mouseButton(
-                                        1,
-                                        false,
-                                        _cursorX,
-                                        _cursorY,
-                                      );
-                                    }),
-                                    _stripButton('滚轮▲', () => c.wheel(120)),
-                                    _stripButton('滚轮▼', () => c.wheel(-120)),
-                                  ],
+                          // ----- mouse-mode button strip -----
+                          if (_mode == InputMode.mouse)
+                            Positioned(
+                              bottom: bottomInset + 18,
+                              left: 0,
+                              right: 0,
+                              child: Center(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withAlpha(224),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: GeistColors.line),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _stripButton('左键', () {
+                                        c.mouseButton(
+                                          0,
+                                          true,
+                                          _cursorX,
+                                          _cursorY,
+                                        );
+                                        c.mouseButton(
+                                          0,
+                                          false,
+                                          _cursorX,
+                                          _cursorY,
+                                        );
+                                      }),
+                                      _stripButton('中键', () {
+                                        c.mouseButton(
+                                          2,
+                                          true,
+                                          _cursorX,
+                                          _cursorY,
+                                        );
+                                        c.mouseButton(
+                                          2,
+                                          false,
+                                          _cursorX,
+                                          _cursorY,
+                                        );
+                                      }),
+                                      _stripButton('右键', () {
+                                        c.mouseButton(
+                                          1,
+                                          true,
+                                          _cursorX,
+                                          _cursorY,
+                                        );
+                                        c.mouseButton(
+                                          1,
+                                          false,
+                                          _cursorX,
+                                          _cursorY,
+                                        );
+                                      }),
+                                      _stripButton('滚轮▲', () => c.wheel(120)),
+                                      _stripButton('滚轮▼', () => c.wheel(-120)),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                      ],
-                    );
-                  },
-                );
-              },
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
             ),
-          ),
-          // ----- virtual keyboard / shortcuts panel -----
-          // In the layout (not an overlay) so the video viewport above
-          // shrinks instead of being covered. The hide bar doubles as the
-          // collapse button.
-          if (_keyboardOn && _kbMode != KeyboardMode.ime)
-            SafeArea(
-              top: false,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 920),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: _dismissKeyboard,
-                        child: Container(
-                          height: 26,
-                          width: double.infinity,
-                          color: GeistColors.pageBg.withAlpha(245),
-                          child: const Icon(
-                            Icons.keyboard_hide,
-                            size: 18,
-                            color: GeistColors.inkSecondary,
+            // ----- virtual keyboard / shortcuts panel -----
+            // In the layout (not an overlay) so the video viewport above
+            // shrinks instead of being covered. The hide bar doubles as the
+            // collapse button.
+            if (_keyboardOn && _kbMode != KeyboardMode.ime)
+              SafeArea(
+                top: false,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 920),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _dismissKeyboard,
+                          child: Container(
+                            height: 26,
+                            width: double.infinity,
+                            color: GeistColors.pageBg.withAlpha(245),
+                            child: const Align(
+                              alignment: Alignment.centerRight,
+                              child: Padding(
+                                padding: EdgeInsets.only(right: 10),
+                                child: Icon(
+                                  Icons.keyboard_hide,
+                                  size: 18,
+                                  color: GeistColors.inkSecondary,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                      _kbMode == KeyboardMode.full
-                          ? VirtualKeyboard(sender: _keySender)
-                          : ShortcutPanel(sender: _keySender),
-                    ],
+                        _kbMode == KeyboardMode.full
+                            ? VirtualKeyboard(sender: _keySender)
+                            : ShortcutPanel(sender: _keySender),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

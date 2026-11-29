@@ -222,22 +222,22 @@ class ShortcutPanel extends StatelessWidget {
   const ShortcutPanel({super.key, required this.sender});
 
   static const _shortcuts = <String, (List<int>, int)>{
-    '复制': ([scanCtrl], 0x2E),
-    '粘贴': ([scanCtrl], 0x2F),
-    '剪切': ([scanCtrl], 0x2D),
-    '撤销': ([scanCtrl], 0x2C),
-    '重做': ([scanCtrl], 0x15),
-    '全选': ([scanCtrl], 0x1E),
-    '保存': ([scanCtrl], 0x1F),
-    '查找': ([scanCtrl], 0x21),
-    '切换窗口': ([scanAlt], 0x0F),
-    '关闭窗口': ([scanAlt], 0x3E),
-    '任务管理器': ([scanCtrl, scanShift], 0x01),
-    '显示桌面': ([scanWin], 0x20),
-    '资源管理器': ([scanWin], 0x12),
-    '运行': ([scanWin], 0x13),
-    '锁屏': ([scanWin], 0x26),
-    '截图': ([scanWin, scanShift], 0x1F),
+    'Ctrl+C': ([scanCtrl], 0x2E),
+    'Ctrl+V': ([scanCtrl], 0x2F),
+    'Ctrl+X': ([scanCtrl], 0x2D),
+    'Ctrl+Z': ([scanCtrl], 0x2C),
+    'Ctrl+Y': ([scanCtrl], 0x15),
+    'Ctrl+A': ([scanCtrl], 0x1E),
+    'Ctrl+S': ([scanCtrl], 0x1F),
+    'Ctrl+F': ([scanCtrl], 0x21),
+    'Alt+Tab': ([scanAlt], 0x0F),
+    'Alt+F4': ([scanAlt], 0x3E),
+    'Ctrl+Shift+Esc': ([scanCtrl, scanShift], 0x01),
+    'Win+D': ([scanWin], 0x20),
+    'Win+E': ([scanWin], 0x12),
+    'Win+R': ([scanWin], 0x13),
+    'Win+L': ([scanWin], 0x26),
+    'Win+Shift+S': ([scanWin, scanShift], 0x1F),
   };
 
   @override
@@ -271,11 +271,14 @@ class ShortcutPanel extends StatelessWidget {
                     borderRadius: BorderRadius.circular(6),
                     onTap: () => sender.combo(e.value.$1, e.value.$2),
                     child: Center(
-                      child: Text(
-                        e.key,
-                        style: const TextStyle(
-                          color: GeistColors.ink,
-                          fontSize: 12,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          e.key,
+                          style: const TextStyle(
+                            color: GeistColors.ink,
+                            fontSize: 12,
+                          ),
                         ),
                       ),
                     ),
