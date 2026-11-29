@@ -40,8 +40,11 @@ jobs:
           $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json)."builtin-baseline"
           if (-not $baseline) { throw "vcpkg.json is missing builtin-baseline" }
 
-          if (-not $env:VCPKG_ROOT -or -not (Test-Path "$env:VCPKG_ROOT\vcpkg.exe")) {
-            $vcpkgRoot = "C:\vcpkg"
+          if ($env:VCPKG_ROOT -and (Test-Path "$env:VCPKG_ROOT\vcpkg.exe") -and (Test-Path "$env:VCPKG_ROOT\.git")) {
+            $vcpkgRoot = $env:VCPKG_ROOT
+            "using runner vcpkg at $vcpkgRoot"
+          } else {
+            $vcpkgRoot = "C:\vcpkg-ci"
             New-Item -ItemType Directory -Force $vcpkgRoot | Out-Null
             git -C $vcpkgRoot init -q
             git -C $vcpkgRoot remote add origin https://github.com/microsoft/vcpkg.git
@@ -50,9 +53,11 @@ jobs:
             git -C $vcpkgRoot checkout -q --detach FETCH_HEAD
             & "$vcpkgRoot\bootstrap-vcpkg.bat" -disableMetrics
             if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
-          } else {
-            $vcpkgRoot = $env:VCPKG_ROOT
-            "using runner vcpkg at $vcpkgRoot"
+          }
+
+          git -C $vcpkgRoot remote get-url origin 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            git -C $vcpkgRoot remote add origin https://github.com/microsoft/vcpkg.git
           }
 
           git -C $vcpkgRoot cat-file -e "$baseline^{commit}" 2>$null
