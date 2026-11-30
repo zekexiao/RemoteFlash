@@ -6,6 +6,7 @@
 #include <media/NdkMediaCodec.h>
 
 #include "remoteflash/reassembler.h"
+#include "sps_dimensions.h"
 
 struct ANativeWindow;
 
@@ -28,7 +29,8 @@ public:
 
     // (Re)configures the codec for output onto `window`. Must be restarted
     // from a key frame afterwards, like any decoder.
-    bool init(Codec codec, ANativeWindow* window);
+    bool init(Codec codec, sps::Dimensions size, ANativeWindow* window);
+    sps::Dimensions configuredSize() const { return configuredSize_; }
     void close();
     bool ready() const { return codec_ != nullptr; }
     Codec codec() const { return codecType_; }
@@ -62,6 +64,7 @@ public:
 private:
     AMediaCodec* codec_ = nullptr;
     Codec codecType_ = Codec::Hevc;
+    sps::Dimensions configuredSize_{};
     int width_ = 0;
     int height_ = 0;
     int pending_ = 0;

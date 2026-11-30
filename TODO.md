@@ -1,5 +1,9 @@
 # TODO
 
+## Android IME ordering on lossy connections
+
+- Preserve the order of text edits across reliable messages. If a composition update arrives before the characters it replaces, its backspace can delete existing remote text. Verify with a delayed first message and a later IME correction, including when the first message is retransmitted.
+
 ## Service-ization: secure desktop / pre-login control (approved design, not started)
 
 Goal: capture and input must work on the UAC prompt, the lock screen, the

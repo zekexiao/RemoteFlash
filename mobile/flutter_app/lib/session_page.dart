@@ -100,7 +100,6 @@ class _SessionPageState extends State<SessionPage> {
     // is awaited before navigation, so the control channel is already live.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       c.setQuality(_quality.bitrateMbps, _quality.fps);
-      c.pushClipboard();
     });
   }
 
@@ -691,8 +690,13 @@ class _SessionPageState extends State<SessionPage> {
                                             'rtt ${widget.controller.stats.rttMs.toStringAsFixed(1)} ms | '
                                             'dec ${widget.controller.stats.decodeMs.toStringAsFixed(1)} ms'
                                       : (widget.controller.stats.failReason != 0
-                                          ? sessionFailMessage(widget.controller.stats.failReason)
-                                          : '连接中断，正在重连…'),
+                                            ? sessionFailMessage(
+                                                widget
+                                                    .controller
+                                                    .stats
+                                                    .failReason,
+                                              )
+                                            : '连接中断，正在重连…'),
                                   style: const TextStyle(
                                     color: Color(0xFF40FF40),
                                     fontSize: 11,
@@ -772,6 +776,7 @@ class _SessionPageState extends State<SessionPage> {
                                   ),
                                   _zoomMenu(size),
                                   _qualityMenu(),
+                                  _clipboardMenu(),
                                   _barButton(
                                     '断开',
                                     widget.onDisconnect,
@@ -979,6 +984,34 @@ class _SessionPageState extends State<SessionPage> {
         ),
       ),
     );
+  }
+
+  Widget _clipboardMenu() {
+    return PopupMenuButton<VoidCallback>(
+      tooltip: '剪贴板',
+      onSelected: (action) => action(),
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: () => _showClipboardResult(c.copyRemoteClipboard()),
+          child: const Text('复制最近收到的远端文本到手机'),
+        ),
+        PopupMenuItem(
+          value: () => _showClipboardResult(c.sendPhoneClipboard()),
+          child: const Text('发送手机剪贴板文本到远端'),
+        ),
+      ],
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Icon(Icons.content_paste, size: 16),
+      ),
+    );
+  }
+
+  Future<void> _showClipboardResult(Future<String> result) async {
+    final message = await result;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Widget _qualityMenu() {

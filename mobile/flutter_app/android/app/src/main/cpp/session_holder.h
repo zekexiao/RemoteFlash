@@ -109,14 +109,18 @@ struct SessionHolder {
             if (!own)
                 continue;  // no surface yet; the stream restarts on a key frame
 
-            if (!decoder.ready() || decoder.codec() != in.codec) {
-                if (in.type != remoteflash::FrameType::Key || !decoder.init(in.codec, own)) {
+            const auto size = in.type == remoteflash::FrameType::Key
+                ? remoteflash::sps::dimensions(in.codec, in.data) : std::nullopt;
+            if (!decoder.ready() || decoder.codec() != in.codec ||
+                (size && *size != decoder.configuredSize())) {
+                if (!size || !decoder.init(in.codec, *size, own)) {
                     client.requestKeyFrame();
                     continue;
                 }
                 feedTimes.clear();
                 awaitingKey = false;
-                RF_LOGI("decoder initialized for codec %d", static_cast<int>(in.codec));
+                RF_LOGI("decoder initialized for codec %d at %dx%d", static_cast<int>(in.codec),
+                        size->width, size->height);
             }
 
             if (awaitingKey && in.type != remoteflash::FrameType::Key)

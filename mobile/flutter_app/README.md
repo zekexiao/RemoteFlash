@@ -1,5 +1,7 @@
 # remoteflash_flutter
 
+Requires Android 10 (API 29) or newer.
+
 A new Flutter project.
 
 ## Getting Started

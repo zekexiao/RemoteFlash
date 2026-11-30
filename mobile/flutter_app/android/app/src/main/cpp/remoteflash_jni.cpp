@@ -13,11 +13,24 @@
 
 #include "session_holder.h"
 
+#include <memory>
+
+std::shared_ptr<SessionHolder> acquireSession(void* handle);
 extern "C" {
+void* rf_create();
+void rf_destroy(void*);
+
+JNIEXPORT jlong JNICALL Java_com_remoteflash_remoteflash_1flutter_NativeBridge_createSession(JNIEnv*, jobject) {
+    return reinterpret_cast<jlong>(rf_create());
+}
+
+JNIEXPORT void JNICALL Java_com_remoteflash_remoteflash_1flutter_NativeBridge_destroySession(JNIEnv*, jobject, jlong handle) {
+    rf_destroy(reinterpret_cast<void*>(handle));
+}
 
 JNIEXPORT void JNICALL Java_com_remoteflash_remoteflash_1flutter_NativeBridge_setSurface(JNIEnv* env, jclass, jlong h,
                                                                             jobject surface) {
-    auto* s = rfHolder(static_cast<long long>(h));
+    auto s = acquireSession(reinterpret_cast<void*>(h));
     if (!s)
         return;
     ANativeWindow* win = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;

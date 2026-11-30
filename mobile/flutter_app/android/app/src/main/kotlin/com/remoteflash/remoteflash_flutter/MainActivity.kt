@@ -22,23 +22,34 @@ object NativeBridge {
         System.loadLibrary("remoteflash_jni")
     }
 
+    external fun createSession(): Long
+    external fun destroySession(handle: Long)
     external fun setSurface(handle: Long, surface: Surface?)
 }
 
 class MainActivity : FlutterActivity() {
     private var textureEntry: TextureRegistry.SurfaceTextureEntry? = null
     private var surface: Surface? = null
+    private var sessionHandle = 0L
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "remoteflash/bridge").setMethodCallHandler { call, result ->
             when (call.method) {
+                "createSession" -> {
+                    if (sessionHandle != 0L || isDestroyed || isFinishing) {
+                        result.error("unavailable", "activity cannot open a session", null)
+                    } else {
+                        sessionHandle = NativeBridge.createSession()
+                        result.success(sessionHandle)
+                    }
+                }
                 // Creates the external texture the decoder renders into and
                 // wires its Surface to the native session. Argument: session
                 // handle. Returns the Flutter texture id.
                 "createTexture" -> {
                     val handle = (call.arguments as? Number)?.toLong() ?: 0L
-                    if (handle == 0L) {
+                    if (handle == 0L || handle != sessionHandle) {
                         result.error("bad_handle", "session handle required", null)
                         return@setMethodCallHandler
                     }
@@ -51,12 +62,12 @@ class MainActivity : FlutterActivity() {
                     NativeBridge.setSurface(handle, surf)
                     result.success(entry.id())
                 }
-                "releaseTexture" -> {
-                    val handle = (call.arguments as? Number)?.toLong() ?: 0L
-                    if (handle != 0L)
-                        NativeBridge.setSurface(handle, null)
-                    releaseTexture()
-                    result.success(null)
+                "closeSession" -> {
+                    if ((call.arguments as? Number)?.toLong() == sessionHandle) {
+                        closeSession { result.success(null) }
+                    } else {
+                        result.success(null)
+                    }
                 }
                 "filesDir" -> result.success(filesDir.absolutePath)
                 // Keystore-backed AES-256-GCM for secrets at rest (recents
@@ -135,8 +146,23 @@ class MainActivity : FlutterActivity() {
         textureEntry = null
     }
 
-    override fun onDestroy() {
+    private fun closeSession(done: (() -> Unit)? = null) {
+        val handle = sessionHandle
+        sessionHandle = 0L
+        if (handle == 0L) {
+            done?.invoke()
+            return
+        }
+        NativeBridge.setSurface(handle, null)
         releaseTexture()
+        Thread {
+            NativeBridge.destroySession(handle)
+            if (done != null) runOnUiThread { done() }
+        }.start()
+    }
+
+    override fun onDestroy() {
+        closeSession()
         super.onDestroy()
     }
 }

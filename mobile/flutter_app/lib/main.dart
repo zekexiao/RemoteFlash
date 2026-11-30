@@ -65,7 +65,6 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
         _controller.setBackground(true);
       case AppLifecycleState.resumed:
         _controller.setBackground(false);
-        _controller.pushClipboard();
       default:
         break;
     }
@@ -234,7 +233,9 @@ class _HomeTabState extends State<HomeTab> {
       });
       return;
     }
-    final up = await widget.controller.waitConnected(const Duration(seconds: 15));
+    final up = await widget.controller.waitConnected(
+      const Duration(seconds: 15),
+    );
     if (!mounted) return;
     setState(() => _connecting = false);
     if (up) {

@@ -31,7 +31,7 @@ android {
 
     defaultConfig {
         applicationId = "com.remoteflash.remoteflash_flutter"
-        minSdk = 28
+        minSdk = 29
         ndk {
             abiFilters.clear()
             abiFilters.add("arm64-v8a")

@@ -9,7 +9,7 @@
 
 namespace remoteflash {
 
-bool MediaCodecDecoder::init(Codec codec, ANativeWindow* window) {
+bool MediaCodecDecoder::init(Codec codec, sps::Dimensions size, ANativeWindow* window) {
     close();
     const char* mime = codec == Codec::Hevc ? "video/hevc" : "video/avc";
     codec_ = AMediaCodec_createDecoderByType(mime);
@@ -19,10 +19,8 @@ bool MediaCodecDecoder::init(Codec codec, ANativeWindow* window) {
     }
     AMediaFormat* format = AMediaFormat_new();
     AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
-    // Canvas size hint only; the real dimensions arrive with
-    // INFO_OUTPUT_FORMAT_CHANGED once the parameter sets are parsed.
-    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, 3840);
-    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, 2160);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, size.width);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, size.height);
     // Low-latency decode is the whole point of this application.
     // NOTE: this flag was removed once as a discrimination test on the
     // emulator; the green-shift artifact persisted without it, and desktop
@@ -43,6 +41,7 @@ bool MediaCodecDecoder::init(Codec codec, ANativeWindow* window) {
         return false;
     }
     codecType_ = codec;
+    configuredSize_ = size;
     width_ = height_ = 0;
     pending_ = 0;
     return true;
@@ -54,6 +53,7 @@ void MediaCodecDecoder::close() {
         AMediaCodec_delete(codec_);
         codec_ = nullptr;
     }
+    configuredSize_ = {};
     width_ = height_ = 0;
     pending_ = 0;
 }
@@ -71,8 +71,12 @@ MediaCodecDecoder::FeedResult MediaCodecDecoder::decode(const CompleteFrame& in,
     // state and guarantee the same timeout on the very next frame, which is
     // exactly the reset loop this design avoids.
     const ssize_t idx = AMediaCodec_dequeueInputBuffer(codec_, 3000);
-    if (idx < 0)
+    if (idx == AMEDIACODEC_INFO_TRY_AGAIN_LATER)
         return FeedResult::Behind;
+    if (idx < 0) {
+        LOGE("dequeueInputBuffer failed: %zd", idx);
+        return FeedResult::Fatal;
+    }
     size_t cap = 0;
     uint8_t* buf = AMediaCodec_getInputBuffer(codec_, static_cast<size_t>(idx), &cap);
     if (!buf || cap < in.data.size()) {
@@ -87,7 +91,8 @@ MediaCodecDecoder::FeedResult MediaCodecDecoder::decode(const CompleteFrame& in,
         return FeedResult::Fatal;
     }
     ++pending_;
-    drain(onOutput);
+    if (!drain(onOutput))
+        return FeedResult::Fatal;
     return FeedResult::Fed;
 }
 
@@ -106,8 +111,10 @@ bool MediaCodecDecoder::drain(const std::function<void(uint64_t)>& onOutput) {
             }
             continue;
         }
-        if (out < 0)
-            return true;  // other transient infos (e.g. output buffers changed)
+        if (out < 0) {
+            LOGE("dequeueOutputBuffer failed: %zd", out);
+            return false;
+        }  // other transient infos (e.g. output buffers changed)
         // Rendering to the configured surface: no buffer data ever leaves
         // the GPU. The timestamp round-trips the capture clock.
         AMediaCodec_releaseOutputBuffer(codec_, static_cast<size_t>(out), true);

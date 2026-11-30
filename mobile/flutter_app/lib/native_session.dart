@@ -6,34 +6,72 @@
 import 'dart:async';
 import 'dart:ffi' as ffi;
 import 'dart:isolate';
+
 import 'package:ffi/ffi.dart' as pkgffi;
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-final ffi.DynamicLibrary _lib = ffi.DynamicLibrary.open('libremoteflash_jni.so');
+final ffi.DynamicLibrary _lib = ffi.DynamicLibrary.open(
+  'libremoteflash_jni.so',
+);
 
-typedef _cCreate = ffi.Pointer<ffi.Void> Function();
-typedef _dCreate = ffi.Pointer<ffi.Void> Function();
-typedef _cDestroy = ffi.Void Function(ffi.Pointer<ffi.Void>);
-typedef _dDestroy = void Function(ffi.Pointer<ffi.Void>);
-typedef _cStateDir = ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>);
-typedef _dStateDir = void Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>);
-typedef _cStart = ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>, ffi.Int32,
-    ffi.Pointer<pkgffi.Utf8>, ffi.Pointer<pkgffi.Utf8>, ffi.Pointer<pkgffi.Utf8>, ffi.Int32, ffi.Int32);
-typedef _dStart = int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>, int,
-    ffi.Pointer<pkgffi.Utf8>, ffi.Pointer<pkgffi.Utf8>, ffi.Pointer<pkgffi.Utf8>, int, int);
-typedef _cStop = ffi.Void Function(ffi.Pointer<ffi.Void>);
-typedef _dStop = void Function(ffi.Pointer<ffi.Void>);
-typedef _cMove = ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Double, ffi.Double);
+typedef _cStateDir = ffi.Void Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<pkgffi.Utf8>,
+);
+typedef _dStateDir = void Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<pkgffi.Utf8>,
+);
+typedef _cStart = ffi.Int32 Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<pkgffi.Utf8>,
+  ffi.Int32,
+  ffi.Pointer<pkgffi.Utf8>,
+  ffi.Pointer<pkgffi.Utf8>,
+  ffi.Pointer<pkgffi.Utf8>,
+  ffi.Int32,
+  ffi.Int32,
+);
+typedef _dStart = int Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<pkgffi.Utf8>,
+  int,
+  ffi.Pointer<pkgffi.Utf8>,
+  ffi.Pointer<pkgffi.Utf8>,
+  ffi.Pointer<pkgffi.Utf8>,
+  int,
+  int,
+);
+typedef _cMove = ffi.Void Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Double,
+  ffi.Double,
+);
 typedef _dMove = void Function(ffi.Pointer<ffi.Void>, double, double);
-typedef _cButton = ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Int32, ffi.Int32, ffi.Double, ffi.Double);
-typedef _dButton = void Function(ffi.Pointer<ffi.Void>, int, int, double, double);
+typedef _cButton = ffi.Void Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Int32,
+  ffi.Int32,
+  ffi.Double,
+  ffi.Double,
+);
+typedef _dButton = void Function(
+  ffi.Pointer<ffi.Void>,
+  int,
+  int,
+  double,
+  double,
+);
 typedef _cWheel = ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Int32);
 typedef _dWheel = void Function(ffi.Pointer<ffi.Void>, int);
 typedef _cKey = ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Int32, ffi.Int32);
 typedef _dKey = void Function(ffi.Pointer<ffi.Void>, int, int);
-typedef _cText = ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>);
+typedef _cText = ffi.Void Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<pkgffi.Utf8>,
+);
 typedef _dText = void Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>);
 typedef _cCfg = ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Int32, ffi.Int32);
 typedef _dCfg = void Function(ffi.Pointer<ffi.Void>, int, int);
@@ -41,36 +79,55 @@ typedef _cFetchClip = ffi.Pointer<pkgffi.Utf8> Function(ffi.Pointer<ffi.Void>);
 typedef _dFetchClip = ffi.Pointer<pkgffi.Utf8> Function(ffi.Pointer<ffi.Void>);
 typedef _cFreeStr = ffi.Void Function(ffi.Pointer<pkgffi.Utf8>);
 typedef _dFreeStr = void Function(ffi.Pointer<pkgffi.Utf8>);
-typedef _cStats = ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Int64>);
+typedef _cStats = ffi.Int32 Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Int64>,
+);
 typedef _dStats = int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Int64>);
 typedef _cState = ffi.Int32 Function(ffi.Pointer<ffi.Void>);
 typedef _dState = int Function(ffi.Pointer<ffi.Void>);
 typedef _cKeyReq = ffi.Void Function(ffi.Pointer<ffi.Void>);
 typedef _dKeyReq = void Function(ffi.Pointer<ffi.Void>);
 
-final _create = _lib.lookupFunction<_cCreate, _dCreate>('rf_create');
-final _destroy = _lib.lookupFunction<_cDestroy, _dDestroy>('rf_destroy');
-final _setStateDir = _lib.lookupFunction<_cStateDir, _dStateDir>('rf_set_state_dir');
+final _setStateDir = _lib.lookupFunction<_cStateDir, _dStateDir>(
+  'rf_set_state_dir',
+);
 final _start = _lib.lookupFunction<_cStart, _dStart>('rf_start');
-final _stop = _lib.lookupFunction<_cStop, _dStop>('rf_stop');
 final _move = _lib.lookupFunction<_cMove, _dMove>('rf_mouse_move');
 final _button = _lib.lookupFunction<_cButton, _dButton>('rf_mouse_button');
 final _wheel = _lib.lookupFunction<_cWheel, _dWheel>('rf_wheel');
 final _key = _lib.lookupFunction<_cKey, _dKey>('rf_key');
 final _postText = _lib.lookupFunction<_cText, _dText>('rf_post_text');
 final _setConfig = _lib.lookupFunction<_cCfg, _dCfg>('rf_set_config');
-final _postClip = _lib.lookupFunction<_cText, _dText>('rf_post_clipboard');
-final _fetchClip = _lib.lookupFunction<_cFetchClip, _dFetchClip>('rf_fetch_clipboard');
+final _postClip = _lib
+    .lookupFunction<
+      ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>),
+      int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<pkgffi.Utf8>)
+    >('rf_post_clipboard');
+final _fetchClip = _lib.lookupFunction<_cFetchClip, _dFetchClip>(
+  'rf_fetch_clipboard',
+);
 final _freeStr = _lib.lookupFunction<_cFreeStr, _dFreeStr>('rf_free_string');
 final _fillStats = _lib.lookupFunction<_cStats, _dStats>('rf_fill_stats');
 final _state = _lib.lookupFunction<_cState, _dState>('rf_state');
-final _requestKeyFrame = _lib.lookupFunction<_cKeyReq, _dKeyReq>('rf_request_key_frame');
+final _requestKeyFrame = _lib.lookupFunction<_cKeyReq, _dKeyReq>(
+  'rf_request_key_frame',
+);
 
-// rf_start blocks on getaddrinfo and rf_stop/rf_destroy join threads, so
-// they must not run on the UI isolate. These are top-level on purpose: the
-// isolate closure may capture only sendable primitives, never `this`.
-Future<bool> _startOffThread(int addr, String host, int port, String password, String relay, String id,
-    bool forceRelay, int caps, String? stateDir) {
+// rf_start blocks on getaddrinfo, so it must not run on the UI isolate.
+// This is top-level on purpose: the isolate closure may capture only
+// sendable primitives, never `this`.
+Future<bool> _startOffThread(
+  int addr,
+  String host,
+  int port,
+  String password,
+  String relay,
+  String id,
+  bool forceRelay,
+  int caps,
+  String? stateDir,
+) {
   return Isolate.run(() {
     final h = ffi.Pointer<ffi.Void>.fromAddress(addr);
     final hostP = host.toNativeUtf8();
@@ -82,21 +139,15 @@ Future<bool> _startOffThread(int addr, String host, int port, String password, S
       stateDirP = stateDir.toNativeUtf8();
       _setStateDir(h, stateDirP);
     }
-    final ok = _start(h, hostP, port, passP, relayP, idP, forceRelay ? 1 : 0, caps) != 0;
+    final ok =
+        _start(h, hostP, port, passP, relayP, idP, forceRelay ? 1 : 0, caps) !=
+        0;
     if (stateDirP != null) pkgffi.malloc.free(stateDirP);
     pkgffi.malloc.free(hostP);
     pkgffi.malloc.free(passP);
     pkgffi.malloc.free(relayP);
     pkgffi.malloc.free(idP);
     return ok;
-  });
-}
-
-Future<void> _stopOffThread(int addr) {
-  return Isolate.run(() {
-    final h = ffi.Pointer<ffi.Void>.fromAddress(addr);
-    _stop(h);
-    _destroy(h);
   });
 }
 
@@ -137,6 +188,7 @@ class SessionController extends ChangeNotifier {
   Timer? _poll;
   ffi.Pointer<ffi.Int64>? _statsBuf;
   Future<void>? _stopping;
+  int _generation = 0;
   int textureId = -1;
   final stats = SessionStats();
   String? _lastClip;
@@ -145,30 +197,53 @@ class SessionController extends ChangeNotifier {
 
   bool get active => _h != ffi.nullptr;
 
-  Future<bool> start(String host, int port, String password, String relay, String id, bool forceRelay) async {
-    await stop();
-    final h = _create();
-    int caps = 0;
+  Future<bool> start(
+    String host,
+    int port,
+    String password,
+    String relay,
+    String id,
+    bool forceRelay,
+  ) async {
+    final stopped = stop();
+    final generation = _generation;
+    await stopped;
+    if (generation != _generation) return false;
+    int? address;
     try {
-      caps = await _bridge.invokeMethod<int>('queryCodecCaps') ?? 0;
-    } catch (_) {}
-    String? stateDir;
-    try {
+      final caps = await _bridge.invokeMethod<int>('queryCodecCaps') ?? 0;
       final dir = await _bridge.invokeMethod<String>('filesDir');
-      if (dir != null && dir.isNotEmpty) stateDir = dir;
-    } catch (_) {}
-    final ok = await _startOffThread(h.address, host, port, password, relay, id, forceRelay, caps, stateDir);
-    if (!ok) {
-      await _stopOffThread(h.address);
+      if (generation != _generation) return false;
+      address = await _bridge.invokeMethod<int>('createSession');
+      if (address == null || address == 0) return false;
+      final idTexture = await _bridge.invokeMethod<int>(
+        'createTexture',
+        address,
+      );
+      if (idTexture == null || idTexture < 0 || generation != _generation) {
+        return false;
+      }
+      if (!await _startOffThread(
+        address,
+        host,
+        port,
+        password,
+        relay,
+        id,
+        forceRelay,
+        caps,
+        dir,
+      )) {
+        return false;
+      }
+      if (generation != _generation) return false;
+      _h = ffi.Pointer<ffi.Void>.fromAddress(address);
+      textureId = idTexture;
+      address = null;
+    } on PlatformException {
       return false;
-    }
-    _h = h;
-    // Wire the decoder surface: the platform side creates the external
-    // texture and hands its Surface to native; we render the texture id.
-    try {
-      textureId = await _bridge.invokeMethod<int>('createTexture', h.address) ?? -1;
-    } catch (_) {
-      textureId = -1;
+    } finally {
+      if (address != null) await _closePlatformSession(address);
     }
     _statsBuf = pkgffi.calloc<ffi.Int64>(18);
     _poll = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -186,11 +261,6 @@ class SessionController extends ChangeNotifier {
       stats.decodeMs = decoded > 0 ? decodeTimeSum / decoded / 1000.0 : 0;
       stats.connected = v[16] == 1;
       stats.failReason = v[17];
-      final t = fetchClipboard();
-      if (t != null && t != _lastClip) {
-        _lastClip = t;
-        Clipboard.setData(ClipboardData(text: t));
-      }
       notifyListeners();
     });
     return true;
@@ -213,7 +283,16 @@ class SessionController extends ChangeNotifier {
     }
   }
 
+  Future<void> _closePlatformSession(int address) async {
+    try {
+      await _bridge.invokeMethod<void>('closeSession', address);
+    } on MissingPluginException {
+      // The Activity owns teardown when the engine has already detached.
+    }
+  }
+
   Future<void> stop() {
+    ++_generation;
     if (_stopping != null) return _stopping!;
     final h = _h;
     _h = ffi.nullptr;
@@ -237,10 +316,7 @@ class SessionController extends ChangeNotifier {
     }
     final fut = () async {
       try {
-        try {
-          await _bridge.invokeMethod('releaseTexture', h.address);
-        } catch (_) {}
-        await _stopOffThread(h.address);
+        await _closePlatformSession(h.address);
       } finally {
         resetState();
         _stopping = null;
@@ -280,7 +356,11 @@ class SessionController extends ChangeNotifier {
     // The host treats 0 as "leave unchanged", so the unlimited presets are
     // sent as ceilings high enough to never bite.
     if (active) {
-      _setConfig(_h, bitrateMbps == 0 ? 100 : bitrateMbps, fps == 0 ? 240 : fps);
+      _setConfig(
+        _h,
+        bitrateMbps == 0 ? 100 : bitrateMbps,
+        fps == 0 ? 240 : fps,
+      );
     }
   }
 
@@ -292,38 +372,59 @@ class SessionController extends ChangeNotifier {
     if (bg) {
       _setConfig(_h, 1, 5);
     } else {
-      _setConfig(_h, _qualityBitrate == 0 ? 100 : _qualityBitrate, _qualityFps == 0 ? 240 : _qualityFps);
+      _setConfig(
+        _h,
+        _qualityBitrate == 0 ? 100 : _qualityBitrate,
+        _qualityFps == 0 ? 240 : _qualityFps,
+      );
       _requestKeyFrame(_h);
     }
   }
 
-  String? fetchClipboard() {
-    if (!active) return null;
+  bool get _clipboardConnected => active && (_state(_h) & 1) != 0;
+
+  Future<String> copyRemoteClipboard() async {
+    if (!_clipboardConnected) return '会话未连接';
     final p = _fetchClip(_h);
-    if (p == ffi.nullptr) return null;
-    final s = p.toDartString();
-    _freeStr(p);
-    return s;
-  }
-
-  /// Pushes the device clipboard to the host when it changed since the last
-  /// sync in either direction.
-  Future<void> pushClipboard() async {
-    if (!active) return;
-    try {
-      final data = await Clipboard.getData(Clipboard.kTextPlain);
-      final text = data?.text;
-      if (text != null && text.isNotEmpty && text != _lastClip) {
-        _lastClip = text;
-        postClipboard(text);
+    if (p != ffi.nullptr) {
+      try {
+        _lastClip = p.toDartString();
+      } finally {
+        _freeStr(p);
       }
-    } catch (_) {}
+    }
+    final text = _lastClip;
+    if (text == null || text.isEmpty) return '尚未收到文本，请先在远端复制文本';
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      return '已复制到手机剪贴板';
+    } on PlatformException {
+      return '无法写入手机剪贴板';
+    }
   }
 
-  void postClipboard(String text) {
-    if (!active) return;
+  Future<String> sendPhoneClipboard() async {
+    if (!_clipboardConnected) return '会话未连接';
+    final session = _poll;
+    final ClipboardData? data;
+    try {
+      data = await Clipboard.getData(Clipboard.kTextPlain);
+    } on PlatformException {
+      return '无法读取手机剪贴板';
+    }
+    if (session != _poll || !_clipboardConnected) return '会话已变更，已取消发送';
+    final text = data?.text;
+    if (text == null || text.isEmpty) return '手机剪贴板中没有文本';
+    if (text.contains('\u0000')) return '无法发送含空字符的文本';
     final p = text.toNativeUtf8();
-    _postClip(_h, p);
-    pkgffi.malloc.free(p);
+    try {
+      return switch (_postClip(_h, p)) {
+        1 => '文本已加入发送队列',
+        -1 => '文本超过剪贴板传输上限（56 KiB）',
+        _ => '会话未连接',
+      };
+    } finally {
+      pkgffi.malloc.free(p);
+    }
   }
 }
