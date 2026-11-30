@@ -49,12 +49,15 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+; The service is what makes pre-login, lock-screen and UAC control work. It
+; needs a machine-wide (elevated) install, so it is only offered there.
+Name: "installservice"; Description: "Install the background service (remote control at logon, lock screen and UAC prompts)"; Flags: unchecked; Check: IsAdminInstallMode
 
 [Files]
 ; The whole portable layout: Qt DLLs, plugins, qml/ module tree, ffmpeg/sodium DLLs.
 ; Test binaries and relay servers are Linux/Docker concerns and never ship on Windows.
 Source: "{#BinDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion; \
-  Excludes: "*.txt,*.log,*.err,*.out,remoteflash_tests.exe,remoteflash_master.exe,remoteflash_forwarder.exe,vc_redist.x64.exe,*.ilk,*.pdb"
+  Excludes: "*.txt,*.log,*.err,*.out,remoteflash_tests.exe,remoteflash_master.exe,remoteflash_forwarder.exe,vc_redist.x64.exe,*.ilk,*.pdb,*.old"
 #if FileExists(BinDir + "\vc_redist.x64.exe")
 Source: "{#BinDir}\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 #endif
@@ -69,4 +72,31 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\remoteflash.exe"; Tasks: desk
 ; vc_redist is idempotent: /install on a present runtime is a fast no-op repair.
 Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing Visual C++ runtime..."; Flags: waituntilterminated
 #endif
+; Must run before the service is started: the service launches the host as
+; SYSTEM with state in %ProgramData%, and preserves the installing user's
+; device id / identity key / temporary password if they exist.
+Filename: "{app}\remoteflash_service.exe"; Parameters: "--install"; StatusMsg: "Installing RemoteFlash service..."; Flags: runhidden waituntilterminated; Tasks: installservice
 Filename: "{app}\remoteflash.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; Removes the service before the files disappear. The state directory stays:
+; it holds the device identity and the password across reinstalls.
+Filename: "{app}\remoteflash_service.exe"; Parameters: "--uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveRemoteFlashService"
+
+[Code]
+procedure StopServiceBeforeInstall();
+var
+  ResultCode: Integer;
+begin
+  // An upgrade must be able to replace the service binary and its running host;
+  // the installer re-registers and restarts the service afterwards.
+  if FileExists(ExpandConstant('{app}\remoteflash_service.exe')) then
+    Exec(ExpandConstant('{app}\remoteflash_service.exe'), '--uninstall', '', SW_HIDE,
+         ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    StopServiceBeforeInstall();
+end;

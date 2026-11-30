@@ -16,12 +16,14 @@
 #include <vector>
 
 #include "clipboard_sync.h"
+#include "desktop.h"
 #include "device_id.h"
 #include "host_network.h"
 #include "input_inject.h"
 #include "passwords.h"
 #include "platform/media.h"
 #include "platform/windows/windows_media.h"
+#include "state_dir.h"
 
 #include <iostream>
 #include "shared_state.h"
@@ -58,6 +60,7 @@ struct Options {
     std::string tempPasswordMode;
     std::string relay;
     std::string id;
+    std::string stateDir;
     bool forceRelay = false;
 };
 
@@ -91,6 +94,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
             o.relay = argv[++i];
         else if (a == "--id" && v)
             o.id = argv[++i];
+        else if (a == "--state-dir" && v)
+            o.stateDir = argv[++i];
         else if (a == "--no-adaptive")
             o.adaptive = false;
         else if (a == "--force-relay")
@@ -368,6 +373,11 @@ struct HostPipeline {
             lastFrame.reset();
             encoder->close();
             converter->reset();
+            // A desktop switch (lock screen, UAC) invalidates the duplication
+            // object; the thread must be attached to the new input desktop
+            // before it can duplicate it. Failures keep the old desktop for a
+            // per-user host, which is the pre-service behaviour.
+            followInputDesktopNow();
             if (!capture->restart()) {
                 Sleep(200);
                 return false;
@@ -545,11 +555,20 @@ struct HostPipeline {
 int main(int argc, char** argv) {
     Options opt;
     if (!parseArgs(argc, argv, opt)) {
-        remoteflash::log::error("usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] [--relay host[:port]] [--force-relay] [--no-adaptive]\n");
+        remoteflash::log::error("usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] [--relay host[:port]] [--state-dir dir] [--force-relay] [--no-adaptive]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    remoteflash::log::init("host");
+    std::filesystem::path logDir;
+    if (!opt.stateDir.empty()) {
+        // Service mode: persistent state lives in a machine-wide directory the
+        // service has already restricted to SYSTEM + Administrators. The host
+        // runs as SYSTEM, so it must not rely on a per-user %APPDATA%.
+        remoteflash::state::setDir(opt.stateDir);
+        remoteflash::state::hardenAcl(remoteflash::state::dir());
+        logDir = std::filesystem::path(opt.stateDir) / "logs";
+    }
+    remoteflash::log::init("host", logDir);
     if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
         SetProcessDPIAware();
     SetConsoleCtrlHandler(onConsoleCtrl, TRUE);

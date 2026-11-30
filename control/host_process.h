@@ -6,10 +6,13 @@
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
+class ServiceLink;
+
 class HostProcess : public QObject {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
+    Q_PROPERTY(bool serviceMode READ serviceMode NOTIFY serviceModeChanged)
     Q_PROPERTY(bool available READ available NOTIFY executablePathChanged)
     Q_PROPERTY(QString executablePath READ executablePath WRITE setExecutablePath NOTIFY executablePathChanged)
     Q_PROPERTY(QString resolvedExecutablePath READ resolvedExecutablePath NOTIFY executablePathChanged)
@@ -25,7 +28,10 @@ public:
     ~HostProcess() override;
 
     bool running() const { return running_; }
-    bool available() const { return !resolveExecutable().isEmpty(); }
+    bool available() const;
+    // True when the host is owned by remoteflash_service.exe: closing the
+    // control center does not stop sharing in that mode.
+    bool serviceMode() const { return serviceMode_; }
     QString executablePath() const { return executableOverride_; }
     void setExecutablePath(const QString& path);
     QString resolvedExecutablePath() const { return resolveExecutable(); }
@@ -55,6 +61,7 @@ public:
 
 signals:
     void runningChanged();
+    void serviceModeChanged();
     void executablePathChanged();
     void relayStateChanged();
     void deviceIdChanged();
@@ -85,6 +92,14 @@ private:
     Config makeConfig(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
                       const QString& permanentPassword, const QString& relay, bool forceRelay, int tempPasswordMode) const;
     bool launch(const Config& config);
+    // Service mode: the host belongs to remoteflash-service.exe, which owns the
+    // process and the lifetime. These send the same commands the stdin channel
+    // used to carry and consume the same output lines through the pipe.
+    bool startServiceMode(const Config& config);
+    void sendServiceCommand(const QString& line);
+    void handleServiceLine(const QString& line);
+    void handleServiceEvent(const QString& value);
+    void attachService();
     void gracefulStop();
     QString resolveExecutable() const;
     void appendLog(const QString& line);
@@ -100,6 +115,9 @@ private:
     QTimer restartTimer_;
     QTimer killTimer_;
     QTimer stableTimer_;
+    QTimer serviceWatchTimer_;
+    ServiceLink* service_ = nullptr;
+    bool serviceMode_ = false;
     QString executableOverride_;
     QString password_;
     QString deviceId_;

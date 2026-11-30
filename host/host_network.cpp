@@ -16,6 +16,7 @@
 
 #include "clipboard_sync.h"
 #include "cursor_shape.h"
+#include "desktop.h"
 #include "device_id.h"
 #include "file_receiver.h"
 #include "input_inject.h"
@@ -1404,6 +1405,10 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
             sendRegistration();
             sendPunch();
             sendBind();
+            // Input injection and cursor polling are desktop-scoped: on the
+            // lock/UAC desktop this thread has to be attached to it or every
+            // SendInput silently lands nowhere. Throttled internally.
+            followInputDesktop();
             pollCursor();
 
             if (pendingPairOffer) {

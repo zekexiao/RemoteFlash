@@ -10,21 +10,16 @@
 
 #include "remoteflash/crypto.h"
 #include "remoteflash/relay_protocol.h"
+#include "state_dir.h"
 
 using namespace remoteflash;
 
 std::string deviceIdPath() {
-    const char* appdata = std::getenv("APPDATA");
-    if (!appdata)
-        return {};
-    return std::string(appdata) + "\\remoteflash\\device.id";
+    return remoteflash::state::file("device.id");
 }
 
 static std::string identityKeyPath() {
-    const char* appdata = std::getenv("APPDATA");
-    if (!appdata)
-        return {};
-    return std::string(appdata) + "\\remoteflash\\identity.key";
+    return remoteflash::state::file("identity.key");
 }
 
 bool loadOrCreateIdentityKey(uint8_t pk[32], uint8_t sk[64]) {

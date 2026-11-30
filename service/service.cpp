@@ -1,0 +1,973 @@
+#include "service.h"
+
+#include <sddl.h>
+#include <userenv.h>
+#include <wincrypt.h>
+#include <wtsapi32.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+#include "remoteflash/clock.h"
+#include "remoteflash/log.h"
+#include "state_dir.h"
+
+namespace remoteflash::service {
+
+namespace {
+
+constexpr int kBackoffs[] = {1, 2, 4, 8, 16, 30};
+constexpr size_t kBackoffCount = sizeof(kBackoffs) / sizeof(kBackoffs[0]);
+constexpr size_t kLogRingLines = 300;
+constexpr size_t kClientQueueLimit = 2000;
+constexpr uint64_t kStableRunUs = 60'000'000;
+
+std::wstring widen(const std::string& text) {
+    if (text.empty())
+        return {};
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), needed);
+    return out;
+}
+
+bool enablePrivilege(const wchar_t* name) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token))
+        return false;
+    LUID luid{};
+    bool ok = false;
+    if (LookupPrivilegeValueW(nullptr, name, &luid)) {
+        TOKEN_PRIVILEGES tp{};
+        tp.PrivilegeCount = 1;
+        tp.Privileges[0].Luid = luid;
+        tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        ok = AdjustTokenPrivileges(token, FALSE, &tp, sizeof(tp), nullptr, nullptr) != FALSE &&
+             GetLastError() == ERROR_SUCCESS;
+    }
+    CloseHandle(token);
+    return ok;
+}
+
+std::string trimLine(std::string line) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
+        line.pop_back();
+    return line;
+}
+
+// Named-pipe instances must be opened overlapped: a synchronous handle
+// serializes I/O, so the reader's pending ReadFile makes the writer's WriteFile
+// fail with ERROR_NO_DATA (232) - full duplex needs FILE_FLAG_OVERLAPPED.
+// Each thread owns one completion event and has at most one operation in
+// flight, so waiting on the event is unambiguous even with a pending read and
+// a write on the same handle.
+class PipeOp {
+public:
+    PipeOp() : event_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) { overlapped_.hEvent = event_; }
+    ~PipeOp() {
+        if (event_)
+            CloseHandle(event_);
+    }
+    PipeOp(const PipeOp&) = delete;
+    PipeOp& operator=(const PipeOp&) = delete;
+
+    // The OVERLAPPED carries system-maintained state; every new operation needs
+    // a clean one (with our event kept).
+    OVERLAPPED& overlapped() {
+        const HANDLE event = overlapped_.hEvent;
+        overlapped_ = OVERLAPPED{};
+        overlapped_.hEvent = event;
+        return overlapped_;
+    }
+
+    bool run(HANDLE pipe, BOOL ok, DWORD& bytes) {
+        lastError_ = ERROR_SUCCESS;
+        if (ok)
+            return true;
+        lastError_ = GetLastError();
+        if (lastError_ != ERROR_IO_PENDING)
+            return false;
+        if (WaitForSingleObject(event_, INFINITE) != WAIT_OBJECT_0) {
+            lastError_ = GetLastError();
+            return false;
+        }
+        if (!GetOverlappedResult(pipe, &overlapped_, &bytes, FALSE)) {
+            lastError_ = GetLastError();
+            return false;
+        }
+        return true;
+    }
+
+    DWORD error() const { return lastError_; }
+
+private:
+    HANDLE event_ = nullptr;
+    OVERLAPPED overlapped_{};
+    DWORD lastError_ = ERROR_SUCCESS;
+};
+
+// The event protocol is "@event <name> [value]"; the service keeps the last
+// value per name so a control center that connects later still sees the
+// current password, device id and state without replaying stale transitions.
+void updateEvent(std::vector<std::pair<std::string, std::string>>& events, const std::string& line) {
+    const std::string body = line.substr(std::strlen(remoteflash::log::kEventPrefix));
+    const size_t split = body.find(' ');
+    const std::string name = split == std::string::npos ? body : body.substr(0, split);
+    const std::string value = split == std::string::npos ? std::string() : body.substr(split + 1);
+    for (auto& [n, v] : events) {
+        if (n == name) {
+            v = value;
+            return;
+        }
+    }
+    events.emplace_back(name, value);
+}
+
+}  // namespace
+
+PipeClient::~PipeClient() {
+    {
+        std::lock_guard lk(m);
+        closing = true;
+    }
+    cv.notify_all();
+    if (pipe) {
+        CancelIoEx(pipe, nullptr);
+        DisconnectNamedPipe(pipe);
+    }
+    if (reader.joinable())
+        reader.join();
+    if (writer.joinable())
+        writer.join();
+    if (pipe)
+        CloseHandle(pipe);
+}
+
+ServiceRuntime::ServiceRuntime() = default;
+
+ServiceRuntime::~ServiceRuntime() {
+    requestStop();
+    if (acceptThread_.joinable())
+        acceptThread_.join();
+    closeAllClients();
+    stopHost(false);
+    if (wake_)
+        CloseHandle(wake_);
+    if (pipeSd_)
+        LocalFree(pipeSd_);
+}
+
+bool ServiceRuntime::start(std::string& error) {
+    if (remoteflash::state::overrideDir().empty())
+        remoteflash::state::setDir(kDefaultStateDir);
+    stateDir_ = remoteflash::state::dir();
+    if (stateDir_.empty()) {
+        error = "state directory unavailable";
+        return false;
+    }
+    remoteflash::state::hardenAcl(stateDir_);
+
+    wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!wake_) {
+        error = "CreateEvent failed";
+        return false;
+    }
+
+    loadConfig();
+    permanent_ = loadPermanent();
+
+    // SYSTEM + Administrators full control. Deliberately not Interactive: the
+    // pipe can start a SYSTEM screen-capture/input host and exposes the
+    // temporary password, so a standard local user must not be able to drive
+    // it. The control center therefore needs elevation to manage the service;
+    // without the service, portable mode still works unreleased. The pipe is
+    // local only (PIPE_REJECT_REMOTE_CLIENTS).
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;GA;;;SY)(A;;GA;;;BA)", SDDL_REVISION_1, &pipeSd_, nullptr)) {
+        error = "pipe security descriptor failed";
+        return false;
+    }
+
+    acceptThread_ = std::thread(&ServiceRuntime::acceptLoop, this);
+    remoteflash::log::info("service: state dir %s, wanted %d\n", stateDir_.c_str(), cfg_.wanted ? 1 : 0);
+    return true;
+}
+
+void ServiceRuntime::requestStop() {
+    stop_ = true;
+    if (wake_)
+        SetEvent(wake_);
+    {
+        std::lock_guard lk(acceptMutex_);
+        if (acceptPipe_)
+            DisconnectNamedPipe(acceptPipe_);
+    }
+}
+
+void ServiceRuntime::notify() {
+    if (wake_)
+        SetEvent(wake_);
+}
+
+void ServiceRuntime::run() {
+    // The first reconcile is immediate: a service that was already wanted keeps
+    // the host running across SCM restarts and reboots (pre-login control).
+    for (;;) {
+        WaitForSingleObject(wake_, 500);
+        if (stop_)
+            break;
+        std::deque<std::string> commands;
+        {
+            std::lock_guard lk(commandsMutex_);
+            commands.swap(commands_);
+        }
+        for (const std::string& line : commands)
+            handleCommand(line);
+        reapClients();
+        reconcile();
+    }
+
+    stopHost(true);
+    closeAllClients();
+    {
+        std::lock_guard lk(acceptMutex_);
+        if (acceptPipe_)
+            DisconnectNamedPipe(acceptPipe_);
+    }
+    if (acceptThread_.joinable())
+        acceptThread_.join();
+    remoteflash::log::info("service: stopped\n");
+}
+
+// ---------------------------------------------------------------------------
+// Pipe broker
+// ---------------------------------------------------------------------------
+
+void ServiceRuntime::acceptLoop() {
+    for (;;) {
+        if (stop_)
+            return;
+        SECURITY_ATTRIBUTES sa{sizeof(sa), pipeSd_, FALSE};
+        HANDLE pipe = CreateNamedPipeW(kPipePath, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                       PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
+                                           PIPE_REJECT_REMOTE_CLIENTS,
+                                       PIPE_UNLIMITED_INSTANCES, 1 << 16, 1 << 16, 0, &sa);
+        if (!pipe) {
+            if (stop_)
+                return;
+            Sleep(500);
+            continue;
+        }
+        {
+            std::lock_guard lk(acceptMutex_);
+            acceptPipe_ = pipe;
+        }
+        OVERLAPPED connectOv{};
+        BOOL connected = ConnectNamedPipe(pipe, &connectOv);
+        DWORD error = connected ? ERROR_SUCCESS : GetLastError();
+        if (!connected && error == ERROR_IO_PENDING) {
+            DWORD ignored = 0;
+            error = GetOverlappedResult(pipe, &connectOv, &ignored, TRUE) ? ERROR_SUCCESS : GetLastError();
+        }
+        {
+            std::lock_guard lk(acceptMutex_);
+            acceptPipe_ = nullptr;
+        }
+        if (stop_) {
+            CloseHandle(pipe);
+            return;
+        }
+        if (error == ERROR_PIPE_CONNECTED)
+            error = ERROR_SUCCESS;
+        if (error != ERROR_SUCCESS) {
+            CloseHandle(pipe);
+            Sleep(100);
+            continue;
+        }
+
+        auto client = std::make_unique<PipeClient>();
+        client->id = nextClientId_++;
+        client->pipe = pipe;
+        PipeClient* raw = client.get();
+        {
+            std::lock_guard lk(clientsMutex_);
+            clients_.push_back(std::move(client));
+        }
+        DWORD session = 0;
+        ProcessIdToSessionId(GetCurrentProcessId(), &session);
+        remoteflash::log::info("service: control center connected (pipe client %llu)\n",
+                               static_cast<unsigned long long>(raw->id));
+        raw->writer = std::thread(&ServiceRuntime::clientWriter, this, raw);
+        raw->reader = std::thread(&ServiceRuntime::clientReader, this, raw);
+        sendSnapshot(raw);
+    }
+}
+
+void ServiceRuntime::clientReader(PipeClient* client) {
+    std::string pending;
+    char buffer[4096];
+    PipeOp op;
+    for (;;) {
+        DWORD count = 0;
+        const BOOL ok = ReadFile(client->pipe, buffer, sizeof(buffer), &count, &op.overlapped());
+        if (!op.run(client->pipe, ok, count) || count == 0)
+            break;
+        pending.append(buffer, count);
+        for (;;) {
+            const size_t end = pending.find('\n');
+            if (end == std::string::npos)
+                break;
+            std::string line = trimLine(pending.substr(0, end));
+            pending.erase(0, end + 1);
+            if (!line.empty()) {
+                std::lock_guard lk(commandsMutex_);
+                commands_.push_back(std::move(line));
+            }
+        }
+        if (pending.size() > 64 * 1024)
+            pending.clear();
+        if (wake_)
+            SetEvent(wake_);
+    }
+    dropClient(client);
+}
+
+void ServiceRuntime::clientWriter(PipeClient* client) {
+    PipeOp op;
+    for (;;) {
+        std::string line;
+        {
+            std::unique_lock lk(client->m);
+            client->cv.wait(lk, [client] { return client->closing || !client->queue.empty(); });
+            if (client->closing)
+                return;
+            line = std::move(client->queue.front());
+            client->queue.pop_front();
+        }
+        DWORD written = 0;
+        const BOOL ok = WriteFile(client->pipe, line.data(), static_cast<DWORD>(line.size()), &written,
+                                  &op.overlapped());
+        if (!op.run(client->pipe, ok, written) || written != line.size()) {
+            remoteflash::log::info("service: pipe write failed (err %lu)\n", op.error());
+            return;
+        }
+    }
+}
+
+void ServiceRuntime::enqueueLocked(PipeClient* client, const std::string& line) {
+    bool overflow = false;
+    {
+        std::lock_guard lk(client->m);
+        if (client->closing)
+            return;
+        if (client->queue.size() >= kClientQueueLimit) {
+            client->closing = true;
+            overflow = true;
+        } else {
+            std::string framed = line;
+            framed.push_back('\n');
+            client->queue.push_back(std::move(framed));
+        }
+    }
+    if (overflow) {
+        // A client that cannot drain its queue is broken; dropping it is
+        // better than letting host output buffer without bound.
+        client->cv.notify_all();
+        if (client->pipe)
+            DisconnectNamedPipe(client->pipe);
+        return;
+    }
+    client->cv.notify_one();
+}
+
+void ServiceRuntime::broadcast(const std::string& line) {
+    std::lock_guard lk(clientsMutex_);
+    for (const auto& client : clients_)
+        enqueueLocked(client.get(), line);
+}
+
+void ServiceRuntime::sendSnapshot(PipeClient* client) {
+    std::lock_guard out(outputMutex_);
+    std::lock_guard clients(clientsMutex_);
+    for (const auto& line : logRing_)
+        enqueueLocked(client, line);
+    for (const auto& [name, value] : lastEvents_)
+        enqueueLocked(client, value.empty() ? "@event " + name : "@event " + name + " " + value);
+    const char* state = hostRunning_ ? "running" : (cfg_.wanted ? "starting" : "stopped");
+    enqueueLocked(client, std::string("@event service ") + state);
+}
+
+void ServiceRuntime::dropClient(PipeClient* client) {
+    remoteflash::log::info("service: dropping pipe client %llu\n",
+                           static_cast<unsigned long long>(client->id));
+    {
+        std::lock_guard lk(client->m);
+        client->closing = true;
+    }
+    client->cv.notify_all();
+    if (client->pipe) {
+        CancelIoEx(client->pipe, nullptr);
+        DisconnectNamedPipe(client->pipe);
+    }
+    std::lock_guard lk(clientsMutex_);
+    const auto it = std::find_if(clients_.begin(), clients_.end(),
+                                 [client](const std::unique_ptr<PipeClient>& c) { return c.get() == client; });
+    if (it != clients_.end()) {
+        retired_.push_back(std::move(*it));
+        clients_.erase(it);
+    }
+}
+
+void ServiceRuntime::reapClients() {
+    std::vector<std::unique_ptr<PipeClient>> done;
+    {
+        std::lock_guard lk(clientsMutex_);
+        for (auto it = retired_.begin(); it != retired_.end();) {
+            PipeClient* c = it->get();
+            const bool readerDone =
+                c->reader.joinable() && WaitForSingleObject(c->reader.native_handle(), 0) == WAIT_OBJECT_0;
+            const bool writerDone =
+                c->writer.joinable() && WaitForSingleObject(c->writer.native_handle(), 0) == WAIT_OBJECT_0;
+            if (readerDone && writerDone) {
+                done.push_back(std::move(*it));
+                it = retired_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    done.clear();  // joins the already-finished threads
+}
+
+void ServiceRuntime::closeAllClients() {
+    std::vector<std::unique_ptr<PipeClient>> all;
+    {
+        std::lock_guard lk(clientsMutex_);
+        for (const auto& client : clients_) {
+            {
+                std::lock_guard lk2(client->m);
+                client->closing = true;
+            }
+            client->cv.notify_all();
+            if (client->pipe) {
+                CancelIoEx(client->pipe, nullptr);
+                DisconnectNamedPipe(client->pipe);
+            }
+        }
+        for (auto& client : retired_) {
+            {
+                std::lock_guard lk2(client->m);
+                client->closing = true;
+            }
+            client->cv.notify_all();
+            if (client->pipe)
+                CancelIoEx(client->pipe, nullptr);
+        }
+        for (auto& client : clients_)
+            all.push_back(std::move(client));
+        for (auto& client : retired_)
+            all.push_back(std::move(client));
+        clients_.clear();
+        retired_.clear();
+    }
+    all.clear();  // destructors join the threads; the pipes are already cancelled
+}
+
+// ---------------------------------------------------------------------------
+// Commands and host output
+// ---------------------------------------------------------------------------
+
+void ServiceRuntime::handleCommand(const std::string& line) {
+    if (line.empty())
+        return;
+    if (line == "start" || line.rfind("start ", 0) == 0) {
+        HostConfig next;
+        if (!parseStart(line, next)) {
+            broadcast("@event service error invalid-start");
+            return;
+        }
+        const bool argsChanged = !cfg_.sameHostArgs(next);
+        cfg_ = next;
+        cfg_.wanted = true;
+        saveConfig();
+        if (hostPi_.hProcess && argsChanged) {
+            remoteflash::log::info("service: configuration changed, restarting host\n");
+            stopHost(true);
+            hostRunning_ = false;
+            nextRestartUs_ = remoteflash::nowUs();
+            broadcast("@event service starting");
+        } else if (!hostPi_.hProcess) {
+            nextRestartUs_ = 0;
+            broadcast("@event service starting");
+        }
+        if (wake_)
+            SetEvent(wake_);
+        return;
+    }
+    if (line == "stop") {
+        cfg_.wanted = false;
+        saveConfig();
+        stopHost(true);
+        hostRunning_ = false;
+        broadcast("@event service stopped");
+        return;
+    }
+    if (line == "rotate") {
+        writeHostStdin("rotate\n");
+        return;
+    }
+    if (line.rfind("permanent ", 0) == 0) {
+        setPermanent(line.substr(std::strlen("permanent ")));
+        return;
+    }
+    if (line == "permanent") {
+        setPermanent({});
+        return;
+    }
+    if (line == "tempmode after-use" || line == "tempmode daily") {
+        cfg_.tempPasswordMode = line == "tempmode daily" ? 1 : 0;
+        saveConfig();
+        writeHostStdin(cfg_.tempPasswordMode ? "tempmode daily\n" : "tempmode after-use\n");
+        return;
+    }
+}
+
+void ServiceRuntime::handleHostLine(const std::string& line) {
+    if (line.empty())
+        return;
+    if (line.rfind(remoteflash::log::kEventPrefix, 0) == 0) {
+        std::lock_guard lk(outputMutex_);
+        updateEvent(lastEvents_, line);
+    } else if (line.rfind("access password:", 0) != 0) {
+        std::lock_guard lk(outputMutex_);
+        logRing_.push_back(line);
+        while (logRing_.size() > kLogRingLines)
+            logRing_.pop_front();
+    }
+    broadcast(line);
+}
+
+// ---------------------------------------------------------------------------
+// Host lifecycle
+// ---------------------------------------------------------------------------
+
+std::string ServiceRuntime::configPath() const {
+    return stateDir_ + "\\service.ini";
+}
+
+std::string ServiceRuntime::permanentPath() const {
+    return stateDir_ + "\\permanent.dat";
+}
+
+void ServiceRuntime::loadConfig() {
+    cfg_ = HostConfig{};
+    std::ifstream in(configPath());
+    std::string line;
+    while (std::getline(in, line)) {
+        line = trimLine(line);
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos)
+            continue;
+        const std::string key = line.substr(0, eq);
+        const std::string value = line.substr(eq + 1);
+        if (key == "wanted")
+            cfg_.wanted = value == "1";
+        else if (key == "port")
+            cfg_.port = std::atoi(value.c_str());
+        else if (key == "fps")
+            cfg_.fps = std::atoi(value.c_str());
+        else if (key == "bitrate")
+            cfg_.bitrateMbps = std::atoi(value.c_str());
+        else if (key == "codec")
+            cfg_.codec = value;
+        else if (key == "monitor")
+            cfg_.monitor = std::atoi(value.c_str());
+        else if (key == "adaptive")
+            cfg_.adaptive = value != "0";
+        else if (key == "relay")
+            cfg_.relay = value;
+        else if (key == "forceRelay")
+            cfg_.forceRelay = value == "1";
+        else if (key == "tempmode")
+            cfg_.tempPasswordMode = std::atoi(value.c_str());
+    }
+    if (!validHostConfig(cfg_)) {
+        const bool wanted = cfg_.wanted;
+        cfg_ = HostConfig{};
+        cfg_.wanted = wanted;
+    }
+}
+
+void ServiceRuntime::saveConfig() const {
+    std::error_code ec;
+    std::filesystem::create_directories(stateDir_, ec);
+    const std::string tmp = configPath() + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out)
+            return;
+        out << "wanted=" << (cfg_.wanted ? 1 : 0) << '\n'
+            << "port=" << cfg_.port << '\n'
+            << "fps=" << cfg_.fps << '\n'
+            << "bitrate=" << cfg_.bitrateMbps << '\n'
+            << "codec=" << cfg_.codec << '\n'
+            << "monitor=" << cfg_.monitor << '\n'
+            << "adaptive=" << (cfg_.adaptive ? 1 : 0) << '\n'
+            << "relay=" << cfg_.relay << '\n'
+            << "forceRelay=" << (cfg_.forceRelay ? 1 : 0) << '\n'
+            << "tempmode=" << cfg_.tempPasswordMode << '\n';
+    }
+    MoveFileExA(tmp.c_str(), configPath().c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
+std::string ServiceRuntime::loadPermanent() const {
+    std::ifstream in(permanentPath(), std::ios::binary);
+    if (!in)
+        return {};
+    std::string blob((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (blob.empty())
+        return {};
+    DATA_BLOB input{static_cast<DWORD>(blob.size()), reinterpret_cast<BYTE*>(blob.data())};
+    DATA_BLOB output{};
+    if (!CryptUnprotectData(&input, nullptr, nullptr, nullptr, nullptr, 0, &output))
+        return {};
+    std::string password(reinterpret_cast<const char*>(output.pbData), output.cbData);
+    SecureZeroMemory(output.pbData, output.cbData);
+    LocalFree(output.pbData);
+    return password;
+}
+
+void ServiceRuntime::setPermanent(const std::string& password) {
+    if (!password.empty() && (password.size() < 4 || password.size() > 32)) {
+        broadcast("@event service error invalid-password");
+        return;
+    }
+    permanent_ = password;
+    if (password.empty()) {
+        DeleteFileA(permanentPath().c_str());
+    } else {
+        DATA_BLOB input{static_cast<DWORD>(password.size()),
+                        reinterpret_cast<BYTE*>(const_cast<char*>(password.data()))};
+        DATA_BLOB output{};
+        if (CryptProtectData(&input, L"remoteflash", nullptr, nullptr, nullptr, CRYPTPROTECT_LOCAL_MACHINE,
+                             &output)) {
+            std::ofstream out(permanentPath(), std::ios::binary | std::ios::trunc);
+            if (out)
+                out.write(reinterpret_cast<const char*>(output.pbData), output.cbData);
+            SecureZeroMemory(output.pbData, output.cbData);
+            LocalFree(output.pbData);
+        }
+    }
+    if (hostPi_.hProcess)
+        writeHostStdin(password.empty() ? "permanent\n" : "permanent " + password + "\n");
+}
+
+std::wstring ServiceRuntime::hostExecutablePath() const {
+    wchar_t module[MAX_PATH] = {};
+    if (!GetModuleFileNameW(nullptr, module, MAX_PATH))
+        return {};
+    std::filesystem::path path(module);
+    path = path.parent_path() / L"remoteflash_host.exe";
+    return path.wstring();
+}
+
+std::string ServiceRuntime::writeHostStdin(const std::string& line) {
+    std::lock_guard lk(stdinMutex_);
+    if (!hostStdin_)
+        return "host-not-running";
+    DWORD written = 0;
+    if (!WriteFile(hostStdin_, line.data(), static_cast<DWORD>(line.size()), &written, nullptr) ||
+        written != line.size())
+        return "host-stdin-write-failed";
+    return {};
+}
+
+void ServiceRuntime::readHostLoop() {
+    std::string pending;
+    char buffer[4096];
+    DWORD count = 0;
+    while (ReadFile(hostStdout_, buffer, sizeof(buffer), &count, nullptr) && count > 0) {
+        pending.append(buffer, count);
+        for (;;) {
+            const size_t end = pending.find('\n');
+            if (end == std::string::npos)
+                break;
+            std::string line = trimLine(pending.substr(0, end));
+            pending.erase(0, end + 1);
+            handleHostLine(line);
+        }
+        if (pending.size() > 64 * 1024)
+            pending.clear();
+    }
+}
+
+bool ServiceRuntime::launchHost(std::string& error) {
+    if (!enablePrivilege(L"SeAssignPrimaryTokenPrivilege"))
+        remoteflash::log::warn("service: SeAssignPrimaryTokenPrivilege unavailable\n");
+    if (!enablePrivilege(L"SeIncreaseQuotaPrivilege"))
+        remoteflash::log::warn("service: SeIncreaseQuotaPrivilege unavailable\n");
+    enablePrivilege(L"SeTcbPrivilege");
+
+    const std::wstring exe = hostExecutablePath();
+    if (exe.empty()) {
+        error = "host executable path unknown";
+        return false;
+    }
+    if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        error = "remoteflash_host.exe missing next to the service";
+        return false;
+    }
+
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE outRead = nullptr, outWrite = nullptr, inRead = nullptr, inWrite = nullptr;
+    if (!CreatePipe(&outRead, &outWrite, &sa, 0)) {
+        error = "CreatePipe(stdout) failed";
+        return false;
+    }
+    if (!CreatePipe(&inRead, &inWrite, &sa, 0)) {
+        CloseHandle(outRead);
+        CloseHandle(outWrite);
+        error = "CreatePipe(stdin) failed";
+        return false;
+    }
+    SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0);
+
+    const auto closePipes = [&] {
+        CloseHandle(outRead);
+        CloseHandle(outWrite);
+        CloseHandle(inRead);
+        CloseHandle(inWrite);
+    };
+
+    HANDLE processToken = nullptr;
+    HANDLE primaryToken = nullptr;
+    HANDLE userToken = nullptr;
+    void* environment = nullptr;
+    const auto closeTokens = [&] {
+        if (processToken)
+            CloseHandle(processToken);
+        if (primaryToken)
+            CloseHandle(primaryToken);
+        if (userToken)
+            CloseHandle(userToken);
+        if (environment)
+            DestroyEnvironmentBlock(environment);
+    };
+
+    if (!OpenProcessToken(GetCurrentProcess(),
+                          TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT |
+                              TOKEN_ADJUST_SESSIONID,
+                          &processToken) ||
+        !DuplicateTokenEx(processToken, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary,
+                          &primaryToken)) {
+        error = "cannot duplicate the service token";
+        closePipes();
+        closeTokens();
+        return false;
+    }
+
+    DWORD session = WTSGetActiveConsoleSessionId();
+    if (session == 0xFFFFFFFF)
+        session = 0;
+    if (session != 0 && !SetTokenInformation(primaryToken, TokenSessionId, &session, sizeof(session))) {
+        if (systemMode_) {
+            error = "SetTokenInformation(TokenSessionId) failed";
+            closePipes();
+            closeTokens();
+            return false;
+        }
+        remoteflash::log::warn("service: console mode, cannot set token session (error %lu)\n", GetLastError());
+    }
+    if (session != 0)
+        WTSQueryUserToken(session, &userToken);
+    if (!CreateEnvironmentBlock(&environment, userToken ? userToken : primaryToken, FALSE))
+        environment = nullptr;
+
+    std::wstring cmdline = L"\"" + exe + L"\"";
+    cmdline += L" --port " + std::to_wstring(cfg_.port);
+    cmdline += L" --fps " + std::to_wstring(cfg_.fps);
+    cmdline += L" --bitrate " + std::to_wstring(cfg_.bitrateMbps);
+    cmdline += L" --codec " + widen(cfg_.codec);
+    cmdline += L" --monitor " + std::to_wstring(cfg_.monitor);
+    if (!cfg_.adaptive)
+        cmdline += L" --no-adaptive";
+    if (!cfg_.relay.empty())
+        cmdline += L" --relay \"" + widen(cfg_.relay) + L"\"";
+    if (cfg_.forceRelay)
+        cmdline += L" --force-relay";
+    cmdline += L" --temp-password-mode ";
+    cmdline += cfg_.tempPasswordMode ? L"daily" : L"after-use";
+    cmdline += L" --state-dir \"" + widen(stateDir_) + L"\"";
+
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = inRead;
+    si.StartupInfo.hStdOutput = outWrite;
+    si.StartupInfo.hStdError = outWrite;
+    si.StartupInfo.lpDesktop = const_cast<LPWSTR>(L"winsta0\\default");
+
+    // Inherit exactly the two std handles, never the pipe-server handles.
+    SIZE_T attributeBytes = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeBytes);
+    std::vector<BYTE> attributeBuffer(attributeBytes);
+    auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributeBuffer.data());
+    bool attributeOk = InitializeProcThreadAttributeList(attributes, 1, 0, &attributeBytes) != FALSE;
+    HANDLE inherit[2] = {inRead, outWrite};
+    if (attributeOk)
+        attributeOk = UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
+                                                sizeof(inherit), nullptr, nullptr) != FALSE;
+    si.lpAttributeList = attributeOk ? attributes : nullptr;
+
+    const DWORD flags = (attributeOk ? EXTENDED_STARTUPINFO_PRESENT : 0) | CREATE_UNICODE_ENVIRONMENT |
+                        CREATE_NO_WINDOW;
+    const std::wstring workingDir = std::filesystem::path(exe).parent_path().wstring();
+    BOOL ok = CreateProcessAsUserW(primaryToken, exe.c_str(), cmdline.data(), nullptr, nullptr, TRUE, flags,
+                                   environment, workingDir.c_str(), &si.StartupInfo, &hostPi_);
+    if (!ok && !systemMode_) {
+        // Console mode (developer run of the broker, not a service): fall back
+        // to a plain child process in the caller's own session.
+        ok = CreateProcessW(exe.c_str(), cmdline.data(), nullptr, nullptr, TRUE, flags, environment,
+                            workingDir.c_str(), &si.StartupInfo, &hostPi_);
+    }
+    if (attributeOk)
+        DeleteProcThreadAttributeList(attributes);
+
+    if (!ok) {
+        error = "CreateProcessAsUser failed (" + std::to_string(GetLastError()) + ")";
+        closePipes();
+        closeTokens();
+        return false;
+    }
+
+    // Child ends belong to the host now.
+    CloseHandle(inRead);
+    CloseHandle(outWrite);
+    CloseHandle(primaryToken);
+    CloseHandle(processToken);
+    if (userToken)
+        CloseHandle(userToken);
+    if (environment)
+        DestroyEnvironmentBlock(environment);
+
+    {
+        std::lock_guard lk(stdinMutex_);
+        hostStdin_ = inWrite;
+    }
+    hostStdout_ = outRead;
+    hostSession_ = session;
+    hostRunning_ = true;
+    startedUs_ = remoteflash::nowUs();
+    hostReader_ = std::thread(&ServiceRuntime::readHostLoop, this);
+    if (!permanent_.empty())
+        writeHostStdin("permanent " + permanent_ + "\n");
+    return true;
+}
+
+DWORD ServiceRuntime::reapHost() {
+    if (!hostPi_.hProcess)
+        return 0;
+    DWORD code = 0;
+    GetExitCodeProcess(hostPi_.hProcess, &code);
+    if (hostReader_.joinable())
+        hostReader_.join();
+    {
+        std::lock_guard lk(stdinMutex_);
+        if (hostStdin_) {
+            CloseHandle(hostStdin_);
+            hostStdin_ = nullptr;
+        }
+    }
+    if (hostStdout_) {
+        CloseHandle(hostStdout_);
+        hostStdout_ = nullptr;
+    }
+    CloseHandle(hostPi_.hThread);
+    CloseHandle(hostPi_.hProcess);
+    hostPi_ = {};
+    hostRunning_ = false;
+    return code;
+}
+
+void ServiceRuntime::stopHost(bool graceful) {
+    if (!hostPi_.hProcess)
+        return;
+    if (graceful)
+        writeHostStdin("quit\n");
+    if (WaitForSingleObject(hostPi_.hProcess, graceful ? 2000 : 0) != WAIT_OBJECT_0) {
+        TerminateProcess(hostPi_.hProcess, 1);
+        WaitForSingleObject(hostPi_.hProcess, 1000);
+    }
+    reapHost();
+}
+
+void ServiceRuntime::reconcile() {
+    const uint64_t now = remoteflash::nowUs();
+
+    if (hostPi_.hProcess && WaitForSingleObject(hostPi_.hProcess, 0) == WAIT_OBJECT_0) {
+        const bool stable = now - startedUs_ > kStableRunUs;
+        const DWORD code = reapHost();
+        remoteflash::log::info("service: host exited with code %lu\n", code);
+        broadcast("@event service exited " + std::to_string(code));
+        if (cfg_.wanted) {
+            if (!stable) {
+                const int delay = kBackoffs[std::min(restartIndex_, static_cast<int>(kBackoffCount) - 1)];
+                restartIndex_ = std::min(restartIndex_ + 1, static_cast<int>(kBackoffCount) - 1);
+                nextRestartUs_ = now + static_cast<uint64_t>(delay) * 1'000'000;
+            } else {
+                restartIndex_ = 0;
+                nextRestartUs_ = now + 1'000'000;
+            }
+        }
+    }
+
+    if (!cfg_.wanted) {
+        if (hostPi_.hProcess) {
+            stopHost(true);
+            broadcast("@event service stopped");
+        }
+        return;
+    }
+
+    const DWORD session = WTSGetActiveConsoleSessionId();
+    if (session == 0xFFFFFFFF) {
+        if (!waitingSessionReported_) {
+            broadcast("@event service waiting-session");
+            waitingSessionReported_ = true;
+        }
+        return;
+    }
+    waitingSessionReported_ = false;
+
+    if (hostPi_.hProcess && hostSession_ != session) {
+        // Logon/logoff moves the console to a new session; the old host belongs
+        // to the old session's desktop and cannot be repointed.
+        remoteflash::log::info("service: console session changed to %lu, relaunching host\n", session);
+        stopHost(true);
+        nextRestartUs_ = now;
+        broadcast("@event service starting");
+    }
+
+    if (!hostPi_.hProcess && now >= nextRestartUs_) {
+        std::string error;
+        if (launchHost(error)) {
+            restartIndex_ = 0;
+            broadcast("@event service running");
+            remoteflash::log::info("service: host started in session %lu (pid %lu)\n", session,
+                                   hostPi_.dwProcessId);
+        } else {
+            const int delay = kBackoffs[std::min(restartIndex_, static_cast<int>(kBackoffCount) - 1)];
+            restartIndex_ = std::min(restartIndex_ + 1, static_cast<int>(kBackoffCount) - 1);
+            nextRestartUs_ = now + static_cast<uint64_t>(delay) * 1'000'000;
+            remoteflash::log::error("service: host launch failed: %s (retry in %d s)\n", error.c_str(), delay);
+            broadcast("@event service failed " + error);
+        }
+    }
+}
+
+}  // namespace remoteflash::service

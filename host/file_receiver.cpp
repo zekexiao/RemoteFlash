@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <shlobj.h>
+#include <wtsapi32.h>
 
 #include <algorithm>
 #include <cstring>
@@ -15,10 +16,51 @@ using namespace remoteflash;
 
 namespace {
 
-std::filesystem::path receiveDir() {
+// The service-launched host runs as SYSTEM inside the user's session. Its own
+// process token resolves Downloads to the system profile, so every received
+// file would land somewhere the user never sees. WTSQueryUserToken only works
+// for SYSTEM (SeTcbPrivilege); a portable per-user host gets nullptr and keeps
+// its own profile.
+HANDLE sessionUserToken() {
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session))
+        return nullptr;
+    HANDLE token = nullptr;
+    if (!WTSQueryUserToken(session, &token))
+        return nullptr;
+    return token;
+}
+
+// Impersonates the session user for the lifetime of the object. Creating the
+// file as the user rather than as SYSTEM is a security property, not just a
+// convenience: a local user can replace their Downloads folder with a junction,
+// and SYSTEM must not follow it with its own rights.
+class UserImpersonation {
+public:
+    UserImpersonation() : token_(sessionUserToken()) {
+        if (token_)
+            active_ = ImpersonateLoggedOnUser(token_) != FALSE;
+    }
+    ~UserImpersonation() {
+        if (active_)
+            RevertToSelf();
+        if (token_)
+            CloseHandle(token_);
+    }
+    UserImpersonation(const UserImpersonation&) = delete;
+    UserImpersonation& operator=(const UserImpersonation&) = delete;
+
+    HANDLE token() const { return token_; }
+
+private:
+    HANDLE token_ = nullptr;
+    bool active_ = false;
+};
+
+std::filesystem::path receiveDir(HANDLE token) {
     wchar_t* wide = nullptr;
     std::filesystem::path dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &wide)) && wide) {
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, token, &wide)) && wide) {
         dir = std::filesystem::path(wide) / L"remoteflash";
         CoTaskMemFree(wide);
     } else {
@@ -105,7 +147,10 @@ FileOpResult handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, s
     f.bitmap.resize((chunkCount + 63) / 64, 0);
     f.displayName = name;
     f.lastTouchedUs = nowUs();
-    const std::filesystem::path path = dedupePath(receiveDir(), name);
+    // The directory lookup, dedupe probing and open all happen as the session
+    // user; the later chunk writes go through the already-open handle.
+    UserImpersonation imp;
+    const std::filesystem::path path = dedupePath(receiveDir(imp.token()), name);
     f.out.open(path, std::ios::binary | std::ios::trunc);
     if (!f.out)
         return result;

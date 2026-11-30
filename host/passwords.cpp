@@ -7,6 +7,7 @@
 #include <fstream>
 
 #include "remoteflash/crypto.h"
+#include "state_dir.h"
 
 namespace {
 
@@ -25,10 +26,7 @@ const char* tempPasswordModeName(Passwords::TempPasswordMode mode) {
 }  // namespace
 
 std::string Passwords::path() const {
-    const char* appdata = std::getenv("APPDATA");
-    if (!appdata)
-        return {};
-    return std::string(appdata) + "\\remoteflash\\password.dat";
+    return remoteflash::state::file("password.dat");
 }
 
 std::string Passwords::todayString() {

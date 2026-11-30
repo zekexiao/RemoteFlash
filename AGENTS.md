@@ -435,3 +435,69 @@ coordinates - GetWindowRect reports roughly logical pixels and PrintWindow
 captures only the left fraction of the real window. Symptom looks exactly
 like a content-scaling or layout bug (sidebar too wide, right-side content
 clipped) and cost hours once. Qt high-DPI rendering was never broken.
+
+## Service mode: SYSTEM host in the console session (2026)
+
+`remoteflash_service.exe` (`service/`) is a LocalSystem auto-start service. It
+exists for what a per-user host cannot do: capture and input at the sign-in
+screen, on the lock screen and on UAC prompts. It launches
+`remoteflash_host.exe` into the active console session using a **duplicated
+SYSTEM token** whose `TokenSessionId` is set to that session, with
+`lpDesktop = winsta0\default`, stdin/stdout redirected to pipes and an
+explicit handle-inheritance list. Do not switch this to the user's token: it
+does not exist before logon, and a user-token process cannot open the secure
+desktop's input desktop (DXGI duplication of the secure desktop requires
+LocalSystem). `--console` runs the same broker without the SCM for development
+and falls back to `CreateProcess` when elevated privileges are unavailable.
+
+The host's stdin/stdout line protocol is deliberately unchanged: the service is
+simply its parent, and brokers that channel to the control center over the
+named pipe `\\.\pipe\remoteflash-service` (`PIPE_REJECT_REMOTE_CLIENTS`, ACL:
+SYSTEM and Administrators only). The pipe can start a SYSTEM capture/input host
+and reveals the temporary password, so interactive users are deliberately
+excluded; the control center therefore needs elevation to manage the service
+(portable mode remains the non-elevated path). The wire contract is
+`shared/service_protocol.h`: `start port=... fps=... codec=...` (a full config
+line), `stop`, `rotate`, `permanent <pw>`, `tempmode ...` down; host output
+lines verbatim plus `@event service starting|running|waiting-session|stopped|
+exited N|failed <reason>` up. On connect the service replays a 300-line log
+ring (ordinary lines only) and the last `@event` value per name, so a control
+center started later still sees the current password, device id and state.
+
+State: `host --state-dir` moves device.id, identity.key, password.dat and logs
+under `C:\ProgramData\remoteflash`, and `state_dir.h` hardens that directory to
+a SYSTEM+Administrators DACL with inheritance removed (the identity key and
+the temporary password must not be user-readable). `remoteflash_service.exe
+--install` migrates the installing user's three files, copies nothing over an
+existing destination, and stores the permanent password in `permanent.dat`
+protected with machine-scope DPAPI. The control center still never puts the
+permanent password on a command line: it goes over the pipe, then the service
+writes it to the host's stdin.
+
+Lifetime semantics differ from portable mode on purpose: the host belongs to
+the service, so closing the control center does not stop sharing (that is what
+makes pre-login control work). The service persists `wanted` + the host config
+in `service.ini`, restarts the host with 1/2/4/8/16/30 s backoff, relaunches it
+when the console session id changes (logon/logoff), and stops it on an explicit
+`stop`. `HostProcess` detects the service with a zero-timeout `WaitNamedPipe`
+and switches to `ServiceLink`; without the service it keeps the old QProcess
+path.
+
+Desktop following is a per-thread property: the capture thread calls
+`followInputDesktopNow()` before every `DuplicateOutput` restart, and the
+network (uv loop) thread calls the throttled `followInputDesktop()` before
+input injection and cursor polling, because `SendInput`, `GetCursorInfo` and
+`GetDC` are desktop-scoped. A portable per-user host simply fails to open the
+secure desktop and keeps the old behaviour. `SetThreadDesktop` only works on a
+thread that owns no windows or hooks, which is true for both those threads.
+
+The file receiver runs as SYSTEM, so it impersonates the console user
+(`WTSQueryUserToken` for the process's own session) to resolve Downloads and to
+create the file; later chunk writes use the already-open handle. Without that,
+files would land in the system profile, and a junction planted by the user
+would be followed with SYSTEM rights.
+
+Verification still needs a real machine: sign-in screen, lock screen, UAC, fast
+user switching, and a client that connects before any logon. Ctrl+Alt+Del
+injection (`SendSAS` from the service) and seamless reconnects across a
+logon/logoff are not implemented yet; both are listed in TODO.md.

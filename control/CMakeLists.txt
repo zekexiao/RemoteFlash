@@ -72,12 +72,14 @@ qt_add_qml_module(remoteflash
     qml/icons/nav-devices.svg
   SOURCES
     host_process.h host_process.cpp
+    service_link.h service_link.cpp
     log_manager.h
     device_model.h
     relay_probe.h
     session_launcher.h
     ${CMAKE_SOURCE_DIR}/shared/child_job.h
     ${CMAKE_SOURCE_DIR}/shared/secret_store.h
+    ${CMAKE_SOURCE_DIR}/shared/service_protocol.h
 )
 
 target_include_directories(remoteflash PRIVATE ${CMAKE_SOURCE_DIR}/shared)

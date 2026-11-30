@@ -23,8 +23,11 @@ std::mutex g_mutex;
 std::shared_ptr<spdlog::logger> g_logger;
 std::string g_appName;
 bool g_fileLogging = false;
+std::filesystem::path g_dirOverride;
 
 std::filesystem::path baseDir() {
+    if (!g_dirOverride.empty())
+        return g_dirOverride;
 #ifdef _WIN32
     if (const char* appdata = std::getenv("APPDATA"); appdata && *appdata)
         return std::filesystem::path(appdata) / "remoteflash" / "logs";
@@ -155,12 +158,13 @@ std::filesystem::path dir() {
     return baseDir();
 }
 
-void init(const char* appName) {
+void init(const char* appName, const std::filesystem::path& dirOverride) {
     {
         std::lock_guard lk(g_mutex);
         if (g_fileLogging)
             return;
         g_appName = appName;
+        g_dirOverride = dirOverride;
         std::error_code ec;
         std::filesystem::create_directories(baseDir(), ec);
         pruneOld(baseDir());
