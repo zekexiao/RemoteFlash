@@ -59,8 +59,15 @@ HostProcess::HostProcess(QObject* parent) : QObject(parent) {
     // whole point of pre-login control), so keep trying to reattach to it.
     serviceWatchTimer_.setInterval(2000);
     connect(&serviceWatchTimer_, &QTimer::timeout, this, [this] {
-        if (serviceMode_ && !service_->connected() && service_->connectToService(200))
-            appendLog(QStringLiteral("[界面] 已重新连接到后台服务"));
+        if (!serviceMode_ || service_->connected())
+            return;
+        if (!service_->connectToService(200))
+            return;
+        appendLog(QStringLiteral("[界面] 已重新连接到后台服务"));
+        // The service stops the host when the last control center disconnects,
+        // so a reattached control center re-asserts the configuration.
+        if (wanted_)
+            startServiceMode(config_);
     });
     QTimer::singleShot(0, this, [this] { attachService(); });
 

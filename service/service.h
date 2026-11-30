@@ -76,6 +76,7 @@ private:
     void handleHostLine(const std::string& line);
 
     void reconcile();
+    bool hasClients();
     bool launchHost(std::string& error);
     void stopHost(bool graceful);
     DWORD reapHost();

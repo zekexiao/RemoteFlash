@@ -214,8 +214,9 @@ void ServiceRuntime::notify() {
 }
 
 void ServiceRuntime::run() {
-    // The first reconcile is immediate: a service that was already wanted keeps
-    // the host running across SCM restarts and reboots (pre-login control).
+    // The host is started by a control center (start command) and stopped when
+    // the last control center disconnects, so its lifetime matches portable
+    // mode. Nothing runs until a control center asks for it.
     for (;;) {
         WaitForSingleObject(wake_, 500);
         if (stop_)
@@ -422,8 +423,12 @@ void ServiceRuntime::dropClient(PipeClient* client) {
     }
 }
 
-void ServiceRuntime::reapClients() {
-    std::vector<std::unique_ptr<PipeClient>> done;
+bool ServiceRuntime::hasClients() {
+    std::lock_guard lk(clientsMutex_);
+    return !clients_.empty();
+}
+
+void ServiceRuntime::reapClients() {    std::vector<std::unique_ptr<PipeClient>> done;
     {
         std::lock_guard lk(clientsMutex_);
         for (auto it = retired_.begin(); it != retired_.end();) {
@@ -574,9 +579,7 @@ void ServiceRuntime::loadConfig() {
             continue;
         const std::string key = line.substr(0, eq);
         const std::string value = line.substr(eq + 1);
-        if (key == "wanted")
-            cfg_.wanted = value == "1";
-        else if (key == "port")
+        if (key == "port")
             cfg_.port = std::atoi(value.c_str());
         else if (key == "fps")
             cfg_.fps = std::atoi(value.c_str());
@@ -595,11 +598,8 @@ void ServiceRuntime::loadConfig() {
         else if (key == "tempmode")
             cfg_.tempPasswordMode = std::atoi(value.c_str());
     }
-    if (!validHostConfig(cfg_)) {
-        const bool wanted = cfg_.wanted;
+    if (!validHostConfig(cfg_))
         cfg_ = HostConfig{};
-        cfg_.wanted = wanted;
-    }
 }
 
 void ServiceRuntime::saveConfig() const {
@@ -610,8 +610,7 @@ void ServiceRuntime::saveConfig() const {
         std::ofstream out(tmp, std::ios::trunc);
         if (!out)
             return;
-        out << "wanted=" << (cfg_.wanted ? 1 : 0) << '\n'
-            << "port=" << cfg_.port << '\n'
+        out << "port=" << cfg_.port << '\n'
             << "fps=" << cfg_.fps << '\n'
             << "bitrate=" << cfg_.bitrateMbps << '\n'
             << "codec=" << cfg_.codec << '\n'
@@ -908,7 +907,6 @@ void ServiceRuntime::stopHost(bool graceful) {
 
 void ServiceRuntime::reconcile() {
     const uint64_t now = remoteflash::nowUs();
-
     if (hostPi_.hProcess && WaitForSingleObject(hostPi_.hProcess, 0) == WAIT_OBJECT_0) {
         const bool stable = now - startedUs_ > kStableRunUs;
         const DWORD code = reapHost();
@@ -926,6 +924,17 @@ void ServiceRuntime::reconcile() {
         }
     }
 
+    // The host belongs to the control center: no connected control center means
+    // no sharing. Quitting the app (or a crash) therefore stops the background
+    // host exactly like portable mode, instead of leaving a SYSTEM capture host
+    // running behind the user's back.
+    if (cfg_.wanted && !hasClients()) {
+        remoteflash::log::info("service: no control center connected, stopping host\n");
+        cfg_.wanted = false;
+        saveConfig();
+        stopHost(true);
+    }
+
     if (!cfg_.wanted) {
         if (hostPi_.hProcess) {
             stopHost(true);
@@ -933,7 +942,6 @@ void ServiceRuntime::reconcile() {
         }
         return;
     }
-
     const DWORD session = WTSGetActiveConsoleSessionId();
     if (session == 0xFFFFFFFF) {
         if (!waitingSessionReported_) {

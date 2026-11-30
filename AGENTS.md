@@ -474,14 +474,20 @@ protected with machine-scope DPAPI. The control center still never puts the
 permanent password on a command line: it goes over the pipe, then the service
 writes it to the host's stdin.
 
-Lifetime semantics differ from portable mode on purpose: the host belongs to
-the service, so closing the control center does not stop sharing (that is what
-makes pre-login control work). The service persists `wanted` + the host config
-in `service.ini`, restarts the host with 1/2/4/8/16/30 s backoff, relaunches it
-when the console session id changes (logon/logoff), and stops it on an explicit
-`stop`. `HostProcess` detects the service with a zero-timeout `WaitNamedPipe`
-and switches to `ServiceLink`; without the service it keeps the old QProcess
-path.
+Lifetime semantics: the host belongs to the control center connection, not to
+the service. The last control center to disconnect (quit, crash, logoff)
+stops the host, exactly like the portable job-object model - the service never
+leaves a SYSTEM capture host running behind the user's back, and it never
+auto-starts one at boot. The service persists the host config in
+`service.ini` (not `wanted`), restarts the host with 1/2/4/8/16/30 s backoff
+while a control center is connected, relaunches it when the console session id
+changes, and re-asserts the configuration when a control center reconnects.
+Consequence: lock screen and UAC prompts in a running session are covered, but
+the sign-in screen *after logoff* is not (the control center is terminated at
+logoff). A persistent background agent is a separate product decision, not a
+side effect of the service. `HostProcess` detects the service with a
+zero-timeout `WaitNamedPipe` and switches to `ServiceLink`; without the
+service it keeps the old QProcess path.
 
 Desktop following is a per-thread property: the capture thread calls
 `followInputDesktopNow()` before every `DuplicateOutput` restart, and the

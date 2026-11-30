@@ -16,8 +16,7 @@ Implemented:
   the active console session and launches `remoteflash_host.exe` inside it with
   a *duplicated SYSTEM token* whose `TokenSessionId` is set to that session
   (`CreateProcessAsUser`). A user token would not work: it does not exist at the
-  logon screen and cannot open the secure desktop's input desktop.
-- The host's stdin/stdout protocol is unchanged; the service is its parent. The
+  logon screen and cannot open the secure desktop's input desktop.- The host's stdin/stdout protocol is unchanged; the service is its parent. The
   service brokers it to the control center over the named pipe
   `\\.\pipe\remoteflash-service` (ACL: SYSTEM + Administrators only; the pipe can
   start a SYSTEM capture host and reveals the temporary password, so standard
@@ -35,13 +34,18 @@ Implemented:
   input injection and cursor polling, so lock/UAC desktops are followed.
 - The control center detects the service (`WaitNamedPipe`) and switches
   `HostProcess` into service mode; the portable QProcess path remains the
-  fallback. The service keeps the host running when the control center exits
-  (that is what makes logon-screen control possible); `stop` is explicit.
+  fallback. Sharing follows the control center connection: the last control
+  center to disconnect stops the host (quit, crash and logoff alike), so
+  nothing runs behind the user's back. Lock screen and UAC prompts in a running
+  session are therefore covered; the sign-in screen *after logoff* is not, and
+  would need an explicit persistent-agent mode (product decision, not a side
+  effect).
 
 Still open:
 
-1. Verification on a real machine: sign-in screen, lock screen, UAC prompt,
-   fast user switching, and a client connecting before any user logs in.
+1. Verification on a real machine: lock screen, UAC prompt, fast user
+   switching, and the service/deploy path. Pre-login (after logoff) requires
+   the persistent-agent mode above.
 2. Ctrl+Alt+Del injection: needs a client-side trigger (the client OS eats the
    local Ctrl+Alt+Del), a pipe `sas` command and `SendSAS(FALSE)` from the
    service, plus a `SoftwareSASGeneration` policy set at install time.

@@ -103,7 +103,7 @@ Item {
                         }
 
                         Text {
-                            text: view.backend.serviceMode ? "服务模式：关闭界面后共享继续运行" : "关闭后拒绝一切新连接"
+                            text: view.backend.serviceMode ? "服务模式：退出控制中心会停止共享" : "关闭后拒绝一切新连接"
                             color: Geist.inkTertiary
                             font.pixelSize: 11
                         }
