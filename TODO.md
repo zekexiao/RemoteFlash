@@ -20,7 +20,9 @@ Implemented:
   service brokers it to the control center over the named pipe
   `\\.\pipe\remoteflash-service` (ACL: SYSTEM + Administrators only; the pipe can
   start a SYSTEM capture host and reveals the temporary password, so standard
-  users are excluded and the control center must run elevated for service mode). Commands are the
+  users are excluded). A non-elevated control center asks for UAC and restarts
+  itself with `--start-sharing`; cancelling leaves sharing off with a clear
+  status instead of falling back to a portable host. Commands are the
   same `rotate` / `permanent` / `tempmode` lines; `start ...` carries the host
   configuration. Host output is relayed verbatim plus `@event service ...`
   lifecycle events, and a newly connected control center gets a log ring plus

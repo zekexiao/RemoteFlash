@@ -456,7 +456,11 @@ named pipe `\\.\pipe\remoteflash-service` (`PIPE_REJECT_REMOTE_CLIENTS`, ACL:
 SYSTEM and Administrators only). The pipe can start a SYSTEM capture/input host
 and reveals the temporary password, so interactive users are deliberately
 excluded; the control center therefore needs elevation to manage the service
-(portable mode remains the non-elevated path). The wire contract is
+(portable mode remains the non-elevated path). Turning sharing on in a
+non-elevated control center asks for UAC and relaunches itself with
+`--start-sharing` (the old instance hands the single-instance lock over); a
+cancelled prompt reports why and does not fall back to a portable host, which
+would fight the service for the port. The wire contract is
 `shared/service_protocol.h`: `start port=... fps=... codec=...` (a full config
 line), `stop`, `rotate`, `permanent <pw>`, `tempmode ...` down; host output
 lines verbatim plus `@event service starting|running|waiting-session|stopped|

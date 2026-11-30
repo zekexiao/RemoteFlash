@@ -11,6 +11,7 @@
 #include <QLockFile>
 #include <QMenu>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QSystemTrayIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
@@ -26,6 +27,7 @@
 #endif
 
 #include "connect_args.h"
+#include "elevation.h"
 #include "qt_log.h"
 #include "remoteflash/log.h"
 
@@ -209,13 +211,29 @@ int main(int argc, char* argv[]) {
     remoteflash::log::init("control");
     remoteflash::installQtLogHandler();
 
+    // An elevated relaunch (UAC, triggered by the service-mode share switch)
+    // must be able to take over before this instance exits.
+    remoteflash::elevation::setInstanceLockReleaser([&instanceLock] { instanceLock.unlock(); });
+
     QCommandLineParser parser;
     parser.addHelpOption();
     remoteflashcli::addConnectOptions(parser);
+    QCommandLineOption startSharingOption(
+        QStringLiteral("start-sharing"),
+        QStringLiteral("Start sharing on launch (used by the elevated relaunch)."));
+    startSharingOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    parser.addOption(startSharingOption);
     parser.process(app);
     const remoteflashcli::ConnectArgs args = remoteflashcli::connectArgsFrom(parser);
     if (args.passwordProvided && (args.password.size() < 4 || args.password.size() > 32))
         parser.showHelp(2);
+    // The QML share switch reads this before the window is shown, so the
+    // elevated instance starts sharing exactly like a user click would.
+    if (parser.isSet(startSharingOption)) {
+        QSettings settings;
+        settings.setValue(QStringLiteral("remoteflash/savedAllowRemote"), true);
+        settings.sync();
+    }
     const QString initialHost = (args.passwordProvided || args.hostProvided) ? args.host : QString();
 
     QQmlApplicationEngine engine;

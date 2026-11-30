@@ -10,6 +10,7 @@
 #include <iterator>
 
 #include "child_job.h"
+#include "elevation.h"
 #include "remoteflash/log.h"
 #include "service_link.h"
 #include "service_protocol.h"
@@ -268,15 +269,37 @@ bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec
     attachService();
     if (serviceMode_ && service_->connected())
         return startServiceMode(config_);
-    // The service exists but this control center cannot open its pipe (normally
-    // a non-elevated run). Spawning a second portable host here would fight the
-    // service host for the UDP port, so report the real reason instead.
-    if (ServiceLink::present()) {
-        appendLog(QStringLiteral("[界面] 后台服务已安装：请以管理员身份运行控制中心来管理它"));
-        setStatusText(QStringLiteral("后台服务需要管理员权限"));
+    // The service exists but this control center cannot open its pipe (it is
+    // Administrators-only). Ask for elevation once instead of leaving the user
+    // with a dead switch; the elevated instance starts sharing by itself.
+    if (ServiceLink::present())
+        return requestServiceElevation();
+    return launch(config_);
+}
+
+bool HostProcess::requestServiceElevation() {
+    if (!remoteflash::elevation::isElevated()) {
+        if (remoteflash::elevation::relaunchElevated({QStringLiteral("--start-sharing")})) {
+            appendLog(QStringLiteral("[界面] 需要管理员权限，正在以管理员身份重启控制中心"));
+            setStatusText(QStringLiteral("正在以管理员身份重启..."));
+            // The elevated instance is a new singleton; hand the lock over
+            // before this process exits.
+            remoteflash::elevation::releaseInstanceLock();
+            QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+        } else {
+            appendLog(QStringLiteral("[界面] 提权被取消，无法在服务模式下共享"));
+            setStatusText(QStringLiteral("后台服务需要管理员权限"));
+            wanted_ = false;
+        }
         return false;
     }
-    return launch(config_);
+    // Elevated but the pipe still refused: the service is broken or its ACL
+    // does not cover this account. Do not fall back to a portable host, which
+    // would fight the service for the port.
+    appendLog(QStringLiteral("[界面] 已提权但仍无法连接后台服务"));
+    setStatusText(QStringLiteral("无法连接后台服务"));
+    wanted_ = false;
+    return false;
 }
 
 bool HostProcess::startServiceMode(const Config& c) {

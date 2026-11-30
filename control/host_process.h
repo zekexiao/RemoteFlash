@@ -96,6 +96,9 @@ private:
     // process and the lifetime. These send the same commands the stdin channel
     // used to carry and consume the same output lines through the pipe.
     bool startServiceMode(const Config& config);
+    // Service installed but this process may not use its pipe: ask for UAC once
+    // and let an elevated control center instance start sharing.
+    bool requestServiceElevation();
     void sendServiceCommand(const QString& line);
     void handleServiceLine(const QString& line);
     void handleServiceEvent(const QString& value);
