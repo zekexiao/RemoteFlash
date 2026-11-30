@@ -56,9 +56,12 @@ public:
 
     // Emits every due fragment through fn(messageId, fragIndex, fragCount,
     // payload). `rttUs` scales the retransmission interval (clamped to a sane
-    // range for both LAN and relayed internet paths).
+    // range for both LAN and relayed internet paths). On TCP the transport
+    // itself guarantees delivery and ordering, so retransmission is disabled:
+    // each queued fragment is emitted once (on its first due pass), while acks
+    // still run so completions and the send window behave identically.
     template <typename Fn>
-    void poll(uint64_t nowUs, int64_t rttUs, Fn&& fn) {
+    void poll(uint64_t nowUs, int64_t rttUs, Fn&& fn, bool retransmit = true) {
         const uint64_t interval = static_cast<uint64_t>(
             std::clamp<int64_t>(rttUs > 0 ? 2 * rttUs : 700'000, 500'000, 2'000'000));
         for (auto& m : msgs_) {
@@ -66,8 +69,18 @@ public:
                 continue;
             m.nextTxUs = nowUs + interval;
             for (uint16_t i = 0; i < m.fragCount; ++i) {
-                if (m.pendingMask & (1ull << i))
-                    fn(m.id, i, m.fragCount, std::span<const uint8_t>(m.frags[i]));
+                if (!(m.pendingMask & (1ull << i)))
+                    continue;
+                if (!retransmit && (m.sentOnce & (1ull << i)))
+                    continue;
+                // Marking sent is conditional on the transport actually
+                // accepting the fragment. TCP backpressure must not turn a
+                // reliable message into a permanent hole: a rejected fragment
+                // stays pending and is retried on the next poll.
+                if (fn(m.id, i, m.fragCount, std::span<const uint8_t>(m.frags[i])))
+                    m.sentOnce |= 1ull << i;
+                else if (!retransmit)
+                    m.nextTxUs = nowUs + 50'000;  // retry a backpressured control fragment soon
             }
         }
     }
@@ -110,6 +123,7 @@ private:
         uint32_t id = 0;
         uint16_t fragCount = 0;
         uint64_t pendingMask = 0;
+        uint64_t sentOnce = 0;  // fragments already emitted at least once (TCP single-send)
         uint64_t nextTxUs = 0;
         std::vector<std::vector<uint8_t>> frags;
     };

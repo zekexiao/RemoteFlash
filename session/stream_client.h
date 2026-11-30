@@ -11,6 +11,8 @@
 #include <string>
 #include <thread>
 
+#include "remoteflash/hid_keyboard.h"
+#include "remoteflash/protocol.h"
 #include "remoteflash/reassembler.h"
 #include "remoteflash/uv_socket.h"
 
@@ -46,6 +48,42 @@ struct ClientStats {
     std::atomic<int> videoWidth{0};
     std::atomic<int> videoHeight{0};
     std::atomic<int> failReason{0};  // SessionFail: why the session is not up; cleared by valid traffic
+    // v3: true once the session is activated (SessionOpen exchange done on the
+    // winning candidate). UI "connected" follows this, not raw rtt, so a
+    // handshaking candidate never looks usable.
+    std::atomic<bool> activated{false};
+    std::atomic<bool> overTcp{false};  // current path transport
+};
+
+// One received clipboard version awaiting UI application. mode: ClipMode.
+// Applying it (or dropping it) must be reported back via reportClipboardResult.
+struct IncomingClip {
+    uint64_t clock = 0;
+    uint8_t mode = 0;
+    std::string utf8;  // empty for Clear
+};
+
+struct IncomingPaste {
+    uint64_t seq = 0;
+    PasteStatus status = static_cast<PasteStatus>(0);
+};
+
+// Pre-serialization descriptor for one InputOp: the session assigns the
+// operation sequence only when the reliable layer accepts the message, so a
+// full window can never leave a permanent hole in the sequence space (§4).
+struct OpDesc {
+    InputOpKind kind = InputOpKind::Key;
+    uint16_t page = kHidPageKeyboard;
+    uint16_t usage = 0;
+    uint8_t down = 0;
+    uint8_t action = 0;   // Edit
+    uint8_t button = 0;   // Button
+    uint16_t x = 0;       // Button/Wheel coordinates (0..65535 over picture)
+    uint16_t y = 0;
+    int16_t dx = 0;       // Wheel, 120 units per click
+    int16_t dy = 0;
+    uint64_t clock = 0;   // Paste
+    std::string text;     // CommitText utf-8
 };
 
 // Platform-neutral remote session: receives the encrypted video stream,
@@ -57,6 +95,10 @@ struct ClientStats {
 //
 // Network I/O runs on libuv's loop thread; this class spawns no threads of
 // its own beyond the parked netLoop frame.
+//
+// v3: paths race as candidates (UDP direct, UDP relay, TCP relay). Exactly one
+// activates per session; permission-gated business runs over the reliable
+// InputOp / clipboard / file messages with authorization revisions.
 class StreamClient {
 public:
     StreamClient() = default;
@@ -64,9 +106,10 @@ public:
 
     // `relay` is an optional "host[:port]" discovery server (remoteflash_master): in id mode
     // the client looks the id up at the relay and keeps talking through it. Traffic stays
-    // end-to-end encrypted either way; the relay only forwards opaque datagrams.
-    // `forceRelay` requires `relay` and disables the direct path entirely: no direct
-    // handshake attempt, no hole punching, no endpoint upgrade.
+    // end-to-end encrypted either way; the relay only forwards opaque records.
+    // `forceRelay` requires `relay` and disables the direct path entirely.
+    // The device-id mode also drives the TCP fallback plane on the same
+    // master/forwarder ports; IP mode stays UDP-direct only.
     bool start(const std::string& host, uint16_t port, std::string password,
                const std::string& relay = "", const std::string& id = "", bool forceRelay = false);
     void stop();
@@ -83,24 +126,40 @@ public:
     bool popCompressedFrame(CompleteFrame& out, int timeoutMs);
     void requestKeyFrame() { decoderNeedsKey_ = true; }
 
-    // Queues one input event for the host; thread-safe. Mouse positions are
-    // normalized to 0..1 over the video area, wheel in angles, scan is the
-    // host-platform scan code.
-    void postMouseMove(float x, float y);
+    // ------------------------------------------------------------------
+    // Input (thread-safe). Coordinates normalized to 0..1 over the video.
+    // ------------------------------------------------------------------
+
+    // Physical key: USB HID usage page 0x07 + usage id, left/right modifiers
+    // distinct. Gated by kCapKeyPhysical on both sides.
+    void postKey(uint16_t page, uint16_t usage, bool down);
+    // IME-committed UTF-8 text, one CommitText op. Gated by kCapTextEdit.
+    void postCommitText(std::string utf8);
+    // Structural edit: EditAction (Backspace/Enter/Tab). Gated by kCapTextEdit.
+    void postEdit(uint8_t action);
+    // Absolute pointer buttons 0..4 with the position of the action.
     void postMouseButton(int button, bool down, float x, float y);
-    void postWheel(int deltaY);
-    void postKey(int scan, bool down);
+    // Wheel in 120-unit clicks with fractional remainders preserved.
+    void postWheel(int dxUnits, int dyUnits, float x, float y);
+    // Realtime pointer position: latest-wins slot on the encrypted control
+    // channel (never a reliable op).
+    void postMouseMove(float x, float y);
+    // Release every held key/button of this session (focus loss, disconnect).
+    void postReleaseAll();
+    // Paste the clipboard version identified by `clock` (the one this client
+    // last published) - requires kCapPasteVersioned both ways.
+    void postPaste();
 
-// Types text as unicode keystrokes on the host. Unlike scan-code keys this
-// carries actual characters, so it works for every language and IME output.
-// Delivered reliably; coalescing is the caller's job.
-void postText(const std::string& utf8);
-
-    // Clipboard sync, thread-safe. postClipboardText queues local clipboard
-    // text for reliable delivery to the host; fetchClipboardText drains a
-    // text the host sent us (empty optional = nothing new).
+    // Clipboard sync, thread-safe. postClipboardText queues a ClipUpdate for
+    // reliable delivery to the host; fetchClipboardUpdate drains one received
+    // version awaiting UI application; reportClipboardResult answers it.
     void postClipboardText(std::string text);
-    std::optional<std::string> fetchClipboardText();
+    std::optional<IncomingClip> fetchClipboardUpdate();
+    void reportClipboardResult(uint64_t clock, ClipStatus status);
+    // Paste results (per InputOp seq) for UI feedback.
+    std::optional<IncomingPaste> fetchPasteResult();
+    // Execution result for a clipboard version this client published.
+    std::optional<ClipResultMsg> fetchClipResult();
 
     // File transfer, thread-safe. sendFile queues a local file for upload;
     // files are sent one at a time in queue order. The UI polls progress
@@ -108,10 +167,18 @@ void postText(const std::string& utf8);
     void sendFile(std::string path);
     std::string currentFileName();
 
-    // Client-driven session configuration. Thread-safe; the net thread sends
-    // it reliably after the encrypted session comes up and again whenever it
-    // changes. The host clamps its adaptive ceilings to these values.
-    void setSessionConfig(uint32_t bitrateCapMbps, int fpsCap, bool clipboardSync);
+    // Client-driven session configuration (media caps only in v3; clipboard
+    // moved to the authorization layer). Thread-safe.
+    void setSessionConfig(uint32_t bitrateCapMbps, int fpsCap);
+    // Local clipboard authorization: toggling publishes an AllowUpdate.
+    // Stored and interpreted locally (bits 3/4/5).
+    void setClipboardSyncEnabled(bool enabled);
+    // Local read-only view of the negotiated allow bits (UI hints).
+    uint32_t effectiveAllow() const { return effectiveAllow_.load(); }
+    // The clipboard clock of the version last published by this client; 0 =
+    // never. UI uses it for a "send and paste" flow.
+    // Ask the session to paste the version at `clock` (mobile explicit flow).
+    void postPasteClock(uint64_t clock);
 
     // Decode capabilities advertised to the host in every hello (kCodecCap*
     // bitmask). Static per device; call once before connecting. Zero means
@@ -139,15 +206,13 @@ private:
     static constexpr size_t kMaxBacklog = 3;
 
     UvSocket sock_;
-    Endpoint host_;
+    bool idMode_ = false;
+    bool forceRelay_ = false;
+    bool relayEnabled_ = false;
+    std::string deviceId_;
     std::string hostName_;
     uint16_t hostPort_ = 0;
     std::string relaySpec_;
-    Endpoint relayEp_;  // remoteflash_master: control channel (lookup/pairing)
-    bool relayEnabled_ = false;
-    bool forceRelay_ = false;
-    bool idMode_ = false;
-    std::string deviceId_;
     std::string password_;
     std::string stateDir_;
     std::thread net_;
@@ -158,31 +223,38 @@ private:
     std::deque<CompleteFrame> queue_;
 
     std::atomic<bool> decoderNeedsKey_{false};
-    struct PendingInput {
-        InputEvent ev;
-        int sends = 0;
-    };
+    std::atomic<uint64_t> clipPublishClock_{0};  // clock of the version last published by us
     std::mutex clipMutex_;
-    std::deque<std::string> clipOut_;       // written by the UI thread
-    std::deque<std::string> textOut_;       // unicode keystroke batches, same lifecycle
-    std::optional<std::string> clipIn_;     // written by the net thread
+    std::deque<IncomingClip> clipIn_;  // written by the net thread
+    std::deque<std::string> clipOut_;  // written by the UI thread
+    std::mutex resultMutex_;
+    std::deque<IncomingPaste> pasteIn_;  // written by the net thread
+    std::deque<ClipResultMsg> clipResults_;  // results for versions we published
 
     std::mutex cfgMutex_;
     uint32_t cfgBitrateMbps_ = 0;
     int cfgFps_ = 0;
-    bool cfgClipboard_ = true;
+    bool cfgClipboard_ = false;
     uint64_t cfgGeneration_ = 0;  // bumped on every change; net thread re-sends
 
     std::atomic<uint8_t> codecCaps_{0};  // kCodecCap* bitmask, written once at startup
+    std::atomic<uint32_t> effectiveAllow_{0};
 
     std::mutex fileMutex_;
     std::deque<std::string> fileQueue_;   // paths written by the UI thread
     std::string fileActiveName_;          // written by the net thread
 
     std::mutex inputMutex_;
-    std::deque<InputEvent> inputIn_;  // written by the UI thread
-    std::deque<PendingInput> inputPending_;  // net thread only
-    uint32_t nextInputId_ = 1;
+    // v3 ordered business queue: op descriptors awaiting seq assignment and
+    // the reliable window. Clipboard and file traffic keep their own queues;
+    // input runs ahead of both (§2 control priority).
+    std::deque<OpDesc> opIn_;
+    std::deque<std::vector<uint8_t>> clipResultOut_;  // UI-confirmed ClipResult messages (guarded by resultMutex_)
+    // realtime pointer slot (latest-wins), coalesced outside the reliable layer.
+    std::mutex moveMutex_;
+    uint16_t moveX_ = 0;
+    uint16_t moveY_ = 0;
+    bool moveDirty_ = false;
 
     std::atomic<int64_t> clockOffsetUs_{0};  // host clock - local clock
 };

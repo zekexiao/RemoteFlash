@@ -188,12 +188,12 @@ struct HostPipeline {
 
     void run() {
         while (g_shared.run) {
-            Endpoint client;
+            VideoSink sink;
             CryptoKey clientTxKey{};
             bool clientEncrypted = false;
             Feedback feedback{};
             uint64_t feedbackSeq = 0;
-            if (!snapshotSession(client, clientTxKey, clientEncrypted, feedback, feedbackSeq))
+            if (!snapshotSession(sink, clientTxKey, clientEncrypted, feedback, feedbackSeq))
                 continue;
             updateTargets(feedback, feedbackSeq);
             if (!adaptEncoder())
@@ -201,31 +201,20 @@ struct HostPipeline {
             if (!ensurePipeline())
                 continue;
             captureAndSubmit();
-            drainEncoder(client, clientTxKey);
+            drainEncoder(sink, clientTxKey);
             printStats();
         }
     }
 
-    bool snapshotSession(Endpoint& client, CryptoKey& clientTxKey, bool& clientEncrypted, Feedback& feedback,
+    bool snapshotSession(VideoSink& sink, CryptoKey& clientTxKey, bool& clientEncrypted, Feedback& feedback,
                          uint64_t& feedbackSeq) {
         {
             std::lock_guard lk(state.m);
             const uint64_t now = nowUs();
-            if (state.endpoint && now - state.lastHelloUs > kClientTimeoutUs) {
-                remoteflash::log::info("client timed out\n");
-                remoteflash::log::event("state", "listening");
-                state.endpoint.reset();
-                state.encrypted = false;
-                state.txKey = {};
-            }
-            // encrypted without an endpoint is a torn session; never let it
-            // block plaintext handshakes.
-            if (!state.endpoint && state.encrypted)
-                state.encrypted = false;
-            if (!state.endpoint) {
+            if (!state.active || !state.encrypted || !state.sink.valid()) {
                 hadClient = false;
             } else {
-                client = *state.endpoint;
+                sink = state.sink;
                 clientEncrypted = state.encrypted;
                 clientTxKey = state.txKey;
                 feedback = state.feedback;
@@ -432,7 +421,7 @@ struct HostPipeline {
         return true;
     }
 
-    void sendPacket(std::span<const uint8_t> data, bool key, uint64_t captureTsUs, const Endpoint& client,
+    void sendPacket(std::span<const uint8_t> data, bool key, uint64_t captureTsUs, const VideoSink& sink,
                     const CryptoKey& clientTxKey) {
         const uint32_t id = nextFrameId++;
         const FrameInfo info{id, key ? FrameType::Key : FrameType::Delta, encoderCfg.codec, captureTsUs};
@@ -456,7 +445,13 @@ struct HostPipeline {
                 while ((now = nowUs()) < nextSendUs)
                     YieldProcessor();
             }
-            sock.send(client, {encrypted, encryptedLen});
+            if (!sendVideoDatagram(sink, sock, {encrypted, encryptedLen})) {
+                ++statSendFailures;
+                // A backpressured TCP queue means this frame cannot complete;
+                // resync from a key frame once the queue drains.
+                std::lock_guard lk(state.m);
+                state.keyRequested = true;
+            }
             nextSendUs = std::max<uint64_t>(now, nextSendUs) + intervalUs;
         });
         lastSentId = id;
@@ -514,9 +509,9 @@ struct HostPipeline {
 
     }
 
-    void drainEncoder(const Endpoint& client, const CryptoKey& clientTxKey) {
+    void drainEncoder(const VideoSink& sink, const CryptoKey& clientTxKey) {
         const auto onPacket = [&](std::span<const uint8_t> data, bool key, uint64_t captureTsUs) {
-            sendPacket(data, key, captureTsUs, client, clientTxKey);
+            sendPacket(data, key, captureTsUs, sink, clientTxKey);
         };
         if (pipelineReady && !encoder->poll(onPacket))
             pipelineReady = false;

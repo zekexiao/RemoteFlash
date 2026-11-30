@@ -11,7 +11,14 @@ get_filename_component(REMOTEFLASH_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../..
 # installed tree. Linked by direct path rather than find_package: cross-build
 # find-root-path rules make config discovery fragile, and the archives are
 # fixed files that never move.
-set(VCPKG_ANDROID "${REMOTEFLASH_ROOT}/mobile/vcpkg_installed/arm64-android")
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+  set(VCPKG_TRIPLET arm64-android)
+elseif(ANDROID_ABI STREQUAL "x86_64")
+  set(VCPKG_TRIPLET x64-android)
+else()
+  message(FATAL_ERROR "Unsupported Android ABI: ${ANDROID_ABI}")
+endif()
+set(VCPKG_ANDROID "${REMOTEFLASH_ROOT}/mobile/vcpkg_installed/${VCPKG_TRIPLET}")
 add_library(remoteflash_sodium STATIC IMPORTED GLOBAL)
 set_target_properties(remoteflash_sodium PROPERTIES
   IMPORTED_LOCATION "${VCPKG_ANDROID}/lib/libsodium.a"
@@ -30,6 +37,7 @@ add_library(remoteflash_core STATIC
   ${REMOTEFLASH_ROOT}/core/src/packetizer.cpp
   ${REMOTEFLASH_ROOT}/core/src/reassembler.cpp
   ${REMOTEFLASH_ROOT}/core/src/uv_socket.cpp
+  ${REMOTEFLASH_ROOT}/core/src/uv_tcp.cpp
 )
 target_include_directories(remoteflash_core PUBLIC ${REMOTEFLASH_ROOT}/core/include)
 target_compile_features(remoteflash_core PUBLIC cxx_std_20)

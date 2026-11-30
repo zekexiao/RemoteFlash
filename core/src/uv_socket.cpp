@@ -56,9 +56,20 @@ void flushSends(LoopState* st) {
     }
 }
 
+void flushTasks(LoopState* st) {
+    std::deque<std::function<void()>> tasks;
+    {
+        std::lock_guard lk(st->self->sendMutex_);
+        tasks.swap(st->self->tasks_);
+    }
+    for (auto& t : tasks)
+        t();
+}
+
 void onAsync(uv_async_t* async) {
     auto* st = static_cast<LoopState*>(async->data);
     flushSends(st);
+    flushTasks(st);
     if (!st->self->stopping_.load())
         return;
     // Shutdown: close every handle; uv_run returns once all are closed.
@@ -70,6 +81,7 @@ void onAsync(uv_async_t* async) {
 
 void onTimer(uv_timer_t* timer) {
     auto* st = static_cast<LoopState*>(timer->data);
+    flushTasks(st);
     if (st->self->housekeeping_)
         st->self->housekeeping_();
     // Sends flushed here too, so a full queue never waits for the next wakeup
@@ -161,6 +173,15 @@ void UvSocket::send(const Endpoint& to, std::span<const uint8_t> data) {
     {
         std::lock_guard lk(sendMutex_);
         sendQueue_.push_back(QueuedSend{to, std::vector<uint8_t>(data.begin(), data.end())});
+    }
+    if (async_)
+        uv_async_send(static_cast<uv_async_t*>(async_));
+}
+
+void UvSocket::post(std::function<void()> task) {
+    {
+        std::lock_guard lk(sendMutex_);
+        tasks_.push_back(std::move(task));
     }
     if (async_)
         uv_async_send(static_cast<uv_async_t*>(async_));

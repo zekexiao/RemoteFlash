@@ -10,7 +10,10 @@
 #include <cstring>
 
 #include "session_holder.h"
+#include "remoteflash/hid_keyboard.h"
+#include "remoteflash/protocol.h"
 #include <memory>
+#include <string>
 #include <unordered_map>
 
 namespace {
@@ -82,33 +85,72 @@ __attribute__((visibility("default"))) void rf_mouse_button(void* h, int button,
         s->client.postMouseButton(button, down != 0, static_cast<float>(x), static_cast<float>(y));
 }
 
-__attribute__((visibility("default"))) void rf_wheel(void* h, int deltaY) {
+__attribute__((visibility("default"))) void rf_wheel(void* h, int dx, int dy, double x, double y) {
     if (auto s = acquireSession(h))
-        s->client.postWheel(deltaY);
+        s->client.postWheel(dx, dy, static_cast<float>(x), static_cast<float>(y));
 }
 
 __attribute__((visibility("default"))) void rf_key(void* h, int scan, int down) {
-    if (auto s = acquireSession(h))
-        s->client.postKey(scan, down != 0);
+    auto s = acquireSession(h);
+    if (!s)
+        return;
+    const uint8_t code = static_cast<uint8_t>(scan & 0xFF);
+    const bool extended = (scan & 0xFF00) == 0xE000;
+    const auto usage = remoteflash::hidScanToUsage(code, extended);
+    if (usage)
+        s->client.postKey(remoteflash::kHidPageKeyboard, *usage, down != 0);
 }
 
 __attribute__((visibility("default"))) void rf_post_text(void* h, const char* utf8) {
-    if (auto s = acquireSession(h); s && utf8)
-        s->client.postText(utf8);
+    auto s = acquireSession(h);
+    if (!s || !utf8)
+        return;
+    // v3 separates committed text from structural edits. The IME diff routine
+    // encodes backspace as '\b' and Enter/Tab as control characters; map those
+    // to Edit ops and send the remaining runs as CommitText.
+    std::string run;
+    auto flush = [&] {
+        if (!run.empty()) {
+            s->client.postCommitText(std::move(run));
+            run.clear();
+        }
+    };
+    for (const char ch : std::string(utf8)) {
+        uint8_t action = 0;
+        if (ch == '\b')
+            action = static_cast<uint8_t>(remoteflash::EditAction::Backspace);
+        else if (ch == '\r' || ch == '\n')
+            action = static_cast<uint8_t>(remoteflash::EditAction::Enter);
+        else if (ch == '\t')
+            action = static_cast<uint8_t>(remoteflash::EditAction::Tab);
+        if (action) {
+            flush();
+            s->client.postEdit(action);
+        } else {
+            run.push_back(ch);
+        }
+    }
+    flush();
 }
 
 __attribute__((visibility("default"))) void rf_set_config(void* h, int bitrateMbps, int fps) {
-    if (auto s = acquireSession(h))
-        s->client.setSessionConfig(static_cast<uint32_t>(bitrateMbps), fps, true);
+    if (auto s = acquireSession(h)) {
+        s->client.setSessionConfig(static_cast<uint32_t>(bitrateMbps), fps);
+        // The mobile clipboard menu performs only explicitly user-triggered
+        // reads/writes, so it publishes the corresponding local allow bits.
+        s->client.setClipboardSyncEnabled(true);
+    }
 }
 
 // Both manual actions use the clipboard channel enabled by rf_set_config.
 // The host publishes changes and has no request-current-clipboard message.
 __attribute__((visibility("default"))) int rf_post_clipboard(void* h, const char* utf8) {
     auto s = acquireSession(h);
-    if (!s || s->client.stats.rttUs.load() < 0 || !utf8 || !*utf8)
+    if (!s || !utf8 || !*utf8)
         return 0;
-    if (std::strlen(utf8) > remoteflash::kClipboardMaxBytes)
+    if (!s->client.stats.activated.load() || !(s->client.effectiveAllow() & remoteflash::kCapClipToHost))
+        return 0;
+    if (std::strlen(utf8) > remoteflash::kClipTextMaxBytes)
         return -1;
     s->client.postClipboardText(utf8);
     return 1;
@@ -118,12 +160,18 @@ __attribute__((visibility("default"))) char* rf_fetch_clipboard(void* h) {
     auto s = acquireSession(h);
     if (!s)
         return nullptr;
-    const auto text = s->client.fetchClipboardText();
-    if (!text)
+    const auto update = s->client.fetchClipboardUpdate();
+    if (!update)
         return nullptr;
-    char* out = static_cast<char*>(std::malloc(text->size() + 1));
+    const std::string text = update->mode == static_cast<uint8_t>(remoteflash::ClipMode::Clear)
+                                 ? std::string()
+                                 : update->utf8;
+    // Dart writes the returned text into the phone clipboard; report Applied
+    // after handing it over (the platform write itself is not observable here).
+    s->client.reportClipboardResult(update->clock, remoteflash::ClipStatus::Applied);
+    char* out = static_cast<char*>(std::malloc(text.size() + 1));
     if (out)
-        std::memcpy(out, text->c_str(), text->size() + 1);
+        std::memcpy(out, text.c_str(), text.size() + 1);
     return out;
 }
 
@@ -158,7 +206,7 @@ __attribute__((visibility("default"))) int rf_fill_stats(void* h, int64_t* out) 
     out[13] = st.cursorY.load();
     out[14] = st.cursorVisible.load() ? 1 : 0;
     out[15] = st.cursorShape.load();
-    out[16] = st.rttUs.load() >= 0 ? 1 : 0;
+    out[16] = st.activated.load() ? 1 : 0;
     out[17] = st.failReason.load();
     return 1;
 }
@@ -170,7 +218,7 @@ __attribute__((visibility("default"))) int rf_state(void* h) {
     if (!s)
         return 0;
     auto& st = s->client.stats;
-    return (st.failReason.load() << 8) | (st.rttUs.load() >= 0 ? 1 : 0);
+    return (st.failReason.load() << 8) | (st.activated.load() ? 1 : 0);
 }
 
 __attribute__((visibility("default"))) void rf_request_key_frame(void* h) {

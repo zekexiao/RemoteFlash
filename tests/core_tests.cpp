@@ -18,9 +18,11 @@
 #include "remoteflash/packetizer.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/reassembler.h"
+#include "remoteflash/record_framing.h"
 #include "remoteflash/relay_protocol.h"
 #include "remoteflash/reliable.h"
 #include "remoteflash/replay_window.h"
+#include "remoteflash/session_state.h"
 #include "remoteflash/udp_socket.h"
 #include "remoteflash/uv_socket.h"
 
@@ -500,6 +502,7 @@ struct Wire {
 static void drainTx(ReliableTx& tx, Wire& wire, uint64_t now) {
     tx.poll(now, 0, [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
         Wire::capture(&wire, id, idx, count, payload);
+        return true;
     });
 }
 
@@ -594,6 +597,27 @@ static void testReliableCaps() {
     drainTx(tagged, wire, 0);
     CHECK(wire.frags.size() == 1);
     CHECK(wire.frags[0].payload == std::vector<uint8_t>({2, 4, 5}));
+}
+
+static void testReliableTcpBackpressureRetry() {
+    ReliableTx tx;
+    std::vector<uint8_t> msg(1000, 7);  // two fragments
+    CHECK(tx.queue(msg));
+    int attempts = 0;
+    int emitted = 0;
+    const auto emit = [&](uint32_t, uint16_t, uint16_t, std::span<const uint8_t>) {
+        ++attempts;
+        if (attempts == 1)
+            return false;  // simulate a full TCP control queue
+        ++emitted;
+        return true;
+    };
+    tx.poll(1'000, 0, emit, false);
+    CHECK(attempts == 2 && emitted == 1);  // fragment 0 rejected, fragment 1 accepted
+    tx.poll(51'000, 0, emit, false);       // retry just the rejected fragment
+    CHECK(attempts == 3 && emitted == 2);
+    tx.poll(2'000'000, 0, emit, false);    // both marked sent: no duplicate TCP write
+    CHECK(attempts == 3 && emitted == 2);
 }
 
 static void testReliableRxBounds() {
@@ -761,8 +785,7 @@ static void testKeyReplySignatureRoundTrip() {
 
 static void testHelloRoundTrip() {
     Hello in;
-    in.flags = kHelloRequestKeyFrame | kHelloHasLastFrame | kHelloHasKey | kHelloHasCodecCaps | kHelloHasNatType |
-               kHelloHasVersion;
+    in.flags = kHelloRequestKeyFrame | kHelloHasLastFrame;
     in.lastFrameId = 123456;
     for (size_t i = 0; i < in.publicKey.size(); ++i)
         in.publicKey[i] = static_cast<uint8_t>(i + 1);
@@ -773,7 +796,9 @@ static void testHelloRoundTrip() {
     ByteWriter w(msg);
     write(w, in);
     CHECK(w.ok());
-    CHECK(w.size() == 1 + 1 + 4 + kHandshakeKeySize + 1 + 1 + 1);
+    // v3 hello body is fixed-length: key, codec caps and version are mandatory.
+    CHECK(w.size() == kHelloBodySize);
+    CHECK(kHelloDatagramSize == kPacketHeaderSize + kHelloBodySize);
     ByteReader r({msg, w.size()});
     CHECK(r.get<uint8_t>() == static_cast<uint8_t>(ControlType::Hello));
     const Hello out = readHello(r);
@@ -784,6 +809,12 @@ static void testHelloRoundTrip() {
     CHECK(out.codecCaps == in.codecCaps);
     CHECK(out.natType == in.natType);
     CHECK(out.version == kProtocolVersion);
+
+    // Truncated hello fails the parser (the v3 body is exactly 40 bytes).
+    ByteReader shortR({msg, w.size() - 8});
+    shortR.get<uint8_t>();
+    readHello(shortR);
+    CHECK(!shortR.ok());
 }
 
 static void testKnownHosts() {
@@ -886,6 +917,392 @@ static void testAuthLimiter() {
 
 
 
+// ---------------------------------------------------------------------------
+// v3: TCP record framing
+// ---------------------------------------------------------------------------
+
+static void testRecordFraming() {
+    // writeRecordFramed round-trips through the decoder.
+    const auto body = makeData(300, 5);
+    uint8_t framed[kMaxRecordFramedSize];
+    const size_t fn = writeRecordFramed(framed, body);
+    CHECK(fn == 2 + body.size());
+    CHECK(framed[0] == 0x2c && framed[1] == 0x01);  // 300 little-endian
+    CHECK(writeRecordFramed(framed, {}) == 0);
+    const auto oversize = makeData(kMaxRecordSize + 1, 1);
+    CHECK(writeRecordFramed(framed, oversize) == 0);
+    uint8_t tiny[4];
+    CHECK(writeRecordFramed(tiny, body) == 0);  // does not fit
+
+    // Multiple records glued into one read.
+    std::vector<uint8_t> stream;
+    stream.insert(stream.end(), framed, framed + fn);
+    stream.insert(stream.end(), framed, framed + fn);
+    stream.insert(stream.end(), framed, framed + 10);  // partial trailer
+    std::vector<std::vector<uint8_t>> got;
+    RecordFrameDecoder dec;
+    CHECK(dec.feed(stream.data(), stream.size(), [&](const uint8_t* rec, size_t n) {
+        got.emplace_back(rec, rec + n);
+    }));
+    CHECK(got.size() == 2);
+    CHECK(got[0] == body && got[1] == body);
+    CHECK(dec.leftover() == 10);
+
+    // Byte-at-a-time delivery of the same stream yields the same records.
+    got.clear();
+    RecordFrameDecoder dec2;
+    for (const uint8_t b : stream) {
+        CHECK(dec2.feed(&b, 1, [&](const uint8_t* rec, size_t n) { got.emplace_back(rec, rec + n); }));
+    }
+    CHECK(got.size() == 2 && got[0] == body);
+
+    // Illegal lengths are fatal.
+    const uint8_t zeroLen[2] = {0, 0};
+    RecordFrameDecoder dec3;
+    CHECK(!dec3.feed(zeroLen, 2, [](const uint8_t*, size_t) {}));
+    const uint8_t bigLen[2] = {0x2d, 0x08};  // 2093 > 1400
+    RecordFrameDecoder dec4;
+    CHECK(!dec4.feed(bigLen, 2, [](const uint8_t*, size_t) {}));
+}
+
+// ---------------------------------------------------------------------------
+// v3: TFR3 infrastructure wire vectors (fixed bytes from PROTOCOL-v3.md)
+// ---------------------------------------------------------------------------
+
+static void testTfr3Wire() {
+    // Query device 123456789 framed for TCP:
+    // 0e 00 | 'TFR3' | 03 | "123456789"
+    uint8_t raw[remoteflash::relay::kLookupIdSize];
+    const size_t n = remoteflash::relay::writeLookupId(raw, "123456789");
+    CHECK(n == 14);
+    uint8_t framed[64];
+    const size_t fn = writeRecordFramed(framed, {raw, n});
+    const uint8_t expect[] = {0x0e, 0x00, 'T', 'F', 'R', '3', 0x03, '1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    CHECK(fn == sizeof(expect));
+    CHECK(std::memcmp(framed, expect, fn) == 0);
+
+    // Fixed-size v3 control shapes.
+    CHECK(remoteflash::relay::kRegisterSize == 46);   // header + id + mandatory identity key
+    CHECK(remoteflash::relay::kLookupReplyOkSize == 60);
+    CHECK(remoteflash::relay::kPairOfferSize == 27);
+    CHECK(remoteflash::relay::kBindSize == 21);
+    CHECK(remoteflash::relay::kMagic[3] == '3');
+
+    uint8_t reg[64];
+    std::array<uint8_t, 32> key{};
+    key[31] = 0xAB;
+    CHECK(remoteflash::relay::writeRegister(reg, "123456789", key.data()) == 46);
+    CHECK(std::memcmp(reg, "TFR3", 4) == 0 && reg[4] == 1);
+    CHECK(reg[5 + 9 + 31] == 0xAB);
+
+    uint8_t reply[96];
+    std::array<uint8_t, 16> token{};
+    token[0] = 0x11;
+    const uint8_t fwdIp[4] = {203, 0, 113, 7};
+    const uint8_t fwdPort[2] = {0xB8, 0x23};
+    CHECK(remoteflash::relay::writeLookupReplyOk(reply, token.data(), fwdIp, fwdPort, key.data()) == 60);
+    CHECK(reply[5] == 0);  // status Ok
+    CHECK(std::memcmp(reply + 6, token.data(), 16) == 0);
+    CHECK(reply[6 + 16 + 4] == 0xB8);
+    CHECK(reply[6 + 16 + 6 + 31] == 0xAB);
+}
+
+// ---------------------------------------------------------------------------
+// v3: session application messages (reliable layer bodies)
+// ---------------------------------------------------------------------------
+
+static void testV3AppMessages() {
+    // Fixed byte vectors from the implementation doc.
+    uint8_t msg[32];
+    size_t n = buildSessionOpen(msg, 1, 0);
+    const uint8_t expectOpen[] = {0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    CHECK(n == 9);
+    CHECK(std::memcmp(msg, expectOpen, n) == 0);
+    n = buildAllowUpdate(msg, 2, 1);
+    const uint8_t expectUpdate[] = {0x02, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00};
+    CHECK(n == 13);
+    CHECK(std::memcmp(msg, expectUpdate, n) == 0);
+    AllowUpdateMsg upd;
+    CHECK(parseAllowUpdate({msg, n}, upd));
+    CHECK(upd.revision == 2 && upd.allow == 1);
+    CHECK(std::memcmp(msg, expectUpdate, n) == 0);
+    SessionOpenMsg open;
+    CHECK(parseSessionOpen({expectOpen, sizeof(expectOpen)}, open));
+    CHECK(open.caps == 1 && open.allow == 0);
+    CHECK(!parseSessionOpen({expectOpen, 8}, open));   // wrong length rejected
+    CHECK(!parseAllowUpdate({expectUpdate, 12}, upd));
+
+    // SessionConfig with revision.
+    SessionConfigMsg cfg{7, 14, 120};
+    n = buildSessionConfig(msg, cfg);
+    CHECK(n == 15);
+    SessionConfigMsg cfg2;
+    CHECK(parseSessionConfig({msg, n}, cfg2));
+    CHECK(cfg2.revision == 7 && cfg2.bitrateCapMbps == 14 && cfg2.fpsCap == 120);
+
+    // InputOp round-trips per kind with exact length enforcement.
+    AllowAuth auth{5, 3};
+    uint8_t opBuf[64];
+    n = buildInputOpKey(opBuf, auth, 9, 0x07, 0x04, 1);
+    InputOpMsg op;
+    CHECK(n == 1 + 16 + 8 + 1 + 5);
+    CHECK(parseInputOp({opBuf, n}, op));
+    CHECK(op.kind == InputOpKind::Key && op.page == 0x07 && op.usage == 0x04 && op.down == 1 && op.seq == 9);
+    CHECK(op.auth.senderAllowRev == 5 && op.auth.receiverAllowRev == 3);
+
+    const uint8_t text[] = {'h', 'i'};
+    auto big = std::vector<uint8_t>(1 + 16 + 8 + 1 + sizeof(text));
+    n = buildInputOpCommitText(big, auth, 10, text);
+    CHECK(parseInputOp({big.data(), n}, op));
+    CHECK(op.kind == InputOpKind::CommitText && op.text.size() == 2 && op.text[0] == 'h');
+
+    // CommitText must be 1..4096 bytes.
+    std::vector<uint8_t> emptyText(1 + 16 + 8 + 1);
+    emptyText[0] = static_cast<uint8_t>(ReliableApp::InputOp);
+    CHECK(!parseInputOp(emptyText, op));
+
+    n = buildInputOpEdit(opBuf, auth, 11, 2);
+    CHECK(parseInputOp({opBuf, n}, op) && op.kind == InputOpKind::Edit && op.action == 2);
+    // action 4 is not defined
+    CHECK(n == 1 + 16 + 8 + 1 + 1);
+    opBuf[n - 1] = 4;
+    CHECK(!parseInputOp({opBuf, n}, op));
+
+    n = buildInputOpButton(opBuf, auth, 12, 1, 0, 1000, 2000, 44);
+    CHECK(n == 1 + 16 + 8 + 1 + 14);
+    CHECK(parseInputOp({opBuf, n}, op));
+    CHECK(op.kind == InputOpKind::Button && op.button == 1 && op.down == 0 && op.x == 1000 && op.y == 2000 &&
+          op.pointerSeq == 44);
+
+    n = buildInputOpWheel(opBuf, auth, 13, -120, 240, 5, 6, 45);
+    CHECK(n == 1 + 16 + 8 + 1 + 16);
+    CHECK(parseInputOp({opBuf, n}, op));
+    CHECK(op.kind == InputOpKind::Wheel && op.dx == -120 && op.dy == 240 && op.pointerSeq == 45);
+
+    n = buildInputOpReleaseAll(opBuf, auth, 14);
+    CHECK(n == 1 + 16 + 8 + 1);
+    CHECK(parseInputOp({opBuf, n}, op) && op.kind == InputOpKind::ReleaseAll);
+
+    n = buildInputOpPaste(opBuf, auth, 15, 99);
+    CHECK(parseInputOp({opBuf, n}, op) && op.kind == InputOpKind::Paste && op.clock == 99);
+
+    // Button id > 4 rejected.
+    n = buildInputOpButton(opBuf, auth, 16, 5, 1, 0, 0, 1);
+    CHECK(!parseInputOp({opBuf, n}, op));
+
+    // ClipUpdate: text mode, clear mode, and rejections.
+    const uint8_t hello[] = {'a', 'b', 'c'};
+    n = buildClipUpdate(msg, auth, 4, ClipMode::Text, hello);
+    ClipUpdateMsg clip;
+    CHECK(n == 1 + 16 + 8 + 1 + 3);
+    CHECK(parseClipUpdate({msg, n}, clip));
+    CHECK(clip.mode == static_cast<uint8_t>(ClipMode::Text) && clip.data.size() == 3 && clip.clock == 4);
+    CHECK(buildClipUpdate(msg, auth, 5, ClipMode::Clear, hello) == 0);  // clear must be empty
+    n = buildClipUpdate(msg, auth, 5, ClipMode::Clear, {});
+    CHECK(parseClipUpdate({msg, n}, clip) && clip.data.empty());
+
+    // Oversized clip text rejected at build time.
+    const auto huge = std::vector<uint8_t>(kClipTextMaxBytes + 1, 'x');
+    auto hugeBuf = std::vector<uint8_t>(1 + 16 + 8 + 1 + huge.size());
+    CHECK(buildClipUpdate(hugeBuf, auth, 6, ClipMode::Text, huge) == 0);
+
+    n = buildClipResult(msg, 4, ClipStatus::Applied);
+    CHECK(n == 10);
+    ClipResultMsg cr;
+    CHECK(parseClipResult({msg, n}, cr) && cr.clock == 4 && cr.status == 0);
+    n = buildPasteResult(msg, 15, PasteStatus::Committed);
+    PasteResultMsg pr;
+    CHECK(parsePasteResult({msg, n}, pr) && pr.seq == 15);
+    n = buildFileResult(msg, 7, kFileResultMetaPart, FileStatus::Accepted);
+    FileResultMsg fr;
+    CHECK(parseFileResult({msg, n}, fr) && fr.part == 0xFFFFFFFFu && fr.fileId == 7);
+    // status out of range rejected
+    msg[n - 1] = 3;
+    CHECK(!parseFileResult({msg, n}, fr));
+}
+
+// ---------------------------------------------------------------------------
+// v3: control-channel pointer move and probes
+// ---------------------------------------------------------------------------
+
+static void testV3PointerAndProbe() {
+    // PointerMove: fixed 37-byte body, exact length enforced.
+    PointerMoveMsg pm;
+    pm.auth = {2, 9};
+    pm.pointerSeq = 17;
+    pm.x = 65535;
+    pm.y = 32768;
+    pm.afterOp = 12;
+    uint8_t msg[128];
+    ByteWriter w(msg);
+    write(w, pm);
+    CHECK(w.ok());
+    CHECK(w.size() == 1 + kPointerMoveBodySize);
+    ByteReader r({msg, w.size()});
+    CHECK(r.get<uint8_t>() == static_cast<uint8_t>(ControlType::PointerMove));
+    const PointerMoveMsg pm2 = readPointerMove(r);
+    CHECK(r.ok() && r.rest().empty());
+    CHECK(pm2.pointerSeq == 17 && pm2.x == 65535 && pm2.afterOp == 12 && pm2.auth.senderAllowRev == 2);
+    // One extra byte is fatal.
+    ByteReader bad({msg, w.size() + 1});
+    bad.get<uint8_t>();
+    readPointerMove(bad);
+    CHECK(!bad.ok());
+
+    // Probe request/sent/ack round-trips.
+    ByteWriter w2(msg);
+    write(w2, ProbeRequestMsg{0xDEADBEEF});
+    CHECK(w2.size() == 9);
+    ByteReader r2({msg, w2.size()});
+    r2.get<uint8_t>();
+    CHECK(readProbeRequest(r2).id == 0xDEADBEEF);
+
+    // ProbeData must fill the datagram to exactly kMaxDatagram once encrypted:
+    // header(12) + type(1) + id(8) + padding(1363) + tag(16) = 1400.
+    auto probeBuf = std::vector<uint8_t>(2048);
+    const size_t body = writeProbeData(probeBuf, 42);
+    CHECK(body == 1 + 8 + kProbePadding);
+    ByteReader r3({probeBuf.data(), body});
+    CHECK(r3.get<uint8_t>() == static_cast<uint8_t>(ControlType::ProbeData));
+    CHECK(readProbeData(r3) == 42 && r3.ok());
+    CHECK(kPacketHeaderSize + body + kAeadTagSize == kMaxDatagram);
+    // A short ProbeData is rejected.
+    ByteReader r4({msg, body - 1});
+    r4.get<uint8_t>();
+    readProbeData(r4);
+    CHECK(!r4.ok());
+}
+
+// ---------------------------------------------------------------------------
+// v3: authorization ledger, activation slot, input pipeline, clip clock
+// ---------------------------------------------------------------------------
+
+static void testV3AuthzLedger() {
+    RemoteAuthz remote;
+    bool reset = false;
+    CHECK(remote.applyUpdate(2, 1, reset) == NegotiationVerdict::ProtocolError);  // no initial snapshot
+    CHECK(remote.installInitial(kCapKeyPhysical | kCapTextEdit, kCapKeyPhysical) == NegotiationVerdict::Installed);
+    CHECK(remote.revision() == 1);
+    CHECK(remote.installInitial(kCapKeyPhysical | kCapTextEdit, kCapKeyPhysical) == NegotiationVerdict::Duplicate);
+    CHECK(remote.installInitial(kCapKeyPhysical, kCapKeyPhysical) == NegotiationVerdict::ProtocolError);
+
+    RemoteAuthz fresh;
+    CHECK(fresh.installInitial(1, 3) == NegotiationVerdict::ProtocolError);  // allow exceeds caps
+
+    CHECK(remote.applyUpdate(2, kCapKeyPhysical | kCapTextEdit, reset) == NegotiationVerdict::Installed);
+    CHECK(reset);
+    CHECK(remote.allow() == (kCapKeyPhysical | kCapTextEdit) && remote.revision() == 2);
+    CHECK(remote.applyUpdate(2, kCapKeyPhysical | kCapTextEdit, reset) == NegotiationVerdict::Duplicate);
+    CHECK(remote.applyUpdate(2, 0, reset) == NegotiationVerdict::ProtocolError);  // same rev, other content
+    CHECK(remote.applyUpdate(1, 0, reset) == NegotiationVerdict::Stale);
+    CHECK(remote.applyUpdate(3, kCapKeyPhysical, reset) == NegotiationVerdict::Installed);
+    CHECK(reset);  // revision bump requires the input-state reset even though bits shrink
+    CHECK(remote.applyUpdate(4, kCapFileUpload, reset) == NegotiationVerdict::ProtocolError);  // outside caps
+
+    // effective mask: caps intersection & both allows, bit5 gated by bit3.
+    AuthzSnapshot local{kCapClipToHost | kCapPasteVersioned | kCapKeyPhysical,
+                        kCapClipToHost | kCapPasteVersioned | kCapKeyPhysical, 1};
+    AuthzSnapshot peer{kCapPasteVersioned | kCapKeyPhysical, kCapPasteVersioned | kCapKeyPhysical, 1};
+    // bit3 missing from peer caps: paste bit must fall even though both allow it.
+    CHECK((effectiveAllow(local, peer) & kCapPasteVersioned) == 0);
+    CHECK((effectiveAllow(local, peer) & kCapKeyPhysical) != 0);
+    AuthzSnapshot peer2{kCapClipToHost | kCapPasteVersioned, kCapClipToHost | kCapPasteVersioned, 1};
+    CHECK(effectiveAllow(local, peer2) == (kCapClipToHost | kCapPasteVersioned));
+    // allow=0 is the legitimate read-only initial state.
+    AuthzSnapshot ro{kCapKeyPhysical, 0, 1};
+    CHECK(effectiveAllow(local, ro) == 0);
+}
+
+static void testV3HostSlot() {
+    HostActivationSlot slot;
+    const std::vector<uint8_t> req = {1, 1, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(slot.active() == false);
+    CHECK(slot.tryActivate(7, req) == ActivationVerdict::Claimed);
+    CHECK(slot.tryActivate(7, req) == ActivationVerdict::Replay);
+    const std::vector<uint8_t> otherReq = {1, 3, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(slot.tryActivate(7, otherReq) == ActivationVerdict::Error);
+    CHECK(slot.tryActivate(9, req) == ActivationVerdict::Ignored);
+    slot.setReply(otherReq);
+    CHECK(slot.reply() == otherReq);
+    slot.release();
+    CHECK(!slot.active());
+    CHECK(slot.tryActivate(9, otherReq) == ActivationVerdict::Claimed);
+}
+
+static void testV3InputPipeline() {
+    InputPipeline pipe;
+    std::vector<std::vector<uint8_t>> executed;
+    auto mk = [&](uint8_t t) { return std::vector<uint8_t>{t}; };
+    // In-order execution.
+    CHECK(pipe.push(1, mk(11), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+                     executed));
+    CHECK(executed.size() == 1 && executed[0][0] == 11);
+    // Out-of-order buffering then gap fill.
+    CHECK(pipe.push(3, mk(33), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+                     executed));
+    CHECK(executed.size() == 1 && pipe.buffered() == 1);
+    CHECK(pipe.nextSeq() == 2);
+    CHECK(pipe.push(2, mk(22), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+                     executed));
+    CHECK(executed.size() == 3);  // 2 then 3 released in order
+    CHECK(pipe.nextSeq() == 4 && pipe.buffered() == 0);
+    // Duplicate seq ignored.
+    CHECK(pipe.push(2, mk(99), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+                     executed));
+    CHECK(executed.size() == 3);
+    // Wait stalls the head; a later gate pass (after the AllowUpdate lands)
+    // executes it via tick.
+    CHECK(pipe.push(4, mk(44), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; },
+                     executed));
+    CHECK(executed.size() == 3 && pipe.nextSeq() == 4);
+    bool fatal = false;
+    pipe.tick(1500, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; }, executed,
+              fatal);
+    CHECK(executed.size() == 4 && !fatal);
+    // Stale ops consume seq without executing.
+    CHECK(pipe.push(5, mk(55), 1500, [](uint64_t, const std::vector<uint8_t>&) {
+        return InputPipeline::Verdict::ConsumeStale;
+    }, executed));
+    CHECK(executed.size() == 4 && pipe.nextSeq() == 6);  // consumed without executing
+
+    // 5 s stall is fatal.
+    CHECK(pipe.push(7, mk(77), 2000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; },
+                     executed));
+    pipe.tick(2000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; }, executed, fatal);
+    CHECK(!fatal);
+    pipe.tick(7'000'100, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; }, executed,
+              fatal);
+    CHECK(fatal && pipe.nextSeq() == 1);  // reset for the next activation
+
+    // Gap expiry: hole at seq 6..8 while 9 waits.
+    fatal = false;
+    CHECK(pipe.push(9, mk(99), 8'000'000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+                     executed));
+    pipe.tick(13'000'100, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+              executed, fatal);
+    CHECK(fatal);
+
+    // Entry budget: 65 buffered ops overflow.
+    std::vector<uint8_t> big = mk(1);
+    bool ok = true;
+    for (uint64_t i = 2; i <= 66 && ok; ++i)
+        ok = pipe.push(i, big, 20'000'000,
+                       [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; }, executed);
+    CHECK(!ok);
+}
+
+static void testV3ClipClock() {
+    ClipClock client(ClipOrigin::Client), host(ClipOrigin::Host);
+    CHECK(client.publish() == 1);
+    client.observeRemote(5);
+    CHECK(client.publish() == 6);
+    // (clock, origin) total order: equal clocks favor the host.
+    CHECK(ClipClock::newer(5, ClipOrigin::Host, 5, ClipOrigin::Client));
+    CHECK(!ClipClock::newer(5, ClipOrigin::Client, 5, ClipOrigin::Host));
+    CHECK(ClipClock::newer(6, ClipOrigin::Client, 5, ClipOrigin::Host));
+    CHECK(client.peerOrigin() == ClipOrigin::Host && host.peerOrigin() == ClipOrigin::Client);
+}
+
 int main() {
     testHeaderRoundTrip();
     testPacketizeSizes();
@@ -908,6 +1325,7 @@ int main() {
     testReliableSimpleRoundTrip();
     testReliableLossReorderDuplicate();
     testReliableCaps();
+    testReliableTcpBackpressureRetry();
     testReliableRxBounds();
     testIdentitySignVerify();
     testNatProbeClassification();
@@ -915,6 +1333,14 @@ int main() {
     testHelloRoundTrip();
     testKnownHosts();
     testAuthLimiter();
+    testRecordFraming();
+    testTfr3Wire();
+    testV3AppMessages();
+    testV3PointerAndProbe();
+    testV3AuthzLedger();
+    testV3HostSlot();
+    testV3InputPipeline();
+    testV3ClipClock();
     if (g_failures == 0)
         std::printf("all core tests passed\n");
     return g_failures == 0 ? 0 : 1;

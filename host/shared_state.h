@@ -10,12 +10,12 @@ struct HostSharedState {
     // run is the process-wide shutdown flag.
     std::atomic<bool> run{true};
 
-    // Client-driven session configuration (SessionConfig reliable message). Zero
-    // means "no client preference"; the host's own configured limits always stay
-    // the upper bound. Clipboard sync can be disabled per session.
+    // Client-driven media configuration (SessionConfig reliable message).
+    // Zero means "no client preference"; the host's own configured limits
+    // always stay the upper bound. Clipboard permission lives in the v3
+    // authorization bits (AllowUpdate), not here.
     std::atomic<uint32_t> clientCapBitrateMbps{0};
     std::atomic<int> clientCapFps{0};
-    std::atomic<bool> clipEnabled{false};  // until client config arrives
 };
 
 extern HostSharedState g_shared;

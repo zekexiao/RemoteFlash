@@ -1,17 +1,15 @@
 #include "clipboard_sync.h"
 
-#include "utf8_conv.h"
-
 #include <windows.h>
 
+#include <cstring>
 #include <optional>
 
+#include "utf8_conv.h"
 #include "shared_state.h"
-#include "remoteflash/protocol.h"
+#include "remoteflash/session_state.h"
 
 namespace {
-
-
 
 std::optional<std::string> readClipboardUtf8() {
     for (int attempt = 0; attempt < 4; ++attempt) {
@@ -34,7 +32,7 @@ std::optional<std::string> readClipboardUtf8() {
     return std::nullopt;  // clipboard stayed busy; skip this round
 }
 
-void writeClipboardUtf8(const std::string& utf8) {
+bool writeClipboardUtf8(const std::string& utf8) {
     const std::wstring w = utf8ToWide(utf8);
     for (int attempt = 0; attempt < 4; ++attempt) {
         if (!OpenClipboard(nullptr)) {
@@ -44,57 +42,98 @@ void writeClipboardUtf8(const std::string& utf8) {
         EmptyClipboard();
         const size_t bytes = (w.size() + 1) * sizeof(wchar_t);
         HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if (mem) {
-            void* p = GlobalLock(mem);
-            std::memcpy(p, w.c_str(), bytes);
-            GlobalUnlock(mem);
-            SetClipboardData(CF_UNICODETEXT, mem);  // ownership passes to the clipboard
+        if (!mem) {
+            CloseClipboard();
+            return false;
         }
+        void* p = GlobalLock(mem);
+        if (!p) {
+            GlobalUnlock(mem);
+            GlobalFree(mem);
+            CloseClipboard();
+            return false;
+        }
+        std::memcpy(p, w.c_str(), bytes);
+        GlobalUnlock(mem);
+        SetClipboardData(CF_UNICODETEXT, mem);  // ownership passes to the clipboard
         CloseClipboard();
-        return;
+        return true;
     }
+    return false;
 }
 
-// Incoming file transfer state. Files land in a fixed directory under the
-// user's Downloads folder; names are sanitized to a bare filename and
-// deduplicated. Chunks arrive as independent reliable messages in any order
+bool clearClipboard() {
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (!OpenClipboard(nullptr)) {
+            Sleep(50);
+            continue;
+        }
+        EmptyClipboard();
+        CloseClipboard();
+        return true;
+    }
+    return false;
+}
 
 }  // namespace
 
 void clipboardThread(ClipboardState& clip) {
-    DWORD lastSeq = 0;
+    DWORD lastSeq = GetClipboardSequenceNumber();
     while (g_shared.run) {
-        // Apply incoming remote texts first, so the echo they cause is
-        // suppressed by lastKnown when the sequence number moves.
-        {
-            std::lock_guard lk(clip.m);
-            while (!clip.incoming.empty()) {
-                const std::string text = std::move(clip.incoming.front());
+        // Apply incoming remote versions first: the OS write moves the
+        // sequence number, which must not look like a local copy.
+        for (;;) {
+            IncomingClip item;
+            {
+                std::lock_guard lk(clip.m);
+                if (clip.incoming.empty())
+                    break;
+                item = std::move(clip.incoming.front());
                 clip.incoming.pop_front();
-                if (!g_shared.clipEnabled.load())
-                    continue;
-                clip.lastKnown = text;
-                writeClipboardUtf8(text);
             }
+            uint8_t status = static_cast<uint8_t>(remoteflash::ClipStatus::Failed);
+            if (item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Text)) {
+                if (writeClipboardUtf8(item.utf8))
+                    status = static_cast<uint8_t>(remoteflash::ClipStatus::Applied);
+            } else if (item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Clear)) {
+                if (clearClipboard())
+                    status = static_cast<uint8_t>(remoteflash::ClipStatus::Applied);
+            }
+            lastSeq = GetClipboardSequenceNumber();
+            std::lock_guard lk(clip.m);
+            if (status == static_cast<uint8_t>(remoteflash::ClipStatus::Applied)) {
+                clip.lastKnown = item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Text)
+                                     ? item.utf8
+                                     : std::string();
+                clip.appliedClock = item.clock;
+                clip.appliedOrigin = remoteflash::ClipOrigin::Client;
+                clip.appliedLocalGen = clip.localGen;
+            }
+            clip.results.push_back({item.clock, status});
+            while (clip.results.size() > 8)
+                clip.results.pop_front();
         }
+
         const DWORD seq = GetClipboardSequenceNumber();
         if (seq != lastSeq) {
             lastSeq = seq;
             if (const auto text = readClipboardUtf8()) {
                 std::lock_guard lk(clip.m);
-                if (!g_shared.clipEnabled.load()) {
-                    clip.lastKnown = *text;  // track silently: no sync, but no backlog when re-enabled
-                } else if (*text != clip.lastKnown && !text->empty() && text->size() <= remoteflash::kClipboardMaxBytes) {
+                // Any real OS change invalidates a versioned paste target,
+                // even when the text happens to be identical.
+                ++clip.localGen;
+                if (*text != clip.lastKnown) {
                     clip.lastKnown = *text;
-                    clip.outgoing.push_back(*text);
+                    LocalClip item;
+                    item.mode = text->empty() ? static_cast<uint8_t>(remoteflash::ClipMode::Clear)
+                                              : static_cast<uint8_t>(remoteflash::ClipMode::Text);
+                    item.utf8 = *text;
+                    clip.outgoing.push_back(std::move(item));
                     while (clip.outgoing.size() > 4)
                         clip.outgoing.pop_front();
-                } else {
-                    clip.lastKnown = *text;  // still track it, or every unrelated change re-triggers
                 }
             }
         }
-        Sleep(400);
+        Sleep(250);
     }
 }
-

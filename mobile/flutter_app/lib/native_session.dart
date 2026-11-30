@@ -64,8 +64,20 @@ typedef _dButton = void Function(
   double,
   double,
 );
-typedef _cWheel = ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Int32);
-typedef _dWheel = void Function(ffi.Pointer<ffi.Void>, int);
+typedef _cWheel = ffi.Void Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Int32,
+  ffi.Int32,
+  ffi.Double,
+  ffi.Double,
+);
+typedef _dWheel = void Function(
+  ffi.Pointer<ffi.Void>,
+  int,
+  int,
+  double,
+  double,
+);
 typedef _cKey = ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Int32, ffi.Int32);
 typedef _dKey = void Function(ffi.Pointer<ffi.Void>, int, int);
 typedef _cText = ffi.Void Function(
@@ -327,16 +339,23 @@ class SessionController extends ChangeNotifier {
     return fut;
   }
 
+  double _lastX = 0.5;
+  double _lastY = 0.5;
+
   void mouseMove(double x, double y) {
+    _lastX = x;
+    _lastY = y;
     if (active) _move(_h, x, y);
   }
 
   void mouseButton(int button, bool down, double x, double y) {
+    _lastX = x;
+    _lastY = y;
     if (active) _button(_h, button, down ? 1 : 0, x, y);
   }
 
   void wheel(int deltaY) {
-    if (active) _wheel(_h, deltaY);
+    if (active) _wheel(_h, 0, deltaY, _lastX, _lastY);
   }
 
   void key(int scan, bool down) {

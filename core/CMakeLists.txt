@@ -22,6 +22,7 @@ add_library(remoteflash_core STATIC
   src/udp_socket.cpp
   src/log.cpp
   src/uv_socket.cpp
+  src/uv_tcp.cpp
 )
 target_include_directories(remoteflash_core PUBLIC include)
 target_link_libraries(remoteflash_core PUBLIC unofficial-sodium::sodium spdlog::spdlog $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv>)

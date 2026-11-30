@@ -5,8 +5,11 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -15,11 +18,32 @@
 #include "remoteflash/packetizer.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/uv_socket.h"
+#include "remoteflash/uv_tcp.h"
 
 struct ClipboardState;
 class Passwords;
 
 using namespace remoteflash;
+
+// Where encrypted video datagrams go for the active session. UDP sessions
+// send through the host socket; a TCP session sends framed records over its
+// forwarder connection. The network thread publishes it atomically with the
+// session state; the capture loop only copies it while holding state.m.
+struct VideoSink {
+    Endpoint udp{};
+    std::shared_ptr<TcpConn> tcp;
+    bool valid() const { return udp.ip != 0 || tcp != nullptr; }
+};
+
+inline bool sendVideoDatagram(const VideoSink& sink, UvSocket& sock, std::span<const uint8_t> datagram) {
+    if (sink.tcp)
+        return sink.tcp->sendRecord(datagram) == TcpConn::SendResult::Accepted;
+    if (sink.udp.ip) {
+        sock.send(sink.udp, datagram);
+        return true;
+    }
+    return false;
+}
 
 // The last few encoded frames, kept so NACKed fragments can be retransmitted.
 struct SendStore {
@@ -49,7 +73,7 @@ struct SendStore {
     }
 
     // Retransmits every missing fragment once. Returns how many were sent.
-    int retransmit(uint32_t frameId, uint16_t fragCount, std::span<const uint8_t> bitmap, const Endpoint& to,
+    int retransmit(uint32_t frameId, uint16_t fragCount, std::span<const uint8_t> bitmap, const VideoSink& sink,
                    UvSocket& sock, uint16_t session, std::atomic<uint64_t>& seq, const CryptoKey& key) {
         std::lock_guard lk(m);
         for (auto& f : frames) {
@@ -72,7 +96,7 @@ struct SendStore {
                 uint8_t encrypted[kMaxDatagram];
                 const size_t encryptedLen = n ? encryptDatagram(encrypted, {buf, n}, key) : 0;
                 if (encryptedLen) {
-                    sock.send(to, {encrypted, encryptedLen});
+                    sendVideoDatagram(sink, sock, {encrypted, encryptedLen});
                     ++sent;
                 }
             }
@@ -92,12 +116,14 @@ struct ClientState {
     uint64_t lastHelloUs = 0;
     bool keyRequested = false;
     std::optional<uint32_t> lastFrameId;
-    bool encrypted = false;  // an authenticated encrypted control packet has arrived
+    bool active = false;     // a SessionOpen claimed this session
+    bool encrypted = false;  // the active path has authenticated traffic
     CryptoKey txKey{};
     Feedback feedback{};
     uint64_t feedbackSeq = 0;
-    uint8_t codecCaps = 0;  // kCodecCap* bitmask from the client's hello; 0 = unknown
+    uint8_t codecCaps = 0;    // kCodecCap* bitmask from the client's hello; 0 = unknown
     uint8_t clientNatType = 0;  // remoteflash::NatType from the client's hello; 0 = unknown
+    VideoSink sink;           // where video datagrams go for the active session
 };
 
 constexpr uint64_t kClientTimeoutUs = 3'000'000;

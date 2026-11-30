@@ -12,8 +12,16 @@
 
 namespace remoteflash {
 
-bool StreamClient::start(const std::string& host, uint16_t port, std::string password,
-                         const std::string& relay, const std::string& id, bool forceRelay) {
+namespace {
+
+uint16_t normCoord(float v) {
+    return static_cast<uint16_t>(std::clamp(v, 0.0f, 1.0f) * 65535.0f);
+}
+
+}  // namespace
+
+bool StreamClient::start(const std::string& host, uint16_t port, std::string password, const std::string& relay,
+                         const std::string& id, bool forceRelay) {
     forceRelay_ = forceRelay;
     stop();
     idMode_ = !id.empty();
@@ -31,13 +39,23 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
         remoteflash::log::error("client: connecting by device id requires a discovery server\n");
         return false;
     }
+    if (idMode_ && (deviceId_.size() != 9 ||
+                    !std::all_of(deviceId_.begin(), deviceId_.end(), [](char c) { return c >= '0' && c <= '9'; }))) {
+        remoteflash::log::error("client: device ids are exactly 9 digits\n");
+        return false;
+    }
+    if (forceRelay_ && !idMode_) {
+        remoteflash::log::warn("client: forced relay needs a device id; connecting direct instead\n");
+        forceRelay_ = false;
+    }
     hostName_ = host;
     hostPort_ = port;
     relaySpec_ = relay;
-    relayEp_ = {};
-    host_ = {};
     password_ = std::move(password);
     stats.failReason = kSessionFailNone;
+    stats.activated = false;
+    stats.overTcp = false;
+    effectiveAllow_ = 0;
     run_ = true;
     net_ = std::thread(&StreamClient::netLoop, this);
     return true;
@@ -56,6 +74,25 @@ void StreamClient::stop() {
         net_.join();
     sock_.close();
     queue_.clear();
+    {
+        std::lock_guard lk(inputMutex_);
+        opIn_.clear();
+    }
+    {
+        std::lock_guard lk(moveMutex_);
+        moveDirty_ = false;
+    }
+    {
+        std::lock_guard lk(clipMutex_);
+        clipIn_.clear();
+        clipOut_.clear();
+    }
+    {
+        std::lock_guard lk(resultMutex_);
+        pasteIn_.clear();
+        clipResults_.clear();
+    }
+    stats.activated = false;
 }
 
 bool StreamClient::popCompressedFrame(CompleteFrame& out, int timeoutMs) {
@@ -68,50 +105,113 @@ bool StreamClient::popCompressedFrame(CompleteFrame& out, int timeoutMs) {
     return true;
 }
 
-void StreamClient::postMouseMove(float x, float y) {
-    InputEvent e;
-    e.type = InputType::MouseMove;
-    e.x = static_cast<uint16_t>(std::clamp(x, 0.0f, 1.0f) * 65535.0f);
-    e.y = static_cast<uint16_t>(std::clamp(y, 0.0f, 1.0f) * 65535.0f);
+// ----------------------------------------------------------------------
+// Input: every discrete action is an ordered InputOp; the sequence number
+// is assigned by the net thread when the reliable layer accepts the op.
+// ----------------------------------------------------------------------
+
+void StreamClient::postKey(uint16_t page, uint16_t usage, bool down) {
+    OpDesc d;
+    d.kind = InputOpKind::Key;
+    d.page = page;
+    d.usage = usage;
+    d.down = down ? 1 : 0;
     std::lock_guard lk(inputMutex_);
-    inputIn_.push_back(e);
+    opIn_.push_back(std::move(d));
+    while (opIn_.size() > 256)  // typing faster than the wire: oldest is worthless
+        opIn_.pop_front();
+}
+
+void StreamClient::postCommitText(std::string utf8) {
+    if (utf8.empty() || utf8.size() > kCommitTextMaxBytes)
+        return;
+    OpDesc d;
+    d.kind = InputOpKind::CommitText;
+    d.text = std::move(utf8);
+    std::lock_guard lk(inputMutex_);
+    opIn_.push_back(std::move(d));
+    while (opIn_.size() > 256)
+        opIn_.pop_front();
+}
+
+void StreamClient::postEdit(uint8_t action) {
+    if (action < static_cast<uint8_t>(EditAction::Backspace) || action > static_cast<uint8_t>(EditAction::Tab))
+        return;
+    OpDesc d;
+    d.kind = InputOpKind::Edit;
+    d.action = action;
+    std::lock_guard lk(inputMutex_);
+    opIn_.push_back(std::move(d));
 }
 
 void StreamClient::postMouseButton(int button, bool down, float x, float y) {
-    InputEvent e;
-    e.type = InputType::MouseButton;
-    e.x = static_cast<uint16_t>(std::clamp(x, 0.0f, 1.0f) * 65535.0f);
-    e.y = static_cast<uint16_t>(std::clamp(y, 0.0f, 1.0f) * 65535.0f);
-    e.button = static_cast<uint8_t>(button);
-    e.down = down ? 1 : 0;
+    if (button < 0 || button > kInputMouseButtonMax)
+        return;
+    OpDesc d;
+    d.kind = InputOpKind::Button;
+    d.button = static_cast<uint8_t>(button);
+    d.down = down ? 1 : 0;
+    d.x = normCoord(x);
+    d.y = normCoord(y);
     std::lock_guard lk(inputMutex_);
-    inputIn_.push_back(e);
+    opIn_.push_back(std::move(d));
+    while (opIn_.size() > 256)
+        opIn_.pop_front();
 }
 
-void StreamClient::postWheel(int deltaY) {
-    InputEvent e;
-    e.type = InputType::Wheel;
-    e.wheel = static_cast<int16_t>(std::clamp(deltaY, -1200, 1200));
+void StreamClient::postWheel(int dxUnits, int dyUnits, float x, float y) {
+    OpDesc d;
+    d.kind = InputOpKind::Wheel;
+    d.dx = static_cast<int16_t>(std::clamp(dxUnits, -1200, 1200));
+    d.dy = static_cast<int16_t>(std::clamp(dyUnits, -1200, 1200));
+    d.x = normCoord(x);
+    d.y = normCoord(y);
     std::lock_guard lk(inputMutex_);
-    inputIn_.push_back(e);
+    opIn_.push_back(std::move(d));
+    while (opIn_.size() > 256)
+        opIn_.pop_front();
 }
 
-void StreamClient::postKey(int scan, bool down) {
-    InputEvent e;
-    e.type = InputType::Key;
-    e.scan = static_cast<uint16_t>(scan);
-    e.down = down ? 1 : 0;
-    std::lock_guard lk(inputMutex_);
-    inputIn_.push_back(e);
+void StreamClient::postMouseMove(float x, float y) {
+    // Realtime slot: latest wins, never ordered, never reliable.
+    std::lock_guard lk(moveMutex_);
+    moveX_ = normCoord(x);
+    moveY_ = normCoord(y);
+    moveDirty_ = true;
 }
+
+void StreamClient::postReleaseAll() {
+    OpDesc d;
+    d.kind = InputOpKind::ReleaseAll;
+    std::lock_guard lk(inputMutex_);
+    opIn_.push_back(std::move(d));
+}
+
+void StreamClient::postPaste() {
+    postPasteClock(clipPublishClock_.load());
+}
+
+void StreamClient::postPasteClock(uint64_t clock) {
+    if (clock == 0)
+        return;  // nothing published by this client yet
+    OpDesc d;
+    d.kind = InputOpKind::Paste;
+    d.clock = clock;
+    std::lock_guard lk(inputMutex_);
+    opIn_.push_back(std::move(d));
+}
+
+// ----------------------------------------------------------------------
+// Clipboard sync over the reliable layer.
+// ----------------------------------------------------------------------
 
 void StreamClient::postClipboardText(std::string text) {
-    if (text.empty() || text.size() > kClipboardMaxBytes)
+    if (text.empty() || text.size() > kClipTextMaxBytes)
         return;
     {
         std::lock_guard lk(cfgMutex_);
         if (!cfgClipboard_)
-            return;  // user disabled clipboard sync for this session
+            return;  // local authorization off: the version never leaves
     }
     std::lock_guard lk(clipMutex_);
     if (clipOut_.empty() || clipOut_.back() != text)
@@ -120,28 +220,64 @@ void StreamClient::postClipboardText(std::string text) {
         clipOut_.pop_front();
 }
 
-void StreamClient::postText(const std::string& utf8) {
-    if (utf8.empty() || utf8.size() > 1024)
-        return;
+std::optional<IncomingClip> StreamClient::fetchClipboardUpdate() {
     std::lock_guard lk(clipMutex_);
-    if (!textOut_.empty() && textOut_.back().size() + utf8.size() <= 1024)
-        textOut_.back() += utf8;
-    else
-        textOut_.push_back(utf8);
-    while (textOut_.size() > 16)
-        textOut_.pop_front();  // typing faster than the wire: stale keystrokes are worthless
+    if (clipIn_.empty())
+        return std::nullopt;
+    auto out = std::move(clipIn_.front());
+    clipIn_.pop_front();
+    return out;
 }
 
-void StreamClient::setSessionConfig(uint32_t bitrateCapMbps, int fpsCap, bool clipboardSync) {
+void StreamClient::reportClipboardResult(uint64_t clock, ClipStatus status) {
+    uint8_t m[32];
+    const size_t n = buildClipResult(m, clock, status);
+    if (!n)
+        return;
+    std::lock_guard lk(resultMutex_);
+    clipResultOut_.emplace_back(m, m + n);
+    while (clipResultOut_.size() > 8)
+        clipResultOut_.pop_front();
+}
+
+std::optional<IncomingPaste> StreamClient::fetchPasteResult() {
+    std::lock_guard lk(resultMutex_);
+    if (pasteIn_.empty())
+        return std::nullopt;
+    auto out = pasteIn_.front();
+    pasteIn_.pop_front();
+    return out;
+}
+
+std::optional<ClipResultMsg> StreamClient::fetchClipResult() {
+    std::lock_guard lk(resultMutex_);
+    if (clipResults_.empty())
+        return std::nullopt;
+    auto out = clipResults_.front();
+    clipResults_.pop_front();
+    return out;
+}
+
+// ----------------------------------------------------------------------
+// Session configuration (media caps; clipboard lives in the auth layer).
+// ----------------------------------------------------------------------
+
+void StreamClient::setSessionConfig(uint32_t bitrateCapMbps, int fpsCap) {
     std::lock_guard lk(cfgMutex_);
     cfgBitrateMbps_ = bitrateCapMbps;
     cfgFps_ = fpsCap;
-    cfgClipboard_ = clipboardSync;
     ++cfgGeneration_;
-    if (!clipboardSync) {
-        std::lock_guard clipLk(clipMutex_);
+}
+
+void StreamClient::setClipboardSyncEnabled(bool enabled) {
+    std::lock_guard lk(cfgMutex_);
+    if (cfgClipboard_ == enabled)
+        return;
+    cfgClipboard_ = enabled;
+    ++cfgGeneration_;  // the net thread publishes the AllowUpdate revision bump
+    if (!enabled) {
+        std::lock_guard clipLock(clipMutex_);
         clipOut_.clear();
-        clipIn_.reset();
     }
 }
 
@@ -158,13 +294,6 @@ void StreamClient::sendFile(std::string path) {
 std::string StreamClient::currentFileName() {
     std::lock_guard lk(fileMutex_);
     return fileActiveName_;
-}
-
-std::optional<std::string> StreamClient::fetchClipboardText() {
-    std::lock_guard lk(clipMutex_);
-    auto out = std::move(clipIn_);
-    clipIn_.reset();
-    return out;
 }
 
 }  // namespace remoteflash

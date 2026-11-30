@@ -6,14 +6,20 @@
 #include <cstring>
 #include <span>
 
-// Wire format. All integers are little-endian.
+// Wire format v3. All integers are little-endian.
 //
-// Datagram = PacketHeader (12 bytes, plaintext; AEAD associated data and
-// nonce) + channel payload (+ 16 byte AEAD tag once encrypted).
+// UDP datagram = PacketHeader (12 bytes, plaintext; AEAD associated data and
+// nonce) + channel payload (+ 16 byte AEAD tag once encrypted), total cap
+// 1400 bytes. On TCP the same records travel length-framed: u16 record size,
+// 1..1400 (see record_framing.h); the session handshake and crypto rules are
+// identical on both transports.
+//
+// v3 is a clean cut: endpoints that speak a different version must not be
+// paired. Infrastructure messages use the TFR3 magic (relay_protocol.h).
 namespace remoteflash {
 
 inline constexpr uint16_t kDefaultPort = 47800;
-inline constexpr uint8_t kProtocolVersion = 2;
+inline constexpr uint8_t kProtocolVersion = 3;
 inline constexpr size_t kMaxDatagram = 1400;
 inline constexpr size_t kPacketHeaderSize = 12;
 inline constexpr size_t kVideoHeaderSize = 24;
@@ -25,70 +31,198 @@ inline constexpr size_t kMaxFrameSize = 64u * 1024 * 1024;
 enum class Channel : uint8_t { Control = 0, Video = 1, Audio = 2, Input = 3 };
 enum class FrameType : uint8_t { Delta = 0, Key = 1 };
 enum class Codec : uint8_t { H264 = 0, Hevc = 1 };
-enum class ControlType : uint8_t { Hello = 1, Ping = 2, Pong = 3, Nack = 4, Input = 5, KeyReply = 6, Feedback = 7, CursorPos = 8,
-                                   ReliableChunk = 9, ReliableAck = 10, Bye = 11 };
+
+// Control channel message types. v3 removes the old bulk Input channel (5):
+// input now runs as the ordered reliable InputOp stream plus a realtime
+// PointerMove datagram, and adds the full-load path probe (13..16).
+enum class ControlType : uint8_t {
+    Hello = 1, Ping = 2, Pong = 3, Nack = 4, KeyReply = 6, Feedback = 7, CursorPos = 8,
+    ReliableChunk = 9, ReliableAck = 10, Bye = 11, PointerMove = 12,
+    ProbeRequest = 13, ProbeSent = 14, ProbeData = 15, ProbeAck = 16,
+};
 
 // Application payloads carried inside ReliableChunk messages: the first byte
 // of the reassembled message selects the consumer.
-enum class ReliableApp : uint8_t { ClipboardText = 1, FileMeta = 2, FileChunk = 3, SessionConfig = 4,
-                                   TextInput = 5 };
-
-// Client-driven session configuration, sent over the reliable layer whenever
-// it changes (and once per session establishment). The host clamps its
-// adaptive ceilings to these values; its own configured limits and the
-// monitor's real capabilities remain the upper bound.
-// Payload after the app tag: bitrateCapMbps(4) fpsCap(2) flags(1); bit0 of
-// flags enables clipboard sync.
-
-// File transfer over the reliable layer. Each file chunk is its own reliable
-// message, so per-message loss recovery comes from the layer and the file
-// protocol only adds indexing - chunks may complete out of order and are
-// written by offset. The sender derives exact progress for free: a chunk has
-// arrived precisely when its reliable message is fully acked.
-//
-// FileMeta payload after the app tag: fileId(4) chunkCount(4) fileSize(8) nameLen(2) name(utf8)
-// FileChunk payload after the app tag: fileId(4) chunkIndex(4) data(...)
-inline constexpr size_t kFileChunkSize = 56 * 1024;  // data bytes per chunk, inside the 61440-byte message cap
-inline constexpr size_t kFileMetaMaxName = 512;
-
-// Clipboard texts larger than this are not synchronized (images and other
-// rich clipboard formats are a separate feature).
-inline constexpr size_t kClipboardMaxBytes = 56 * 1024;
-
-enum class InputType : uint8_t { MouseMove = 1, MouseButton = 2, Wheel = 3, Key = 4 };
-
-// One input event. x/y are normalized to 0..65535 over the captured monitor.
-// Mouse buttons: 0 left, 1 right, 2 middle, 3 x1, 4 x2. Keys use Windows scan
-// codes; scan & 0xff00 marks an extended key. Ids deduplicate retransmissions.
-struct InputEvent {
-    uint32_t id = 0;
-    InputType type = InputType::MouseMove;
-    uint16_t x = 0;
-    uint16_t y = 0;
-    uint8_t button = 0;
-    uint8_t down = 0;
-    int16_t wheel = 0;
-    uint16_t scan = 0;
+enum class ReliableApp : uint8_t {
+    SessionOpen = 1, AllowUpdate = 2, SessionConfig = 3, FileMeta = 4, FileChunk = 5,
+    InputOp = 6, ClipUpdate = 7, ClipResult = 8, FileResult = 9, PasteResult = 10,
 };
 
-inline constexpr size_t kInputEventSize = 14;
+// Caps and Allow share one bit definition (§3 of PROTOCOL-v3). Caps answer
+// "what can this adapter do at all", Allow answers "what is this session
+// allowed to do right now". Actual usability is
+// capsIntersection & localAllow & remoteAllow, with bit 5 gated by bit 3.
+inline constexpr uint32_t kCapKeyPhysical = 1u << 0;   // HID keyboard inject
+inline constexpr uint32_t kCapTextEdit = 1u << 1;      // IME committed text
+inline constexpr uint32_t kCapPointer = 1u << 2;       // absolute pointer, buttons, wheel
+inline constexpr uint32_t kCapClipToHost = 1u << 3;    // client -> host clipboard write
+inline constexpr uint32_t kCapClipFromHost = 1u << 4;  // host -> client clipboard write
+inline constexpr uint32_t kCapPasteVersioned = 1u << 5; // Paste of a named clipboard version
+inline constexpr uint32_t kCapFileUpload = 1u << 6;    // client -> host file transfer
+inline constexpr uint32_t kCapsDefined = (1u << 7) - 1;
 
-inline constexpr size_t kMaxNackBitmapBytes = 160;  // covers frames of up to 1280 fragments (~1.7 MB)
+// The auth prefix carried by every permission-gated reliable message: the
+// sender's own allow revision and the receiver revision the sender believes
+// in. Both are u64.
+struct AllowAuth {
+    uint64_t senderAllowRev = 0;
+    uint64_t receiverAllowRev = 0;
+};
+inline constexpr size_t kAllowAuthSize = 16;
 
-inline constexpr uint8_t kHelloRequestKeyFrame = 1 << 0;
-inline constexpr uint8_t kHelloHasLastFrame = 1 << 1;
-inline constexpr uint8_t kHelloHasKey = 1 << 2;
-inline constexpr uint8_t kHelloHasCodecCaps = 1 << 3;
-inline constexpr uint8_t kHelloHasNatType = 1 << 4;
-inline constexpr uint8_t kHelloHasVersion = 1 << 5;
+// ---------------------------------------------------------------------------
+// SessionOpen / AllowUpdate / SessionConfig
+// ---------------------------------------------------------------------------
 
-// Decode capabilities the client advertises in Hello (bitmask). A bit means
-// the client can decode that codec well - hardware accelerated where the
-// platform makes the distinction.
-inline constexpr uint8_t kCodecCapH264 = 1 << 0;
-inline constexpr uint8_t kCodecCapHevc = 1 << 1;
+// Bidirectional, same layout both directions; the direction distinguishes
+// request from the host's reply. Implicit initial authorization revision 1.
+struct SessionOpenMsg {
+    uint32_t caps = 0;
+    uint32_t allow = 0;
+};
+inline constexpr size_t kSessionOpenBodySize = 8;
 
-inline constexpr size_t kHandshakeKeySize = 32;
+struct AllowUpdateMsg {
+    uint64_t revision = 0;  // starts at 2 for the first update
+    uint32_t allow = 0;
+};
+inline constexpr size_t kAllowUpdateBodySize = 12;
+
+// Client-driven media configuration, full overwrite, revision monotonic from
+// 1. Independent of the authorization revision.
+struct SessionConfigMsg {
+    uint64_t revision = 0;
+    uint32_t bitrateCapMbps = 0;
+    uint16_t fpsCap = 0;
+};
+inline constexpr size_t kSessionConfigBodySize = 14;
+
+// ---------------------------------------------------------------------------
+// InputOp: one ordered reliable stream carrying all discrete input actions
+// ---------------------------------------------------------------------------
+
+enum class InputOpKind : uint8_t {
+    Key = 1, CommitText = 2, Edit = 3, Button = 4, Wheel = 5, ReleaseAll = 6, Paste = 7,
+};
+
+// Edit actions (each executes once; unlike the old key-repeat semantics).
+enum class EditAction : uint8_t { Backspace = 1, Enter = 2, Tab = 3 };
+
+inline constexpr size_t kCommitTextMaxBytes = 4096;  // legal UTF-8, 1..4096
+
+// Parsed InputOp. Body fields are populated per kind; text refers into the
+// received message buffer.
+struct InputOpMsg {
+    AllowAuth auth;
+    uint64_t seq = 0;
+    InputOpKind kind = InputOpKind::Key;
+    // Key: USB HID page 0x07 usage, left/right modifiers distinct.
+    uint16_t page = 0;
+    uint16_t usage = 0;
+    uint8_t down = 0;
+    // Edit
+    uint8_t action = 0;
+    // Button / Wheel
+    uint8_t button = 0;
+    uint16_t x = 0;
+    uint16_t y = 0;
+    uint64_t pointerSeq = 0;
+    int16_t dx = 0;
+    int16_t dy = 0;
+    // Paste
+    uint64_t clock = 0;
+    // CommitText
+    std::span<const uint8_t> text;
+};
+
+// Mouse buttons 0..4 keep the v2 numbering (left, right, middle, x1, x2).
+inline constexpr uint8_t kInputMouseButtonMax = 4;
+
+// ---------------------------------------------------------------------------
+// Realtime pointer position (encrypted ControlType::PointerMove)
+// ---------------------------------------------------------------------------
+
+// Coordinates 0..65535 over the shared picture's first/last pixel.
+// afterOp is the InputOp seq of the last Button op (0 = none): the host only
+// shows a move once its button dependency executed, which keeps drag
+// boundaries correct even when moves arrive before the press.
+struct PointerMoveMsg {
+    AllowAuth auth;
+    uint64_t pointerSeq = 0;
+    uint16_t x = 0;
+    uint16_t y = 0;
+    uint64_t afterOp = 0;
+};
+inline constexpr size_t kPointerMoveBodySize = kAllowAuthSize + 8 + 2 + 2 + 8;
+
+// ---------------------------------------------------------------------------
+// Clipboard
+// ---------------------------------------------------------------------------
+
+enum class ClipMode : uint8_t { Text = 1, Clear = 2 };
+enum class ClipStatus : uint8_t { Applied = 0, Stale = 1, Denied = 2, Failed = 3 };
+// Text payload cap for a single ClipUpdate (message total stays inside the
+// reliable layer's 61440-byte limit).
+inline constexpr size_t kClipTextMaxBytes = 57344;
+
+struct ClipUpdateMsg {
+    AllowAuth auth;
+    uint64_t clock = 0;
+    uint8_t mode = 0;
+    std::span<const uint8_t> data;  // UTF-8 text, empty for Clear
+};
+
+struct ClipResultMsg {
+    uint64_t clock = 0;
+    uint8_t status = 0;  // ClipStatus
+};
+inline constexpr size_t kClipResultBodySize = 9;
+
+enum class PasteStatus : uint8_t { Committed = 0, Stale = 1, Denied = 2, Failed = 3 };
+
+struct PasteResultMsg {
+    uint64_t seq = 0;  // the InputOp seq of the Paste operation
+    uint8_t status = 0;
+};
+inline constexpr size_t kPasteResultBodySize = 9;
+
+// ---------------------------------------------------------------------------
+// File transfer over the reliable layer
+// ---------------------------------------------------------------------------
+
+// FileMeta payload: auth fileId(4) chunkCount(4) fileSize(8) nameLen(2) name(utf8)
+// FileChunk payload: auth fileId(4) chunkIndex(4) data(...)
+// FileResult payload: fileId(4) part(4) status(1); part 0xffffffff answers
+// the meta, otherwise the chunk index. status: 0 accepted/written,
+// 1 rejected, 2 failed.
+inline constexpr size_t kFileChunkSize = 56 * 1024;  // data bytes per chunk, inside the 61440-byte message cap
+inline constexpr size_t kFileMetaMaxName = 512;
+inline constexpr uint32_t kFileResultMetaPart = 0xFFFFFFFFu;
+
+enum class FileStatus : uint8_t { Accepted = 0, Rejected = 1, Failed = 2 };
+
+struct FileResultMsg {
+    uint32_t fileId = 0;
+    uint32_t part = 0;
+    uint8_t status = 0;
+};
+inline constexpr size_t kFileResultBodySize = 9;
+
+// ---------------------------------------------------------------------------
+// Full-load path probe (§ 首帧超时与满载 UDP 探测)
+// ---------------------------------------------------------------------------
+
+// ProbeData padding makes the encrypted datagram exactly kMaxDatagram:
+// header(12) + type(1) + id(8) + padding(1363) + tag(16) = 1400.
+inline constexpr size_t kProbePadding = 1363;
+
+struct ProbeRequestMsg { uint64_t id = 0; };
+struct ProbeSentMsg { uint64_t id = 0; };
+struct ProbeAckMsg { uint64_t id = 0; };
+
+// ---------------------------------------------------------------------------
+// Core messages (unchanged layout from v2 unless noted)
+// ---------------------------------------------------------------------------
 
 struct PacketHeader {
     Channel channel = Channel::Control;
@@ -108,23 +242,35 @@ struct VideoHeader {
     uint32_t frameSize = 0;
 };
 
-// Client -> host keepalive. Also carries key frame requests and the last frame
-// the client decoded, so the host can heal a lost tail frame on a static screen.
+inline constexpr uint8_t kHelloRequestKeyFrame = 1 << 0;
+inline constexpr uint8_t kHelloHasLastFrame = 1 << 1;
+
+// v3 Hello is a fixed-length plaintext message: version, the client ephemeral
+// X25519 key and codec caps are mandatory, so the host's plaintext gate is an
+// exact size match. Optional semantics ride in flags/lastFrameId.
 struct Hello {
     uint8_t flags = 0;
     uint32_t lastFrameId = 0;
-    std::array<uint8_t, kHandshakeKeySize> publicKey{};
+    std::array<uint8_t, 32> publicKey{};
     uint8_t codecCaps = 0;
-    uint8_t natType = 0;  // remoteflash::NatType as detected by the client; 0 = unknown/not reported
-    uint8_t version = 0;
+    uint8_t natType = 0;  // remoteflash::NatType as detected by the client; 0 = unknown
+    uint8_t version = kProtocolVersion;
 };
 
+// Decode capabilities the client advertises in Hello (bitmask). A bit means
+// the client can decode that codec well - hardware accelerated where the
+// platform makes the distinction.
+inline constexpr uint8_t kCodecCapH264 = 1 << 0;
+inline constexpr uint8_t kCodecCapHevc = 1 << 1;
+
+inline constexpr size_t kHandshakeKeySize = 32;
+inline constexpr size_t kHelloBodySize = 1 + 1 + 4 + kHandshakeKeySize + 1 + 1 + 1;
+inline constexpr size_t kHelloDatagramSize = kPacketHeaderSize + kHelloBodySize;
+
 // Host -> client key exchange response. The echoed client key binds the reply
-// to one particular Hello. The optional ed25519 signature covers both public
-// keys and the protocol version concatenated (server || client || version) and
-// is produced with the host long-term identity key registered at the master;
-// clients in rendezvous mode require and verify it, so nobody along the
-// plaintext handshake path can substitute keys.
+// to one particular Hello. In device-id mode the ed25519 signature over the
+// 65-byte transcript (server key || client key || version) is mandatory and
+// version must be 3; direct IP mode stays unverified.
 inline constexpr size_t kHandshakeSignatureSize = 64;
 struct KeyReply {
     std::array<uint8_t, kHandshakeKeySize> serverPublicKey{};
@@ -150,7 +296,7 @@ struct Pong {
 };
 
 // Client -> host network quality report, sent over the encrypted control
-// channel. Packet and frame counts cover only the reported window.
+// channel on UDP. TCP paths keep the report but its loss counters are zero.
 struct Feedback {
     uint32_t windowMs = 0;
     uint32_t packetsReceived = 0;
@@ -168,8 +314,6 @@ enum class CursorShape : uint8_t {
     AppStarting = 11, Help = 12, UpArrow = 13
 };
 
-// Host -> client cursor position, normalized to 0..65535 over the captured
-// monitor. Rendered locally by the client so the video encoder does not carry it.
 struct CursorPos {
     uint16_t x = 0;
     uint16_t y = 0;
@@ -178,12 +322,14 @@ struct CursorPos {
 };
 
 // Client -> host: resend the fragments of `frameId` whose bit is set.
-// Bit i of byte i/8 (least significant first) is fragment i.
+// UDP only; TCP sessions never NACK.
 struct Nack {
     uint32_t frameId = 0;
     uint16_t fragCount = 0;
     std::span<const uint8_t> bitmap;
 };
+
+inline constexpr size_t kMaxNackBitmapBytes = 160;  // covers frames of up to 1280 fragments (~1.7 MB)
 
 class ByteWriter {
 public:
@@ -293,14 +439,28 @@ inline void write(ByteWriter& w, const Hello& m) {
     w.put(static_cast<uint8_t>(ControlType::Hello));
     w.put(m.flags);
     w.put(m.lastFrameId);
-    if (m.flags & kHelloHasKey)
-        w.putBytes({m.publicKey.data(), m.publicKey.size()});
-    if (m.flags & kHelloHasCodecCaps)
-        w.put(m.codecCaps);
-    if (m.flags & kHelloHasNatType)
-        w.put(m.natType);
-    if (m.flags & kHelloHasVersion)
-        w.put(m.version);
+    w.putBytes({m.publicKey.data(), m.publicKey.size()});
+    w.put(m.codecCaps);
+    w.put(m.natType);
+    w.put(m.version);
+}
+
+// Consumes exactly the fixed hello body; r.ok() false on any truncation.
+inline Hello readHello(ByteReader& r) {
+    Hello m;
+    m.flags = r.get<uint8_t>();
+    m.lastFrameId = r.get<uint32_t>();
+    const auto rest = r.rest();
+    if (rest.size() < kHandshakeKeySize + 3) {
+        r.fail();
+        return {};
+    }
+    std::memcpy(m.publicKey.data(), rest.data(), kHandshakeKeySize);
+    r.take(kHandshakeKeySize);
+    m.codecCaps = r.get<uint8_t>();
+    m.natType = r.get<uint8_t>();
+    m.version = r.get<uint8_t>();
+    return m;
 }
 
 inline void write(ByteWriter& w, const KeyReply& m) {
@@ -310,49 +470,6 @@ inline void write(ByteWriter& w, const KeyReply& m) {
     w.put(m.version);
     if (m.hasSignature)
         w.putBytes({m.signature.data(), m.signature.size()});
-}
-
-// Client -> host graceful disconnect. No payload; three copies are sent so
-// the host tears the session down at once instead of after the keepalive
-// timeout (which would also reject the client's own reconnect until then).
-struct Bye {};
-
-inline void write(ByteWriter& w, const Bye&) {
-    w.put(static_cast<uint8_t>(ControlType::Bye));
-}
-
-inline void write(ByteWriter& w, const Ping& m) {
-    w.put(static_cast<uint8_t>(ControlType::Ping));
-    w.put(m.clientTsUs);
-}
-
-inline void write(ByteWriter& w, const Pong& m) {
-    w.put(static_cast<uint8_t>(ControlType::Pong));
-    w.put(m.clientTsUs);
-    w.put(m.hostTsUs);
-}
-
-inline Hello readHello(ByteReader& r) {
-    Hello m;
-    m.flags = r.get<uint8_t>();
-    m.lastFrameId = r.get<uint32_t>();
-    if ((m.flags & kHelloHasKey) && r.ok()) {
-        const auto rest = r.rest();
-        if (rest.size() < kHandshakeKeySize) {
-            r.fail();
-            return {};
-        }
-        if (!r.take(kHandshakeKeySize))
-            return {};
-        std::memcpy(m.publicKey.data(), rest.data(), kHandshakeKeySize);
-    }
-    if ((m.flags & kHelloHasCodecCaps) && r.ok())
-        m.codecCaps = r.get<uint8_t>();
-    if ((m.flags & kHelloHasNatType) && r.ok())
-        m.natType = r.get<uint8_t>();
-    if ((m.flags & kHelloHasVersion) && r.ok())
-        m.version = r.get<uint8_t>();
-    return m;
 }
 
 inline KeyReply readKeyReply(ByteReader& r) {
@@ -373,6 +490,26 @@ inline KeyReply readKeyReply(ByteReader& r) {
         m.hasSignature = true;
     }
     return m;
+}
+
+// Client -> host graceful disconnect. No payload; three copies are sent so
+// the host tears the session down at once instead of after the keepalive
+// timeout (which would also reject the client's own reconnect until then).
+struct Bye {};
+
+inline void write(ByteWriter& w, const Bye&) {
+    w.put(static_cast<uint8_t>(ControlType::Bye));
+}
+
+inline void write(ByteWriter& w, const Ping& m) {
+    w.put(static_cast<uint8_t>(ControlType::Ping));
+    w.put(m.clientTsUs);
+}
+
+inline void write(ByteWriter& w, const Pong& m) {
+    w.put(static_cast<uint8_t>(ControlType::Pong));
+    w.put(m.clientTsUs);
+    w.put(m.hostTsUs);
 }
 
 inline Ping readPing(ByteReader& r) { return {r.get<uint64_t>()}; }
@@ -422,30 +559,6 @@ inline CursorPos readCursorPos(ByteReader& r) {
     return m;
 }
 
-inline void writeEvent(ByteWriter& w, const InputEvent& e) {
-    w.put(e.id);
-    w.put(static_cast<uint8_t>(e.type));
-    w.put(e.x);
-    w.put(e.y);
-    w.put(e.button);
-    w.put(e.down);
-    w.put(e.wheel);
-    w.put(e.scan);
-}
-
-inline InputEvent readEvent(ByteReader& r) {
-    InputEvent e;
-    e.id = r.get<uint32_t>();
-    e.type = static_cast<InputType>(r.get<uint8_t>());
-    e.x = r.get<uint16_t>();
-    e.y = r.get<uint16_t>();
-    e.button = r.get<uint8_t>();
-    e.down = r.get<uint8_t>();
-    e.wheel = r.get<int16_t>();
-    e.scan = r.get<uint16_t>();
-    return e;
-}
-
 inline void write(ByteWriter& w, const Nack& m) {
     w.put(static_cast<uint8_t>(ControlType::Nack));
     w.put(m.frameId);
@@ -466,8 +579,367 @@ inline Nack readNack(ByteReader& r) {
     return m;
 }
 
-// One fragment of a reliable message. The payload span refers into the
-// reader's buffer on the receive path.
+inline void write(ByteWriter& w, const PointerMoveMsg& m) {
+    w.put(static_cast<uint8_t>(ControlType::PointerMove));
+    w.put(m.auth.senderAllowRev);
+    w.put(m.auth.receiverAllowRev);
+    w.put(m.pointerSeq);
+    w.put(m.x);
+    w.put(m.y);
+    w.put(m.afterOp);
+}
+
+// Exact length enforced: kPointerMoveBodySize + 1 after the type byte.
+inline PointerMoveMsg readPointerMove(ByteReader& r) {
+    PointerMoveMsg m;
+    if (r.rest().size() != kPointerMoveBodySize) {
+        r.fail();
+        return m;
+    }
+    m.auth.senderAllowRev = r.get<uint64_t>();
+    m.auth.receiverAllowRev = r.get<uint64_t>();
+    m.pointerSeq = r.get<uint64_t>();
+    m.x = r.get<uint16_t>();
+    m.y = r.get<uint16_t>();
+    m.afterOp = r.get<uint64_t>();
+    return m;
+}
+
+inline void write(ByteWriter& w, const ProbeRequestMsg& m) {
+    w.put(static_cast<uint8_t>(ControlType::ProbeRequest));
+    w.put(m.id);
+}
+inline ProbeRequestMsg readProbeRequest(ByteReader& r) { return {r.get<uint64_t>()}; }
+
+inline void write(ByteWriter& w, const ProbeSentMsg& m) {
+    w.put(static_cast<uint8_t>(ControlType::ProbeSent));
+    w.put(m.id);
+}
+inline ProbeSentMsg readProbeSent(ByteReader& r) { return {r.get<uint64_t>()}; }
+
+inline void write(ByteWriter& w, const ProbeAckMsg& m) {
+    w.put(static_cast<uint8_t>(ControlType::ProbeAck));
+    w.put(m.id);
+}
+inline ProbeAckMsg readProbeAck(ByteReader& r) { return {r.get<uint64_t>()}; }
+
+// Full-load probe answer: id plus opaque padding so the encrypted datagram
+// is exactly kMaxDatagram. Padding bytes are unspecified; readers must not
+// inspect them.
+inline size_t writeProbeData(std::span<uint8_t> out, uint64_t id) {
+    if (out.size() < 1 + 8 + kProbePadding)
+        return 0;
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ControlType::ProbeData));
+    w.put(id);
+    const size_t header = w.size();
+    std::memset(out.data() + header, 0, kProbePadding);
+    return header + kProbePadding;
+}
+
+inline uint64_t readProbeData(ByteReader& r) {
+    if (r.rest().size() != 8 + kProbePadding) {
+        r.fail();
+        return 0;
+    }
+    return r.get<uint64_t>();
+}
+
+// ---------------------------------------------------------------------------
+// Reliable-layer message builders (tag + body, ready for ReliableTx::queue)
+// ---------------------------------------------------------------------------
+
+inline void write(ByteWriter& w, const AllowAuth& a) {
+    w.put(a.senderAllowRev);
+    w.put(a.receiverAllowRev);
+}
+
+inline bool read(ByteReader& r, AllowAuth& a) {
+    a.senderAllowRev = r.get<uint64_t>();
+    a.receiverAllowRev = r.get<uint64_t>();
+    return r.ok();
+}
+
+inline size_t buildSessionOpen(std::span<uint8_t> out, uint32_t caps, uint32_t allow) {
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ReliableApp::SessionOpen));
+    w.put(caps);
+    w.put(allow);
+    return w.ok() ? w.size() : 0;
+}
+
+inline size_t buildAllowUpdate(std::span<uint8_t> out, uint64_t revision, uint32_t allow) {
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ReliableApp::AllowUpdate));
+    w.put(revision);
+    w.put(allow);
+    return w.ok() ? w.size() : 0;
+}
+
+inline bool parseAllowUpdate(std::span<const uint8_t> msg, AllowUpdateMsg& out) {
+    if (msg.size() != 1 + kAllowUpdateBodySize)
+        return false;
+    ByteReader r(msg.subspan(1));
+    out.revision = r.get<uint64_t>();
+    out.allow = r.get<uint32_t>();
+    return r.ok();
+}
+
+inline bool parseSessionOpen(std::span<const uint8_t> msg, SessionOpenMsg& out) {
+    if (msg.size() != 1 + kSessionOpenBodySize)
+        return false;
+    ByteReader r(msg.subspan(1));
+    out.caps = r.get<uint32_t>();
+    out.allow = r.get<uint32_t>();
+    return r.ok();
+}
+
+inline size_t buildSessionConfig(std::span<uint8_t> out, const SessionConfigMsg& m) {
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ReliableApp::SessionConfig));
+    w.put(m.revision);
+    w.put(m.bitrateCapMbps);
+    w.put(m.fpsCap);
+    return w.ok() ? w.size() : 0;
+}
+
+inline bool parseSessionConfig(std::span<const uint8_t> msg, SessionConfigMsg& out) {
+    if (msg.size() != 1 + kSessionConfigBodySize)
+        return false;
+    ByteReader r(msg.subspan(1));
+    out.revision = r.get<uint64_t>();
+    out.bitrateCapMbps = r.get<uint32_t>();
+    out.fpsCap = r.get<uint16_t>();
+    return r.ok();
+}
+
+inline void buildInputOpHeader(ByteWriter& w, const AllowAuth& auth, uint64_t seq, InputOpKind kind) {
+    w.put(static_cast<uint8_t>(ReliableApp::InputOp));
+    write(w, auth);
+    w.put(seq);
+    w.put(static_cast<uint8_t>(kind));
+}
+
+inline size_t buildInputOpKey(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, uint16_t page,
+                             uint16_t usage, uint8_t down) {
+    ByteWriter w(out);
+    buildInputOpHeader(w, auth, seq, InputOpKind::Key);
+    w.put(page);
+    w.put(usage);
+    w.put(down);
+    return w.ok() ? w.size() : 0;
+}
+
+inline size_t buildInputOpCommitText(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq,
+                                     std::span<const uint8_t> utf8) {
+    ByteWriter w(out);
+    buildInputOpHeader(w, auth, seq, InputOpKind::CommitText);
+    w.putBytes(utf8);
+    return w.ok() ? w.size() : 0;
+}
+
+inline size_t buildInputOpEdit(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, uint8_t action) {
+    ByteWriter w(out);
+    buildInputOpHeader(w, auth, seq, InputOpKind::Edit);
+    w.put(action);
+    return w.ok() ? w.size() : 0;
+}
+
+inline size_t buildInputOpButton(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, uint8_t button,
+                                 uint8_t down, uint16_t x, uint16_t y, uint64_t pointerSeq) {
+    ByteWriter w(out);
+    buildInputOpHeader(w, auth, seq, InputOpKind::Button);
+    w.put(button);
+    w.put(down);
+    w.put(x);
+    w.put(y);
+    w.put(pointerSeq);
+    return w.ok() ? w.size() : 0;
+}
+
+inline size_t buildInputOpWheel(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, int16_t dx, int16_t dy,
+                                uint16_t x, uint16_t y, uint64_t pointerSeq) {
+    ByteWriter w(out);
+    buildInputOpHeader(w, auth, seq, InputOpKind::Wheel);
+    w.put(dx);
+    w.put(dy);
+    w.put(x);
+    w.put(y);
+    w.put(pointerSeq);
+    return w.ok() ? w.size() : 0;
+}
+
+inline size_t buildInputOpReleaseAll(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq) {
+    ByteWriter w(out);
+    buildInputOpHeader(w, auth, seq, InputOpKind::ReleaseAll);
+    return w.ok() ? w.size() : 0;
+}
+
+inline size_t buildInputOpPaste(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, uint64_t clock) {
+    ByteWriter w(out);
+    buildInputOpHeader(w, auth, seq, InputOpKind::Paste);
+    w.put(clock);
+    return w.ok() ? w.size() : 0;
+}
+
+// Parses an InputOp message body after the ReliableApp tag. Validates the
+// exact body size per kind (CommitText: 1..kCommitTextMaxBytes).
+inline bool parseInputOp(std::span<const uint8_t> msg, InputOpMsg& out) {
+    if (msg.size() < 1 + kAllowAuthSize + 8 + 1)
+        return false;
+    ByteReader r(msg);
+    if (static_cast<ReliableApp>(r.get<uint8_t>()) != ReliableApp::InputOp)
+        return false;
+    if (!read(r, out.auth))
+        return false;
+    out.seq = r.get<uint64_t>();
+    out.kind = static_cast<InputOpKind>(r.get<uint8_t>());
+    if (!r.ok())
+        return false;
+    const size_t body = r.rest().size();
+    switch (out.kind) {
+    case InputOpKind::Key: {
+        if (body != 5)
+            return false;
+        out.page = r.get<uint16_t>();
+        out.usage = r.get<uint16_t>();
+        out.down = r.get<uint8_t>();
+        return r.ok() && r.rest().empty();
+    }
+    case InputOpKind::CommitText: {
+        if (body < 1 || body > kCommitTextMaxBytes)
+            return false;
+        out.text = r.rest();
+        return true;
+    }
+    case InputOpKind::Edit: {
+        if (body != 1)
+            return false;
+        out.action = r.get<uint8_t>();
+        return r.ok() && out.action >= 1 && out.action <= 3 && r.rest().empty();
+    }
+    case InputOpKind::Button: {
+        if (body != 14)
+            return false;
+        out.button = r.get<uint8_t>();
+        out.down = r.get<uint8_t>();
+        out.x = r.get<uint16_t>();
+        out.y = r.get<uint16_t>();
+        out.pointerSeq = r.get<uint64_t>();
+        return r.ok() && out.button <= kInputMouseButtonMax && r.rest().empty();
+    }
+    case InputOpKind::Wheel: {
+        if (body != 16)
+            return false;
+        out.dx = r.get<int16_t>();
+        out.dy = r.get<int16_t>();
+        out.x = r.get<uint16_t>();
+        out.y = r.get<uint16_t>();
+        out.pointerSeq = r.get<uint64_t>();
+        return r.ok() && r.rest().empty();
+    }
+    case InputOpKind::ReleaseAll:
+        return body == 0;
+    case InputOpKind::Paste: {
+        if (body != 8)
+            return false;
+        out.clock = r.get<uint64_t>();
+        return r.ok() && r.rest().empty();
+    }
+    }
+    return false;
+}
+
+inline size_t buildClipUpdate(std::span<uint8_t> out, const AllowAuth& auth, uint64_t clock, ClipMode mode,
+                              std::span<const uint8_t> text) {
+    if (mode == ClipMode::Text && text.size() > kClipTextMaxBytes)
+        return 0;
+    if (mode == ClipMode::Clear && !text.empty())
+        return 0;
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ReliableApp::ClipUpdate));
+    write(w, auth);
+    w.put(clock);
+    w.put(static_cast<uint8_t>(mode));
+    w.putBytes(text);
+    return w.ok() ? w.size() : 0;
+}
+
+inline bool parseClipUpdate(std::span<const uint8_t> msg, ClipUpdateMsg& out) {
+    if (msg.size() < 1 + kAllowAuthSize + 8 + 1)
+        return false;
+    ByteReader r(msg);
+    if (static_cast<ReliableApp>(r.get<uint8_t>()) != ReliableApp::ClipUpdate)
+        return false;
+    if (!read(r, out.auth))
+        return false;
+    out.clock = r.get<uint64_t>();
+    out.mode = r.get<uint8_t>();
+    out.data = r.rest();
+    if (!r.ok() || (out.mode != static_cast<uint8_t>(ClipMode::Text) && out.mode != static_cast<uint8_t>(ClipMode::Clear)))
+        return false;
+    if (out.mode == static_cast<uint8_t>(ClipMode::Clear) && !out.data.empty())
+        return false;
+    return out.data.size() <= kClipTextMaxBytes;
+}
+
+inline size_t buildClipResult(std::span<uint8_t> out, uint64_t clock, ClipStatus status) {
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ReliableApp::ClipResult));
+    w.put(clock);
+    w.put(static_cast<uint8_t>(status));
+    return w.ok() ? w.size() : 0;
+}
+
+inline bool parseClipResult(std::span<const uint8_t> msg, ClipResultMsg& out) {
+    if (msg.size() != 1 + kClipResultBodySize)
+        return false;
+    ByteReader r(msg.subspan(1));
+    out.clock = r.get<uint64_t>();
+    out.status = r.get<uint8_t>();
+    return r.ok() && r.rest().empty() && out.status <= 3;
+}
+
+inline size_t buildPasteResult(std::span<uint8_t> out, uint64_t seq, PasteStatus status) {
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ReliableApp::PasteResult));
+    w.put(seq);
+    w.put(static_cast<uint8_t>(status));
+    return w.ok() ? w.size() : 0;
+}
+
+inline bool parsePasteResult(std::span<const uint8_t> msg, PasteResultMsg& out) {
+    if (msg.size() != 1 + kPasteResultBodySize)
+        return false;
+    ByteReader r(msg.subspan(1));
+    out.seq = r.get<uint64_t>();
+    out.status = r.get<uint8_t>();
+    return r.ok() && r.rest().empty() && out.status <= 3;
+}
+
+inline size_t buildFileResult(std::span<uint8_t> out, uint32_t fileId, uint32_t part, FileStatus status) {
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ReliableApp::FileResult));
+    w.put(fileId);
+    w.put(part);
+    w.put(static_cast<uint8_t>(status));
+    return w.ok() ? w.size() : 0;
+}
+
+inline bool parseFileResult(std::span<const uint8_t> msg, FileResultMsg& out) {
+    if (msg.size() != 1 + kFileResultBodySize)
+        return false;
+    ByteReader r(msg.subspan(1));
+    out.fileId = r.get<uint32_t>();
+    out.part = r.get<uint32_t>();
+    out.status = r.get<uint8_t>();
+    return r.ok() && r.rest().empty() && out.status <= 2;
+}
+
+// ---------------------------------------------------------------------------
+// Reliable chunk framing (unchanged from v2)
+// ---------------------------------------------------------------------------
+
 struct ReliableChunk {
     uint32_t messageId = 0;
     uint16_t fragIndex = 0;

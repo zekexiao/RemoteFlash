@@ -4,14 +4,12 @@
 #include <shlobj.h>
 
 #include <algorithm>
-#include <cstdio>
+#include <cstring>
 #include <filesystem>
 
 #include "utf8_conv.h"
-#include "remoteflash/log.h"
 #include "remoteflash/clock.h"
-#include "remoteflash/protocol.h"
-#include "remoteflash/reliable.h"
+#include "remoteflash/log.h"
 
 using namespace remoteflash;
 
@@ -32,12 +30,10 @@ std::filesystem::path receiveDir() {
 }
 
 std::string sanitizeFileName(const std::string& raw) {
-    // Strip any path components the sender may have included - only the bare
-    // name is meaningful, and separators are a traversal hazard.
     std::string name;
     for (const char c : raw) {
         if (c == '/' || c == '\\' || c == ':' || c < 32) {
-            name.clear();  // everything before a separator was a directory
+            name.clear();
             continue;
         }
         name.push_back(c);
@@ -58,42 +54,49 @@ std::filesystem::path dedupePath(const std::filesystem::path& dir, const std::st
         if (!std::filesystem::exists(candidate))
             return candidate;
     }
-    return base;  // overwrite is better than silently dropping the file
+    return base;
 }
-
 
 }  // namespace
 
-void handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, std::span<const uint8_t> p) {
-    // fileId(4) chunkCount(4) fileSize(8) nameLen(2) name(utf8)
-    if (p.size() < 18)
-        return;
+FileOpResult handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, std::span<const uint8_t> p) {
+    // auth(16) fileId(4) chunkCount(4) fileSize(8) nameLen(2) name(utf8)
+    FileOpResult result;
+    result.part = kFileResultMetaPart;
+    if (p.size() < kAllowAuthSize + 18) {
+        result.status = FileStatus::Rejected;
+        return result;
+    }
+    const uint8_t* b = p.data() + kAllowAuthSize;
     auto rd32 = [&](size_t off) {
         uint32_t v;
-        std::memcpy(&v, p.data() + off, 4);
+        std::memcpy(&v, b + off, 4);
         return v;
     };
-    const uint32_t fileId = rd32(0);
+    result.fileId = rd32(0);
     const uint32_t chunkCount = rd32(4);
     uint64_t fileSize;
-    std::memcpy(&fileSize, p.data() + 8, 8);
+    std::memcpy(&fileSize, b + 8, 8);
     uint16_t nameLen;
-    std::memcpy(&nameLen, p.data() + 16, 2);
-    if (nameLen == 0 || nameLen > remoteflash::kFileMetaMaxName || p.size() < 18ull + nameLen)
-        return;
-    if (fileSize > 64ull * 1024 * 1024 * 1024)  // sanity cap, far beyond any realistic transfer
-        return;
-    const std::string name = sanitizeFileName(std::string(reinterpret_cast<const char*>(p.data() + 18), nameLen));
-    const uint64_t expectedChunks = fileSize == 0 ? 0 : (fileSize + remoteflash::kFileChunkSize - 1) / remoteflash::kFileChunkSize;
+    std::memcpy(&nameLen, b + 16, 2);
+    result.status = FileStatus::Rejected;
+    if (nameLen == 0 || nameLen > kFileMetaMaxName || p.size() < kAllowAuthSize + 18ull + nameLen)
+        return result;
+    if (fileSize > 64ull * 1024 * 1024 * 1024)
+        return result;
+    const std::string name = sanitizeFileName(std::string(reinterpret_cast<const char*>(b + 18), nameLen));
+    const uint64_t expectedChunks =
+        fileSize == 0 ? 0 : (fileSize + kFileChunkSize - 1) / kFileChunkSize;
     if (chunkCount != expectedChunks)
-        return;  // inconsistent sender; refuse rather than write garbage
-    if (const auto existing = files.find(fileId); existing != files.end() &&
+        return result;
+    if (const auto existing = files.find(result.fileId); existing != files.end() &&
         existing->second.chunkCount == chunkCount && existing->second.fileSize == fileSize &&
         existing->second.displayName == name) {
         existing->second.lastTouchedUs = nowUs();
+        result.status = FileStatus::Accepted;
         remoteflash::log::info("file transfer: resuming %s (%llu bytes)\n", name.c_str(),
-                     static_cast<unsigned long long>(fileSize));
-        return;
+                               static_cast<unsigned long long>(fileSize));
+        return result;
     }
 
     IncomingFile f;
@@ -105,53 +108,85 @@ void handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, std::span
     const std::filesystem::path path = dedupePath(receiveDir(), name);
     f.out.open(path, std::ios::binary | std::ios::trunc);
     if (!f.out)
-        return;
+        return result;
     if (fileSize > 0) {
-        // Pre-size so out-of-order chunks never extend the file wrongly.
         f.out.seekp(static_cast<std::streamoff>(fileSize) - 1);
         f.out.put('\0');
     }
     remoteflash::log::info("file transfer: receiving %s (%llu bytes, %u chunks) -> %ls\n", name.c_str(),
-                 static_cast<unsigned long long>(fileSize), chunkCount, path.filename().wstring().c_str());
-    files[fileId] = std::move(f);
+                           static_cast<unsigned long long>(fileSize), chunkCount,
+                           path.filename().wstring().c_str());
+    files[result.fileId] = std::move(f);
     if (chunkCount == 0) {
-        files[fileId].out.close();
+        files[result.fileId].out.close();
         remoteflash::log::info("file transfer: %s complete (empty file)\n", name.c_str());
     }
+    result.status = FileStatus::Accepted;
+    return result;
 }
 
-void handleFileChunk(std::unordered_map<uint32_t, IncomingFile>& files, std::span<const uint8_t> p) {
-    // fileId(4) chunkIndex(4) data(...)
-    if (p.size() < 8)
-        return;
-    uint32_t fileId, chunkIndex;
-    std::memcpy(&fileId, p.data(), 4);
-    std::memcpy(&chunkIndex, p.data() + 4, 4);
-    const auto it = files.find(fileId);
+FileOpResult handleFileChunk(std::unordered_map<uint32_t, IncomingFile>& files, std::span<const uint8_t> p) {
+    // auth(16) fileId(4) chunkIndex(4) data(...)
+    FileOpResult result;
+    result.status = FileStatus::Rejected;
+    if (p.size() < kAllowAuthSize + 8) {
+        if (p.size() >= kAllowAuthSize + 4)
+            std::memcpy(&result.fileId, p.data() + kAllowAuthSize, 4);
+        return result;
+    }
+    const uint8_t* b = p.data() + kAllowAuthSize;
+    std::memcpy(&result.fileId, b, 4);
+    std::memcpy(&result.part, b + 4, 4);
+    const auto it = files.find(result.fileId);
     if (it == files.end())
-        return;
+        return result;
     IncomingFile& f = it->second;
-    if (chunkIndex >= f.chunkCount)
-        return;
-    const std::span<const uint8_t> data = p.subspan(8);
-    const size_t expected = chunkIndex == f.chunkCount - 1
-                                ? static_cast<size_t>(f.fileSize - static_cast<uint64_t>(chunkIndex) * remoteflash::kFileChunkSize)
-                                : remoteflash::kFileChunkSize;
-    if (data.size() != expected)
-        return;
-    const uint64_t bit = 1ull << (chunkIndex % 64);
-    if (f.bitmap[chunkIndex / 64] & bit)
-        return;  // duplicate chunk message
-    f.out.seekp(static_cast<std::streamoff>(static_cast<uint64_t>(chunkIndex) * remoteflash::kFileChunkSize));
+    if (result.part >= f.chunkCount)
+        return result;
+    const std::span<const uint8_t> data = p.subspan(kAllowAuthSize + 8);
+    const size_t expected =
+        result.part == f.chunkCount - 1
+            ? static_cast<size_t>(f.fileSize - static_cast<uint64_t>(result.part) * kFileChunkSize)
+            : kFileChunkSize;
+    if (data.size() != expected) {
+        remoteflash::log::warn("file transfer: %s part %u has %zu bytes, expected %zu\n", f.displayName.c_str(),
+                               result.part, data.size(), expected);
+        result.status = FileStatus::Failed;
+        return result;
+    }
+    const uint64_t bit = 1ull << (result.part % 64);
+    if (f.bitmap[result.part / 64] & bit) {
+        result.status = FileStatus::Accepted;  // duplicate chunk message
+        return result;
+    }
+    f.out.seekp(static_cast<std::streamoff>(static_cast<uint64_t>(result.part) * kFileChunkSize));
     f.out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
     f.out.flush();
-    f.bitmap[chunkIndex / 64] |= bit;
+    if (!f.out) {
+        result.status = FileStatus::Failed;
+        return result;
+    }
+    f.bitmap[result.part / 64] |= bit;
     ++f.received;
     f.lastTouchedUs = nowUs();
     if (f.received == f.chunkCount) {
         f.out.close();
         remoteflash::log::info("file transfer: %s complete (%llu bytes)\n", f.displayName.c_str(),
-                     static_cast<unsigned long long>(f.fileSize));
+                               static_cast<unsigned long long>(f.fileSize));
     }
+    result.status = FileStatus::Accepted;
+    return result;
 }
 
+void closeIncomingFiles(std::unordered_map<uint32_t, IncomingFile>& files) {
+    for (auto& [id, f] : files) {
+        (void)id;
+        if (f.out.is_open()) {
+            if (f.received != f.chunkCount)
+                remoteflash::log::warn("file transfer: %s incomplete, session ended - keeping partial file\n",
+                                       f.displayName.c_str());
+            f.out.close();
+        }
+    }
+    files.clear();
+}

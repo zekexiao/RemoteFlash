@@ -229,7 +229,8 @@ VideoItem::VideoItem(QQuickItem* parent)
       client_(std::make_shared<remoteflash::StreamClient>()),
       decoder_(std::make_shared<remoteflash::DesktopDecoder>(*client_)) {
     client_->setCodecCaps(remoteflash::kCodecCapH264 | remoteflash::kCodecCapHevc);
-    client_->setSessionConfig(static_cast<uint32_t>(cfgBitrateMbps_), cfgFps_, cfgClipboardSync_);
+    client_->setSessionConfig(static_cast<uint32_t>(cfgBitrateMbps_), cfgFps_);
+    client_->setClipboardSyncEnabled(cfgClipboardSync_);
     statsTimer_.setInterval(1000);
     connect(&statsTimer_, &QTimer::timeout, this, &VideoItem::updateStats);
     cursorTimer_.setInterval(33);
@@ -243,6 +244,8 @@ VideoItem::VideoItem(QQuickItem* parent)
     // content-based - an echo of a text we applied or already sent is not
     // worth a retransmission, and identical content never needs one anyway.
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
+        if (!cfgClipboardSync_)
+            return;
         const QString text = QGuiApplication::clipboard()->text();
         if (text.isEmpty() || text == lastClipSet_ || text == lastClipSent_)
             return;
@@ -309,7 +312,7 @@ void VideoItem::setCfgBitrateMbps(int v) {
         return;
     cfgBitrateMbps_ = v;
     if (client_)
-        client_->setSessionConfig(static_cast<uint32_t>(v), cfgFps_, cfgClipboardSync_);
+        client_->setSessionConfig(static_cast<uint32_t>(v), cfgFps_);
     emit sessionConfigChanged();
 }
 
@@ -318,7 +321,7 @@ void VideoItem::setCfgFps(int v) {
         return;
     cfgFps_ = v;
     if (client_)
-        client_->setSessionConfig(static_cast<uint32_t>(cfgBitrateMbps_), v, cfgClipboardSync_);
+        client_->setSessionConfig(static_cast<uint32_t>(cfgBitrateMbps_), v);
     emit sessionConfigChanged();
 }
 
@@ -327,7 +330,7 @@ void VideoItem::setCfgClipboardSync(bool v) {
         return;
     cfgClipboardSync_ = v;
     if (client_)
-        client_->setSessionConfig(static_cast<uint32_t>(cfgBitrateMbps_), cfgFps_, v);
+        client_->setClipboardSyncEnabled(v);
     emit sessionConfigChanged();
 }
 
@@ -357,12 +360,21 @@ void VideoItem::pollFileTransfer() {
 void VideoItem::pollClipboard() {
     if (!client_)
         return;
-    if (auto text = client_->fetchClipboardText()) {
-        if (!cfgClipboardSync_)
-            return;
-        lastClipSet_ = QString::fromStdString(*text);
-        lastClipSent_.clear();
-        QGuiApplication::clipboard()->setText(lastClipSet_);
+    while (auto update = client_->fetchClipboardUpdate()) {
+        if (!cfgClipboardSync_) {
+            client_->reportClipboardResult(update->clock, remoteflash::ClipStatus::Denied);
+            continue;
+        }
+        if (update->mode == static_cast<uint8_t>(remoteflash::ClipMode::Clear)) {
+            lastClipSet_.clear();
+            lastClipSent_.clear();
+            QGuiApplication::clipboard()->clear();
+        } else {
+            lastClipSet_ = QString::fromStdString(update->utf8);
+            lastClipSent_.clear();
+            QGuiApplication::clipboard()->setText(lastClipSet_);
+        }
+        client_->reportClipboardResult(update->clock, remoteflash::ClipStatus::Applied);
     }
 }
 
@@ -374,23 +386,42 @@ void VideoItem::sendMouseButton(int button, bool down, float x, float y) {
     if (client_)
         client_->postMouseButton(button, down, x, y);
 }
-void VideoItem::sendWheel(int deltaY) {
+void VideoItem::sendWheel(int dxUnits, int dyUnits, float x, float y) {
     if (client_)
-        client_->postWheel(deltaY);
+        client_->postWheel(dxUnits, dyUnits, x, y);
 }
-void VideoItem::sendKey(int scan, bool down) {
+
+void VideoItem::sendKey(int virtualKey, int nativeScanCode, bool down) {
+    // Qt's native scan code is the physical key (with 0x100 marking the E0
+    // prefix on Windows), so left/right modifiers stay distinct across
+    // layouts. Virtual-key mapping is only a fallback for scan-code-less keys.
+    uint8_t scan = static_cast<uint8_t>(nativeScanCode & 0xFF);
+    bool extended = (nativeScanCode & 0x100) != 0;
+    if (scan == 0) {
+        const UINT mapped = MapVirtualKeyW(static_cast<UINT>(virtualKey), MAPVK_VK_TO_VSC_EX);
+        scan = static_cast<uint8_t>(mapped & 0xFF);
+        extended = (mapped & 0xFF00u) == 0xE000u;
+    }
+    const auto usage = remoteflash::hidScanToUsage(scan, extended);
+    if (!usage)
+        return;
     if (down)
-        pressedKeys_.insert(scan);
+        pressedKeys_.insert(*usage);
     else
-        pressedKeys_.erase(scan);
+        pressedKeys_.erase(*usage);
     if (client_)
-        client_->postKey(scan, down);
+        client_->postKey(remoteflash::kHidPageKeyboard, *usage, down);
 }
+
 void VideoItem::releaseAllKeys() {
-    for (int scan : pressedKeys_)
-        if (client_)
-            client_->postKey(scan, false);
     pressedKeys_.clear();
+    if (client_)
+        client_->postReleaseAll();
+}
+
+void VideoItem::pasteClipboard() {
+    if (client_)
+        client_->postPaste();
 }
 
 void VideoItem::setForceRelay(bool force) {
@@ -449,7 +480,7 @@ void VideoItem::updateStats() {
     const double decodedLatMs = decoded ? double(s.decodedLatencyUs.exchange(0)) / 1000.0 / double(decoded) : 0;
     const double renderLatMs = rendered ? double(s.renderLatencyUs.exchange(0)) / 1000.0 / double(rendered) : 0;
     const qint64 rtt = s.rttUs.load();
-    const bool connected = rtt >= 0;
+    const bool connected = s.activated.load();
     const int decodedFps = static_cast<int>(std::min<uint64_t>(decoded, 100000));
     const double rttMs = rtt < 0 ? -1.0 : double(rtt) / 1000.0;
     if (!connectedEventEmitted_ && connected && !connected_) {
@@ -478,6 +509,17 @@ void VideoItem::updateStats() {
                      .arg(s.nacksSent.load())
                      .arg(s.backlogDrops.load());
     emit statsTextChanged();
+    while (auto paste = client_->fetchPasteResult()) {
+        if (paste->status != remoteflash::PasteStatus::Committed)
+            remoteflash::log::warn("clipboard: paste op %llu failed (status %u)\n",
+                                   static_cast<unsigned long long>(paste->seq),
+                                   static_cast<unsigned>(paste->status));
+    }
+    while (auto result = client_->fetchClipResult()) {
+        if (result->status != static_cast<uint8_t>(remoteflash::ClipStatus::Applied))
+            remoteflash::log::warn("clipboard: host could not apply clock %llu (status %u)\n",
+                                   static_cast<unsigned long long>(result->clock), result->status);
+    }
     remoteflash::log::info("%s\n", qPrintable(QString(statsText_).replace(QLatin1Char('\n'), QStringLiteral(" | "))));
     std::fflush(stdout);
 }

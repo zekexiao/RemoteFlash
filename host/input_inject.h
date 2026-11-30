@@ -5,21 +5,27 @@
 #include <atomic>
 #include <cstdint>
 
-#include "remoteflash/protocol.h"
-
 namespace remoteflash {
-struct InputEvent;
+struct InputOpMsg;
 }
 
 extern std::atomic<uint64_t> g_inpMoves;
 extern std::atomic<uint64_t> g_inpButtons;
 extern std::atomic<uint64_t> g_inpKeys;
 
-// Injects one input event. Mouse coordinates are normalized over the captured
-// monitor whose position in the virtual desktop is `mon`.
-void injectInput(const remoteflash::InputEvent& e, const RECT& mon);
+// v3 injection: the network thread owns the InputPipeline and calls these on
+// the host. Coordinates are normalized 0..65535 over the captured monitor
+// `mon` (pixel space shared with DXGI thanks to Per-Monitor V2 awareness).
 
-// Types UTF-16 text as unicode keystrokes (KEYEVENTF_UNICODE), covering every
-// character the target layout cannot produce by scan code - the only correct
-// channel for mobile IME output, CJK text and the like.
-void injectUnicodeText(const wchar_t* text, size_t len);
+// One executed InputOp of the active session.
+void injectInputOp(const remoteflash::InputOpMsg& op, const RECT& mon);
+
+// Realtime pointer move already normalized to 0..65535 over the monitor.
+void injectPointerMove(uint16_t x, uint16_t y, const RECT& mon);
+
+// Release every key/button the host currently holds down for the session
+// (activation change, session teardown).
+void injectReleaseAllHeld();
+
+// Ctrl+V for a validated versioned paste.
+void injectPasteShortcut();

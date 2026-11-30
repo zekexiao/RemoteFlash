@@ -7,9 +7,181 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <vector>
 
 namespace relayd {
 
+namespace {
+
+struct TcpWriteReq {
+    uv_write_t req;
+    uint8_t framed[remoteflash::kMaxRecordFramedSize];
+    size_t size = 0;
+    TcpStream* stream = nullptr;
+};
+
+void onTcpRead(uv_stream_t*, ssize_t, const uv_buf_t*);
+
+void tcpMaybePause(TcpStream& s) {
+    if (s.inflightBytes > kTcpHighWater && s.backSource && !s.backSource->readPaused && !s.backSource->closing) {
+        s.backSource->readPaused = true;
+        uv_read_stop(reinterpret_cast<uv_stream_t*>(&s.backSource->handle));
+    }
+};
+
+void onTcpAlloc(uv_handle_t*, size_t, uv_buf_t* buf) {
+    static thread_local std::vector<uint8_t> storage(64 * 1024);
+    buf->base = reinterpret_cast<char*>(storage.data());
+    buf->len = static_cast<unsigned>(storage.size());
+}
+
+// Stream-owned write accounting: pause the upstream reader once our backlog
+// grows, resume it once the drain gets comfortably below the low mark.
+void tcpResumeSourceIfNeeded(TcpStream& s) {
+    if (s.backSource && s.backSource->readPaused && s.inflightBytes < kTcpLowWater && !s.backSource->closing) {
+        s.backSource->readPaused = false;
+        uv_read_start(reinterpret_cast<uv_stream_t*>(&s.backSource->handle), onTcpAlloc, onTcpRead);
+    }
+}
+
+void onTcpWriteDone(uv_write_t* req, int status) {
+    auto* wr = reinterpret_cast<TcpWriteReq*>(req);
+    TcpStream& s = *wr->stream;
+    s.inflightBytes -= wr->size;
+    delete wr;
+    if (status != 0) {
+        tcpClose(s);
+        return;
+    }
+    tcpResumeSourceIfNeeded(s);
+}
+
+void onTcpRead(uv_stream_t* stream, ssize_t nread, const uv_buf_t* buf) {
+    auto& s = *static_cast<TcpStream*>(stream->data);
+    if (s.closing)
+        return;
+    if (nread < 0) {
+        tcpClose(s);  // EOF or error: a truncated partial record dies with the connection
+        return;
+    }
+    if (nread == 0)
+        return;  // EAGAIN/EWOULDBLOCK: the stream is healthy, just empty
+    const auto* data = reinterpret_cast<const uint8_t*>(buf->base);
+    const bool ok = s.decoder.feed(data, static_cast<size_t>(nread), [&](const uint8_t* rec, size_t n) {
+        if (!s.closing && s.onRecord)
+            s.onRecord(s, rec, n);
+    });
+    if (!ok && !s.closing)
+        tcpClose(s);  // framing violation is fatal
+}
+
+void onTcpHandleClosed(uv_handle_t* handle) {
+    auto& s = *static_cast<TcpStream*>(handle->data);
+    if (s.onClosed)
+        s.onClosed(s);
+    delete &s;
+}
+
+void onUnconnectedHandleClosed(uv_handle_t* handle) {
+    delete static_cast<TcpStream*>(handle->data);
+}
+
+void onIncomingConnection(uv_stream_t* server, int status) {
+    auto* cb = static_cast<std::function<void(TcpStream&)>*>(server->data);
+    if (status != 0 || !cb)
+        return;  // transient accept failure: keep listening
+    auto* stream = new TcpStream();
+    uv_tcp_init(server->loop, &stream->handle);
+    if (uv_accept(server, reinterpret_cast<uv_stream_t*>(&stream->handle)) != 0) {
+        stream->handle.data = stream;
+        uv_close(reinterpret_cast<uv_handle_t*>(&stream->handle), onUnconnectedHandleClosed);
+        return;
+    }
+    stream->handle.data = stream;
+    uv_read_start(reinterpret_cast<uv_stream_t*>(&stream->handle), onTcpAlloc, onTcpRead);
+    (*cb)(*stream);
+}
+
+void onOutboundConnect(uv_connect_t* req, int status) {
+    auto& s = *static_cast<TcpStream*>(req->data);
+    delete req;
+    if (s.closing)
+        return;
+    if (status != 0) {
+        if (s.onConnected)
+            s.onConnected(s, status);
+        tcpClose(s);
+        return;
+    }
+    if (s.onConnected)
+        s.onConnected(s, 0);
+    if (!s.closing)
+        uv_read_start(reinterpret_cast<uv_stream_t*>(&s.handle), onTcpAlloc, onTcpRead);
+}
+
+}  // namespace
+
+bool startTcpListener(uv_tcp_t& server, uint16_t port, std::function<void(TcpStream&)> onIncoming) {
+    sockaddr_in addr{};
+    uv_ip4_addr("0.0.0.0", port, &addr);
+    if (uv_tcp_init(uv_default_loop(), &server) != 0)
+        return false;
+    if (uv_tcp_bind(&server, reinterpret_cast<const sockaddr*>(&addr), 0) != 0)
+        return false;
+    server.data = new std::function<void(TcpStream&)>(std::move(onIncoming));
+    if (uv_listen(reinterpret_cast<uv_stream_t*>(&server), 128, onIncomingConnection) != 0) {
+        delete static_cast<std::function<void(TcpStream&)>*>(server.data);
+        server.data = nullptr;
+        return false;
+    }
+    return true;
+}
+
+TcpStream* connectTcp(const sockaddr_in& dest) {
+    auto* stream = new TcpStream();
+    uv_tcp_init(uv_default_loop(), &stream->handle);
+    stream->handle.data = stream;
+    auto* req = new uv_connect_t();
+    req->data = stream;
+    if (uv_tcp_connect(req, &stream->handle, reinterpret_cast<const sockaddr*>(&dest), onOutboundConnect) != 0) {
+        delete req;
+        uv_close(reinterpret_cast<uv_handle_t*>(&stream->handle), onUnconnectedHandleClosed);
+        return nullptr;
+    }
+    return stream;
+}
+
+bool tcpSend(TcpStream& stream, const uint8_t* data, size_t size) {
+    if (stream.closing || size < 1 || size > remoteflash::kMaxRecordSize)
+        return false;
+    auto* wr = new TcpWriteReq();
+    const size_t n = remoteflash::writeRecordFramed({wr->framed, sizeof(wr->framed)}, {data, size});
+    if (n == 0) {
+        delete wr;
+        return false;
+    }
+    wr->size = n;
+    wr->stream = &stream;
+    wr->req.data = &stream;
+    uv_buf_t buf = uv_buf_init(reinterpret_cast<char*>(wr->framed), static_cast<unsigned>(n));
+    stream.inflightBytes += n;
+    const int rc = uv_write(&wr->req, reinterpret_cast<uv_stream_t*>(&stream.handle), &buf, 1, onTcpWriteDone);
+    if (rc != 0) {
+        stream.inflightBytes -= n;
+        delete wr;
+        return false;
+    }
+    tcpMaybePause(stream);
+    return true;
+}
+
+void tcpClose(TcpStream& stream) {
+    if (stream.closing)
+        return;
+    stream.closing = true;
+    uv_read_stop(reinterpret_cast<uv_stream_t*>(&stream.handle));
+    uv_close(reinterpret_cast<uv_handle_t*>(&stream.handle), onTcpHandleClosed);
+}
 std::string endpointKey(const sockaddr* sa) {
     if (sa->sa_family == AF_INET)
         return std::string(reinterpret_cast<const char*>(sa), sizeof(sockaddr_in));

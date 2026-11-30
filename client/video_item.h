@@ -75,8 +75,9 @@ public:
 
     Q_INVOKABLE void sendMouseMove(float x, float y);
     Q_INVOKABLE void sendMouseButton(int button, bool down, float x, float y);
-    Q_INVOKABLE void sendWheel(int deltaY);
-    Q_INVOKABLE void sendKey(int scan, bool down);
+    Q_INVOKABLE void sendWheel(int dxUnits, int dyUnits, float x, float y);
+    Q_INVOKABLE void sendKey(int virtualKey, int nativeScanCode, bool down);
+    Q_INVOKABLE void pasteClipboard();
     // Releases every key currently held down; call when the window loses focus,
     // otherwise key-up events swallowed by the focus change stick on the host.
     Q_INVOKABLE void releaseAllKeys();
@@ -120,7 +121,7 @@ private:
 
     int cfgBitrateMbps_ = 8;
     int cfgFps_ = 144;
-    bool cfgClipboardSync_ = true;
+    bool cfgClipboardSync_ = false;
     bool fileActive_ = false;
     QString fileName_;
     double fileProgress_ = 0.0;
@@ -130,7 +131,7 @@ private:
     // Declared after client_ so it destructs first: the decode thread must be
     // stopped before the session it consumes from goes away.
     std::shared_ptr<remoteflash::DesktopDecoder> decoder_;
-    std::set<int> pressedKeys_;
+    std::set<uint16_t> pressedKeys_;
     QString host_;
     int port_ = 0;
     QString password_;

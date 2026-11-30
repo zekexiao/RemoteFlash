@@ -41,7 +41,7 @@ Item {
         const key = root.cfgKey();
         video.cfgBitrateMbps = Number(sessCfg.value(key + "/bitrate", 8));
         video.cfgFps = Number(sessCfg.value(key + "/fps", 144));
-        video.cfgClipboardSync = Number(sessCfg.value(key + "/clipboard", 1)) !== 0;
+        video.cfgClipboardSync = Number(sessCfg.value(key + "/clipboard", 0)) !== 0;
     }
 
     function saveSessionConfig() {
@@ -89,6 +89,12 @@ Item {
             video.releaseAllKeys();
     }
 
+    Shortcut {
+        sequence: "Ctrl+Shift+V"
+        enabled: root.sessionActive
+        onActivated: video.pasteClipboard()
+    }
+
     Rectangle {
         anchors.fill: parent
         color: "black"
@@ -108,12 +114,12 @@ Item {
         // System keys (Alt+Tab, the Windows key, Ctrl+Alt+Del) never reach us.
         Keys.onPressed: function(ev) {
             if (!ev.isAutoRepeat)
-                video.sendKey(ev.nativeScanCode, true);
+                video.sendKey(ev.nativeVirtualKey, ev.nativeScanCode, true);
             ev.accepted = true;
         }
         Keys.onReleased: function(ev) {
             if (!ev.isAutoRepeat)
-                video.sendKey(ev.nativeScanCode, false);
+                video.sendKey(ev.nativeVirtualKey, ev.nativeScanCode, false);
             ev.accepted = true;
         }
     }
@@ -138,7 +144,9 @@ Item {
         }
         onPositionChanged: function(m) { video.sendMouseMove(root.videoNormX(m.x), root.videoNormY(m.y)); }
         onReleased: function(m) { video.sendMouseButton(tfButton(m.button), false, root.videoNormX(m.x), root.videoNormY(m.y)); }
-        onWheel: function(w) { video.sendWheel(w.angleDelta.y); }
+        onWheel: function(w) {
+            video.sendWheel(w.angleDelta.x, w.angleDelta.y, root.videoNormX(w.x), root.videoNormY(w.y));
+        }
     }
 
     RemoteCursor {

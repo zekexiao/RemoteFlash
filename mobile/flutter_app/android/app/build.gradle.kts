@@ -34,7 +34,8 @@ android {
         minSdk = 29
         ndk {
             abiFilters.clear()
-            abiFilters.add("arm64-v8a")
+            val targetPlatform = providers.gradleProperty("target-platform").orNull
+            abiFilters.add(if (targetPlatform == "android-x64") "x86_64" else "arm64-v8a")
         }
         externalNativeBuild {
             cmake {

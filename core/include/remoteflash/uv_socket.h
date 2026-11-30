@@ -54,6 +54,11 @@ public:
     // input flush latency low.
     void setHousekeeping(std::function<void()> cb, uint64_t intervalMs);
 
+    // Run a task on the loop thread (after any queued work). Lets other
+    // threads - typically TcpConn callbacks - marshal into the single-
+    // threaded session state instead of touching it cross-thread.
+    void post(std::function<void()> task);
+
 // internal: libuv trampolines in the .cpp reach these through the LoopState
 // back-pointer; application code must not touch them.
 public:
@@ -71,7 +76,8 @@ public:
     void* async_ = nullptr;  // uv_async_t*, valid until close() returns
 
     std::mutex sendMutex_;
-    std::deque<QueuedSend> sendQueue_;  // written by any thread, drained by the loop
+    std::deque<QueuedSend> sendQueue_;         // written by any thread, drained by the loop
+    std::deque<std::function<void()>> tasks_;   // posted work, drained on the loop
 };
 
 }  // namespace remoteflash

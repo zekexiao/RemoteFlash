@@ -2,7 +2,17 @@
 
 Requires Android 10 (API 29) or newer.
 
-A new Flutter project.
+## x86_64 Android emulator
+
+From this directory in PowerShell, with `VCPKG_ROOT` and `ANDROID_NDK_HOME` pointing to the vcpkg checkout and Flutter's Android NDK respectively:
+
+```powershell
+$installRoot = Join-Path (Resolve-Path ..) 'vcpkg_installed'
+& "$env:VCPKG_ROOT/vcpkg.exe" install --classic libsodium libuv --triplet x64-android "--x-install-root=$installRoot"
+flutter build apk --debug --target-platform android-x64
+```
+
+The emulator APK is `build/app/outputs/flutter-apk/app-debug.apk`. For an ARM64 device use the `arm64-android` triplet and `--target-platform android-arm64`.
 
 ## Getting Started
 
