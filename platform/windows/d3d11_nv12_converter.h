@@ -5,15 +5,16 @@
 
 #include <unordered_map>
 
-namespace remoteflash {
+#include "media.h"
+
+namespace remoteflash::media::windows {
 
 // GPU BGRA -> NV12 (BT.709, limited range) using the D3D11 video processor.
-class Nv12Converter {
+class D3d11Nv12Converter final : public PixelConverter {
 public:
-    bool init(ID3D11Device* device, ID3D11DeviceContext* context, int width, int height, int fps);
-    // `dst` must be a non-array NV12 texture created with D3D11_BIND_RENDER_TARGET.
-    bool convert(ID3D11Texture2D* src, ID3D11Texture2D* dst);
-    void reset();
+    bool initialize(const FrameSource& source, int width, int height, int fps) override;
+    bool convert(Frame& source, Frame& destination) override;
+    void reset() override;
 
 private:
     Microsoft::WRL::ComPtr<ID3D11VideoDevice> vdev_;
@@ -24,4 +25,4 @@ private:
     std::unordered_map<ID3D11Texture2D*, Microsoft::WRL::ComPtr<ID3D11VideoProcessorOutputView>> outViews_;
 };
 
-}  // namespace remoteflash
+}  // namespace remoteflash::media::windows

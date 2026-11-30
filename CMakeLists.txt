@@ -38,6 +38,7 @@ if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_CLIENT)
 endif()
 
 if(REMOTEFLASH_BUILD_HOST)
+  add_subdirectory(platform)
   add_subdirectory(host)
 endif()
 add_subdirectory(relay)

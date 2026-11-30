@@ -1,0 +1,46 @@
+#pragma once
+
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
+
+#include <memory>
+#include <string>
+
+#include "media.h"
+
+namespace remoteflash::media::windows {
+
+class D3d11Frame final : public Frame {
+public:
+    explicit D3d11Frame(Microsoft::WRL::ComPtr<ID3D11Texture2D> texture)
+        : texture_(std::move(texture)) {}
+    void* nativeHandle() noexcept override { return texture_.Get(); }
+
+private:
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture_;
+};
+
+// Desktop Duplication capture of one monitor. Frames stay on the GPU.
+// Note: the mouse cursor is not part of the duplicated image.
+class DxgiFrameSource final : public FrameSource {
+public:
+    bool initialize(const CaptureOptions& options) override;
+    bool restart() override;
+    const CaptureFormat& format() const noexcept override { return format_; }
+    CaptureStatus acquire(int timeoutMs, FramePtr& frame) override;
+    void release() noexcept override;
+
+    ID3D11Device* device() const { return device_.Get(); }
+    ID3D11DeviceContext* context() const { return context_.Get(); }
+
+private:
+    Microsoft::WRL::ComPtr<ID3D11Device> device_;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+    Microsoft::WRL::ComPtr<IDXGIOutput1> output_;
+    Microsoft::WRL::ComPtr<IDXGIOutputDuplication> dup_;
+    CaptureFormat format_;
+    bool held_ = false;
+};
+
+}  // namespace remoteflash::media::windows

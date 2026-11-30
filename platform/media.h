@@ -1,0 +1,100 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+
+#include "remoteflash/protocol.h"
+
+namespace remoteflash::media {
+
+// Opaque frame storage. Native handles are accessed only by a matching backend
+// (for example D3D11 textures on Windows), never by the shared host pipeline.
+class Frame {
+public:
+    virtual ~Frame() = default;
+    // Backend-defined handle used only to exchange frames between backend
+    // components (for example, the D3D11 texture on Windows).
+    virtual void* nativeHandle() noexcept = 0;
+};
+
+using FramePtr = std::unique_ptr<Frame>;
+
+struct DisplayBounds {
+    int left = 0;
+    int top = 0;
+    int right = 0;
+    int bottom = 0;
+
+    int width() const { return right - left; }
+    int height() const { return bottom - top; }
+};
+
+struct CaptureFormat {
+    int width = 0;
+    int height = 0;
+    unsigned vendorId = 0;
+    std::string description;
+    DisplayBounds bounds;
+};
+
+struct CaptureOptions {
+    int monitorIndex = 0;
+};
+
+enum class CaptureStatus { Captured, Timeout, DeviceLost, Error };
+
+class FrameSource {
+public:
+    virtual ~FrameSource() = default;
+
+    virtual bool initialize(const CaptureOptions& options) = 0;
+    // Recreates the active capture stream after a device loss or mode change.
+    virtual bool restart() = 0;
+    virtual const CaptureFormat& format() const noexcept = 0;
+
+    // A returned frame remains valid until the next acquire() or release().
+    virtual CaptureStatus acquire(int timeoutMs, FramePtr& frame) = 0;
+    virtual void release() noexcept = 0;
+};
+
+class PixelConverter {
+public:
+    virtual ~PixelConverter() = default;
+
+    virtual bool initialize(const FrameSource& source, int width, int height, int fps) = 0;
+    virtual bool convert(Frame& source, Frame& destination) = 0;
+    virtual void reset() = 0;
+};
+
+struct EncoderConfig {
+    int width = 0;
+    int height = 0;
+    int fps = 144;
+    int64_t bitrate = 30'000'000;
+    Codec codec = Codec::Hevc;
+    unsigned vendorId = 0;  // PCI vendor of the capture adapter, picks the encoder
+};
+
+class VideoEncoder {
+public:
+    using Output = std::function<void(std::span<const uint8_t> data, bool key, uint64_t captureTsUs)>;
+
+    virtual ~VideoEncoder() = default;
+    virtual bool initialize(const FrameSource& source, const EncoderConfig& config) = 0;
+    virtual void close() = 0;
+
+    // The returned frame is owned by the caller and belongs to the encoder's
+    // texture pool. It may be submitted again later to resend a key frame.
+    virtual FramePtr acquireFrame() = 0;
+    virtual bool submit(Frame& frame, bool forceKey, uint64_t captureTsUs) = 0;
+    virtual bool poll(const Output& output) = 0;
+    virtual int inFlight() const = 0;
+    virtual bool supportsRuntimeBitrate() const = 0;
+    virtual bool setBitrate(int64_t bitrate) = 0;
+    virtual const std::string& name() const = 0;
+};
+
+}  // namespace remoteflash::media

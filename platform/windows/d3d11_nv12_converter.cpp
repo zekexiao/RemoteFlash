@@ -1,10 +1,12 @@
-#include "nv12_converter.h"
+#include "d3d11_nv12_converter.h"
+
+#include "dxgi_frame_source.h"
 
 using Microsoft::WRL::ComPtr;
 
-namespace remoteflash {
+namespace remoteflash::media::windows {
 
-void Nv12Converter::reset() {
+void D3d11Nv12Converter::reset() {
     inViews_.clear();
     outViews_.clear();
     vp_.Reset();
@@ -13,8 +15,15 @@ void Nv12Converter::reset() {
     vdev_.Reset();
 }
 
-bool Nv12Converter::init(ID3D11Device* device, ID3D11DeviceContext* context, int width, int height, int fps) {
+bool D3d11Nv12Converter::initialize(const FrameSource& source, int width, int height, int fps) {
     reset();
+    const auto* capture = dynamic_cast<const DxgiFrameSource*>(&source);
+    if (!capture)
+        return false;
+    ID3D11Device* device = capture->device();
+    ID3D11DeviceContext* context = capture->context();
+    if (!device || !context)
+        return false;
     if (FAILED(device->QueryInterface(IID_PPV_ARGS(&vdev_))) || FAILED(context->QueryInterface(IID_PPV_ARGS(&vctx_))))
         return false;
 
@@ -42,7 +51,12 @@ bool Nv12Converter::init(ID3D11Device* device, ID3D11DeviceContext* context, int
     return true;
 }
 
-bool Nv12Converter::convert(ID3D11Texture2D* src, ID3D11Texture2D* dst) {
+bool D3d11Nv12Converter::convert(Frame& source, Frame& destination) {
+    auto* src = static_cast<ID3D11Texture2D*>(source.nativeHandle());
+    auto* dst = static_cast<ID3D11Texture2D*>(destination.nativeHandle());
+    if (!src || !dst)
+        return false;
+
     // The views hold a reference to their texture, so the pointer keys stay valid.
     if (inViews_.size() > 16)
         inViews_.clear();
@@ -74,4 +88,4 @@ bool Nv12Converter::convert(ID3D11Texture2D* src, ID3D11Texture2D* dst) {
     return SUCCEEDED(vctx_->VideoProcessorBlt(vp_.Get(), out.Get(), 0, 1, &s));
 }
 
-}  // namespace remoteflash
+}  // namespace remoteflash::media::windows

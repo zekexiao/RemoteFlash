@@ -1,4 +1,4 @@
-#include "dxgi_capture.h"
+#include "dxgi_frame_source.h"
 
 #include <d3d10.h>
 
@@ -7,7 +7,7 @@
 
 using Microsoft::WRL::ComPtr;
 
-namespace remoteflash {
+namespace remoteflash::media::windows {
 
 static std::string narrow(const wchar_t* w) {
     char buf[256] = {};
@@ -15,7 +15,7 @@ static std::string narrow(const wchar_t* w) {
     return buf;
 }
 
-bool DxgiCapture::init(int monitorIndex) {
+bool DxgiFrameSource::initialize(const CaptureOptions& options) {
     ComPtr<IDXGIFactory1> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
         return false;
@@ -26,14 +26,14 @@ bool DxgiCapture::init(int monitorIndex) {
     bool found = false;
     for (UINT a = 0; !found && factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
         for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
-            if (index++ == monitorIndex) {
+            if (index++ == options.monitorIndex) {
                 found = true;
                 break;
             }
         }
     }
     if (!found) {
-        remoteflash::log::error("capture: monitor %d not found (%d available)\n", monitorIndex, index);
+        remoteflash::log::error("capture: monitor %d not found (%d available)\n", options.monitorIndex, index);
         return false;
     }
 
@@ -41,9 +41,10 @@ bool DxgiCapture::init(int monitorIndex) {
     adapter->GetDesc1(&ad);
     DXGI_OUTPUT_DESC od{};
     output->GetDesc(&od);
-    monitorRect_ = od.DesktopCoordinates;
-    vendorId_ = ad.VendorId;
-    description_ = narrow(od.DeviceName) + " on " + narrow(ad.Description);
+    format_.bounds = {od.DesktopCoordinates.left, od.DesktopCoordinates.top,
+                      od.DesktopCoordinates.right, od.DesktopCoordinates.bottom};
+    format_.vendorId = ad.VendorId;
+    format_.description = narrow(od.DeviceName) + " on " + narrow(ad.Description);
 
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     const HRESULT hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
@@ -61,49 +62,51 @@ bool DxgiCapture::init(int monitorIndex) {
     return SUCCEEDED(output.As(&output_));
 }
 
-bool DxgiCapture::duplicate() {
+bool DxgiFrameSource::restart() {
     release();
     dup_.Reset();
     if (FAILED(output_->DuplicateOutput(device_.Get(), &dup_)))
         return false;
     DXGI_OUTDUPL_DESC d{};
     dup_->GetDesc(&d);
-    width_ = static_cast<int>(d.ModeDesc.Width);
-    height_ = static_cast<int>(d.ModeDesc.Height);
+    format_.width = static_cast<int>(d.ModeDesc.Width);
+    format_.height = static_cast<int>(d.ModeDesc.Height);
     return true;
 }
 
-DxgiCapture::Status DxgiCapture::acquire(int timeoutMs, ComPtr<ID3D11Texture2D>& tex) {
+CaptureStatus DxgiFrameSource::acquire(int timeoutMs, FramePtr& frame) {
     if (!dup_)
-        return Status::Lost;
+        return CaptureStatus::DeviceLost;
     release();
     DXGI_OUTDUPL_FRAME_INFO info{};
     ComPtr<IDXGIResource> res;
     const HRESULT hr = dup_->AcquireNextFrame(static_cast<UINT>(timeoutMs), &info, &res);
     if (hr == DXGI_ERROR_WAIT_TIMEOUT)
-        return Status::Timeout;
+        return CaptureStatus::Timeout;
     if (FAILED(hr)) {
         // Mode change, desktop switch (UAC, lock screen), or driver reset.
         dup_.Reset();
-        return Status::Lost;
+        return CaptureStatus::DeviceLost;
     }
     held_ = true;
     // LastPresentTime == 0 means only the pointer moved; the image is unchanged.
     if (info.LastPresentTime.QuadPart == 0) {
         release();
-        return Status::Timeout;
+        return CaptureStatus::Timeout;
     }
-    if (FAILED(res.As(&tex))) {
+    ComPtr<ID3D11Texture2D> texture;
+    if (FAILED(res.As(&texture))) {
         release();
-        return Status::Error;
+        return CaptureStatus::Error;
     }
-    return Status::Frame;
+    frame = std::make_unique<D3d11Frame>(std::move(texture));
+    return CaptureStatus::Captured;
 }
 
-void DxgiCapture::release() {
+void DxgiFrameSource::release() noexcept {
     if (held_ && dup_)
         dup_->ReleaseFrame();
     held_ = false;
 }
 
-}  // namespace remoteflash
+}  // namespace remoteflash::media::windows

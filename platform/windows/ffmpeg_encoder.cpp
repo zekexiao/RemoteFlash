@@ -2,20 +2,24 @@
 
 #include <algorithm>
 #include <climits>
-#include <cstdio>
 #include <string_view>
+#include <utility>
 #include <vector>
+
+#include <d3d11.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_d3d11va.h>
 #include <libavutil/opt.h>
 }
 
+#include "dxgi_frame_source.h"
 #include "remoteflash/log.h"
 
-namespace remoteflash {
+namespace remoteflash::media::windows {
 
 namespace {
 
@@ -30,6 +34,11 @@ void logAvError(const char* what, int err) {
 
 }  // namespace
 
+FfmpegFrame::FfmpegFrame() : frame_(av_frame_alloc()) {}
+FfmpegFrame::~FfmpegFrame() { av_frame_free(&frame_); }
+// The D3D11 converter needs the texture, not the owning AVFrame wrapper.
+void* FfmpegFrame::nativeHandle() noexcept { return frame_ ? frame_->data[0] : nullptr; }
+
 FfmpegEncoder::~FfmpegEncoder() { close(); }
 
 void FfmpegEncoder::close() {
@@ -41,8 +50,12 @@ void FfmpegEncoder::close() {
     received_ = 0;
 }
 
-bool FfmpegEncoder::init(ID3D11Device* device, const EncoderConfig& cfg) {
+bool FfmpegEncoder::initialize(const FrameSource& source, const EncoderConfig& config) {
     close();
+    const auto* capture = dynamic_cast<const DxgiFrameSource*>(&source);
+    ID3D11Device* device = capture ? capture->device() : nullptr;
+    if (!device)
+        return false;
 
     hwDevice_ = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
     if (!hwDevice_)
@@ -61,8 +74,8 @@ bool FfmpegEncoder::init(ID3D11Device* device, const EncoderConfig& cfg) {
     auto* fc = reinterpret_cast<AVHWFramesContext*>(hwFrames_->data);
     fc->format = AV_PIX_FMT_D3D11;
     fc->sw_format = AV_PIX_FMT_NV12;
-    fc->width = cfg.width;
-    fc->height = cfg.height;
+    fc->width = config.width;
+    fc->height = config.height;
     fc->initial_pool_size = 0;  // individual textures, so the video processor can target them
     static_cast<AVD3D11VAFramesContext*>(fc->hwctx)->BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     if (int err = av_hwframe_ctx_init(hwFrames_); err < 0) {
@@ -70,17 +83,17 @@ bool FfmpegEncoder::init(ID3D11Device* device, const EncoderConfig& cfg) {
         return false;
     }
 
-    const bool hevc = cfg.codec == Codec::Hevc;
+    const bool hevc = config.codec == Codec::Hevc;
     std::vector<const char*> candidates;
-    if (cfg.vendorId == kVendorAmd)
+    if (config.vendorId == kVendorAmd)
         candidates = {hevc ? "hevc_amf" : "h264_amf"};
-    else if (cfg.vendorId == kVendorNvidia)
+    else if (config.vendorId == kVendorNvidia)
         candidates = {hevc ? "hevc_nvenc" : "h264_nvenc"};
     else
         candidates = {hevc ? "hevc_amf" : "h264_amf", hevc ? "hevc_nvenc" : "h264_nvenc"};
 
     for (const char* n : candidates) {
-        if (open(n, cfg)) {
+        if (open(n, config)) {
             name_ = n;
             pkt_ = av_packet_alloc();
             return true;
@@ -89,7 +102,7 @@ bool FfmpegEncoder::init(ID3D11Device* device, const EncoderConfig& cfg) {
     return false;
 }
 
-bool FfmpegEncoder::open(const char* encoderName, const EncoderConfig& cfg) {
+bool FfmpegEncoder::open(const char* encoderName, const EncoderConfig& config) {
     const AVCodec* codec = avcodec_find_encoder_by_name(encoderName);
     if (!codec)
         return false;
@@ -97,18 +110,18 @@ bool FfmpegEncoder::open(const char* encoderName, const EncoderConfig& cfg) {
     ctx_ = avcodec_alloc_context3(codec);
     const bool amf = std::string_view(encoderName).ends_with("_amf");
 
-    ctx_->width = cfg.width;
-    ctx_->height = cfg.height;
-    ctx_->time_base = {1, cfg.fps};
-    ctx_->framerate = {cfg.fps, 1};
+    ctx_->width = config.width;
+    ctx_->height = config.height;
+    ctx_->time_base = {1, config.fps};
+    ctx_->framerate = {config.fps, 1};
     ctx_->pix_fmt = AV_PIX_FMT_D3D11;
     ctx_->sw_pix_fmt = AV_PIX_FMT_NV12;
     ctx_->hw_device_ctx = av_buffer_ref(hwDevice_);
     ctx_->hw_frames_ctx = av_buffer_ref(hwFrames_);
-    ctx_->bit_rate = cfg.bitrate;
-    ctx_->rc_max_rate = cfg.bitrate;
+    ctx_->bit_rate = config.bitrate;
+    ctx_->rc_max_rate = config.bitrate;
     // About two frames of VBV: tight enough to keep frame sizes even.
-    ctx_->rc_buffer_size = static_cast<int>(cfg.bitrate * 2 / cfg.fps);
+    ctx_->rc_buffer_size = static_cast<int>(config.bitrate * 2 / config.fps);
     // No periodic key frames; they are sent on demand. AMF rejects huge GOPs.
     ctx_->gop_size = amf ? INT16_MAX : INT_MAX;
     ctx_->keyint_min = ctx_->gop_size;
@@ -147,23 +160,24 @@ bool FfmpegEncoder::open(const char* encoderName, const EncoderConfig& cfg) {
     return true;
 }
 
-AVFrame* FfmpegEncoder::acquireFrame() {
-    AVFrame* f = av_frame_alloc();
-    if (f && av_hwframe_get_buffer(hwFrames_, f, 0) < 0)
-        av_frame_free(&f);
-    return f;
+FramePtr FfmpegEncoder::acquireFrame() {
+    auto frame = std::make_unique<FfmpegFrame>();
+    if (!frame->valid() || av_hwframe_get_buffer(hwFrames_, frame->get(), 0) < 0)
+        return {};
+    return frame;
 }
 
-bool FfmpegEncoder::submit(AVFrame* frame, bool forceKey, uint64_t captureTsUs) {
-    frame->pts = pts_++;
-    frame->pict_type = forceKey ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+bool FfmpegEncoder::submit(Frame& frame, bool forceKey, uint64_t captureTsUs) {
+    AVFrame* native = static_cast<FfmpegFrame&>(frame).get();
+    native->pts = pts_++;
+    native->pict_type = forceKey ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
     if (forceKey)
-        frame->flags |= AV_FRAME_FLAG_KEY;
+        native->flags |= AV_FRAME_FLAG_KEY;
     else
-        frame->flags &= ~AV_FRAME_FLAG_KEY;
-    captureTs_[static_cast<size_t>(frame->pts) % captureTs_.size()] = captureTsUs;
+        native->flags &= ~AV_FRAME_FLAG_KEY;
+    captureTs_[static_cast<size_t>(native->pts) % captureTs_.size()] = captureTsUs;
 
-    if (int err = avcodec_send_frame(ctx_, frame); err < 0) {
+    if (int err = avcodec_send_frame(ctx_, native); err < 0) {
         logAvError("send_frame", err);
         return false;
     }
@@ -200,4 +214,4 @@ bool FfmpegEncoder::poll(const Output& out) {
     }
 }
 
-}  // namespace remoteflash
+}  // namespace remoteflash::media::windows

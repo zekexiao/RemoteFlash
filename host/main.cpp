@@ -15,18 +15,13 @@
 #include <utility>
 #include <vector>
 
-extern "C" {
-#include <libavutil/frame.h>
-}
-
 #include "clipboard_sync.h"
 #include "device_id.h"
-#include "dxgi_capture.h"
-#include "ffmpeg_encoder.h"
 #include "host_network.h"
 #include "input_inject.h"
-#include "nv12_converter.h"
 #include "passwords.h"
+#include "platform/media.h"
+#include "platform/windows/windows_media.h"
 
 #include <iostream>
 #include "shared_state.h"
@@ -40,7 +35,7 @@ extern "C" {
 #include "remoteflash/uv_socket.h"
 
 using namespace remoteflash;
-using Microsoft::WRL::ComPtr;
+using namespace remoteflash::media;
 
 HostSharedState g_shared;
 
@@ -123,13 +118,6 @@ bool parseArgs(int argc, char** argv, Options& o) {
 
 
 
-struct FrameDeleter {
-    void operator()(AVFrame* f) const { av_frame_free(&f); }
-};
-using FramePtr = std::unique_ptr<AVFrame, FrameDeleter>;
-
-
-
 struct HostPipeline {
     const Options& opt;
     UvSocket& sock;
@@ -138,9 +126,9 @@ struct HostPipeline {
     SendStore* storePtr;
     const uint16_t session;
     std::atomic<uint64_t>& videoSeq;
-    DxgiCapture capture;
-    Nv12Converter converter;
-    FfmpegEncoder encoder;
+    std::unique_ptr<FrameSource> capture;
+    std::unique_ptr<PixelConverter> converter;
+    std::unique_ptr<VideoEncoder> encoder;
     FramePtr lastFrame;
     bool pipelineReady = false;
     bool pendingKey = false;
@@ -178,8 +166,10 @@ struct HostPipeline {
         return adaptiveCfg;
     }
 
-    HostPipeline(const Options& options, DxgiCapture&& capture_, UvSocket& sock_, ClientState& state_, SendStore& store_,
-                 uint16_t session_, std::atomic<uint64_t>& videoSeq_)
+    HostPipeline(const Options& options, std::unique_ptr<FrameSource> capture_,
+                 std::unique_ptr<PixelConverter> converter_, std::unique_ptr<VideoEncoder> encoder_,
+                 UvSocket& sock_, ClientState& state_, SendStore& store_, uint16_t session_,
+                 std::atomic<uint64_t>& videoSeq_)
         : opt(options),
           sock(sock_),
           state(state_),
@@ -188,6 +178,8 @@ struct HostPipeline {
           session(session_),
           videoSeq(videoSeq_),
           capture(std::move(capture_)),
+          converter(std::move(converter_)),
+          encoder(std::move(encoder_)),
           maxBitrate(static_cast<uint64_t>(opt.bitrateMbps) * 1'000'000),
           adaptive(makeAdaptiveConfig(opt, maxBitrate)),
           targetBitrate(opt.adaptive ? adaptive.bitrate() : maxBitrate),
@@ -314,17 +306,17 @@ struct HostPipeline {
     }
 
     bool reinitEncoder() {
-        // FFmpeg's AMF wrapper ignores live bitrate changes. Reopening only
-        // the encoder/converter keeps the DXGI duplication session alive; the
-        // first submitted frame is forced to IDR so the decoder resynchronizes.
+        // Reopening only the encoder/converter keeps the active capture stream
+        // alive; the first submitted frame is forced to IDR so the decoder
+        // resynchronizes.
         lastFrame.reset();
-        encoder.close();
-        converter.reset();
+        encoder->close();
+        converter->reset();
         EncoderConfig cfg = encoderCfg;
         cfg.bitrate = static_cast<int64_t>(targetBitrate);
         cfg.fps = targetFps;
-        if (!converter.init(capture.device(), capture.context(), cfg.width, cfg.height, cfg.fps) ||
-            !encoder.init(capture.device(), cfg))
+        if (!converter->initialize(*capture, cfg.width, cfg.height, cfg.fps) ||
+            !encoder->initialize(*capture, cfg))
             return false;
         encoderCfg = cfg;
         encoderBitrate = targetBitrate;
@@ -339,7 +331,7 @@ struct HostPipeline {
     bool adaptEncoder() {
         if (pipelineReady && (targetBitrate != encoderBitrate || targetFps != encoderFps)) {
             const uint64_t now = nowUs();
-            if (targetBitrate != encoderBitrate && encoder.setBitrate(static_cast<int64_t>(targetBitrate))) {
+            if (targetBitrate != encoderBitrate && encoder->setBitrate(static_cast<int64_t>(targetBitrate))) {
                 // NVENC reconfigures in place (and emits IDR itself), avoiding
                 // the keyframe churn of a full encoder reopen.
                 encoderBitrate = targetBitrate;
@@ -385,9 +377,9 @@ struct HostPipeline {
 
         if (!pipelineReady) {
             lastFrame.reset();
-            encoder.close();
-            converter.reset();
-            if (!capture.duplicate()) {
+            encoder->close();
+            converter->reset();
+            if (!capture->restart()) {
                 Sleep(200);
                 return false;
             }
@@ -413,14 +405,15 @@ struct HostPipeline {
                 }
             }
             EncoderConfig cfg;
-            cfg.width = capture.width() & ~1;
-            cfg.height = capture.height() & ~1;
+            const CaptureFormat& captureFormat = capture->format();
+            cfg.width = captureFormat.width & ~1;
+            cfg.height = captureFormat.height & ~1;
             cfg.fps = targetFps;
             cfg.bitrate = static_cast<int64_t>(targetBitrate);
             cfg.codec = negotiated;
-            cfg.vendorId = capture.vendorId();
-            if (!converter.init(capture.device(), capture.context(), cfg.width, cfg.height, cfg.fps) ||
-                !encoder.init(capture.device(), cfg)) {
+            cfg.vendorId = captureFormat.vendorId;
+            if (!converter->initialize(*capture, cfg.width, cfg.height, cfg.fps) ||
+                !encoder->initialize(*capture, cfg)) {
                 remoteflash::log::error("failed to set up the encode pipeline, retrying\n");
                 Sleep(1000);
                 return false;
@@ -431,7 +424,7 @@ struct HostPipeline {
             lastEncoderReinitUs = nowUs();
             remoteflash::log::event("state", "streaming");
             remoteflash::log::info("streaming %dx%d @ %d fps, %.1f Mbps (cap %d Mbps), %s\n", cfg.width, cfg.height, cfg.fps,
-                        static_cast<double>(targetBitrate) / 1e6, opt.bitrateMbps, encoder.name().c_str());
+                        static_cast<double>(targetBitrate) / 1e6, opt.bitrateMbps, encoder->name().c_str());
             pipelineReady = true;
             pendingKey = true;
         }
@@ -478,25 +471,24 @@ struct HostPipeline {
     void captureAndSubmit() {
         // Never wait for the encoder: submit frames as they are captured and
         // collect finished packets in between, at most 1 ms after they are ready.
-        const bool busy = encoder.inFlight() > 0;
+        const bool busy = encoder->inFlight() > 0;
         if (nowUs() - lastCaptureUs + 1000 < frameIntervalUs) {
             // Frame rate cap; only hit when the display refreshes faster than the target.
             Sleep(1);
         } else {
-            ComPtr<ID3D11Texture2D> desktop;
-            // The duplication API coalesces updates, so however long we were
-            // busy, the next acquire returns only the newest desktop image.
-            switch (capture.acquire(busy ? 1 : 50, desktop)) {
-            case DxgiCapture::Status::Frame: {
+            FramePtr desktop;
+            // Capture coalesces updates: however long we were busy, the next
+            // acquire returns only the newest desktop image.
+            switch (capture->acquire(busy ? 1 : 50, desktop)) {
+            case CaptureStatus::Captured: {
                 const uint64_t ts = nowUs();
                 lastCaptureUs = ts;
-                FramePtr frame(encoder.acquireFrame());
-                const bool ok =
-                    frame && converter.convert(desktop.Get(), reinterpret_cast<ID3D11Texture2D*>(frame->data[0]));
-                desktop.Reset();
-                capture.release();
+                FramePtr frame = encoder->acquireFrame();
+                const bool ok = frame && converter->convert(*desktop, *frame);
+                desktop.reset();
+                capture->release();
                 statConvertUs += nowUs() - ts;
-                if (!ok || !encoder.submit(frame.get(), consumeKeyRequest(ts), ts)) {
+                if (!ok || !encoder->submit(*frame, consumeKeyRequest(ts), ts)) {
                     remoteflash::log::error("convert/encode failed, rebuilding the pipeline\n");
                     pipelineReady = false;
                     break;
@@ -504,17 +496,17 @@ struct HostPipeline {
                 lastFrame = std::move(frame);
                 break;
             }
-            case DxgiCapture::Status::Timeout:
+            case CaptureStatus::Timeout:
                 // Static screen: a key frame request is served from the last image.
                 if (pendingKey && lastFrame && !busy) {
                     // Throttled requests produce nothing here: resubmitting the
                     // same image as a delta frame would be a pointless encode.
-                    if (consumeKeyRequest(nowUs()) && !encoder.submit(lastFrame.get(), true, nowUs()))
+                    if (consumeKeyRequest(nowUs()) && !encoder->submit(*lastFrame, true, nowUs()))
                         pipelineReady = false;
                 }
                 break;
-            case DxgiCapture::Status::Lost:
-            case DxgiCapture::Status::Error:
+            case CaptureStatus::DeviceLost:
+            case CaptureStatus::Error:
                 pipelineReady = false;
                 break;
             }
@@ -526,7 +518,7 @@ struct HostPipeline {
         const auto onPacket = [&](std::span<const uint8_t> data, bool key, uint64_t captureTsUs) {
             sendPacket(data, key, captureTsUs, client, clientTxKey);
         };
-        if (pipelineReady && !encoder.poll(onPacket))
+        if (pipelineReady && !encoder->poll(onPacket))
             pipelineReady = false;
     }
 
@@ -655,10 +647,10 @@ int main(int argc, char** argv) {
         remoteflash::log::warn("no host identity key - direct-mode handshake signatures disabled\n");
     }
 
-    DxgiCapture capture;
-    if (!capture.init(opt.monitor))
+    auto media = windows::createMediaBackend();
+    if (!media.capture->initialize({opt.monitor}))
         return 1;
-    remoteflash::log::info("capturing %s\n", capture.description().c_str());
+    remoteflash::log::info("capturing %s\n", media.capture->format().description.c_str());
     remoteflash::log::event("state", "capturing");
 
     UvSocket sock;
@@ -687,11 +679,14 @@ int main(int argc, char** argv) {
     // A fresh session id per run tells the client that frame ids restarted.
     const uint16_t session = static_cast<uint16_t>(nowUs() | 1);
     std::atomic<uint64_t> videoSeq{0};
+    const DisplayBounds bounds = media.capture->format().bounds;
+    const RECT monitorRect{bounds.left, bounds.top, bounds.right, bounds.bottom};
     std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session, std::ref(videoSeq),
-                    capture.monitorRect(), std::ref(passwords), relayEp, deviceId, opt.forceRelay, std::ref(clipState),
+                    monitorRect, std::ref(passwords), relayEp, deviceId, opt.forceRelay, std::ref(clipState),
                     std::cref(identity));
 
-    HostPipeline pipeline(opt, std::move(capture), sock, state, store, session, videoSeq);
+    HostPipeline pipeline(opt, std::move(media.capture), std::move(media.converter), std::move(media.encoder),
+                          sock, state, store, session, videoSeq);
     pipeline.run();
 
     pipeline.lastFrame.reset();
