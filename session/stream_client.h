@@ -196,9 +196,10 @@ public:
     ClientStats stats;
 
 private:
-    // netLoop sets up the socket callbacks on its own thread, then parks:
-    // the frame keeps the session state alive while libuv's loop thread runs
-    // the actual networking (same pattern as the host).
+    // netLoop resolves the endpoints on its own thread, then runs a NetSession
+    // there: the frame keeps the session state alive while libuv's loop thread
+    // runs the actual networking (same pattern as the host).
+    class NetSession;
     void netLoop();
 
     // More than this many frames waiting for the decoder means we are falling
