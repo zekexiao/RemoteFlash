@@ -6,9 +6,10 @@
 
 ## Service mode (phase 1-2 implemented, needs real-machine verification)
 
-Goal: capture and input must work on the UAC prompt, the lock screen, the
-Ctrl+Alt+Del screen, and before any user logs in. A plain user-session host is
-blind to all of those.
+Goal: capture and input must work on the UAC prompt and on the lock screen,
+where a plain user-session host is blind. The sign-in screen after logoff is
+not covered: the control center that grants consent cannot run there, so that
+needs an explicit persistent background agent (item 1 below).
 
 Implemented:
 
@@ -16,7 +17,8 @@ Implemented:
   the active console session and launches `remoteflash_host.exe` inside it with
   a *duplicated SYSTEM token* whose `TokenSessionId` is set to that session
   (`CreateProcessAsUser`). A user token would not work: it does not exist at the
-  logon screen and cannot open the secure desktop's input desktop.- The host's stdin/stdout protocol is unchanged; the service is its parent. The
+  logon screen and cannot open the secure desktop's input desktop.
+- The host's stdin/stdout protocol is unchanged; the service is its parent. The
   service brokers it to the control center over the named pipe
   `\\.\pipe\remoteflash-service` (ACL: SYSTEM + Administrators + Interactive).
   The control center runs as a normal user and only the host is privileged;

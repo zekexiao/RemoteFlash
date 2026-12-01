@@ -22,8 +22,11 @@
 //
 // service -> client:
 //   every host stdout line verbatim (ordinary log lines and @event lines), plus
-//   @event service starting|running|waiting-session|stopped|exited <code>
+//   @event service starting|running|waiting-session|stopped|exited <code>|
+//           failed <reason>|error <text>
 //
+// A start that would launch the host is refused for a non-elevated sender
+// (`error elevation-required`); the control center answers with a UAC helper.
 // The permanent password is accepted only over this pipe; the service stores a
 // machine-DPAPI-protected copy and hands it to the host on stdin, so it never
 // appears on a command line.

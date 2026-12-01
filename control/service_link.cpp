@@ -1,7 +1,5 @@
 #include "service_link.h"
 
-#include <QStringList>
-
 #include "service_protocol.h"
 
 #ifdef Q_OS_WIN
@@ -63,14 +61,6 @@ void ServiceLink::send(const QString& line) {
         return;
     socket_.write(line.toUtf8() + '\n');
     socket_.flush();
-}
-
-void ServiceLink::disconnectFromService() {
-    if (socket_.state() == QLocalSocket::UnconnectedState)
-        return;
-    socket_.disconnectFromServer();
-    socket_.abort();
-    pending_.clear();
 }
 
 void ServiceLink::onReadyRead() {

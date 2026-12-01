@@ -2,10 +2,11 @@
 //
 // The service exists for the cases a per-user host cannot cover: it supervises
 // a SYSTEM host process inside the active console session, so capture and input
-// keep working at the sign-in screen, on the lock screen and on UAC prompts.
-// The host's existing stdin/stdout protocol is untouched; the service is simply
-// its parent, and it brokers that channel to the control center over an
-// ACL-restricted named pipe.
+// keep working on the lock screen and on UAC prompts. (The sign-in screen after
+// logoff would need a persistent background agent: the control center that
+// grants consent does not run there.) The host's existing stdin/stdout protocol
+// is untouched; the service is simply its parent, and it brokers that channel
+// to the control center over an ACL-restricted named pipe.
 
 #include <windows.h>
 #include <wtsapi32.h>

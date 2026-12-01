@@ -29,8 +29,9 @@ public:
 
     bool running() const { return running_; }
     bool available() const;
-    // True when the host is owned by remoteflash_service.exe: closing the
-    // control center does not stop sharing in that mode.
+    // True when the host is owned by remoteflash_service.exe rather than a
+    // QProcess child; the lifetime still follows this control center (the
+    // service stops the host when the last control center disconnects).
     bool serviceMode() const { return serviceMode_; }
     QString executablePath() const { return executableOverride_; }
     void setExecutablePath(const QString& path);
@@ -50,8 +51,9 @@ public:
                                  const QString& permanentPassword, const QString& relay, bool forceRelay = false,
                                  int tempPasswordMode = 0);
     Q_INVOKABLE void clearLog();
-    // stdin command channel to the host: rotate hands out a fresh temporary
-    // password immediately; setPermanentPasswordLive updates the permanent password live
+    // Host command channel: the host's stdin in portable mode, the service
+    // pipe in service mode. rotate hands out a fresh temporary password
+    // immediately; setPermanentPasswordLive updates the permanent password live
     // (empty clears it); setTempPasswordModeLive switches expiration policy
     // (0 after-use, 1 daily). All are no-ops when the host is not running; the
     // launch-time values come from the start() arguments either way.

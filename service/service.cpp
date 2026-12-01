@@ -193,7 +193,7 @@ bool ServiceRuntime::start(std::string& error) {
     }
 
     acceptThread_ = std::thread(&ServiceRuntime::acceptLoop, this);
-    remoteflash::log::info("service: state dir %s, wanted %d\n", stateDir_.c_str(), cfg_.wanted ? 1 : 0);
+    remoteflash::log::info("service: state dir %s\n", stateDir_.c_str());
     return true;
 }
 
@@ -729,17 +729,15 @@ std::wstring ServiceRuntime::hostExecutablePath() const {
     return path.wstring();
 }
 
-std::string ServiceRuntime::writeHostStdin(const std::string& line) {
+void ServiceRuntime::writeHostStdin(const std::string& line) {
     std::lock_guard lk(stdinMutex_);
     if (!hostStdin_)
-        return "host-not-running";
+        return;
     DWORD written = 0;
     if (!WriteFile(hostStdin_, line.data(), static_cast<DWORD>(line.size()), &written, nullptr) ||
         written != line.size())
-        return "host-stdin-write-failed";
-    return {};
+        remoteflash::log::debug("service: host stdin write failed (%lu)\n", GetLastError());
 }
-
 void ServiceRuntime::readHostLoop() {
     std::string pending;
     char buffer[4096];
@@ -1006,8 +1004,7 @@ void ServiceRuntime::reconcile() {
         }
         return;
     }
-    const DWORD session = consoleSession;
-    if (session == 0xFFFFFFFF) {
+    if (consoleSession == 0xFFFFFFFF) {
         if (!waitingSessionReported_) {
             broadcast("@event service waiting-session");
             waitingSessionReported_ = true;
@@ -1016,10 +1013,10 @@ void ServiceRuntime::reconcile() {
     }
     waitingSessionReported_ = false;
 
-    if (hostPi_.hProcess && hostSession_ != session) {
+    if (hostPi_.hProcess && hostSession_ != consoleSession) {
         // Logon/logoff moves the console to a new session; the old host belongs
         // to the old session's desktop and cannot be repointed.
-        remoteflash::log::info("service: console session changed to %lu, relaunching host\n", session);
+        remoteflash::log::info("service: console session changed to %lu, relaunching host\n", consoleSession);
         stopHost(true);
         nextRestartUs_ = now;
         broadcast("@event service starting");
@@ -1030,7 +1027,7 @@ void ServiceRuntime::reconcile() {
         if (launchHost(error)) {
             restartIndex_ = 0;
             broadcast("@event service running");
-            remoteflash::log::info("service: host started in session %lu (pid %lu)\n", session,
+            remoteflash::log::info("service: host started in session %lu (pid %lu)\n", consoleSession,
                                    hostPi_.dwProcessId);
         } else {
             const int delay = kBackoffs[std::min(restartIndex_, static_cast<int>(kBackoffCount) - 1)];

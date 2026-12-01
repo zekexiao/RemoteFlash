@@ -88,7 +88,7 @@ private:
     bool launchHost(std::string& error);
     void stopHost(bool graceful);
     DWORD reapHost();
-    std::string writeHostStdin(const std::string& line);
+    void writeHostStdin(const std::string& line);
     void readHostLoop();
 
     void loadConfig();

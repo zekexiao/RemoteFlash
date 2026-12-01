@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QLocalSocket>
 #include <QSettings>
+#include <QVariant>
 
 #include "remoteflash/log.h"
 #include "secret_store.h"

@@ -439,8 +439,8 @@ clipped) and cost hours once. Qt high-DPI rendering was never broken.
 ## Service mode: SYSTEM host in the console session (2026)
 
 `remoteflash_service.exe` (`service/`) is a LocalSystem auto-start service. It
-exists for what a per-user host cannot do: capture and input at the sign-in
-screen, on the lock screen and on UAC prompts. It launches
+exists for what a per-user host cannot do: capture and input on the lock screen
+and on UAC prompts. It launches
 `remoteflash_host.exe` into the active console session using a **duplicated
 SYSTEM token** whose `TokenSessionId` is set to that session, with
 `lpDesktop = winsta0\default`, stdin/stdout redirected to pipes and an
@@ -472,9 +472,10 @@ service for the port. The wire contract is
 `shared/service_protocol.h`: `start port=... fps=... codec=...` (a full config
 line), `stop`, `rotate`, `permanent <pw>`, `tempmode ...` down; host output
 lines verbatim plus `@event service starting|running|waiting-session|stopped|
-exited N|failed <reason>` up. On connect the service replays a 300-line log
-ring (ordinary lines only) and the last `@event` value per name, so a control
-center started later still sees the current password, device id and state.
+exited N|failed <reason>|error <text>` up. On connect the service replays a
+300-line log ring (ordinary lines only) and the last `@event` value per name,
+so a control center started later still sees the current password, device id
+and state.
 
 State: `host --state-dir` moves device.id, identity.key, password.dat and logs
 under `C:\ProgramData\remoteflash`, and `state_dir.h` hardens that directory to

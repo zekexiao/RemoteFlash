@@ -22,7 +22,6 @@ public:
     bool connectToService(int timeoutMs = 300);
     bool connected() const;
     void send(const QString& line);
-    void disconnectFromService();
 
 signals:
     void lineReceived(const QString& line);
