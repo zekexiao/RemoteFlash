@@ -1,0 +1,108 @@
+name: relay-image
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'relay/**'
+      - 'core/include/**'
+      - 'cmake/RemoteflashLibuv.cmake'
+      - 'CMakeLists.txt'
+      - 'docker-compose*.yml'
+      - '.github/workflows/relay-image.yml'
+  workflow_dispatch:
+
+# Publishes the relay image (master + forwarder) to GHCR. Release tags drive
+# semver tags; main keeps a rolling edge tag; pull requests only build and
+# smoke-test, never push.
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: relay-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+        # arm64 is emulated; keep it for ARM VPS hosts.
+      - uses: docker/setup-buildx-action@v3
+
+      # GHCR rejects uppercase paths; the repository owner may contain any case.
+      - name: Resolve image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/remoteflash-relay" >> "$GITHUB_ENV"
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=raw,value=edge,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=sha,format=short,prefix=sha-
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (and push outside pull requests)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: relay/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  smoke:
+    # Prove the image starts and binds its sockets before anyone deploys it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build locally
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: relay/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: remoteflash-relay:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start master and forwarder
+        run: |
+          set -euo pipefail
+          master=$(timeout 5 docker run --rm remoteflash-relay:smoke \
+            remoteflash_master --port 47810 2>&1 || true)
+          echo "$master"
+          grep -q "listening on UDP 47810" <<<"$master"
+          grep -q "listening on TCP 47810" <<<"$master"
+
+          forwarder=$(timeout 5 docker run --rm remoteflash-relay:smoke \
+            remoteflash_forwarder --master 127.0.0.1 2>&1 || true)
+          echo "$forwarder"
+          grep -q "listening on UDP 47811" <<<"$forwarder"

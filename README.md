@@ -28,6 +28,37 @@ REMOTEFLASH_FORWARDER_SECRET="${REMOTEFLASH_FORWARDER_SECRET:?请提供部署专
 
 在防火墙和端口映射中放行对应端口。Compose 内置的固定密钥只用于开发。手动部署时，给 master 的 `--forwarder-secret` 和每个 forwarder 的 `--master-secret` 设置相同密钥。该密钥用于转发服务注册，设备连接仍使用共享主机的访问密码。[Compose 配置](docker-compose.yml)
 
+### 预编译镜像
+
+[relay-image 工作流](.github/workflows/relay-image.yml)在 GitHub 上构建 `relay/Dockerfile`，把包含 master 和 forwarder 的多架构镜像（amd64、arm64）推送到 GitHub Container Registry。推送 `v*` 标签即发布：
+
+```bash
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+| 触发 | 镜像标签 |
+|---|---|
+| `v1.2.3` 标签 | `1.2.3`、`1.2`、`1`、`latest`、`sha-<commit>` |
+| 推送到 `main` | `main`、`edge`、`sha-<commit>` |
+| Pull request | 只构建并冒烟运行，不推送 |
+
+服务器上改用发布用 Compose 文件，不再本地编译，并可用 `REMOTEFLASH_RELAY_IMAGE` 固定版本或摘要：
+
+```bash
+export REMOTEFLASH_PUBLIC_IP='203.0.113.10'
+read -rsp '请输入中继注册密钥 ' REMOTEFLASH_FORWARDER_SECRET
+REMOTEFLASH_FORWARDER_SECRET="$REMOTEFLASH_FORWARDER_SECRET" \
+  docker compose -f docker-compose.release.yml up -d
+```
+
+GHCR 包默认私有，首次发布后把包设为 public，或在服务器上执行 `docker login ghcr.io`。缺少 `REMOTEFLASH_PUBLIC_IP` 或注册密钥时 Compose 会直接报错退出。端口与 `docker-compose.yml` 相同。跟踪 `latest` 时需要先拉取新镜像：
+
+```bash
+docker compose -f docker-compose.release.yml pull
+docker compose -f docker-compose.release.yml up -d
+```
+
 ## 构建 Windows 端
 
 准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.25 或更新版本、Ninja、Git、已初始化的 vcpkg，以及带 `qtshadertools` 模块的 Qt 6.10.3 `msvc2022_64`。在 Visual Studio 的 **x64 Native Tools Command Prompt** 中从仓库根目录执行。将示例 vcpkg 路径换成实际路径。
@@ -71,6 +102,24 @@ Read-Host -Prompt '访问密码' -MaskInput | .\remoteflash_client.exe --id 1234
 ### Windows 服务模式
 
 管理员安装时可选装 Windows 服务。服务在活动控制台会话中以 LocalSystem 运行共享主机，启动主机需要管理员授权。最后一个控制中心断开后，共享主机停止。当前服务模式覆盖已登录用户发起的共享，锁屏和 UAC 操作仍需真机验收。
+
+## 版本与发布
+
+版本号以根 [CMakeLists.txt](CMakeLists.txt) 的 `project(remoteflash VERSION x.y.z)` 为唯一来源，Flutter `pubspec.yaml` 的版本和 Inno Setup 脚本的 `AppVersion` 默认值由脚本同步。发布使用 `vMAJOR.MINOR.PATCH` 标签，打在 `main` 上：
+
+```bash
+python tools/version.py show             # 当前版本
+python tools/version.py bump patch       # 每次发版递增补丁位，例如 0.1.0 -> 0.1.1
+git commit -am "Release 0.1.1"
+git tag v0.1.1
+git push origin main v0.1.1
+```
+
+`bump` 也接受 `major`、`minor` 或显式版本号。项目目前不稳定，常规发布只递增补丁位；功能和协议稳定后再启用次版本号。
+
+[release 工作流](.github/workflows/release.yml)在标签推送后先运行 `python tools/version.py check v0.2.0`，标签与三处版本号不一致会直接失败。通过后用同一份代码构建 Windows 安装包（`remoteflash-0.2.0-setup.exe`）和 arm64 APK（`remoteflash-0.2.0-arm64.apk`），创建 GitHub Release 并附上 SHA-256。同一标签还会触发[中继镜像工作流](.github/workflows/relay-image.yml)发布 `0.2.0` 镜像。普通 `main` 推送继续更新滚动 `alpha` 预发布，不产生版本标签。
+
+`tools/version.py bump` 可以重复执行：如果某个文件被手工改花，用当前版本再跑一次即可修复。版本号只接受 `MAJOR.MINOR.PATCH`，预发布版本通过滚动 `alpha` 发布，不单独打标签。
 
 ## 文档
 

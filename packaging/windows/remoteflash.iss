@@ -2,10 +2,11 @@
 ; Packages the portable layout produced in build/win-release/bin (post windeployqt).
 ;
 ; Usage:
-;   ISCC.exe /DBuildHash=<shortsha> [/DAppVersion=0.1.0] [/O<outdir>] remoteflash.iss
+;   ISCC.exe /DBuildHash=<shortsha> [/DAppVersion=0.1.0] [/DChannel=alpha|release] [/DOutputBase=...] [/O<outdir>] remoteflash.iss
 ;
-; The output is remoteflash-alpha-<hash>-setup.exe. Pre-release builds are all
-; labelled "alpha"; once the project is released this becomes the version channel.
+; CI drives these defines through packaging/windows/build_installer.ps1. Alpha
+; builds are named remoteflash-alpha-<hash>-setup.exe; release builds are named
+; remoteflash-<version>-setup.exe.
 
 #define AppName "RemoteFlash"
 #ifndef AppVersion
@@ -14,24 +15,29 @@
 #ifndef BuildHash
   #define BuildHash "local"
 #endif
+#ifndef Channel
+  #define Channel "alpha"
+#endif
 #ifndef BinDir
   #define BinDir SourcePath + "..\..\build\win-release\bin"
 #endif
-#define Channel "alpha"
+#ifndef OutputBase
+  #define OutputBase "remoteflash-" + Channel + "-" + BuildHash + "-setup"
+#endif
 
 [Setup]
 ; Random but fixed AppId - never change it or upgrades stop detecting prior installs.
 AppId={{91A6EDD5-3585-435F-A51C-D76504FC63FD}
 AppName={#AppName}
-AppVersion={#AppVersion}.{#BuildHash}
+AppVersion={#AppVersion}
 AppVerName={#AppName} {#Channel} {#AppVersion} ({#BuildHash})
-VersionInfoVersion=0.1.0.0
-VersionInfoDescription={#AppName} {#channel} build {#BuildHash}
+VersionInfoVersion={#AppVersion}.0
+VersionInfoDescription={#AppName} {#Channel} build {#BuildHash}
 AppPublisher=RemoteFlash
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-OutputBaseFilename=remoteflash-alpha-{#BuildHash}-setup
+OutputBaseFilename={#OutputBase}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

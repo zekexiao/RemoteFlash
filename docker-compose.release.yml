@@ -1,0 +1,72 @@
+# Deployment-only compose file for the prebuilt relay image. The image is
+# built and pushed by .github/workflows/relay-image.yml on v* tags (and on
+# main as the rolling "edge" tag), so this file never compiles C++ on the
+# server and every deployment runs the same artifact.
+#
+#   export REMOTEFLASH_PUBLIC_IP='203.0.113.10'
+#   read -rsp '请输入中继注册密钥 ' REMOTEFLASH_FORWARDER_SECRET
+#   docker compose -f docker-compose.release.yml up -d
+#
+# Pin a release rather than tracking latest:
+#   REMOTEFLASH_RELAY_IMAGE=ghcr.io/zekexiao/remoteflash-relay:1.2.3
+#
+# If the GHCR package is private, run `docker login ghcr.io` on the server
+# first. Ports and secrets behave exactly like docker-compose.yml.
+
+name: remoteflash
+
+x-relay: &relay
+  image: ${REMOTEFLASH_RELAY_IMAGE:-ghcr.io/zekexiao/remoteflash-relay:latest}
+  restart: unless-stopped
+
+services:
+  master:
+    <<: *relay
+    command:
+      - remoteflash_master
+      - --forwarder-secret
+      - ${REMOTEFLASH_FORWARDER_SECRET:?REMOTEFLASH_FORWARDER_SECRET_required}
+    ports:
+      - "47810:47810/udp"
+      # TCP plane: discovery/registration for UDP-blocked endpoints
+      - "47810:47810/tcp"
+      # 47812 = master port + 2: NAT behavior probe socket (endpoints derive it)
+      - "47812:47812/udp"
+
+  forwarder1:
+    <<: *relay
+    command:
+      - remoteflash_forwarder
+      - --master
+      - master
+      - --master-secret
+      - ${REMOTEFLASH_FORWARDER_SECRET:?REMOTEFLASH_FORWARDER_SECRET_required}
+      - --advertise-ip
+      - ${REMOTEFLASH_PUBLIC_IP:?REMOTEFLASH_PUBLIC_IP_required}
+      - --advertise-port
+      - "47811"
+    ports:
+      - "47811:47811/udp"
+      - "47811:47811/tcp"
+    depends_on:
+      - master
+
+  forwarder2:
+    <<: *relay
+    command:
+      - remoteflash_forwarder
+      - --master
+      - master
+      - --master-secret
+      - ${REMOTEFLASH_FORWARDER_SECRET:?REMOTEFLASH_FORWARDER_SECRET_required}
+      - --advertise-ip
+      - ${REMOTEFLASH_PUBLIC_IP:?REMOTEFLASH_PUBLIC_IP_required}
+      - --advertise-port
+      - "47813"
+    ports:
+      # The container listens on 47811 internally; the public port differs,
+      # hence --advertise-port above. Both planes published.
+      - "47813:47811/udp"
+      - "47813:47811/tcp"
+    depends_on:
+      - master

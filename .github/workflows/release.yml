@@ -1,0 +1,79 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+# A vMAJOR.MINOR.PATCH tag on main publishes a stable release: it verifies the
+# tag against every version source, builds the same artifacts as CI (Windows
+# installer, arm64 APK), then attaches them to a GitHub Release. The relay
+# image is published separately by relay-image.yml on the same tag.
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Fails when the tag, CMakeLists.txt, pubspec.yaml or the installer script
+      # disagree, so a release can never be labelled with the wrong version.
+      - name: Check version sources
+        id: check
+        run: |
+          python tools/version.py check "$GITHUB_REF_NAME"
+          echo "version=$(python tools/version.py show)" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: verify
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      channel: release
+      version: ${{ needs.verify.outputs.version }}
+
+  android:
+    needs: verify
+    uses: ./.github/workflows/build-android.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
+
+  publish:
+    needs: [verify, windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Both reusable workflows run in this workflow run, so their artifacts
+      # are visible here: installer, APK and every .sha256 sidecar.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: remoteflash-*
+          path: dist
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -l dist
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --verify-tag \
+            --title "RemoteFlash $VERSION" \
+            --generate-notes \
+            --latest

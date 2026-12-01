@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Called by release.yml on v* tags; main keeps the rolling alpha APK.
+  workflow_call:
+    inputs:
+      version:
+        description: Release version x.y.z; empty produces an alpha build
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -20,6 +27,7 @@ jobs:
       FLUTTER_VERSION: 3.47.5
       # Flutter 3.47.5's default Android toolchain (compileSdk 36).
       ANDROID_NDK_VERSION: 28.2.13676358
+      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -120,7 +128,15 @@ jobs:
       - name: Build release APK
         shell: bash
         working-directory: mobile/flutter_app
-        run: flutter build apk --release --target-platform android-arm64
+        run: |
+          set -euo pipefail
+          args=(--release --target-platform android-arm64)
+          if [ -n "$VERSION" ]; then
+            # Keep artifact versionName equal to the tag; versionCode must stay
+            # monotonic for upgrades, and the run number only ever grows.
+            args+=(--build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER")
+          fi
+          flutter build apk "${args[@]}"
 
       - name: Package APK
         shell: bash
@@ -128,17 +144,25 @@ jobs:
         run: |
           set -euo pipefail
           hash=$(git rev-parse --short HEAD)
+          if [ -n "$VERSION" ]; then
+            out="remoteflash-${VERSION}-arm64.apk"
+            artifact="remoteflash-android-${VERSION}"
+          else
+            out="remoteflash-alpha-${hash}.apk"
+            artifact="remoteflash-alpha-android"
+          fi
           apk="build/app/outputs/flutter-apk/app-release.apk"
-          out="remoteflash-alpha-${hash}.apk"
           test -f "$apk"
           cp "$apk" "$out"
           sha256sum "$out" > "$out.sha256"
+          echo "ARTIFACT=$artifact" >> "$GITHUB_ENV"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: remoteflash-alpha-android
+          name: ${{ env.ARTIFACT }}
           path: |
-            mobile/flutter_app/remoteflash-alpha-*.apk
-            mobile/flutter_app/remoteflash-alpha-*.apk.sha256
+            mobile/flutter_app/remoteflash-*.apk
+            mobile/flutter_app/remoteflash-*.apk.sha256
           retention-days: 30
+
