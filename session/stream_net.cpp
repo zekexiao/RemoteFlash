@@ -1257,11 +1257,14 @@ void StreamClient::netLoop() {
         }
     };
 
-    auto emitReliable = [&](Candidate& c, uint32_t id, uint16_t idx, uint16_t count,
-                            std::span<const uint8_t> payload) {
-        uint8_t frag[1 + 4 + 2 + 2 + kReliableFragPayload];
-        const size_t fn = writeReliableChunk(frag, id, idx, count, payload);
-        return fn != 0 && sendRecord(c, {frag, fn});
+    auto pumpReliable = [&](Candidate& c, uint64_t now) {
+        c.rtx.poll(now, stats.rttUs.load(),
+                   [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
+                       uint8_t frag[1 + 4 + 2 + 2 + kReliableFragPayload];
+                       const size_t fn = writeReliableChunk(frag, id, idx, count, payload);
+                       return fn != 0 && sendRecord(c, {frag, fn});
+                   },
+                   c.xport == Xport::Udp);
     };
 
     // ------------------------------------------------------------------
@@ -1434,11 +1437,7 @@ void StreamClient::netLoop() {
             Candidate& p = *pending;
             if (openPending && p.rtx.queue(*openPending))
                 openPending.reset();
-            p.rtx.poll(now, stats.rttUs.load(),
-                       [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
-                           return emitReliable(p, id, idx, count, payload);
-                       },
-                       p.xport == Xport::Udp);
+            pumpReliable(p, now);
         }
 
         if (!active || !active->encrypted) {
@@ -1724,12 +1723,7 @@ void StreamClient::netLoop() {
 
         // Reliable emission: UDP retransmits until acked; TCP sends each
         // fragment once and relies on the transport.
-        const bool retransmit = c.xport == Xport::Udp;
-        c.rtx.poll(now, stats.rttUs.load(),
-                   [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
-                       return emitReliable(c, id, idx, count, payload);
-                   },
-                   retransmit);
+        pumpReliable(c, now);
         if (now - lastReliableSweepUs > 5'000'000) {
             lastReliableSweepUs = now;
             c.rrx.sweep(now);

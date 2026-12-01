@@ -33,10 +33,7 @@ extern "C" {
 __attribute__((visibility("default"))) void* rf_create() {
     std::lock_guard lock(sessionsMutex);
     void* handle = reinterpret_cast<void*>(nextHandle++);
-    sessions.emplace(handle, std::shared_ptr<SessionHolder>(new SessionHolder(), [](SessionHolder* session) {
-        session->shutdown();
-        delete session;
-    }));
+    sessions.emplace(handle, std::make_shared<SessionHolder>());
     return handle;
 }
 

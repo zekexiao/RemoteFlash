@@ -1,11 +1,9 @@
 #include <QCommandLineParser>
 #include <QApplication>
 #include <QLibraryInfo>
-#include <QMenu>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
-#include <QSystemTrayIcon>
 
 #include <iostream>
 #include <string>
@@ -13,6 +11,7 @@
 #include "connect_args.h"
 #include "qt_log.h"
 #include "remoteflash/log.h"
+#include "window_tray.h"
 
 // remoteflash_client is a pure session process: one process per remote connection,
 // spawned by the remoteflash control center (or by hand for scripting). The
@@ -68,37 +67,8 @@ int main(int argc, char* argv[]) {
     if (engine.rootObjects().isEmpty())
         return 1;
 
-    // System tray: left click toggles the session window, the menu offers the
-    // same explicitly plus quit. Closing the window still ends the process
-    // (one process per session), so the tray never outlives its window.
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
-    const QIcon icon(QStringLiteral(":/icons/appicon.png"));
-    app.setWindowIcon(icon);
-
-    QSystemTrayIcon tray(icon);
-    QMenu trayMenu;
-    QAction* toggleAction = trayMenu.addAction(QStringLiteral("显示/隐藏窗口"));
-    QAction* quitAction = trayMenu.addAction(QStringLiteral("退出"));
-    tray.setContextMenu(&trayMenu);
-    tray.setToolTip(QStringLiteral("remoteflash - %1").arg(target));
-
-    auto toggleWindow = [window] {
-        if (!window)
-            return;
-        window->setVisible(!window->isVisible());
-        if (window->isVisible())
-            window->requestActivate();
-    };
-    QObject::connect(&tray, &QSystemTrayIcon::activated, &app,
-                     [toggleWindow](QSystemTrayIcon::ActivationReason reason) {
-                         if (reason == QSystemTrayIcon::Trigger)
-                             toggleWindow();
-                     });
-    QObject::connect(toggleAction, &QAction::triggered, &app, toggleWindow);
-    QObject::connect(quitAction, &QAction::triggered, &app, [] {
-        QCoreApplication::quit();
-    });
-    tray.show();
+    remoteflash::WindowTray tray(app, window, QStringLiteral("remoteflash - %1").arg(target));
 
     return app.exec();
 }

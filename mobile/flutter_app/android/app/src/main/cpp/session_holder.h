@@ -32,6 +32,12 @@ struct SessionHolder {
     ANativeWindow* window = nullptr;  // reference held; null when no surface
     uint64_t windowGen = 0;           // guarded by windowMutex; bumped on every setWindow
 
+    ~SessionHolder() {
+        stopDecode();
+        client.stop();
+        setWindow(nullptr);
+    }
+
     void decodeLoop() {
         remoteflash::MediaCodecDecoder decoder;
         ANativeWindow* own = nullptr;  // this thread's own reference to the current surface
@@ -181,14 +187,4 @@ struct SessionHolder {
         window = win;
         ++windowGen;
     }
-
-    void shutdown() {
-        stopDecode();
-        client.stop();
-        setWindow(nullptr);
-    }
 };
-
-inline SessionHolder* rfHolder(long long h) {
-    return reinterpret_cast<SessionHolder*>(h);
-}

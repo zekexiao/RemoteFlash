@@ -118,21 +118,13 @@ public:
         connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
             if (error != QProcess::FailedToStart)
                 return;
-            const QString target = targetFor(process);
+            const int row = indexOf(process);
+            const QString failedTarget = row >= 0 ? sessions_[row].target : QString();
             const QString reason = process->errorString();
-            removeProcess(process);
-            emit launchFailed(target, reason);
+            removeProcess(process, row);
+            emit launchFailed(failedTarget, reason);
         });
-        connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-                [this, process](int, QProcess::ExitStatus) {
-                    readSessionOutput(process);
-                    const int duration = finishDuration(process);
-                    const QString key = keyFor(process);
-                    const bool wasConnected = connectedFor(process);
-                    removeProcess(process);
-                    if (wasConnected)
-                        emit sessionEnded(key, duration);
-                });
+        connect(process, &QProcess::finished, this, [this, process] { finishSession(process); });
         process->start();
         return true;
     }
@@ -192,26 +184,20 @@ private:
         return -1;
     }
 
-    QString targetFor(QProcess* process) const {
-        const int i = indexOf(process);
-        return i >= 0 ? sessions_[i].target : QString();
-    }
-
-    QString keyFor(QProcess* process) const {
-        const int i = indexOf(process);
-        return i >= 0 ? sessions_[i].skey : QString();
-    }
-
-    bool connectedFor(QProcess* process) const {
-        const int i = indexOf(process);
-        return i >= 0 && sessions_[i].connected;
-    }
-
-    int finishDuration(QProcess* process) const {
-        const int i = indexOf(process);
-        if (i < 0 || !sessions_[i].connected)
-            return 0;
-        return static_cast<int>((QDateTime::currentMSecsSinceEpoch() - sessions_[i].connectedAtMs) / 1000);
+    void finishSession(QProcess* process) {
+        readSessionOutput(process);
+        const int row = indexOf(process);
+        const bool wasConnected = row >= 0 && sessions_[row].connected;
+        QString key;
+        int duration = 0;
+        if (wasConnected) {
+            const auto& session = sessions_[row];
+            key = session.skey;
+            duration = static_cast<int>((QDateTime::currentMSecsSinceEpoch() - session.connectedAtMs) / 1000);
+        }
+        removeProcess(process, row);
+        if (wasConnected)
+            emit sessionEnded(key, duration);
     }
 
     void readSessionOutput(QProcess* process) {
@@ -228,15 +214,12 @@ private:
         }
     }
 
-    void removeProcess(QProcess* process) {
-        for (int i = 0; i < sessions_.size(); ++i) {
-            if (sessions_[i].process == process) {
-                beginRemoveRows({}, i, i);
-                sessions_.removeAt(i);
-                endRemoveRows();
-                emit countChanged();
-                break;
-            }
+    void removeProcess(QProcess* process, int row) {
+        if (row >= 0) {
+            beginRemoveRows({}, row, row);
+            sessions_.removeAt(row);
+            endRemoveRows();
+            emit countChanged();
         }
         process->deleteLater();
     }

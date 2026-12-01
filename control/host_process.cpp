@@ -70,7 +70,7 @@ HostProcess::HostProcess(QObject* parent) : QObject(parent) {
         if (wanted_)
             startServiceMode(config_);
     });
-    QTimer::singleShot(0, this, [this] { attachService(); });
+    QTimer::singleShot(0, this, &HostProcess::attachService);
 
     connect(&restartTimer_, &QTimer::timeout, this, [this] {
         if (wanted_ && process_.state() == QProcess::NotRunning)

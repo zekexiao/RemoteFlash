@@ -9,9 +9,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
-#include <QMenu>
 #include <QQuickWindow>
-#include <QSystemTrayIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QStandardPaths>
@@ -30,6 +28,7 @@
 #include "elevated_start.h"
 #include "qt_log.h"
 #include "remoteflash/log.h"
+#include "window_tray.h"
 
 namespace {
 // Intercepts the window close button and redirects it to hide-to-tray: the
@@ -248,37 +247,11 @@ int main(int argc, char* argv[]) {
         return 1;
 
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
-    const QIcon icon(QStringLiteral(":/icons/appicon.png"));
-    app.setWindowIcon(icon);
 
     // quitOnLastWindowClosed off: the close button only hides (see filter),
     // and a hidden window must not end the app. Quit is the tray menu action.
     app.setQuitOnLastWindowClosed(false);
-
-    QSystemTrayIcon tray(icon);
-    QMenu trayMenu;
-    QAction* toggleAction = trayMenu.addAction(QStringLiteral("显示/隐藏窗口"));
-    QAction* quitAction = trayMenu.addAction(QStringLiteral("退出"));
-    tray.setContextMenu(&trayMenu);
-    tray.setToolTip(QStringLiteral("remoteflash"));
-
-    auto toggleWindow = [window] {
-        if (!window)
-            return;
-        window->setVisible(!window->isVisible());
-        if (window->isVisible())
-            window->requestActivate();
-    };
-    QObject::connect(&tray, &QSystemTrayIcon::activated, &app,
-                     [toggleWindow](QSystemTrayIcon::ActivationReason reason) {
-                         if (reason == QSystemTrayIcon::Trigger)
-                             toggleWindow();
-                     });
-    QObject::connect(toggleAction, &QAction::triggered, &app, toggleWindow);
-    QObject::connect(quitAction, &QAction::triggered, &app, [] {
-        QCoreApplication::quit();
-    });
-    tray.show();
+    remoteflash::WindowTray tray(app, window, QStringLiteral("remoteflash"));
 
     // The lock above is the single-instance guarantee; this local server only
     // carries the "show yourself" notification (plus any connection CLI args)

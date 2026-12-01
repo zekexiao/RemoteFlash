@@ -183,7 +183,13 @@ void sendHello(Server& srv, TcpStream& stream) {
     relayd::tcpSend(stream, msg, n);
 }
 
-void masterTcpConnected(Server& srv, TcpStream& stream, int status);
+void onTcpClosed(TcpStream& conn);
+
+void onMasterTcpConnected(TcpStream& stream, int status) {
+    auto& srv = *static_cast<Server*>(stream.handle.loop->data);
+    if (status == 0 && srv.masterTcp == &stream)
+        sendHello(srv, stream);
+}
 
 void ensureMasterTcp(Server& srv) {
     if (!srv.hasMaster || srv.masterTcp)
@@ -191,21 +197,9 @@ void ensureMasterTcp(Server& srv) {
     TcpStream* st = relayd::connectTcp(srv.master);
     if (!st)
         return;
-    st->onConnected = [](TcpStream& s, int status) {
-        auto& srv = *static_cast<Server*>(s.handle.loop->data);
-        masterTcpConnected(srv, s, status);
-    };
-    st->onClosed = [](TcpStream& s) {
-        auto& srv = *static_cast<Server*>(s.handle.loop->data);
-        if (srv.masterTcp == &s)
-            srv.masterTcp = nullptr;  // next heartbeat re-dials
-    };
+    st->onConnected = onMasterTcpConnected;
+    st->onClosed = onTcpClosed;
     srv.masterTcp = st;
-}
-
-void masterTcpConnected(Server& srv, TcpStream& stream, int status) {
-    if (status == 0 && srv.masterTcp == &stream)
-        sendHello(srv, stream);
 }
 
 void heartbeat(uv_timer_t* timer) {
