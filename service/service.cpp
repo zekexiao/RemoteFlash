@@ -180,14 +180,14 @@ bool ServiceRuntime::start(std::string& error) {
     loadConfig();
     permanent_ = loadPermanent();
 
-    // SYSTEM + Administrators full control. Deliberately not Interactive: the
-    // pipe can start a SYSTEM screen-capture/input host and exposes the
-    // temporary password, so a standard local user must not be able to drive
-    // it. The control center therefore needs elevation to manage the service;
-    // without the service, portable mode still works unreleased. The pipe is
-    // local only (PIPE_REJECT_REMOTE_CLIENTS).
+    // SYSTEM and Administrators full control, plus Interactive so the normal
+    // (non-elevated) control center of the logged-on user can manage sharing -
+    // the privileged part (the SYSTEM capture host) stays behind the service.
+    // Every connection is additionally checked against the *active console
+    // session*, so a background/RDP/FUS session cannot drive this machine.
+    // The pipe is local only (PIPE_REJECT_REMOTE_CLIENTS).
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            L"D:(A;;GA;;;SY)(A;;GA;;;BA)", SDDL_REVISION_1, &pipeSd_, nullptr)) {
+            L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;IU)", SDDL_REVISION_1, &pipeSd_, nullptr)) {
         error = "pipe security descriptor failed";
         return false;
     }
@@ -291,6 +291,21 @@ void ServiceRuntime::acceptLoop() {
         }
 
         auto client = std::make_unique<PipeClient>();
+        // Only the user sitting at the active console may drive this service:
+        // the host it starts captures that session's screen as SYSTEM.
+        ULONG clientPid = 0;
+        DWORD clientSession = 0;
+        const DWORD consoleSession = WTSGetActiveConsoleSessionId();
+        const bool identified = GetNamedPipeClientProcessId(pipe, &clientPid) != FALSE &&
+                                ProcessIdToSessionId(clientPid, &clientSession) != FALSE;
+        if (!identified || consoleSession == 0xFFFFFFFF || clientSession != consoleSession) {
+            remoteflash::log::warn("service: rejecting pipe client (session %lu, console %lu)\n",
+                                   identified ? clientSession : 0UL, consoleSession);
+            DisconnectNamedPipe(pipe);
+            CloseHandle(pipe);
+            continue;
+        }
+        client->session = clientSession;
         client->id = nextClientId_++;
         client->pipe = pipe;
         PipeClient* raw = client.get();
@@ -426,6 +441,22 @@ void ServiceRuntime::dropClient(PipeClient* client) {
 bool ServiceRuntime::hasClients() {
     std::lock_guard lk(clientsMutex_);
     return !clients_.empty();
+}
+
+void ServiceRuntime::dropClientsOutsideSession(DWORD consoleSession) {
+    std::vector<PipeClient*> stale;
+    {
+        std::lock_guard lk(clientsMutex_);
+        for (const auto& client : clients_) {
+            if (consoleSession == 0xFFFFFFFF || client->session != consoleSession)
+                stale.push_back(client.get());
+        }
+    }
+    for (PipeClient* client : stale) {
+        remoteflash::log::info("service: dropping pipe client %llu (session %lu left the console)\n",
+                               static_cast<unsigned long long>(client->id), client->session);
+        dropClient(client);
+    }
 }
 
 void ServiceRuntime::reapClients() {    std::vector<std::unique_ptr<PipeClient>> done;
@@ -924,6 +955,15 @@ void ServiceRuntime::reconcile() {
         }
     }
 
+    // Fast user switching moves the console to another session. Clients from
+    // the previous session lose their right to drive this machine (they would
+    // otherwise control whoever is at the keyboard now).
+    const DWORD consoleSession = WTSGetActiveConsoleSessionId();
+    if (consoleSession != lastConsoleSession_) {
+        lastConsoleSession_ = consoleSession;
+        dropClientsOutsideSession(consoleSession);
+    }
+
     // The host belongs to the control center: no connected control center means
     // no sharing. Quitting the app (or a crash) therefore stops the background
     // host exactly like portable mode, instead of leaving a SYSTEM capture host
@@ -942,7 +982,7 @@ void ServiceRuntime::reconcile() {
         }
         return;
     }
-    const DWORD session = WTSGetActiveConsoleSessionId();
+    const DWORD session = consoleSession;
     if (session == 0xFFFFFFFF) {
         if (!waitingSessionReported_) {
             broadcast("@event service waiting-session");

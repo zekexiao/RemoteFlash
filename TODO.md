@@ -18,11 +18,12 @@ Implemented:
   (`CreateProcessAsUser`). A user token would not work: it does not exist at the
   logon screen and cannot open the secure desktop's input desktop.- The host's stdin/stdout protocol is unchanged; the service is its parent. The
   service brokers it to the control center over the named pipe
-  `\\.\pipe\remoteflash-service` (ACL: SYSTEM + Administrators only; the pipe can
-  start a SYSTEM capture host and reveals the temporary password, so standard
-  users are excluded). A non-elevated control center asks for UAC and restarts
-  itself with `--start-sharing`; cancelling leaves sharing off with a clear
-  status instead of falling back to a portable host. Commands are the
+  `\\.\pipe\remoteflash-service` (ACL: SYSTEM + Administrators + Interactive).
+  Only the privileged part - the SYSTEM capture host - needs the service; the
+  control center runs as a normal user. Each connection is checked against the
+  active console session, so RDP/background/FUS sessions are rejected and
+  clients are dropped when the console moves. A rejected session reports why
+  instead of falling back to a portable host. Commands are the
   same `rotate` / `permanent` / `tempmode` lines; `start ...` carries the host
   configuration. Host output is relayed verbatim plus `@event service ...`
   lifecycle events, and a newly connected control center gets a log ring plus

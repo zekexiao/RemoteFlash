@@ -453,14 +453,16 @@ and falls back to `CreateProcess` when elevated privileges are unavailable.
 The host's stdin/stdout line protocol is deliberately unchanged: the service is
 simply its parent, and brokers that channel to the control center over the
 named pipe `\\.\pipe\remoteflash-service` (`PIPE_REJECT_REMOTE_CLIENTS`, ACL:
-SYSTEM and Administrators only). The pipe can start a SYSTEM capture/input host
-and reveals the temporary password, so interactive users are deliberately
-excluded; the control center therefore needs elevation to manage the service
-(portable mode remains the non-elevated path). Turning sharing on in a
-non-elevated control center asks for UAC and relaunches itself with
-`--start-sharing` (the old instance hands the single-instance lock over); a
-cancelled prompt reports why and does not fall back to a portable host, which
-would fight the service for the port. The wire contract is
+SYSTEM, Administrators and Interactive). The privileged part - the SYSTEM
+capture host - stays behind the service, so the control center needs no
+elevation. Instead every connection is additionally checked against the
+*active console session* (`GetNamedPipeClientProcessId` ->
+`ProcessIdToSessionId`): only the user sitting at the console, who could
+already capture that screen by logging in, may drive it; RDP/background/FUS
+sessions are disconnected, and clients are re-checked when the console moves
+(fast user switching). A rejected session reports why and does not fall back
+to a portable host, which would fight the service for the port. The wire
+contract is
 `shared/service_protocol.h`: `start port=... fps=... codec=...` (a full config
 line), `stop`, `rotate`, `permanent <pw>`, `tempmode ...` down; host output
 lines verbatim plus `@event service starting|running|waiting-session|stopped|

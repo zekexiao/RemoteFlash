@@ -38,6 +38,15 @@ bool ServiceLink::connectToService(int timeoutMs) {
         socket_.abort();
         return false;
     }
+    // The service sends a snapshot immediately. A client it rejects (another
+    // session than the active console) is disconnected without sending a byte,
+    // so waiting for the first line makes that rejection visible instead of
+    // writing commands into a dead pipe.
+    if (!socket_.waitForReadyRead(1000)) {
+        socket_.abort();
+        return false;
+    }
+    onReadyRead();
     return true;
 #else
     (void)timeoutMs;

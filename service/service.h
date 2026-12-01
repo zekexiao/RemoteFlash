@@ -25,6 +25,10 @@ struct PipeClient {
 
     uint64_t id = 0;
     HANDLE pipe = nullptr;
+    // Session of the control center process that connected. The pipe refuses
+    // clients from any session other than the active console session, and
+    // re-checks when the console moves (fast user switching).
+    DWORD session = 0;
     std::thread reader;
     std::thread writer;
     std::mutex m;
@@ -77,6 +81,7 @@ private:
 
     void reconcile();
     bool hasClients();
+    void dropClientsOutsideSession(DWORD consoleSession);
     bool launchHost(std::string& error);
     void stopHost(bool graceful);
     DWORD reapHost();
@@ -123,6 +128,7 @@ private:
     std::mutex stdinMutex_;
     std::thread hostReader_;
     DWORD hostSession_ = 0;
+    DWORD lastConsoleSession_ = 0xFFFFFFFF;
     int restartIndex_ = 0;
     uint64_t nextRestartUs_ = 0;
     uint64_t startedUs_ = 0;
