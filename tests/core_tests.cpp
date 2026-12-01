@@ -22,6 +22,7 @@
 #include "remoteflash/relay_protocol.h"
 #include "remoteflash/reliable.h"
 #include "remoteflash/replay_window.h"
+#include "remoteflash/secure_channel.h"
 #include "remoteflash/session_state.h"
 #include "remoteflash/udp_socket.h"
 #include "remoteflash/uv_socket.h"
@@ -354,6 +355,81 @@ static void testCryptoRoundTrip() {
     CHECK(r.ok());
     CHECK(copy.serverPublicKey == serverKeys.publicKey);
     CHECK(copy.clientPublicKey == clientKeys.publicKey);
+}
+
+static void testSecureChannel() {
+    KeyPair clientKeys, serverKeys;
+    CHECK(generateKeyPair(clientKeys));
+    CHECK(generateKeyPair(serverKeys));
+    SecureChannel client, host;
+    CHECK(deriveClientSessionKeys(client.keys, clientKeys, serverKeys.publicKey, "123456"));
+    CHECK(deriveServerSessionKeys(host.keys, serverKeys, clientKeys.publicKey, "123456"));
+
+    // Encryption is refused until the channel is marked encrypted; plaintext
+    // records still carry a fresh control sequence.
+    uint8_t payload[] = {static_cast<uint8_t>(ControlType::Ping), 1, 2, 3};
+    uint8_t record[kMaxDatagram];
+    CHECK(client.sealControl(record, payload, true) == 0);
+    const size_t plainSize = client.sealControl(record, payload, false);
+    CHECK(plainSize == kPacketHeaderSize + sizeof(payload));
+    ByteReader plainReader({record, plainSize});
+    CHECK(readPacketHeader(plainReader).seq == 1);
+
+    client.encrypted = host.encrypted = true;
+    const size_t n = client.sealControl(record, payload, true);
+    CHECK(n == kPacketHeaderSize + sizeof(payload) + kAeadTagSize);
+    uint8_t plain[kMaxDatagram];
+    const size_t plainLen = host.decrypt(plain, {record, n});
+    CHECK(plainLen == kPacketHeaderSize + sizeof(payload));
+    {
+        ByteReader r({plain, plainLen});
+        const auto h = host.acceptInner(r, Channel::Control);
+        CHECK(h && h->seq == 2);
+        CHECK(r.rest().size() == sizeof(payload) && std::memcmp(r.rest().data(), payload, sizeof(payload)) == 0);
+    }
+    {
+        ByteReader replay({plain, plainLen});
+        CHECK(!host.acceptInner(replay, Channel::Control));  // same seq twice
+        ByteReader wrong({plain, plainLen});
+        CHECK(!host.acceptInner(wrong, Channel::Video));  // control record on the video filter
+    }
+    record[n - 1] ^= 1;
+    CHECK(host.decrypt(plain, {record, n}) == 0);
+
+    // A reliable message crosses as chunks, and every chunk is acked.
+    const std::vector<uint8_t> message = makeData(2 * kReliableFragPayload + 5, 3);
+    CHECK(client.rtx.queue(message));
+    std::vector<std::vector<uint8_t>> chunks;
+    client.pumpReliable(g_now, -1, true, [&](std::span<const uint8_t> c) {
+        chunks.emplace_back(c.begin(), c.end());
+        return true;
+    });
+    CHECK(chunks.size() == 3);
+    std::optional<std::vector<uint8_t>> delivered;
+    int acks = 0;
+    for (const auto& c : chunks) {
+        ByteReader r(c);
+        CHECK(static_cast<ControlType>(r.get<uint8_t>()) == ControlType::ReliableChunk);
+        const ReliableChunk chunk = readReliableChunk(r);
+        CHECK(r.ok());
+        auto done = host.receiveChunk(chunk, g_now, [&](std::span<const uint8_t> ack) {
+            ByteReader ar(ack);
+            CHECK(static_cast<ControlType>(ar.get<uint8_t>()) == ControlType::ReliableAck);
+            const uint32_t id = ar.get<uint32_t>();
+            const uint64_t bitmap = ar.get<uint64_t>();
+            CHECK(ar.ok());
+            client.rtx.onAck(id, bitmap);
+            ++acks;
+        });
+        if (done)
+            delivered = std::move(done);
+    }
+    CHECK(acks == 3);
+    CHECK(delivered && *delivered == message);
+    CHECK(client.rtx.inFlight() == 0);
+
+    host.reset();
+    CHECK(!host.encrypted && host.seqTx == 0 && host.keys.rx == CryptoKey{});
 }
 
 static void testUdpLoopback() {
@@ -1317,6 +1393,7 @@ int main() {
     testMailbox();
     testReplayWindow();
     testCryptoRoundTrip();
+    testSecureChannel();
     testFeedbackRoundTrip();
     testCursorRoundTrip();
     testAdaptiveController();

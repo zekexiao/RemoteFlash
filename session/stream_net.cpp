@@ -22,7 +22,7 @@
 #include "remoteflash/protocol.h"
 #include "remoteflash/relay_protocol.h"
 #include "remoteflash/reliable.h"
-#include "remoteflash/replay_window.h"
+#include "remoteflash/secure_channel.h"
 #include "remoteflash/session_state.h"
 #include "remoteflash/uv_tcp.h"
 
@@ -107,13 +107,7 @@ private:
         bool hasToken = false;
         bool tcpBound = false;  // Bind has been queued on the TCP stream
         KeyPair kp;
-        SessionKeys keys;
-        uint64_t seqTx = 0;
-        ReplayWindow ctrlReplay;
-        ReplayWindow vidReplay;
-        ReliableTx rtx;
-        ReliableRx rrx;
-        bool encrypted = false;
+        SecureChannel ch;  // keys, sequences, replay windows, reliable streams
         bool proofed = false;  // authenticated Pong answered our Ping
         bool active = false;
         bool quiet = false;  // failover handover: stop sending so the host
@@ -298,20 +292,11 @@ auto StreamClient::NetSession::makeCandidate(Xport xp) -> std::shared_ptr<Candid
 bool StreamClient::NetSession::sendRecord(Candidate& c, std::span<const uint8_t> payload) {
     if (c.drop)
         return false;
-    uint8_t wire[kMaxDatagram + 32];
-    uint8_t enc[kMaxDatagram + 32];
-    ByteWriter w({wire, sizeof(wire)});
-    write(w, PacketHeader{Channel::Control, 0, 0, c.seqTx++});
-    w.putBytes(payload);
-    if (!w.ok())
+    uint8_t wire[kMaxDatagram + 64];
+    const size_t n = c.ch.sealControl(wire, payload, c.ch.encrypted);
+    if (!n)
         return false;
-    std::span<const uint8_t> out{wire, w.size()};
-    if (c.encrypted) {
-        const size_t n = encryptDatagram(enc, {wire, w.size()}, c.keys.tx);
-        if (!n)
-            return false;
-        out = {enc, n};
-    }
+    const std::span<const uint8_t> out{wire, n};
     if (c.xport == Xport::Udp) {
         if (udpPathDead)
             return false;
@@ -330,15 +315,10 @@ bool StreamClient::NetSession::sendMessage(Candidate& c, const Msg& msg) {
 }
 
 void StreamClient::NetSession::resetCandidateKeys(Candidate& c) {
-    c.encrypted = false;
+    c.ch.reset();
     c.proofed = false;
     c.validSinceKeys = false;
     generateKeyPair(c.kp);  // fresh handshake epoch
-    c.seqTx = 0;
-    c.ctrlReplay.reset();
-    c.vidReplay.reset();
-    c.rtx.reset();
-    c.rrx.reset();
     c.lastHelloUs = 0;
     c.lastPingUs = 0;
     c.pingTs = 0;
@@ -581,7 +561,7 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
                     uint8_t m[32];
                     const size_t n = buildClipResult(m, clip.clock, ClipStatus::Applied);
                     if (n)
-                        c.rtx.queue({m, n});
+                        c.ch.rtx.queue({m, n});
                 }
                 // Text results come back after the UI applies the content.
                 break;
@@ -590,7 +570,7 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
         uint8_t m[32];
         const size_t n = buildClipResult(m, clip.clock, static_cast<ClipStatus>(status));
         if (n)
-            c.rtx.queue({m, n});
+            c.ch.rtx.queue({m, n});
         break;
     }
     case ReliableApp::ClipResult: {
@@ -686,7 +666,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
     if (!outer.ok() || ph.channel != Channel::Control)
         return;
 
-    if (!c.encrypted) {
+    if (!c.ch.encrypted) {
         // Before encryption only an exact-size KeyReply is legal.
         const bool sigForm = n == kPacketHeaderSize + 1 + 2 * kHandshakeKeySize + 1 + kHandshakeSignatureSize;
         if (n != kPacketHeaderSize + 1 + 2 * kHandshakeKeySize + 1 && !sigForm)
@@ -725,28 +705,22 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
                 saveHostKeyPin(knownHosts, client.deviceId_, *expectedHostKey);
             }
         }
-        if (!deriveClientSessionKeys(c.keys, c.kp, reply.serverPublicKey, client.password_))
+        if (!deriveClientSessionKeys(c.ch.keys, c.kp, reply.serverPublicKey, client.password_))
             return;
-        c.encrypted = true;
+        c.ch.encrypted = true;
         c.validSinceKeys = false;
         c.lastValidUs = nowUs();
-        c.rtx.reset();
-        c.rrx.reset();
-        c.ctrlReplay.reset();
-        c.vidReplay.reset();
+        c.ch.resetStreams();
         remoteflash::log::info("client: encrypted channel up on candidate %llu\n",
                                static_cast<unsigned long long>(c.id));
         return;
     }
 
-    const size_t plainLen = decryptDatagram(plain, {buf, n}, c.keys.rx);
+    const size_t plainLen = c.ch.decrypt(plain, {buf, n});
     if (!plainLen)
         return;
     ByteReader pr({plain, plainLen});
-    const PacketHeader inner = readPacketHeader(pr);
-    if (!pr.ok() || inner.channel != Channel::Control)
-        return;
-    if (!c.ctrlReplay.accept(inner.seq))
+    if (!c.ch.acceptInner(pr, Channel::Control))
         return;
     c.lastValidUs = nowUs();
     c.validSinceKeys = true;
@@ -842,13 +816,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
         const ReliableChunk chunk = readReliableChunk(r);
         if (!r.ok())
             break;
-        auto message = c.rrx.onChunk(chunk.messageId, chunk.fragIndex, chunk.fragCount, chunk.payload, nowUs());
-        uint8_t ack[32];
-        // Ack even duplicates of completed messages: the sender stops
-        // retransmitting only once its final fragments are acked.
-        const size_t an = writeReliableAck(ack, chunk.messageId, c.rrx.ackMask(chunk.messageId));
-        if (an)
-            sendRecord(c, {ack, an});
+        auto message = c.ch.receiveChunk(chunk, nowUs(), [&](std::span<const uint8_t> ack) { sendRecord(c, ack); });
         if (message && !message->empty())
             dispatchReliable(c, *message);
         break;
@@ -858,7 +826,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
         const uint64_t bitmap = r.get<uint64_t>();
         if (!r.ok() || (&c != active && &c != pending))
             break;
-        if (const auto done = c.rtx.onAck(messageId, bitmap); done && &c == active && fileSend)
+        if (const auto done = c.ch.rtx.onAck(messageId, bitmap); done && &c == active && fileSend)
             fileSend->chunkQueued.erase(*done);  // frees a file window slot
         break;
     }
@@ -868,17 +836,16 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
 }
 
 void StreamClient::NetSession::handleVideoRecord(Candidate& c, const uint8_t* buf, size_t n) {
-    if (&c != active || !c.encrypted)
+    if (&c != active || !c.ch.encrypted)
         return;
-    const size_t plainLen = decryptDatagram(plain, {buf, n}, c.keys.rx);
+    const size_t plainLen = c.ch.decrypt(plain, {buf, n});
     if (!plainLen)
         return;
     ByteReader pr({plain, plainLen});
-    const PacketHeader inner = readPacketHeader(pr);
-    if (!pr.ok() || inner.channel != Channel::Video)
+    const auto accepted = c.ch.acceptInner(pr, Channel::Video);
+    if (!accepted)
         return;
-    if (!c.vidReplay.accept(inner.seq))
-        return;
+    const PacketHeader& inner = *accepted;
     c.lastValidUs = nowUs();
     c.validSinceKeys = true;
     if (client.stats.failReason.load() != 0)
@@ -1226,13 +1193,8 @@ void StreamClient::NetSession::handleUdp(const Endpoint& from, const uint8_t* bu
 }
 
 void StreamClient::NetSession::pumpReliable(Candidate& c, uint64_t now) {
-    c.rtx.poll(now, client.stats.rttUs.load(),
-               [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
-                   uint8_t frag[1 + 4 + 2 + 2 + kReliableFragPayload];
-                   const size_t fn = writeReliableChunk(frag, id, idx, count, payload);
-                   return fn != 0 && sendRecord(c, {frag, fn});
-               },
-               c.xport == Xport::Udp);
+    c.ch.pumpReliable(now, client.stats.rttUs.load(), c.xport == Xport::Udp,
+                      [&](std::span<const uint8_t> chunk) { return sendRecord(c, chunk); });
 }
 
 // ------------------------------------------------------------------
@@ -1319,7 +1281,7 @@ void StreamClient::NetSession::housekeeping() {
         // rotated password, or a dead peer. Failover candidates die and
         // the watchdog restores the current session; everything else
         // re-handshakes in place.
-        if (c.encrypted && now - c.lastValidUs > 4'000'000) {
+        if (c.ch.encrypted && now - c.lastValidUs > 4'000'000) {
             if (!c.validSinceKeys) {
                 if (&c == failoverCand) {
                     killCandidate(c);  // cancelFailover follows via the watchdog
@@ -1351,7 +1313,7 @@ void StreamClient::NetSession::housekeeping() {
             h.codecCaps = client.codecCaps_.load();
             h.natType = natProbe.done() ? static_cast<uint8_t>(natProbe.type()) : 0;
             h.version = kProtocolVersion;
-            if (needKey && (&c == active || (&c == pending && c.encrypted))) {
+            if (needKey && (&c == active || (&c == pending && c.ch.encrypted))) {
                 h.flags |= kHelloRequestKeyFrame;
                 lastKeyReqSentUs = now;
             }
@@ -1368,7 +1330,7 @@ void StreamClient::NetSession::housekeeping() {
             c.lastHelloUs = now;
         }
         // Pings: RTT, clock offset and the bidirectional key proof.
-        if (c.encrypted && now - c.lastPingUs >= 1'000'000) {
+        if (c.ch.encrypted && now - c.lastPingUs >= 1'000'000) {
             c.pingTs = now;
             sendMessage(c, Ping{c.pingTs});
             c.lastPingUs = now;
@@ -1401,14 +1363,14 @@ void StreamClient::NetSession::housekeeping() {
     // The single SessionOpen rides the pending candidate's reliable
     // window before activation. Before `active` exists this is the only
     // business traffic; after a re-handshake the active section covers it.
-    if (pending && pending->encrypted && pending != active) {
+    if (pending && pending->ch.encrypted && pending != active) {
         Candidate& p = *pending;
-        if (openPending && p.rtx.queue(*openPending))
+        if (openPending && p.ch.rtx.queue(*openPending))
             openPending.reset();
         pumpReliable(p, now);
     }
 
-    if (!active || !active->encrypted) {
+    if (!active || !active->ch.encrypted) {
         // Never replay pre-session input once the channel is down: it may
         // contain secrets typed into the wrong window.
         std::lock_guard lk(client.inputMutex_);
@@ -1472,7 +1434,7 @@ void StreamClient::NetSession::housekeeping() {
                 configPendingGeneration = gen;
             }
         }
-        if (configPending && c.rtx.queue(*configPending)) {
+        if (configPending && c.ch.rtx.queue(*configPending)) {
             ++configRev;
             cfgSeenGeneration = configPendingGeneration;
             configPending.reset();
@@ -1481,9 +1443,9 @@ void StreamClient::NetSession::housekeeping() {
 
     // The single SessionOpen and the activation-time AllowUpdate ride the
     // reliable window as soon as it frees.
-    if (pending == &c && openPending && c.rtx.queue(*openPending))
+    if (pending == &c && openPending && c.ch.rtx.queue(*openPending))
         openPending.reset();
-    if (allowPending && c.rtx.queue(*allowPending))
+    if (allowPending && c.ch.rtx.queue(*allowPending))
         allowPending.reset();
 
     // Ordered InputOp stream: the sequence number is assigned only when
@@ -1532,7 +1494,7 @@ void StreamClient::NetSession::housekeeping() {
                 client.opIn_.pop_front();  // oversized / malformed: drop the whole op
             continue;
         }
-        if (!c.rtx.queue({buf, n}))
+        if (!c.ch.rtx.queue({buf, n}))
             break;  // window full: the op keeps its place, retried next tick
         {
             std::lock_guard lk(client.inputMutex_);
@@ -1562,10 +1524,10 @@ void StreamClient::NetSession::housekeeping() {
             std::vector<uint8_t> m(1 + kAllowAuthSize + 8 + 1 + text.size());
             const size_t n = buildClipUpdate(m, auth, clock, ClipMode::Text,
                                              {reinterpret_cast<const uint8_t*>(text.data()), text.size()});
-            if (!n || !c.rtx.queue(std::span<const uint8_t>(m.data(), n))) {
+            if (!n || !c.ch.rtx.queue(std::span<const uint8_t>(m.data(), n))) {
                 std::lock_guard lk(client.clipMutex_);
                 client.clipOut_.push_front(std::move(text));  // keep order for the next tick
-                if (!c.rtx.queue(std::span<const uint8_t>(m.data(), m.size())))
+                if (!c.ch.rtx.queue(std::span<const uint8_t>(m.data(), m.size())))
                     client.clipOut_.clear();  // oversized: drop rather than stall
             }
         } else if (have) {
@@ -1593,7 +1555,7 @@ void StreamClient::NetSession::housekeeping() {
                 if (rr.ok() && clk == appliedClock)
                     appliedStatus = st;
             }
-            c.rtx.queue(res);
+            c.ch.rtx.queue(res);
         }
     }
 
@@ -1649,10 +1611,10 @@ void StreamClient::NetSession::housekeeping() {
             }
         }
     }
-    if (fileSend && !fileSend->metaMsg.empty() && c.rtx.queue(fileSend->metaMsg))
+    if (fileSend && !fileSend->metaMsg.empty() && c.ch.rtx.queue(fileSend->metaMsg))
         fileSend->metaMsg.clear();
     if (fileSend && fileSend->metaAccepted) {
-        while (fileSend->nextChunk < fileSend->chunkCount && c.rtx.inFlight() < 6) {
+        while (fileSend->nextChunk < fileSend->chunkCount && c.ch.rtx.inFlight() < 6) {
             const uint32_t idx = fileSend->nextChunk;
             const size_t len =
                 idx == fileSend->chunkCount - 1
@@ -1680,7 +1642,7 @@ void StreamClient::NetSession::housekeeping() {
             }
             if (!w.ok())
                 break;
-            const auto id = c.rtx.queue(
+            const auto id = c.ch.rtx.queue(
                 std::span<const uint8_t>(m.data(), 1 + kAllowAuthSize + 8 + len));
             if (!id)
                 break;  // window full (or oversized msg): retry next tick
@@ -1694,7 +1656,7 @@ void StreamClient::NetSession::housekeeping() {
     pumpReliable(c, now);
     if (now - lastReliableSweepUs > 5'000'000) {
         lastReliableSweepUs = now;
-        c.rrx.sweep(now);
+        c.ch.rrx.sweep(now);
     }
 
     // Realtime pointer position: latest-wins, never a reliable op.
@@ -1868,7 +1830,7 @@ void StreamClient::NetSession::run() {
 
     // Graceful disconnect: Bye on the activated path so the host tears the
     // session down immediately instead of after its keepalive timeout.
-    if (active && active->encrypted) {
+    if (active && active->ch.encrypted) {
         for (int i = 0; i < 3; ++i)
             sendMessage(*active, Bye{});
     }

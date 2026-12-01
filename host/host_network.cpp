@@ -30,8 +30,7 @@
 #include "remoteflash/nat_probe.h"
 #include "remoteflash/packetizer.h"
 #include "remoteflash/relay_protocol.h"
-#include "remoteflash/reliable.h"
-#include "remoteflash/replay_window.h"
+#include "remoteflash/secure_channel.h"
 #include "remoteflash/session_state.h"
 
 namespace {
@@ -49,7 +48,7 @@ struct HostPath {
 
     KeyPair handshakeKeys;
     CryptoKey clientPublic{};
-    SessionKeys keys;
+    SecureChannel ch;  // keys, sequences, replay windows, reliable streams
     struct AltKey {
         SessionKeys keys;
         bool isTemp = false;
@@ -57,18 +56,11 @@ struct HostPath {
     std::vector<AltKey> altKeys;
     bool haveKeys = false;
     bool handshakeEstablished = false;
-    bool encrypted = false;
     bool sessionUsedTemp = false;
     int trialsLeft = 0;
     uint64_t handshakeStartedUs = 0;
 
     uint8_t bindToken[remoteflash::relay::kTokenSize] = {};
-
-    uint64_t seqTx = 0;
-    ReplayWindow ctrlReplay;
-    ReplayWindow vidReplay;
-    ReliableTx rtx;
-    ReliableRx rrx;
 
     Hello hello;
     uint64_t createdAtUs = 0;
@@ -186,7 +178,6 @@ private:
 
     uint8_t plain[kMaxDatagram + 64];
     uint8_t wire[kMaxDatagram + 64];
-    uint8_t encrypted[kMaxDatagram + 64];
 
     std::vector<std::shared_ptr<HostPath>> paths;
     std::shared_ptr<HostPath> udpPath;
@@ -250,20 +241,10 @@ uint32_t HostNetwork::effective() {
 }
 
 bool HostNetwork::sendTo(HostPath& p, std::span<const uint8_t> payload, bool encrypt) {
-    ByteWriter w({wire, sizeof(wire)});
-    write(w, PacketHeader{Channel::Control, 0, 0, p.seqTx++});
-    w.putBytes(payload);
-    if (!w.ok())
+    const size_t n = p.ch.sealControl(wire, payload, encrypt);
+    if (!n)
         return false;
-    std::span<const uint8_t> out{wire, w.size()};
-    if (encrypt) {
-        if (!p.encrypted)
-            return false;
-        const size_t n = encryptDatagram(encrypted, {wire, w.size()}, p.keys.tx);
-        if (!n)
-            return false;
-        out = {encrypted, n};
-    }
+    const std::span<const uint8_t> out{wire, n};
     if (p.kind == HostPath::Kind::Tcp)
         return p.tcp && p.tcp->sendRecord(out, /*priority=*/true) == TcpConn::SendResult::Accepted;
     if (!p.udp.ip)
@@ -291,16 +272,10 @@ void HostNetwork::clearPendingInput() {
 void HostNetwork::resetPathKeys(HostPath& p) {
     p.haveKeys = false;
     p.handshakeEstablished = false;
-    p.encrypted = false;
     p.clientPublic = {};
-    p.keys = {};
+    p.ch.reset();
     p.altKeys.clear();
     p.sessionUsedTemp = false;
-    p.seqTx = 0;
-    p.ctrlReplay.reset();
-    p.vidReplay.reset();
-    p.rtx.reset();
-    p.rrx.reset();
     p.stagedAllow.reset();
     p.trialsLeft = 0;
 }
@@ -368,7 +343,7 @@ void HostNetwork::dropPath(HostPath& p, const char* why) {
 }
 
 void HostNetwork::terminatePath(HostPath& p, const char* why) {
-    if (p.encrypted) {
+    if (p.ch.encrypted) {
         for (int i = 0; i < 3; ++i)
             sendMessage(p, Bye{});
     }
@@ -399,8 +374,8 @@ bool HostNetwork::activatePath(HostPath& p, const SessionOpenMsg& request) {
     {
         std::lock_guard lk(state.m);
         state.active = true;
-        state.encrypted = p.encrypted;
-        state.txKey = p.keys.tx;
+        state.encrypted = p.ch.encrypted;
+        state.txKey = p.ch.keys.tx;
         state.sink = {};
         if (p.kind == HostPath::Kind::Tcp)
             state.sink.tcp = p.tcp;
@@ -469,7 +444,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         sendMessage(p, reply, false);
         return;
     }
-    if (!p.encrypted && p.haveKeys && p.handshakeEstablished && p.clientPublic == h.publicKey) {
+    if (!p.ch.encrypted && p.haveKeys && p.handshakeEstablished && p.clientPublic == h.publicKey) {
         // KeyReply may have been lost; the same handshake still deserves
         // an answer, and there is no new state to derive.
         KeyReply reply{p.handshakeKeys.publicKey, p.clientPublic};
@@ -483,7 +458,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         updateHelloMeta(p, h);
         return;
     }
-    if (p.encrypted) {
+    if (p.ch.encrypted) {
         if (p.clientPublic == h.publicKey) {
             updateHelloMeta(p, h);
             return;
@@ -516,7 +491,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
             if (!deriveServerSessionKeys(ck, p.handshakeKeys, h.publicKey, candidate.value))
                 continue;
             if (!derived) {
-                p.keys = ck;
+                p.ch.keys = ck;
                 p.sessionUsedTemp = candidate.isTemp;
                 derived = true;
             } else {
@@ -529,10 +504,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         p.haveKeys = true;
         p.handshakeEstablished = false;
         p.trialsLeft = 3;
-        p.ctrlReplay.reset();
-        p.vidReplay.reset();
-        p.rtx.reset();
-        p.rrx.reset();
+        p.ch.resetStreams();
     }
     KeyReply reply{p.handshakeKeys.publicKey, p.clientPublic};
     if (identity.valid) {
@@ -551,7 +523,7 @@ void HostNetwork::queuePasteResult(uint64_t seq, PasteStatus status) {
     uint8_t m[32];
     const size_t n = buildPasteResult(m, seq, status);
     if (n)
-        activePath->rtx.queue({m, n});
+        activePath->ch.rtx.queue({m, n});
 }
 
 PasteStatus HostNetwork::doPaste(uint64_t clock) {
@@ -651,7 +623,7 @@ void HostNetwork::queueClipResult(uint64_t clock, ClipStatus status) {
     uint8_t m[32];
     const size_t n = buildClipResult(m, clock, status);
     if (n)
-        activePath->rtx.queue({m, n});
+        activePath->ch.rtx.queue({m, n});
 }
 
 void HostNetwork::handleFileMessage(std::vector<uint8_t>& msg, bool meta) {
@@ -686,7 +658,7 @@ void HostNetwork::handleFileMessage(std::vector<uint8_t>& msg, bool meta) {
     uint8_t out[32];
     const size_t n = buildFileResult(out, r.fileId, r.part, r.status);
     if (n)
-        activePath->rtx.queue({out, n});
+        activePath->ch.rtx.queue({out, n});
 }
 
 void HostNetwork::handleClipUpdate(std::vector<uint8_t>& msg) {
@@ -752,7 +724,7 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
     }
     if (verdict == ActivationVerdict::Replay) {
         if (!slot.reply().empty())
-            p.rtx.queue(slot.reply());
+            p.ch.rtx.queue(slot.reply());
         return;
     }
     if (!activatePath(p, request))
@@ -774,7 +746,7 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
         return;
     }
     slot.setReply({reply, n});
-    p.rtx.queue({reply, n});
+    p.ch.rtx.queue({reply, n});
     flushPendingApps();
 }
 
@@ -904,8 +876,7 @@ void HostNetwork::handlePointerMove(HostPath& p, const PointerMoveMsg& move) {
 
 void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8_t* data, size_t n, size_t plainLen) {
     ByteReader r({plain, plainLen});
-    const PacketHeader ph = readPacketHeader(r);
-    if (!r.ok() || ph.channel != Channel::Control || !p.ctrlReplay.accept(ph.seq))
+    if (!p.ch.acceptInner(r, Channel::Control))
         return;
     if (from && p.udp != *from) {
         p.udp = *from;
@@ -919,7 +890,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         std::lock_guard lk(state.m);
         if (!state.encrypted) {
             state.encrypted = true;
-            state.txKey = p.keys.tx;
+            state.txKey = p.ch.keys.tx;
         }
     }
     switch (static_cast<ControlType>(r.get<uint8_t>())) {
@@ -956,7 +927,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
             VideoSink sink;
             sink.udp = p.udp;
             store.retransmit(nack.frameId, nack.fragCount, nack.bitmap, sink, sock, session, videoSeq,
-                             p.keys.tx);
+                             p.ch.keys.tx);
         }
         break;
     }
@@ -964,11 +935,8 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         const ReliableChunk chunk = readReliableChunk(r);
         if (!r.ok())
             break;
-        auto complete = p.rrx.onChunk(chunk.messageId, chunk.fragIndex, chunk.fragCount, chunk.payload, nowUs());
-        uint8_t ack[32];
-        const size_t an = writeReliableAck(ack, chunk.messageId, p.rrx.ackMask(chunk.messageId));
-        if (an)
-            sendTo(p, {ack, an}, true);
+        auto complete =
+            p.ch.receiveChunk(chunk, nowUs(), [&](std::span<const uint8_t> ack) { sendTo(p, ack, true); });
         if (complete && !complete->empty())
             dispatchApp(p, *complete);
         break;
@@ -977,7 +945,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         const uint32_t id = r.get<uint32_t>();
         const uint64_t bitmap = r.get<uint64_t>();
         if (r.ok())
-            p.rtx.onAck(id, bitmap);
+            p.ch.rtx.onAck(id, bitmap);
         break;
     }
     case ControlType::PointerMove: {
@@ -1029,19 +997,19 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
         processHello(p, from, h);
         return true;
     };
-    if (!p.encrypted && plaintextHello())
+    if (!p.ch.encrypted && plaintextHello())
         return;
     if (!p.haveKeys)
         return;
     const uint64_t now = nowUs();
     if (authLimiter.blocked(p.peerIp, now))
         return;
-    size_t plainLen = decryptDatagram(plain, {data, n}, p.keys.rx);
+    size_t plainLen = p.ch.decrypt(plain, {data, n});
     if (!plainLen && !p.altKeys.empty()) {
         for (const auto& alt : p.altKeys) {
             const size_t altLen = decryptDatagram(plain, {data, n}, alt.keys.rx);
             if (altLen) {
-                p.keys = alt.keys;
+                p.ch.keys = alt.keys;
                 p.sessionUsedTemp = alt.isTemp;
                 plainLen = altLen;
                 break;
@@ -1052,7 +1020,7 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
         // A re-handshake after the client dropped its keys arrives as a
         // plaintext Hello; accept it only once the old ciphertext path is
         // clearly dead, so stray traffic cannot reset a live session.
-        if (p.encrypted && now - p.lastValidUs >= 2'000'000 && plaintextHello())
+        if (p.ch.encrypted && now - p.lastValidUs >= 2'000'000 && plaintextHello())
             return;
         if (!p.handshakeEstablished) {
             --p.trialsLeft;
@@ -1068,7 +1036,7 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
         p.handshakeEstablished = true;
         authLimiter.onSuccess(p.peerIp);
     }
-    p.encrypted = true;
+    p.ch.encrypted = true;
     handleEncrypted(p, from, data, n, plainLen);
 }
 
@@ -1365,7 +1333,7 @@ void HostNetwork::handleUdp(const Endpoint& from, const uint8_t* data, size_t n)
 }
 
 void HostNetwork::pollCursor() {
-    if (!activePath || !activePath->encrypted)
+    if (!activePath || !activePath->ch.encrypted)
         return;
     const uint64_t now = nowUs();
     if (now - lastCursorPollUs < 33'000)
@@ -1404,14 +1372,8 @@ void HostNetwork::pollCursor() {
 void HostNetwork::pumpReliable(HostPath& p, uint64_t now) {
     if (p.drop || !p.haveKeys)
         return;
-    p.rtx.poll(
-        now, 0,
-        [&](uint32_t id, uint16_t idx, uint16_t count, std::span<const uint8_t> payload) {
-            uint8_t frag[1024];
-            const size_t fn = writeReliableChunk(frag, id, idx, count, payload);
-            return fn != 0 && sendTo(p, {frag, fn}, true);
-        },
-        p.kind == HostPath::Kind::Udp);
+    p.ch.pumpReliable(now, 0, p.kind == HostPath::Kind::Udp,
+                      [&](std::span<const uint8_t> chunk) { return sendTo(p, chunk, true); });
 }
 
 void HostNetwork::pumpClipboard(HostPath& p) {
@@ -1438,7 +1400,7 @@ void HostNetwork::pumpClipboard(HostPath& p) {
         const size_t n = buildClipUpdate(m, auth, clock, static_cast<ClipMode>(item.mode),
                                          {reinterpret_cast<const uint8_t*>(item.utf8.data()), item.utf8.size()});
         if (n)
-            p.rtx.queue(std::span<const uint8_t>(m.data(), n));
+            p.ch.rtx.queue(std::span<const uint8_t>(m.data(), n));
     }
     for (;;) {
         ClipApplyResult result;
@@ -1452,7 +1414,7 @@ void HostNetwork::pumpClipboard(HostPath& p) {
         uint8_t m[32];
         const size_t n = buildClipResult(m, result.clock, static_cast<ClipStatus>(result.status));
         if (n)
-            p.rtx.queue({m, n});
+            p.ch.rtx.queue({m, n});
     }
 }
 
@@ -1496,7 +1458,7 @@ void HostNetwork::housekeeping() {
                 dropPath(*p, "client timed out");
                 continue;
             }
-        } else if (now - p->createdAtUs > (p->encrypted ? 30'000'000 : 15'000'000)) {
+        } else if (now - p->createdAtUs > (p->ch.encrypted ? 30'000'000 : 15'000'000)) {
             dropPath(*p, "candidate expired");
             continue;
         }
@@ -1508,7 +1470,7 @@ void HostNetwork::housekeeping() {
         pumpClipboard(*activePath);
         if (now - lastClipSweepUs > 5'000'000) {
             lastClipSweepUs = now;
-            activePath->rrx.sweep(now);
+            activePath->ch.rrx.sweep(now);
             for (auto it = files.begin(); it != files.end();) {
                 if (now - it->second.lastTouchedUs > 60'000'000) {
                     if (it->second.received == it->second.chunkCount)
@@ -1557,7 +1519,7 @@ void HostNetwork::run() {
     std::promise<void> shutdownDone;
     sock.post([&] {
         shuttingDown.store(true);
-        if (activePath && activePath->encrypted) {
+        if (activePath && activePath->ch.encrypted) {
             for (int i = 0; i < 3; ++i)
                 sendMessage(*activePath, Bye{});
         }
