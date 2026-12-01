@@ -1,0 +1,6 @@
+# Mechanical commits hidden from `git blame`. Use it with:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# GitHub's blame view reads this file automatically.
+
+# format: apply clang-format to all C++ sources
+a21ea4e8c52fcdfa77edefea1dac2e3593d175a4
