@@ -32,14 +32,10 @@ enum class NatType { Unknown, FullCone, RestrictedCone, Symmetric };
 
 inline const char* natTypeName(NatType t) {
     switch (t) {
-    case NatType::FullCone:
-        return "full-cone";
-    case NatType::RestrictedCone:
-        return "restricted-cone";
-    case NatType::Symmetric:
-        return "symmetric";
-    default:
-        return "unknown";
+    case NatType::FullCone: return "full-cone";
+    case NatType::RestrictedCone: return "restricted-cone";
+    case NatType::Symmetric: return "symmetric";
+    default: return "unknown";
     }
 }
 

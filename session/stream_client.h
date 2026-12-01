@@ -110,8 +110,8 @@ public:
     // `forceRelay` requires `relay` and disables the direct path entirely.
     // The device-id mode also drives the TCP fallback plane on the same
     // master/forwarder ports; IP mode stays UDP-direct only.
-    bool start(const std::string& host, uint16_t port, std::string password,
-               const std::string& relay = "", const std::string& id = "", bool forceRelay = false);
+    bool start(const std::string& host, uint16_t port, std::string password, const std::string& relay = "",
+               const std::string& id = "", bool forceRelay = false);
     void stop();
 
     // Directory for per-device state (known_hosts today). Call before start;

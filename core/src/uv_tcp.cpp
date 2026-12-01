@@ -83,8 +83,7 @@ void flushWrites(LoopState* st) {
             }
         }
         wr->req.data = st;
-        uv_buf_t b = uv_buf_init(reinterpret_cast<char*>(wr->framed.data()),
-                                 static_cast<unsigned>(wr->framed.size()));
+        uv_buf_t b = uv_buf_init(reinterpret_cast<char*>(wr->framed.data()), static_cast<unsigned>(wr->framed.size()));
         const int rc = uv_write(&wr->req, reinterpret_cast<uv_stream_t*>(st->tcp), &b, 1, onWriteDone);
         if (rc != 0) {
             std::lock_guard lk(st->self->queueMutex_);

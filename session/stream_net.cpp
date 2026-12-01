@@ -191,8 +191,7 @@ private:
         std::unordered_set<uint32_t> partsAccepted;   // host-confirmed chunk indices
         std::unordered_map<uint32_t, uint32_t> chunkQueued;  // reliable msg id -> chunk index
         bool finished() const {
-            return metaAccepted && nextChunk == chunkCount && chunkQueued.empty() &&
-                   partsAccepted.size() == chunkCount;
+            return metaAccepted && nextChunk == chunkCount && chunkQueued.empty() && partsAccepted.size() == chunkCount;
         }
     };
     std::optional<FileSend> fileSend;
@@ -423,8 +422,7 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
         old->active = false;
         old->drop = true;  // the replacement retires the previous path
         closeCandidateTcp(*old);
-        remoteflash::log::info("client: session switched to the %s path\n",
-                               c.xport == Xport::Tcp ? "tcp" : "udp");
+        remoteflash::log::info("client: session switched to the %s path\n", c.xport == Xport::Tcp ? "tcp" : "udp");
     }
     active = &c;
     c.active = true;
@@ -463,8 +461,8 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
             allowPending = std::vector<uint8_t>(m, m + n);
     }
     client.decoderNeedsKey_ = true;
-    remoteflash::log::info("client: session activated on candidate %llu (%s)\n",
-                           static_cast<unsigned long long>(c.id), c.xport == Xport::Tcp ? "tcp" : "udp");
+    remoteflash::log::info("client: session activated on candidate %llu (%s)\n", static_cast<unsigned long long>(c.id),
+                           c.xport == Xport::Tcp ? "tcp" : "udp");
     for (auto& other : cands)
         if (other.get() != &c && !other->drop)
             killCandidate(*other);
@@ -550,8 +548,9 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
                 appliedOrigin = origin;
                 appliedStatus = static_cast<uint8_t>(ClipStatus::Applied);
                 std::lock_guard lk(client.clipMutex_);
-                client.clipIn_.push_back({clip.clock, clip.mode,
-                                   std::string(reinterpret_cast<const char*>(clip.data.data()), clip.data.size())});
+                client.clipIn_.push_back(
+                    {clip.clock, clip.mode,
+                     std::string(reinterpret_cast<const char*>(clip.data.data()), clip.data.size())});
                 while (client.clipIn_.size() > 4)
                     client.clipIn_.pop_front();
                 remoteflash::log::info("client: clipboard update clock %llu mode %u (%zu bytes)\n",
@@ -652,8 +651,7 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
             client.pasteIn_.pop_front();
         break;
     }
-    default:
-        break;  // tx-only tags never arrive inbound
+    default: break;  // tx-only tags never arrive inbound
     }
 }
 
@@ -682,9 +680,8 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
             const uint64_t now = nowUs();
             if (now - lastVersionErrorUs >= 5'000'000) {
                 lastVersionErrorUs = now;
-                remoteflash::log::error(
-                    "protocol version mismatch: host v%u, client v%u - upgrade both endpoints\n",
-                    reply.version, kProtocolVersion);
+                remoteflash::log::error("protocol version mismatch: host v%u, client v%u - upgrade both endpoints\n",
+                                        reply.version, kProtocolVersion);
             }
             killCandidate(c);
             return;
@@ -693,8 +690,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
             uint8_t transcript[kHandshakeTranscriptSize];
             buildHandshakeTranscript(transcript, reply);
             if (!reply.hasSignature ||
-                !identityVerify(reply.signature.data(), {transcript, sizeof(transcript)},
-                                expectedHostKey->data())) {
+                !identityVerify(reply.signature.data(), {transcript, sizeof(transcript)}, expectedHostKey->data())) {
                 client.stats.failReason = kSessionFailBadSignature;
                 remoteflash::log::warn("client: rejected KeyReply with missing/invalid host signature\n");
                 client.run_ = false;  // identity failures end the connection
@@ -830,8 +826,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
             fileSend->chunkQueued.erase(*done);  // frees a file window slot
         break;
     }
-    default:
-        break;
+    default: break;
     }
 }
 
@@ -964,7 +959,8 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const End
 
 // Shared LookupReply validation. Keeping the zero-key rejection and the
 // TOFU pin decision in one place prevents UDP/TCP policy drift.
-bool StreamClient::NetSession::decodeLookupReply(const uint8_t* buf, size_t n, Endpoint& fwd, std::optional<std::array<uint8_t, 32>>& keyOpt) {
+bool StreamClient::NetSession::decodeLookupReply(const uint8_t* buf, size_t n, Endpoint& fwd,
+                                                 std::optional<std::array<uint8_t, 32>>& keyOpt) {
     const auto status = static_cast<remoteflash::relay::Status>(buf[5]);
     if (status != remoteflash::relay::Status::Ok || n < remoteflash::relay::kLookupReplyOkSize)
         return false;  // NotFound / NoForwarder / malformed: retried on the lookup tick
@@ -975,18 +971,20 @@ bool StreamClient::NetSession::decodeLookupReply(const uint8_t* buf, size_t n, E
     std::memcpy(suppliedKey.data(), buf + 6 + remoteflash::relay::kTokenSize + 6, suppliedKey.size());
     static const std::array<uint8_t, 32> zero{};
     if (suppliedKey == zero) {
-        remoteflash::log::error("client: master returned no host identity key for id %s "
-                                "(v3 requires one - upgrade the master)\n",
-                                client.deviceId_.c_str());
+        remoteflash::log::error(
+            "client: master returned no host identity key for id %s "
+            "(v3 requires one - upgrade the master)\n",
+            client.deviceId_.c_str());
         client.stats.failReason = kSessionFailBadSignature;
         client.run_ = false;
         return false;
     }
     keyOpt = suppliedKey;
     if (decideHostKey(pinnedHostKey, keyOpt, expectedHostKey) == HostKeyDecision::Refuse) {
-        remoteflash::log::error("client: host identity key CHANGED for id %s - reinstalled host or "
-                                "compromised key supply; refusing to connect (delete %s to reset the pin)\n",
-                                client.deviceId_.c_str(), knownHosts.c_str());
+        remoteflash::log::error(
+            "client: host identity key CHANGED for id %s - reinstalled host or "
+            "compromised key supply; refusing to connect (delete %s to reset the pin)\n",
+            client.deviceId_.c_str(), knownHosts.c_str());
         client.stats.failReason = kSessionFailHostKeyChanged;
         client.run_ = false;
         return false;
@@ -1463,30 +1461,20 @@ void StreamClient::NetSession::housekeeping() {
         uint8_t buf[48 + kCommitTextMaxBytes];
         size_t n = 0;
         switch (desc.kind) {
-        case InputOpKind::Key:
-            n = buildInputOpKey(buf, auth, nextInputSeq, desc.page, desc.usage, desc.down);
-            break;
+        case InputOpKind::Key: n = buildInputOpKey(buf, auth, nextInputSeq, desc.page, desc.usage, desc.down); break;
         case InputOpKind::CommitText:
             n = buildInputOpCommitText(buf, auth, nextInputSeq,
-                                      {reinterpret_cast<const uint8_t*>(desc.text.data()), desc.text.size()});
+                                       {reinterpret_cast<const uint8_t*>(desc.text.data()), desc.text.size()});
             break;
-        case InputOpKind::Edit:
-            n = buildInputOpEdit(buf, auth, nextInputSeq, desc.action);
-            break;
+        case InputOpKind::Edit: n = buildInputOpEdit(buf, auth, nextInputSeq, desc.action); break;
         case InputOpKind::Button:
-            n = buildInputOpButton(buf, auth, nextInputSeq, desc.button, desc.down, desc.x, desc.y,
-                                   nextPointerSeq - 1);
+            n = buildInputOpButton(buf, auth, nextInputSeq, desc.button, desc.down, desc.x, desc.y, nextPointerSeq - 1);
             break;
         case InputOpKind::Wheel:
-            n = buildInputOpWheel(buf, auth, nextInputSeq, desc.dx, desc.dy, desc.x, desc.y,
-                                  nextPointerSeq - 1);
+            n = buildInputOpWheel(buf, auth, nextInputSeq, desc.dx, desc.dy, desc.x, desc.y, nextPointerSeq - 1);
             break;
-        case InputOpKind::ReleaseAll:
-            n = buildInputOpReleaseAll(buf, auth, nextInputSeq);
-            break;
-        case InputOpKind::Paste:
-            n = buildInputOpPaste(buf, auth, nextInputSeq, desc.clock);
-            break;
+        case InputOpKind::ReleaseAll: n = buildInputOpReleaseAll(buf, auth, nextInputSeq); break;
+        case InputOpKind::Paste: n = buildInputOpPaste(buf, auth, nextInputSeq, desc.clock); break;
         }
         if (n == 0) {
             std::lock_guard lk(client.inputMutex_);
@@ -1601,9 +1589,8 @@ void StreamClient::NetSession::housekeeping() {
                     }
                     client.fileBytesDone.store(0);
                     client.fileBytesTotal.store(fs.size);
-                    remoteflash::log::info("file transfer: sending %s (%llu bytes, %u chunks)\n",
-                                           fs.name.c_str(), static_cast<unsigned long long>(fs.size),
-                                           fs.chunkCount);
+                    remoteflash::log::info("file transfer: sending %s (%llu bytes, %u chunks)\n", fs.name.c_str(),
+                                           static_cast<unsigned long long>(fs.size), fs.chunkCount);
                     fileSend = std::move(fs);
                 }
             } else {
@@ -1616,10 +1603,9 @@ void StreamClient::NetSession::housekeeping() {
     if (fileSend && fileSend->metaAccepted) {
         while (fileSend->nextChunk < fileSend->chunkCount && c.ch.rtx.inFlight() < 6) {
             const uint32_t idx = fileSend->nextChunk;
-            const size_t len =
-                idx == fileSend->chunkCount - 1
-                    ? static_cast<size_t>(fileSend->size - static_cast<uint64_t>(idx) * kFileChunkSize)
-                    : kFileChunkSize;
+            const size_t len = idx == fileSend->chunkCount - 1
+                                   ? static_cast<size_t>(fileSend->size - static_cast<uint64_t>(idx) * kFileChunkSize)
+                                   : kFileChunkSize;
             std::vector<uint8_t> m(1 + kAllowAuthSize + 8 + len);
             ByteWriter w(m);
             AllowAuth auth{localAllowRev, c.host.revision()};
@@ -1631,8 +1617,7 @@ void StreamClient::NetSession::housekeeping() {
             fileSend->in.read(reinterpret_cast<char*>(m.data() + 1 + kAllowAuthSize + 8),
                               static_cast<std::streamsize>(len));
             if (static_cast<size_t>(fileSend->in.gcount()) != len) {
-                remoteflash::log::warn("file transfer: %s shrank under us, aborting\n",
-                                       fileSend->name.c_str());
+                remoteflash::log::warn("file transfer: %s shrank under us, aborting\n", fileSend->name.c_str());
                 fileSend.reset();
                 client.fileBytesDone.store(0);
                 client.fileBytesTotal.store(0);
@@ -1642,8 +1627,7 @@ void StreamClient::NetSession::housekeeping() {
             }
             if (!w.ok())
                 break;
-            const auto id = c.ch.rtx.queue(
-                std::span<const uint8_t>(m.data(), 1 + kAllowAuthSize + 8 + len));
+            const auto id = c.ch.rtx.queue(std::span<const uint8_t>(m.data(), 1 + kAllowAuthSize + 8 + len));
             if (!id)
                 break;  // window full (or oversized msg): retry next tick
             fileSend->chunkQueued[*id] = idx;
@@ -1729,8 +1713,8 @@ void StreamClient::NetSession::housekeeping() {
     }
     if (pathProbe.running) {
         if (pathProbe.id == 0) {
-            pathProbe.id = (static_cast<uint64_t>(cryptoRandomUniform(0x7FFFFFFFu)) << 32) |
-                           cryptoRandomUniform(0xFFFFFFFFu);
+            pathProbe.id =
+                (static_cast<uint64_t>(cryptoRandomUniform(0x7FFFFFFFu)) << 32) | cryptoRandomUniform(0xFFFFFFFFu);
             if (pathProbe.id == 0)
                 pathProbe.id = 1;
             pathProbe.sentAtUs = now;
@@ -1786,7 +1770,8 @@ void StreamClient::NetSession::run() {
     // drives everything from the parked frame instead.
     // ------------------------------------------------------------------
     client.sock_.setHousekeeping([this] { housekeeping(); }, 2);
-    if (!tcpOnly && client.sock_.open(0, [this](const Endpoint& from, const uint8_t* buf, size_t n) { handleUdp(from, buf, n); })) {
+    if (!tcpOnly &&
+        client.sock_.open(0, [this](const Endpoint& from, const uint8_t* buf, size_t n) { handleUdp(from, buf, n); })) {
         udpAlive = true;
     } else {
         if (!client.idMode_) {

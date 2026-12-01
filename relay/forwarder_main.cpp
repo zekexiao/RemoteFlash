@@ -419,8 +419,7 @@ void onTcpRecord(TcpStream& conn, const uint8_t* rec, size_t n) {
     if (&conn == pair.a) {
         if (!pair.b) {
             // Partner not connected yet: queue with a hard budget.
-            if (pair.backlog.size() >= kTcpBacklogRecords ||
-                pair.backlogBytes + n > kTcpBacklogBytes) {
+            if (pair.backlog.size() >= kTcpBacklogRecords || pair.backlogBytes + n > kTcpBacklogBytes) {
                 std::printf("tcp pair %s... backlog overflow, closing\n", token.substr(0, 8).c_str());
                 relayd::tcpClose(conn);
                 return;

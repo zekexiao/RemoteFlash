@@ -127,12 +127,11 @@ FileOpResult handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, s
     if (fileSize > 64ull * 1024 * 1024 * 1024)
         return result;
     const std::string name = sanitizeFileName(std::string(reinterpret_cast<const char*>(b + 18), nameLen));
-    const uint64_t expectedChunks =
-        fileSize == 0 ? 0 : (fileSize + kFileChunkSize - 1) / kFileChunkSize;
+    const uint64_t expectedChunks = fileSize == 0 ? 0 : (fileSize + kFileChunkSize - 1) / kFileChunkSize;
     if (chunkCount != expectedChunks)
         return result;
-    if (const auto existing = files.find(result.fileId); existing != files.end() &&
-        existing->second.chunkCount == chunkCount && existing->second.fileSize == fileSize &&
+    if (const auto existing = files.find(result.fileId);
+        existing != files.end() && existing->second.chunkCount == chunkCount && existing->second.fileSize == fileSize &&
         existing->second.displayName == name) {
         existing->second.lastTouchedUs = nowUs();
         result.status = FileStatus::Accepted;
@@ -159,8 +158,7 @@ FileOpResult handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, s
         f.out.put('\0');
     }
     remoteflash::log::info("file transfer: receiving %s (%llu bytes, %u chunks) -> %ls\n", name.c_str(),
-                           static_cast<unsigned long long>(fileSize), chunkCount,
-                           path.filename().wstring().c_str());
+                           static_cast<unsigned long long>(fileSize), chunkCount, path.filename().wstring().c_str());
     files[result.fileId] = std::move(f);
     if (chunkCount == 0) {
         files[result.fileId].out.close();
@@ -189,10 +187,9 @@ FileOpResult handleFileChunk(std::unordered_map<uint32_t, IncomingFile>& files, 
     if (result.part >= f.chunkCount)
         return result;
     const std::span<const uint8_t> data = p.subspan(kAllowAuthSize + 8);
-    const size_t expected =
-        result.part == f.chunkCount - 1
-            ? static_cast<size_t>(f.fileSize - static_cast<uint64_t>(result.part) * kFileChunkSize)
-            : kFileChunkSize;
+    const size_t expected = result.part == f.chunkCount - 1
+                                ? static_cast<size_t>(f.fileSize - static_cast<uint64_t>(result.part) * kFileChunkSize)
+                                : kFileChunkSize;
     if (data.size() != expected) {
         remoteflash::log::warn("file transfer: %s part %u has %zu bytes, expected %zu\n", f.displayName.c_str(),
                                result.part, data.size(), expected);

@@ -11,7 +11,7 @@
 namespace remoteflash {
 class StreamClient;
 class DesktopDecoder;
-}
+}  // namespace remoteflash
 
 // Displays the remote desktop. Owns the stream; the decoded pictures are drawn
 // by a QRhi renderer on the scene graph render thread.

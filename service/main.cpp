@@ -32,8 +32,7 @@ std::string narrow(const std::wstring& wide) {
     const int needed =
         WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
     std::string out(static_cast<size_t>(needed), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), out.data(), needed, nullptr,
-                        nullptr);
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), out.data(), needed, nullptr, nullptr);
     return out;
 }
 
@@ -46,12 +45,10 @@ void report(DWORD state, DWORD exitCode = NO_ERROR, DWORD waitHint = 0) {
     g_status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     g_status.dwCurrentState = state;
     g_status.dwControlsAccepted =
-        state == SERVICE_RUNNING ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE)
-                                 : 0;
+        state == SERVICE_RUNNING ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE) : 0;
     g_status.dwWin32ExitCode = exitCode;
     g_status.dwWaitHint = waitHint;
-    g_status.dwCheckPoint =
-        (state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING) ? checkpoint++ : 0;
+    g_status.dwCheckPoint = (state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING) ? checkpoint++ : 0;
     if (g_statusHandle)
         SetServiceStatus(g_statusHandle, &g_status);
 }
@@ -72,10 +69,8 @@ DWORD WINAPI handlerEx(DWORD control, DWORD eventType, void*, void*) {
                           eventType == WTS_CONSOLE_CONNECT || eventType == WTS_CONSOLE_DISCONNECT))
             g_runtime->notify();
         return NO_ERROR;
-    case SERVICE_CONTROL_INTERROGATE:
-        return NO_ERROR;
-    default:
-        return ERROR_CALL_NOT_IMPLEMENTED;
+    case SERVICE_CONTROL_INTERROGATE: return NO_ERROR;
+    default: return ERROR_CALL_NOT_IMPLEMENTED;
     }
 }
 
@@ -129,8 +124,7 @@ int runConsole(const std::string& stateDir) {
         std::fprintf(stderr, "service start failed: %s\n", error.c_str());
         return 1;
     }
-    std::printf("remoteflash service (console mode) running, state dir %s\n",
-                remoteflash::state::dir().c_str());
+    std::printf("remoteflash service (console mode) running, state dir %s\n", remoteflash::state::dir().c_str());
     g_runtime->run();
     g_runtime.reset();
     return 0;
@@ -185,16 +179,15 @@ int installService() {
         return 1;
     }
     const std::wstring binary = queryServiceBinaryPath();
-    SC_HANDLE service = CreateServiceW(
-        scm, kServiceName, kServiceDisplayName, SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
-        SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, binary.c_str(), nullptr, nullptr, nullptr, L"LocalSystem",
-        nullptr);
+    SC_HANDLE service = CreateServiceW(scm, kServiceName, kServiceDisplayName, SERVICE_ALL_ACCESS,
+                                       SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+                                       binary.c_str(), nullptr, nullptr, nullptr, L"LocalSystem", nullptr);
     bool ok = service != nullptr;
     if (!service && GetLastError() == ERROR_SERVICE_EXISTS) {
         service = OpenServiceW(scm, kServiceName, SERVICE_ALL_ACCESS);
         if (service) {
-            ChangeServiceConfigW(service, SERVICE_NO_CHANGE, SERVICE_AUTO_START, SERVICE_NO_CHANGE,
-                                 binary.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+            ChangeServiceConfigW(service, SERVICE_NO_CHANGE, SERVICE_AUTO_START, SERVICE_NO_CHANGE, binary.c_str(),
+                                 nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
             ok = true;
         }
     }
@@ -205,9 +198,9 @@ int installService() {
     }
 
     SERVICE_DESCRIPTIONW description{};
-    description.lpDescription =
-        const_cast<LPWSTR>(L"Runs the RemoteFlash host in the active console session so remote control works "
-                           L"before logon and on the secure desktop.");
+    description.lpDescription = const_cast<LPWSTR>(
+        L"Runs the RemoteFlash host in the active console session so remote control works "
+        L"before logon and on the secure desktop.");
     ChangeServiceConfig2W(service, SERVICE_CONFIG_DESCRIPTION, &description);
     configureFailureActions(service);
 

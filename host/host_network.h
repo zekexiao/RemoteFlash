@@ -108,8 +108,6 @@ struct SendStore {
     }
 };
 
-
-
 struct ClientState {
     std::mutex m;
     std::optional<Endpoint> endpoint;

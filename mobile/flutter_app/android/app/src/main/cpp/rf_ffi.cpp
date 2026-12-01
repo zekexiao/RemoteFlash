@@ -20,7 +20,7 @@ namespace {
 std::mutex sessionsMutex;
 uintptr_t nextHandle = 1;
 std::unordered_map<void*, std::shared_ptr<SessionHolder>> sessions;
-}
+}  // namespace
 
 std::shared_ptr<SessionHolder> acquireSession(void* handle) {
     std::lock_guard lock(sessionsMutex);
@@ -51,8 +51,7 @@ __attribute__((visibility("default"))) void rf_set_state_dir(void* h, const char
 }
 
 __attribute__((visibility("default"))) int rf_start(void* h, const char* host, int port, const char* password,
-                                                    const char* relay, const char* id, int forceRelay,
-                                                    int codecCaps) {
+                                                    const char* relay, const char* id, int forceRelay, int codecCaps) {
     auto s = acquireSession(h);
     if (!s)
         return 0;
@@ -160,9 +159,8 @@ __attribute__((visibility("default"))) char* rf_fetch_clipboard(void* h) {
     const auto update = s->client.fetchClipboardUpdate();
     if (!update)
         return nullptr;
-    const std::string text = update->mode == static_cast<uint8_t>(remoteflash::ClipMode::Clear)
-                                 ? std::string()
-                                 : update->utf8;
+    const std::string text =
+        update->mode == static_cast<uint8_t>(remoteflash::ClipMode::Clear) ? std::string() : update->utf8;
     // Dart writes the returned text into the phone clipboard; report Applied
     // after handing it over (the platform write itself is not observable here).
     s->client.reportClipboardResult(update->clock, remoteflash::ClipStatus::Applied);

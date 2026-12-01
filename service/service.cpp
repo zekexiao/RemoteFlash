@@ -186,8 +186,8 @@ bool ServiceRuntime::start(std::string& error) {
     // Every connection is additionally checked against the *active console
     // session*, so a background/RDP/FUS session cannot drive this machine.
     // The pipe is local only (PIPE_REJECT_REMOTE_CLIENTS).
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;IU)", SDDL_REVISION_1, &pipeSd_, nullptr)) {
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;IU)",
+                                                              SDDL_REVISION_1, &pipeSd_, nullptr)) {
         error = "pipe security descriptor failed";
         return false;
     }
@@ -254,8 +254,7 @@ void ServiceRuntime::acceptLoop() {
             return;
         SECURITY_ATTRIBUTES sa{sizeof(sa), pipeSd_, FALSE};
         HANDLE pipe = CreateNamedPipeW(kPipePath, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-                                       PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
-                                           PIPE_REJECT_REMOTE_CLIENTS,
+                                       PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                                        PIPE_UNLIMITED_INSTANCES, 1 << 16, 1 << 16, 0, &sa);
         if (!pipe) {
             if (stop_)
@@ -381,8 +380,8 @@ void ServiceRuntime::clientWriter(PipeClient* client) {
             client->queue.pop_front();
         }
         DWORD written = 0;
-        const BOOL ok = WriteFile(client->pipe, line.data(), static_cast<DWORD>(line.size()), &written,
-                                  &op.overlapped());
+        const BOOL ok =
+            WriteFile(client->pipe, line.data(), static_cast<DWORD>(line.size()), &written, &op.overlapped());
         if (!op.run(client->pipe, ok, written) || written != line.size()) {
             remoteflash::log::info("service: pipe write failed (err %lu)\n", op.error());
             return;
@@ -434,8 +433,7 @@ void ServiceRuntime::sendSnapshot(PipeClient* client) {
 }
 
 void ServiceRuntime::dropClient(PipeClient* client) {
-    remoteflash::log::info("service: dropping pipe client %llu\n",
-                           static_cast<unsigned long long>(client->id));
+    remoteflash::log::info("service: dropping pipe client %llu\n", static_cast<unsigned long long>(client->id));
     {
         std::lock_guard lk(client->m);
         client->closing = true;
@@ -475,7 +473,8 @@ void ServiceRuntime::dropClientsOutsideSession(DWORD consoleSession) {
     }
 }
 
-void ServiceRuntime::reapClients() {    std::vector<std::unique_ptr<PipeClient>> done;
+void ServiceRuntime::reapClients() {
+    std::vector<std::unique_ptr<PipeClient>> done;
     {
         std::lock_guard lk(clientsMutex_);
         for (auto it = retired_.begin(); it != retired_.end();) {
@@ -707,8 +706,7 @@ void ServiceRuntime::setPermanent(const std::string& password) {
         DATA_BLOB input{static_cast<DWORD>(password.size()),
                         reinterpret_cast<BYTE*>(const_cast<char*>(password.data()))};
         DATA_BLOB output{};
-        if (CryptProtectData(&input, L"remoteflash", nullptr, nullptr, nullptr, CRYPTPROTECT_LOCAL_MACHINE,
-                             &output)) {
+        if (CryptProtectData(&input, L"remoteflash", nullptr, nullptr, nullptr, CRYPTPROTECT_LOCAL_MACHINE, &output)) {
             std::ofstream out(permanentPath(), std::ios::binary | std::ios::trunc);
             if (out)
                 out.write(reinterpret_cast<const char*>(output.pbData), output.cbData);
@@ -811,12 +809,11 @@ bool ServiceRuntime::launchHost(std::string& error) {
             DestroyEnvironmentBlock(environment);
     };
 
-    if (!OpenProcessToken(GetCurrentProcess(),
-                          TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT |
-                              TOKEN_ADJUST_SESSIONID,
-                          &processToken) ||
-        !DuplicateTokenEx(processToken, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary,
-                          &primaryToken)) {
+    if (!OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID,
+            &processToken) ||
+        !DuplicateTokenEx(processToken, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &primaryToken)) {
         error = "cannot duplicate the service token";
         closePipes();
         closeTokens();
@@ -876,16 +873,16 @@ bool ServiceRuntime::launchHost(std::string& error) {
                                                 sizeof(inherit), nullptr, nullptr) != FALSE;
     si.lpAttributeList = attributeOk ? attributes : nullptr;
 
-    const DWORD flags = (attributeOk ? EXTENDED_STARTUPINFO_PRESENT : 0) | CREATE_UNICODE_ENVIRONMENT |
-                        CREATE_NO_WINDOW;
+    const DWORD flags =
+        (attributeOk ? EXTENDED_STARTUPINFO_PRESENT : 0) | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
     const std::wstring workingDir = std::filesystem::path(exe).parent_path().wstring();
     BOOL ok = CreateProcessAsUserW(primaryToken, exe.c_str(), cmdline.data(), nullptr, nullptr, TRUE, flags,
                                    environment, workingDir.c_str(), &si.StartupInfo, &hostPi_);
     if (!ok && !systemMode_) {
         // Console mode (developer run of the broker, not a service): fall back
         // to a plain child process in the caller's own session.
-        ok = CreateProcessW(exe.c_str(), cmdline.data(), nullptr, nullptr, TRUE, flags, environment,
-                            workingDir.c_str(), &si.StartupInfo, &hostPi_);
+        ok = CreateProcessW(exe.c_str(), cmdline.data(), nullptr, nullptr, TRUE, flags, environment, workingDir.c_str(),
+                            &si.StartupInfo, &hostPi_);
     }
     if (attributeOk)
         DeleteProcThreadAttributeList(attributes);

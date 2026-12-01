@@ -53,7 +53,8 @@ QString instanceDataPath() {
     // The lock is machine/session state, not user data that should roam.
     QString path = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (path.isEmpty()) {
-        const QByteArray userKey = QCryptographicHash::hash(QDir::homePath().toUtf8(), QCryptographicHash::Sha256).toHex().left(8);
+        const QByteArray userKey =
+            QCryptographicHash::hash(QDir::homePath().toUtf8(), QCryptographicHash::Sha256).toHex().left(8);
         path = QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("remoteflash-") + QString::fromLatin1(userKey));
     }
     QDir().mkpath(path);
@@ -149,13 +150,9 @@ void processActivationPayload(const QByteArray& payload, QQuickWindow* window) {
     if (!args.passwordProvided || args.password.size() < 4 || args.password.size() > 32)
         return;
 
-    QMetaObject::invokeMethod(window, "connectFromCli", Qt::QueuedConnection,
-                              Q_ARG(QVariant, args.host),
-                              Q_ARG(QVariant, args.port),
-                              Q_ARG(QVariant, args.password),
-                              Q_ARG(QVariant, args.relay),
-                              Q_ARG(QVariant, args.id),
-                              Q_ARG(QVariant, args.forceRelay));
+    QMetaObject::invokeMethod(window, "connectFromCli", Qt::QueuedConnection, Q_ARG(QVariant, args.host),
+                              Q_ARG(QVariant, args.port), Q_ARG(QVariant, args.password), Q_ARG(QVariant, args.relay),
+                              Q_ARG(QVariant, args.id), Q_ARG(QVariant, args.forceRelay));
 }
 } // namespace
 
@@ -231,8 +228,9 @@ int main(int argc, char* argv[]) {
     QQmlApplicationEngine engine;
     QWK::registerTypes(&engine);
     engine.addImportPath(QLibraryInfo::path(QLibraryInfo::QmlImportsPath));
-    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
-                     [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    QObject::connect(
+        &engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); },
+        Qt::QueuedConnection);
     engine.setInitialProperties({
         {QStringLiteral("initialHost"), initialHost},
         {QStringLiteral("initialPort"), args.port},

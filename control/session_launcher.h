@@ -66,9 +66,7 @@ public:
         return {};
     }
 
-    QHash<int, QByteArray> roleNames() const override {
-        return {{TargetRole, "target"}, {KeyRole, "skey"}};
-    }
+    QHash<int, QByteArray> roleNames() const override { return {{TargetRole, "target"}, {KeyRole, "skey"}}; }
 
     int count() const { return static_cast<int>(sessions_.size()); }
 
@@ -84,8 +82,7 @@ public:
             }
         }
 
-        QStringList args{QStringLiteral("--password-stdin"),
-                         QStringLiteral("--port"), QString::number(port)};
+        QStringList args{QStringLiteral("--password-stdin"), QStringLiteral("--port"), QString::number(port)};
         if (!deviceId.isEmpty())
             args << QStringLiteral("--id") << deviceId;
         else
@@ -235,16 +232,18 @@ private:
             DWORD pid;
             HWND hwnd = nullptr;
         } ctx{pid};
-        EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
-            DWORD wpid = 0;
-            GetWindowThreadProcessId(hwnd, &wpid);
-            auto* c = reinterpret_cast<Ctx*>(lp);
-            if (wpid == c->pid && IsWindowVisible(hwnd) && GetWindowTextLengthW(hwnd) > 0) {
-                c->hwnd = hwnd;
-                return FALSE;
-            }
-            return TRUE;
-        }, reinterpret_cast<LPARAM>(&ctx));
+        EnumWindows(
+            [](HWND hwnd, LPARAM lp) -> BOOL {
+                DWORD wpid = 0;
+                GetWindowThreadProcessId(hwnd, &wpid);
+                auto* c = reinterpret_cast<Ctx*>(lp);
+                if (wpid == c->pid && IsWindowVisible(hwnd) && GetWindowTextLengthW(hwnd) > 0) {
+                    c->hwnd = hwnd;
+                    return FALSE;
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&ctx));
         s.hwnd = ctx.hwnd;
         return ctx.hwnd;
     }

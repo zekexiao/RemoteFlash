@@ -39,8 +39,7 @@ int runElevatedStart() {
         remoteflash::log::error("elevated start: persisted host configuration is invalid\n");
         return 2;
     }
-    const QString permanent =
-        remoteflash::secret::unprotect(setting("savedPermanentPassword", QString()).toString());
+    const QString permanent = remoteflash::secret::unprotect(setting("savedPermanentPassword", QString()).toString());
 
     QLocalSocket socket;
     socket.connectToServer(QString::fromLatin1(remoteflash::service::kPipeName));

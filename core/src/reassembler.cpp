@@ -139,8 +139,7 @@ void Reassembler::collectNacks(uint64_t nowUs, uint64_t rttUs, std::vector<NackR
         // started (which proves serialization finished) or after a grace
         // period derived from the observed inter-fragment arrival time.
         const bool newerFrameStarted = std::next(it) != slots_.end();
-        const uint64_t serializationGraceUs =
-            std::clamp<uint64_t>(s.arrivalEmaUs * 3 + 2'000, 5'000, 50'000);
+        const uint64_t serializationGraceUs = std::clamp<uint64_t>(s.arrivalEmaUs * 3 + 2'000, 5'000, 50'000);
         const bool tailMayBeLost = newerFrameStarted || nowUs - s.lastFragmentUs >= serializationGraceUs;
 
         NackRequest req;

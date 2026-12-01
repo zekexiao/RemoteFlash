@@ -95,9 +95,12 @@ public:
     }
 
     QHash<int, QByteArray> roleNames() const override {
-        return {{KeyRole, "key"}, {NameRole, "name"}, {RawNameRole, "rawName"}, {TargetRole, "target"}, {IsIdRole, "isId"},
-                {PasswordRole, "password"}, {GroupRole, "group"}, {NoteRole, "note"},
-                {TimeRole, "time"}, {ConnectCountRole, "connectCount"}, {TimesRole, "times"}};
+        return {{KeyRole, "key"},         {NameRole, "name"},
+                {RawNameRole, "rawName"}, {TargetRole, "target"},
+                {IsIdRole, "isId"},       {PasswordRole, "password"},
+                {GroupRole, "group"},     {NoteRole, "note"},
+                {TimeRole, "time"},       {ConnectCountRole, "connectCount"},
+                {TimesRole, "times"}};
     }
 
     int count() const { return static_cast<int>(devices_.size()); }
@@ -167,8 +170,8 @@ public:
         emit countChanged();
     }
 
-    Q_INVOKABLE void addDevice(const QString& name, const QString& target, bool isId,
-                               const QString& password, const QString& group, const QString& note) {
+    Q_INVOKABLE void addDevice(const QString& name, const QString& target, bool isId, const QString& password,
+                               const QString& group, const QString& note) {
         const QString key = makeKey(target, isId);
         for (int i = 0; i < devices_.size(); ++i) {
             if (devices_[i].key == key) {
@@ -312,11 +315,12 @@ signals:
 private:
     // QML bindings calling invokables (groupCount etc.) only re-evaluate
     // when a referenced property changes - bump this on every mutation.
-    void bump() { ++revision_; emit revisionChanged(); }
-
+    void bump() {
+        ++revision_;
+        emit revisionChanged();
+    }
 
 private:
-
     static QString makeKey(const QString& target, bool isId) {
         return (isId ? QStringLiteral("id:") : QStringLiteral("ip:")) + target;
     }

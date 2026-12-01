@@ -92,7 +92,8 @@ private:
     };
 
     Config makeConfig(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                      const QString& permanentPassword, const QString& relay, bool forceRelay, int tempPasswordMode) const;
+                      const QString& permanentPassword, const QString& relay, bool forceRelay,
+                      int tempPasswordMode) const;
     bool launch(const Config& config);
     // Service mode: the host belongs to remoteflash-service.exe, which owns the
     // process and the lifetime. These send the same commands the stdin channel

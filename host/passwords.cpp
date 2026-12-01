@@ -15,10 +15,8 @@ constexpr size_t kTempLength = 6;
 
 const char* tempPasswordModeName(Passwords::TempPasswordMode mode) {
     switch (mode) {
-    case Passwords::TempPasswordMode::AfterUse:
-        return "after-use";
-    case Passwords::TempPasswordMode::Daily:
-        return "daily";
+    case Passwords::TempPasswordMode::AfterUse: return "after-use";
+    case Passwords::TempPasswordMode::Daily: return "daily";
     }
     return "after-use";
 }

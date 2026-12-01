@@ -287,8 +287,8 @@ void onLookup(Server& srv, const uint8_t* data, size_t size, const sockaddr* fro
     auto it = srv.hostsUdp.find(id);
     if (it == srv.hostsUdp.end() || t - it->second.lastSeen > kRegistrationTtl) {
         uint8_t reply[8];
-        relayd::sendTo(srv.socket, reply, remoteflash::relay::writeLookupReply(reply, remoteflash::relay::Status::NotFound),
-                       from);
+        relayd::sendTo(srv.socket, reply,
+                       remoteflash::relay::writeLookupReply(reply, remoteflash::relay::Status::NotFound), from);
         std::printf("udp lookup miss: id %s from %s\n", id.c_str(), endpointText(from).c_str());
         return;
     }
@@ -357,20 +357,11 @@ void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr
         return;
     const auto type = static_cast<remoteflash::relay::Type>(data[4]);
     switch (type) {
-    case remoteflash::relay::Type::Register:
-        onRegister(srv, data, size, from);
-        break;
-    case remoteflash::relay::Type::LookupId:
-        onLookup(srv, data, size, from);
-        break;
-    case remoteflash::relay::Type::ForwarderHello:
-        onForwarderHello(srv, data, size, from);
-        break;
-    case remoteflash::relay::Type::NatProbe:
-        onNatProbe(srv, data, size, from, false);
-        break;
-    default:
-        break;
+    case remoteflash::relay::Type::Register: onRegister(srv, data, size, from); break;
+    case remoteflash::relay::Type::LookupId: onLookup(srv, data, size, from); break;
+    case remoteflash::relay::Type::ForwarderHello: onForwarderHello(srv, data, size, from); break;
+    case remoteflash::relay::Type::NatProbe: onNatProbe(srv, data, size, from, false); break;
+    default: break;
     }
 }
 
@@ -499,8 +490,7 @@ void tcpLookup(Server& srv, TcpStream& conn, const uint8_t* data, size_t size) {
     }
     const auto* fwdIp = reinterpret_cast<const uint8_t*>(&fwd.endpoint.sin_addr);
     const auto* fwdPort = reinterpret_cast<const uint8_t*>(&fwd.endpoint.sin_port);
-    const size_t rn =
-        remoteflash::relay::writeLookupReplyOk(reply, token, fwdIp, fwdPort, it->second.hostKey);
+    const size_t rn = remoteflash::relay::writeLookupReplyOk(reply, token, fwdIp, fwdPort, it->second.hostKey);
     relayd::tcpSend(conn, reply, rn);
     // PairOffer rides the host's registration connection - no NAT mapping to
     // keep open here, the connection itself is the channel.
@@ -528,17 +518,10 @@ void onTcpRecord(TcpStream& conn, const uint8_t* rec, size_t n) {
         return;
     }
     switch (static_cast<remoteflash::relay::Type>(rec[4])) {
-    case remoteflash::relay::Type::Register:
-        tcpRegister(srv, conn, rec, n);
-        break;
-    case remoteflash::relay::Type::LookupId:
-        tcpLookup(srv, conn, rec, n);
-        break;
-    case remoteflash::relay::Type::ForwarderHello:
-        tcpForwarderHello(srv, conn, rec, n);
-        break;
-    default:
-        break;  // anything else (Bind, PeerInfo...) is forwarder-plane noise here
+    case remoteflash::relay::Type::Register: tcpRegister(srv, conn, rec, n); break;
+    case remoteflash::relay::Type::LookupId: tcpLookup(srv, conn, rec, n); break;
+    case remoteflash::relay::Type::ForwarderHello: tcpForwarderHello(srv, conn, rec, n); break;
+    default: break;  // anything else (Bind, PeerInfo...) is forwarder-plane noise here
     }
 }
 

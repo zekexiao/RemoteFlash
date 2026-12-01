@@ -52,15 +52,15 @@ struct HostConfig {
 
     bool sameHostArgs(const HostConfig& o) const {
         return port == o.port && fps == o.fps && bitrateMbps == o.bitrateMbps && codec == o.codec &&
-               monitor == o.monitor && adaptive == o.adaptive && relay == o.relay &&
-               forceRelay == o.forceRelay && tempPasswordMode == o.tempPasswordMode;
+               monitor == o.monitor && adaptive == o.adaptive && relay == o.relay && forceRelay == o.forceRelay &&
+               tempPasswordMode == o.tempPasswordMode;
     }
 };
 
 inline bool validHostConfig(const HostConfig& c) {
-    return c.port > 0 && c.port <= 65535 && c.fps > 0 && c.fps <= 1000 && c.bitrateMbps > 0 &&
-           c.monitor >= 0 && (c.codec == "hevc" || c.codec == "h264") && c.tempPasswordMode >= 0 &&
-           c.tempPasswordMode <= 1 && (!c.forceRelay || !c.relay.empty());
+    return c.port > 0 && c.port <= 65535 && c.fps > 0 && c.fps <= 1000 && c.bitrateMbps > 0 && c.monitor >= 0 &&
+           (c.codec == "hevc" || c.codec == "h264") && c.tempPasswordMode >= 0 && c.tempPasswordMode <= 1 &&
+           (!c.forceRelay || !c.relay.empty());
 }
 
 inline std::string serializeStart(const HostConfig& c) {

@@ -24,8 +24,7 @@ inline constexpr size_t kMaxDatagram = 1400;
 inline constexpr size_t kPacketHeaderSize = 12;
 inline constexpr size_t kVideoHeaderSize = 24;
 inline constexpr size_t kAeadTagSize = 16;
-inline constexpr size_t kMaxVideoPayload =
-    kMaxDatagram - kPacketHeaderSize - kVideoHeaderSize - kAeadTagSize;
+inline constexpr size_t kMaxVideoPayload = kMaxDatagram - kPacketHeaderSize - kVideoHeaderSize - kAeadTagSize;
 inline constexpr size_t kMaxFrameSize = 64u * 1024 * 1024;
 
 enum class Channel : uint8_t { Control = 0, Video = 1, Audio = 2, Input = 3 };
@@ -35,6 +34,7 @@ enum class Codec : uint8_t { H264 = 0, Hevc = 1 };
 // Control channel message types. v3 removes the old bulk Input channel (5):
 // input now runs as the ordered reliable InputOp stream plus a realtime
 // PointerMove datagram, and adds the full-load path probe (13..16).
+// clang-format off
 enum class ControlType : uint8_t {
     Hello = 1, Ping = 2, Pong = 3, Nack = 4, KeyReply = 6, Feedback = 7, CursorPos = 8,
     ReliableChunk = 9, ReliableAck = 10, Bye = 11, PointerMove = 12,
@@ -47,6 +47,7 @@ enum class ReliableApp : uint8_t {
     SessionOpen = 1, AllowUpdate = 2, SessionConfig = 3, FileMeta = 4, FileChunk = 5,
     InputOp = 6, ClipUpdate = 7, ClipResult = 8, FileResult = 9, PasteResult = 10,
 };
+// clang-format on
 
 // Caps and Allow share one bit definition (§3 of PROTOCOL-v3). Caps answer
 // "what can this adapter do at all", Allow answers "what is this session
@@ -101,9 +102,11 @@ inline constexpr size_t kSessionConfigBodySize = 14;
 // InputOp: one ordered reliable stream carrying all discrete input actions
 // ---------------------------------------------------------------------------
 
+// clang-format off
 enum class InputOpKind : uint8_t {
     Key = 1, CommitText = 2, Edit = 3, Button = 4, Wheel = 5, ReleaseAll = 6, Paste = 7,
 };
+// clang-format on
 
 // Edit actions (each executes once; unlike the old key-repeat semantics).
 enum class EditAction : uint8_t { Backspace = 1, Enter = 2, Tab = 3 };
@@ -216,9 +219,15 @@ inline constexpr size_t kFileResultBodySize = 9;
 // header(12) + type(1) + id(8) + padding(1363) + tag(16) = 1400.
 inline constexpr size_t kProbePadding = 1363;
 
-struct ProbeRequestMsg { uint64_t id = 0; };
-struct ProbeSentMsg { uint64_t id = 0; };
-struct ProbeAckMsg { uint64_t id = 0; };
+struct ProbeRequestMsg {
+    uint64_t id = 0;
+};
+struct ProbeSentMsg {
+    uint64_t id = 0;
+};
+struct ProbeAckMsg {
+    uint64_t id = 0;
+};
 
 // ---------------------------------------------------------------------------
 // Core messages (unchanged layout from v2 unless noted)
@@ -309,9 +318,20 @@ struct Feedback {
 // Small shape vocabulary understood by the client's locally rendered cursor.
 // Unknown/custom host cursors fall back to Arrow.
 enum class CursorShape : uint8_t {
-    Arrow = 0, IBeam = 1, Wait = 2, Cross = 3, Hand = 4, No = 5,
-    SizeAll = 6, SizeNS = 7, SizeWE = 8, SizeNWSE = 9, SizeNESW = 10,
-    AppStarting = 11, Help = 12, UpArrow = 13
+    Arrow = 0,
+    IBeam = 1,
+    Wait = 2,
+    Cross = 3,
+    Hand = 4,
+    No = 5,
+    SizeAll = 6,
+    SizeNS = 7,
+    SizeWE = 8,
+    SizeNWSE = 9,
+    SizeNESW = 10,
+    AppStarting = 11,
+    Help = 12,
+    UpArrow = 13
 };
 
 struct CursorPos {
@@ -512,7 +532,9 @@ inline void write(ByteWriter& w, const Pong& m) {
     w.put(m.hostTsUs);
 }
 
-inline Ping readPing(ByteReader& r) { return {r.get<uint64_t>()}; }
+inline Ping readPing(ByteReader& r) {
+    return {r.get<uint64_t>()};
+}
 
 inline Pong readPong(ByteReader& r) {
     Pong m;
@@ -609,19 +631,25 @@ inline void write(ByteWriter& w, const ProbeRequestMsg& m) {
     w.put(static_cast<uint8_t>(ControlType::ProbeRequest));
     w.put(m.id);
 }
-inline ProbeRequestMsg readProbeRequest(ByteReader& r) { return {r.get<uint64_t>()}; }
+inline ProbeRequestMsg readProbeRequest(ByteReader& r) {
+    return {r.get<uint64_t>()};
+}
 
 inline void write(ByteWriter& w, const ProbeSentMsg& m) {
     w.put(static_cast<uint8_t>(ControlType::ProbeSent));
     w.put(m.id);
 }
-inline ProbeSentMsg readProbeSent(ByteReader& r) { return {r.get<uint64_t>()}; }
+inline ProbeSentMsg readProbeSent(ByteReader& r) {
+    return {r.get<uint64_t>()};
+}
 
 inline void write(ByteWriter& w, const ProbeAckMsg& m) {
     w.put(static_cast<uint8_t>(ControlType::ProbeAck));
     w.put(m.id);
 }
-inline ProbeAckMsg readProbeAck(ByteReader& r) { return {r.get<uint64_t>()}; }
+inline ProbeAckMsg readProbeAck(ByteReader& r) {
+    return {r.get<uint64_t>()};
+}
 
 // Full-load probe answer: id plus opaque padding so the encrypted datagram
 // is exactly kMaxDatagram. Padding bytes are unspecified; readers must not
@@ -721,7 +749,7 @@ inline void buildInputOpHeader(ByteWriter& w, const AllowAuth& auth, uint64_t se
 }
 
 inline size_t buildInputOpKey(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, uint16_t page,
-                             uint16_t usage, uint8_t down) {
+                              uint16_t usage, uint8_t down) {
     ByteWriter w(out);
     buildInputOpHeader(w, auth, seq, InputOpKind::Key);
     w.put(page);
@@ -838,8 +866,7 @@ inline bool parseInputOp(std::span<const uint8_t> msg, InputOpMsg& out) {
         out.pointerSeq = r.get<uint64_t>();
         return r.ok() && r.rest().empty();
     }
-    case InputOpKind::ReleaseAll:
-        return body == 0;
+    case InputOpKind::ReleaseAll: return body == 0;
     case InputOpKind::Paste: {
         if (body != 8)
             return false;
@@ -876,7 +903,8 @@ inline bool parseClipUpdate(std::span<const uint8_t> msg, ClipUpdateMsg& out) {
     out.clock = r.get<uint64_t>();
     out.mode = r.get<uint8_t>();
     out.data = r.rest();
-    if (!r.ok() || (out.mode != static_cast<uint8_t>(ClipMode::Text) && out.mode != static_cast<uint8_t>(ClipMode::Clear)))
+    if (!r.ok() ||
+        (out.mode != static_cast<uint8_t>(ClipMode::Text) && out.mode != static_cast<uint8_t>(ClipMode::Clear)))
         return false;
     if (out.mode == static_cast<uint8_t>(ClipMode::Clear) && !out.data.empty())
         return false;

@@ -102,9 +102,8 @@ void clipboardThread(ClipboardState& clip) {
             lastSeq = GetClipboardSequenceNumber();
             std::lock_guard lk(clip.m);
             if (status == static_cast<uint8_t>(remoteflash::ClipStatus::Applied)) {
-                clip.lastKnown = item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Text)
-                                     ? item.utf8
-                                     : std::string();
+                clip.lastKnown =
+                    item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Text) ? item.utf8 : std::string();
                 clip.appliedClock = item.clock;
                 clip.appliedOrigin = remoteflash::ClipOrigin::Client;
                 clip.appliedLocalGen = clip.localGen;

@@ -178,9 +178,7 @@ void injectInputOp(const InputOpMsg& op, const RECT& mon) {
     case InputOpKind::CommitText:
         typeUnicode(std::string(reinterpret_cast<const char*>(op.text.data()), op.text.size()));
         return;
-    case InputOpKind::Edit:
-        editKey(op.action);
-        return;
+    case InputOpKind::Edit: editKey(op.action); return;
     case InputOpKind::Button:
         moveAbsolute(op.x, op.y, mon);
         g_inpMoves++;
@@ -191,12 +189,8 @@ void injectInputOp(const InputOpMsg& op, const RECT& mon) {
         g_inpMoves++;
         wheel(op.dx, op.dy);
         return;
-    case InputOpKind::ReleaseAll:
-        injectReleaseAllHeld();
-        return;
-    case InputOpKind::Paste:
-        injectPasteShortcut();
-        return;
+    case InputOpKind::ReleaseAll: injectReleaseAllHeld(); return;
+    case InputOpKind::Paste: injectPasteShortcut(); return;
     }
 }
 

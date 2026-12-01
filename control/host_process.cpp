@@ -217,9 +217,11 @@ HostProcess::Config HostProcess::makeConfig(int port, int fps, int bitrateMbps, 
 }
 
 bool HostProcess::launch(const Config& c) {
-    const bool passwordValid = c.permanentPassword.isEmpty() || (c.permanentPassword.size() >= 4 && c.permanentPassword.size() <= 32);
-    if (c.port <= 0 || c.port > 65535 || c.fps <= 0 || c.fps > 1000 || c.bitrateMbps <= 0 || c.monitor < 0 || !passwordValid ||
-        (c.codec != QStringLiteral("hevc") && c.codec != QStringLiteral("h264")) || c.tempPasswordMode < 0 || c.tempPasswordMode > 1) {
+    const bool passwordValid =
+        c.permanentPassword.isEmpty() || (c.permanentPassword.size() >= 4 && c.permanentPassword.size() <= 32);
+    if (c.port <= 0 || c.port > 65535 || c.fps <= 0 || c.fps > 1000 || c.bitrateMbps <= 0 || c.monitor < 0 ||
+        !passwordValid || (c.codec != QStringLiteral("hevc") && c.codec != QStringLiteral("h264")) ||
+        c.tempPasswordMode < 0 || c.tempPasswordMode > 1) {
         appendLog(QStringLiteral("[界面] 参数无效，未启动后台"));
         setStatusText(QStringLiteral("参数无效"));
         return false;
@@ -232,9 +234,10 @@ bool HostProcess::launch(const Config& c) {
         return false;
     }
 
-    QStringList args{QStringLiteral("--port"), QString::number(c.port), QStringLiteral("--fps"), QString::number(c.fps),
-                     QStringLiteral("--bitrate"), QString::number(c.bitrateMbps), QStringLiteral("--codec"), c.codec,
-                     QStringLiteral("--monitor"), QString::number(c.monitor)};
+    QStringList args{
+        QStringLiteral("--port"),    QString::number(c.port),        QStringLiteral("--fps"),   QString::number(c.fps),
+        QStringLiteral("--bitrate"), QString::number(c.bitrateMbps), QStringLiteral("--codec"), c.codec,
+        QStringLiteral("--monitor"), QString::number(c.monitor)};
     if (!c.adaptive)
         args << QStringLiteral("--no-adaptive");
     args << QStringLiteral("--temp-password-mode")
@@ -446,8 +449,7 @@ void HostProcess::setPermanentPasswordLive(const QString& password) {
     permanentPassword_ = password;
     config_.permanentPassword = password;
     if (serviceMode_ && service_->connected()) {
-        sendServiceCommand(password.isEmpty() ? QStringLiteral("permanent")
-                                              : QStringLiteral("permanent ") + password);
+        sendServiceCommand(password.isEmpty() ? QStringLiteral("permanent") : QStringLiteral("permanent ") + password);
         return;
     }
     if (process_.state() == QProcess::NotRunning)

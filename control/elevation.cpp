@@ -19,9 +19,8 @@ bool isElevated() {
         return false;
     TOKEN_ELEVATION elevation{};
     DWORD size = sizeof(elevation);
-    const bool elevated =
-        GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) &&
-        elevation.TokenIsElevated != 0;
+    const bool elevated = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) &&
+                          elevation.TokenIsElevated != 0;
     CloseHandle(token);
     return elevated;
 #else
@@ -43,8 +42,7 @@ bool runElevated(const QStringList& arguments) {
     // ShellExecuteW waits for the consent UI; a cancelled prompt returns an
     // error code <= 32 instead of launching the process.
     const HINSTANCE result =
-        ShellExecuteW(nullptr, L"runas", exeW.c_str(), argsW.empty() ? nullptr : argsW.c_str(), nullptr,
-                      SW_SHOWNORMAL);
+        ShellExecuteW(nullptr, L"runas", exeW.c_str(), argsW.empty() ? nullptr : argsW.c_str(), nullptr, SW_SHOWNORMAL);
     return reinterpret_cast<INT_PTR>(result) > 32;
 #else
     (void)arguments;

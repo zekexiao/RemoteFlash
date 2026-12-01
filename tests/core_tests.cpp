@@ -31,12 +31,12 @@ using namespace remoteflash;
 
 static int g_failures = 0;
 
-#define CHECK(cond)                                                      \
-    do {                                                                 \
-        if (!(cond)) {                                                   \
-            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);  \
-            ++g_failures;                                                \
-        }                                                                \
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            ++g_failures;                                               \
+        }                                                               \
     } while (0)
 
 using Datagram = std::vector<uint8_t>;
@@ -48,7 +48,8 @@ static std::vector<uint8_t> makeData(size_t n, uint8_t seed) {
     return d;
 }
 
-static std::vector<Datagram> packetize(uint32_t id, FrameType type, const std::vector<uint8_t>& data, std::atomic<uint64_t>& seq) {
+static std::vector<Datagram> packetize(uint32_t id, FrameType type, const std::vector<uint8_t>& data,
+                                       std::atomic<uint64_t>& seq) {
     std::vector<Datagram> out;
     const bool ok = packetizeFrame({id, type, Codec::Hevc, 1000 + id}, data, 7, seq,
                                    [&](std::span<const uint8_t> d) { out.emplace_back(d.begin(), d.end()); });
@@ -452,7 +453,6 @@ static void testUdpLoopback() {
     CHECK(nowUs() - t0 < 1'000'000);
 }
 
-
 static void testUvSocket() {
     // Loopback echo through the threaded libuv transport, including a
     // cross-thread send and a clean close.
@@ -506,8 +506,7 @@ static void testFeedbackRoundTrip() {
     CHECK(out.framesLost == 2 && out.rttUs == 111'000 && out.latencyUs == 142'000);
 }
 
-static void testCursorRoundTrip()
-{
+static void testCursorRoundTrip() {
     CursorPos in{12345, 54321, 1, static_cast<uint8_t>(CursorShape::IBeam)};
     uint8_t msg[16];
     ByteWriter w(msg);
@@ -940,13 +939,20 @@ static void testAuthLimiter() {
     uint32_t seen[8] = {};
     for (int i = 5; i < 35; ++i) {
         const uint32_t secs = limiter.onFailure(ip, t0 + 2'000'000 + i);
-        if (i == 5) seen[0] = secs;
-        if (i == 9) seen[1] = secs;
-        if (i == 14) seen[2] = secs;
-        if (i == 19) seen[3] = secs;
-        if (i == 24) seen[4] = secs;
-        if (i == 29) seen[5] = secs;
-        if (i == 34) seen[6] = secs;
+        if (i == 5)
+            seen[0] = secs;
+        if (i == 9)
+            seen[1] = secs;
+        if (i == 14)
+            seen[2] = secs;
+        if (i == 19)
+            seen[3] = secs;
+        if (i == 24)
+            seen[4] = secs;
+        if (i == 29)
+            seen[5] = secs;
+        if (i == 34)
+            seen[6] = secs;
     }
     CHECK(seen[0] == 1 && seen[1] == 2 && seen[2] == 4 && seen[3] == 8);
     CHECK(seen[4] == 16 && seen[5] == 30 && seen[6] == 30);
@@ -991,8 +997,6 @@ static void testAuthLimiter() {
     CHECK(blockedHello.allowHello(ip, t0 + 1'000'010));
 }
 
-
-
 // ---------------------------------------------------------------------------
 // v3: TCP record framing
 // ---------------------------------------------------------------------------
@@ -1017,9 +1021,8 @@ static void testRecordFraming() {
     stream.insert(stream.end(), framed, framed + 10);  // partial trailer
     std::vector<std::vector<uint8_t>> got;
     RecordFrameDecoder dec;
-    CHECK(dec.feed(stream.data(), stream.size(), [&](const uint8_t* rec, size_t n) {
-        got.emplace_back(rec, rec + n);
-    }));
+    CHECK(
+        dec.feed(stream.data(), stream.size(), [&](const uint8_t* rec, size_t n) { got.emplace_back(rec, rec + n); }));
     CHECK(got.size() == 2);
     CHECK(got[0] == body && got[1] == body);
     CHECK(dec.leftover() == 10);
@@ -1310,60 +1313,68 @@ static void testV3InputPipeline() {
     std::vector<std::vector<uint8_t>> executed;
     auto mk = [&](uint8_t t) { return std::vector<uint8_t>{t}; };
     // In-order execution.
-    CHECK(pipe.push(1, mk(11), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
-                     executed));
+    CHECK(pipe.push(
+        1, mk(11), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+        executed));
     CHECK(executed.size() == 1 && executed[0][0] == 11);
     // Out-of-order buffering then gap fill.
-    CHECK(pipe.push(3, mk(33), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
-                     executed));
+    CHECK(pipe.push(
+        3, mk(33), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+        executed));
     CHECK(executed.size() == 1 && pipe.buffered() == 1);
     CHECK(pipe.nextSeq() == 2);
-    CHECK(pipe.push(2, mk(22), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
-                     executed));
+    CHECK(pipe.push(
+        2, mk(22), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+        executed));
     CHECK(executed.size() == 3);  // 2 then 3 released in order
     CHECK(pipe.nextSeq() == 4 && pipe.buffered() == 0);
     // Duplicate seq ignored.
-    CHECK(pipe.push(2, mk(99), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
-                     executed));
+    CHECK(pipe.push(
+        2, mk(99), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+        executed));
     CHECK(executed.size() == 3);
     // Wait stalls the head; a later gate pass (after the AllowUpdate lands)
     // executes it via tick.
-    CHECK(pipe.push(4, mk(44), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; },
-                     executed));
+    CHECK(pipe.push(
+        4, mk(44), 1000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; }, executed));
     CHECK(executed.size() == 3 && pipe.nextSeq() == 4);
     bool fatal = false;
-    pipe.tick(1500, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; }, executed,
-              fatal);
+    pipe.tick(
+        1500, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; }, executed, fatal);
     CHECK(executed.size() == 4 && !fatal);
     // Stale ops consume seq without executing.
-    CHECK(pipe.push(5, mk(55), 1500, [](uint64_t, const std::vector<uint8_t>&) {
-        return InputPipeline::Verdict::ConsumeStale;
-    }, executed));
+    CHECK(pipe.push(
+        5, mk(55), 1500, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::ConsumeStale; },
+        executed));
     CHECK(executed.size() == 4 && pipe.nextSeq() == 6);  // consumed without executing
 
     // 5 s stall is fatal.
-    CHECK(pipe.push(7, mk(77), 2000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; },
-                     executed));
-    pipe.tick(2000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; }, executed, fatal);
+    CHECK(pipe.push(
+        7, mk(77), 2000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; }, executed));
+    pipe.tick(
+        2000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; }, executed, fatal);
     CHECK(!fatal);
-    pipe.tick(7'000'100, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; }, executed,
-              fatal);
+    pipe.tick(
+        7'000'100, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; }, executed, fatal);
     CHECK(fatal && pipe.nextSeq() == 1);  // reset for the next activation
 
     // Gap expiry: hole at seq 6..8 while 9 waits.
     fatal = false;
-    CHECK(pipe.push(9, mk(99), 8'000'000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
-                     executed));
-    pipe.tick(13'000'100, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
-              executed, fatal);
+    CHECK(pipe.push(
+        9, mk(99), 8'000'000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+        executed));
+    pipe.tick(
+        13'000'100, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; }, executed,
+        fatal);
     CHECK(fatal);
 
     // Entry budget: 65 buffered ops overflow.
     std::vector<uint8_t> big = mk(1);
     bool ok = true;
     for (uint64_t i = 2; i <= 66 && ok; ++i)
-        ok = pipe.push(i, big, 20'000'000,
-                       [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; }, executed);
+        ok = pipe.push(
+            i, big, 20'000'000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Execute; },
+            executed);
     CHECK(!ok);
 }
 

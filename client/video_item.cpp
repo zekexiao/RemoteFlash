@@ -77,8 +77,8 @@ protected:
         if (auto f = decoder_->frames.take()) {
             frame_ = std::move(*f);
             ++client_->stats.framesRendered;
-            const int64_t latency =
-                static_cast<int64_t>(remoteflash::nowUs()) - static_cast<int64_t>(client_->toLocalUs(frame_->captureTsUs));
+            const int64_t latency = static_cast<int64_t>(remoteflash::nowUs()) -
+                                    static_cast<int64_t>(client_->toLocalUs(frame_->captureTsUs));
             client_->stats.renderLatencyUs += static_cast<uint64_t>(std::max<int64_t>(latency, 0));
         }
     }
@@ -348,7 +348,8 @@ void VideoItem::pollFileTransfer() {
     const bool active = !name.isEmpty();
     const double progress = total > 0 ? static_cast<double>(done) / static_cast<double>(total) : 0.0;
     const int queued = static_cast<int>(client_->fileQueueCount.load());
-    if (active != fileActive_ || name != fileName_ || std::abs(progress - fileProgress_) > 0.001 || queued != fileQueued_) {
+    if (active != fileActive_ || name != fileName_ || std::abs(progress - fileProgress_) > 0.001 ||
+        queued != fileQueued_) {
         fileActive_ = active;
         fileName_ = name;
         fileProgress_ = progress;
@@ -463,8 +464,8 @@ void VideoItem::restart() {
         return;
     // Runs on the decode thread; update() must be called on the GUI thread.
     const auto onFrame = [this] { QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection); };
-    if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), password_.toStdString(),
-                   relay_.toStdString(), remoteId_.toStdString(), forceRelay_)) {
+    if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), password_.toStdString(), relay_.toStdString(),
+                       remoteId_.toStdString(), forceRelay_)) {
         decoder_->start(onFrame);
         statsTimer_.start();
         cursorTimer_.start();
@@ -495,8 +496,10 @@ void VideoItem::updateStats() {
         emit streamStatsChanged();
     }
 
-    statsText_ = QStringLiteral("decoded %1 fps | rendered %2 fps | %3 Mbps | decode %4 ms\n"
-                                "capture->decoded %5 ms | capture->render %6 ms | rtt %7 ms | lost packets %8 | lost frames %9 | nacks %10 | backlog drops %11")
+    statsText_ = QStringLiteral(
+                     "decoded %1 fps | rendered %2 fps | %3 Mbps | decode %4 ms\n"
+                     "capture->decoded %5 ms | capture->render %6 ms | rtt %7 ms | lost packets %8 | lost frames %9 | "
+                     "nacks %10 | backlog drops %11")
                      .arg(decoded)
                      .arg(rendered)
                      .arg(mbps, 0, 'f', 1)
@@ -512,8 +515,7 @@ void VideoItem::updateStats() {
     while (auto paste = client_->fetchPasteResult()) {
         if (paste->status != remoteflash::PasteStatus::Committed)
             remoteflash::log::warn("clipboard: paste op %llu failed (status %u)\n",
-                                   static_cast<unsigned long long>(paste->seq),
-                                   static_cast<unsigned>(paste->status));
+                                   static_cast<unsigned long long>(paste->seq), static_cast<unsigned>(paste->status));
     }
     while (auto result = client_->fetchClipResult()) {
         if (result->status != static_cast<uint8_t>(remoteflash::ClipStatus::Applied))

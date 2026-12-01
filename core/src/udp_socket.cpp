@@ -40,7 +40,9 @@ sockaddr_in toSockaddr(const Endpoint& e) {
 
 }  // namespace
 
-UdpSocket::~UdpSocket() { close(); }
+UdpSocket::~UdpSocket() {
+    close();
+}
 
 bool UdpSocket::open(uint16_t bindPort, int bufferBytes) {
     ensureNetInit();

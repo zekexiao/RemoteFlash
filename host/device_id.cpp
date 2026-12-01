@@ -40,8 +40,7 @@ bool loadOrCreateIdentityKey(uint8_t pk[32], uint8_t sk[64]) {
             std::memcpy(sk, buf + 32, 64);
             uint8_t signature[kIdentitySignatureSize];
             constexpr uint8_t validationMessage[] = {'r', 'e', 'm', 'o', 't', 'e', 'f', 'l', 'a', 's', 'h'};
-            return identitySign(signature, validationMessage, sk) &&
-                   identityVerify(signature, validationMessage, pk);
+            return identitySign(signature, validationMessage, sk) && identityVerify(signature, validationMessage, pk);
         }
         return false;
     }
@@ -105,4 +104,3 @@ std::string loadOrCreateDeviceId() {
 // clipboard interaction) and the network thread (which owns the reliable
 // transport). Texts on the wire are UTF-8; lastKnown echoes are suppressed by
 // content comparison, which covers both directions with one mechanism.
-

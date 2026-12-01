@@ -121,8 +121,6 @@ bool parseArgs(int argc, char** argv, Options& o) {
     return o.fps > 0 && o.fps <= 1000 && o.bitrateMbps > 0 && o.port != 0;
 }
 
-
-
 struct HostPipeline {
     const Options& opt;
     UvSocket& sock;
@@ -172,9 +170,8 @@ struct HostPipeline {
     }
 
     HostPipeline(const Options& options, std::unique_ptr<FrameSource> capture_,
-                 std::unique_ptr<PixelConverter> converter_, std::unique_ptr<VideoEncoder> encoder_,
-                 UvSocket& sock_, ClientState& state_, SendStore& store_, uint16_t session_,
-                 std::atomic<uint64_t>& videoSeq_)
+                 std::unique_ptr<PixelConverter> converter_, std::unique_ptr<VideoEncoder> encoder_, UvSocket& sock_,
+                 ClientState& state_, SendStore& store_, uint16_t session_, std::atomic<uint64_t>& videoSeq_)
         : opt(options),
           sock(sock_),
           state(state_),
@@ -265,9 +262,10 @@ struct HostPipeline {
                 targetBitrate = newBitrate;
                 targetFps = newFps;
                 frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
-                remoteflash::log::info("adapt target: %.1f Mbps @ %d fps (loss %.1f%%, frames lost %u, rtt %.1f ms, latency %.1f ms)\n",
-                            static_cast<double>(targetBitrate) / 1e6, targetFps, lossPct, sample.framesLost,
-                            sample.rttUs / 1000.0, sample.latencyUs / 1000.0);
+                remoteflash::log::info(
+                    "adapt target: %.1f Mbps @ %d fps (loss %.1f%%, frames lost %u, rtt %.1f ms, latency %.1f ms)\n",
+                    static_cast<double>(targetBitrate) / 1e6, targetFps, lossPct, sample.framesLost,
+                    sample.rttUs / 1000.0, sample.latencyUs / 1000.0);
             }
         }
         // Client caps clamp whatever the adaptive controller (or the static
@@ -285,7 +283,6 @@ struct HostPipeline {
                 frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
             }
         }
-
     }
 
     bool consumeKeyRequest(uint64_t ts) {
@@ -296,7 +293,6 @@ struct HostPipeline {
             return false;
         lastKeyProducedUs = ts;
         return true;
-
     }
 
     bool reinitEncoder() {
@@ -309,17 +305,16 @@ struct HostPipeline {
         EncoderConfig cfg = encoderCfg;
         cfg.bitrate = static_cast<int64_t>(targetBitrate);
         cfg.fps = targetFps;
-        if (!converter->initialize(*capture, cfg.width, cfg.height, cfg.fps) ||
-            !encoder->initialize(*capture, cfg))
+        if (!converter->initialize(*capture, cfg.width, cfg.height, cfg.fps) || !encoder->initialize(*capture, cfg))
             return false;
         encoderCfg = cfg;
         encoderBitrate = targetBitrate;
         encoderFps = targetFps;
         lastEncoderReinitUs = nowUs();
         pendingKey = true;
-        remoteflash::log::info("encoder adapted: %.1f Mbps @ %d fps\n", static_cast<double>(targetBitrate) / 1e6, targetFps);
+        remoteflash::log::info("encoder adapted: %.1f Mbps @ %d fps\n", static_cast<double>(targetBitrate) / 1e6,
+                               targetFps);
         return true;
-
     }
 
     bool adaptEncoder() {
@@ -330,9 +325,11 @@ struct HostPipeline {
                 // the keyframe churn of a full encoder reopen.
                 encoderBitrate = targetBitrate;
                 lastEncoderReinitUs = now;
-                remoteflash::log::info("encoder bitrate adapted: %.1f Mbps\n", static_cast<double>(targetBitrate) / 1e6);
+                remoteflash::log::info("encoder bitrate adapted: %.1f Mbps\n",
+                                       static_cast<double>(targetBitrate) / 1e6);
             }
-            const uint64_t diff = targetBitrate > encoderBitrate ? targetBitrate - encoderBitrate : encoderBitrate - targetBitrate;
+            const uint64_t diff =
+                targetBitrate > encoderBitrate ? targetBitrate - encoderBitrate : encoderBitrate - targetBitrate;
             const bool significant = targetFps != encoderFps || diff > std::max<uint64_t>(250'000, encoderBitrate / 10);
             const bool downward = targetBitrate < encoderBitrate;
             const uint64_t sinceReinit = now - lastEncoderReinitUs;
@@ -362,7 +359,7 @@ struct HostPipeline {
                 const uint8_t wantCur = encoderCfg.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
                 if (!(caps & wantCur)) {
                     remoteflash::log::error("client cannot decode %s, renegotiating codec\n",
-                                 encoderCfg.codec == Codec::Hevc ? "hevc" : "h264");
+                                            encoderCfg.codec == Codec::Hevc ? "hevc" : "h264");
                     pipelineReady = false;
                     return false;
                 }
@@ -422,8 +419,9 @@ struct HostPipeline {
             encoderFps = targetFps;
             lastEncoderReinitUs = nowUs();
             remoteflash::log::event("state", "streaming");
-            remoteflash::log::info("streaming %dx%d @ %d fps, %.1f Mbps (cap %d Mbps), %s\n", cfg.width, cfg.height, cfg.fps,
-                        static_cast<double>(targetBitrate) / 1e6, opt.bitrateMbps, encoder->name().c_str());
+            remoteflash::log::info("streaming %dx%d @ %d fps, %.1f Mbps (cap %d Mbps), %s\n", cfg.width, cfg.height,
+                                   cfg.fps, static_cast<double>(targetBitrate) / 1e6, opt.bitrateMbps,
+                                   encoder->name().c_str());
             pipelineReady = true;
             pendingKey = true;
         }
@@ -470,7 +468,6 @@ struct HostPipeline {
         statBytes += data.size();
         hostBytesSinceFeedback += data.size();
         statEncodeUs += lastSendUs - captureTsUs;
-
     }
 
     void captureAndSubmit() {
@@ -511,12 +508,9 @@ struct HostPipeline {
                 }
                 break;
             case CaptureStatus::DeviceLost:
-            case CaptureStatus::Error:
-                pipelineReady = false;
-                break;
+            case CaptureStatus::Error: pipelineReady = false; break;
             }
         }
-
     }
 
     void drainEncoder(const VideoSink& sink, const CryptoKey& clientTxKey) {
@@ -531,22 +525,23 @@ struct HostPipeline {
         if (const uint64_t now = nowUs(); now - statStartUs >= 1'000'000) {
             if (statFrames) {
                 const double secs = static_cast<double>(now - statStartUs) / 1e6;
-                remoteflash::log::info("fps %.1f  %.1f Mbps  adapt %.1f Mbps @ %d fps  convert %.2f ms  capture->sent %.2f ms  send failures %llu  rtx %llu unk %llu  inp mov/btn/key %llu/%llu/%llu\n", static_cast<double>(statFrames) / secs,
-                            static_cast<double>(statBytes) * 8 / 1e6 / secs,
-                            static_cast<double>(targetBitrate) / 1e6, targetFps,
-                            static_cast<double>(statConvertUs) / 1000.0 / static_cast<double>(statFrames),
-                            static_cast<double>(statEncodeUs) / 1000.0 / static_cast<double>(statFrames),
-                            static_cast<unsigned long long>(statSendFailures),
-                            static_cast<unsigned long long>(storePtr->retransmits.exchange(0)),
-                            static_cast<unsigned long long>(storePtr->nacksUnknownFrame.exchange(0)),
-                            static_cast<unsigned long long>(g_inpMoves.exchange(0)),
-                            static_cast<unsigned long long>(g_inpButtons.exchange(0)),
-                            static_cast<unsigned long long>(g_inpKeys.exchange(0)));
+                remoteflash::log::info(
+                    "fps %.1f  %.1f Mbps  adapt %.1f Mbps @ %d fps  convert %.2f ms  capture->sent %.2f ms  send "
+                    "failures %llu  rtx %llu unk %llu  inp mov/btn/key %llu/%llu/%llu\n",
+                    static_cast<double>(statFrames) / secs, static_cast<double>(statBytes) * 8 / 1e6 / secs,
+                    static_cast<double>(targetBitrate) / 1e6, targetFps,
+                    static_cast<double>(statConvertUs) / 1000.0 / static_cast<double>(statFrames),
+                    static_cast<double>(statEncodeUs) / 1000.0 / static_cast<double>(statFrames),
+                    static_cast<unsigned long long>(statSendFailures),
+                    static_cast<unsigned long long>(storePtr->retransmits.exchange(0)),
+                    static_cast<unsigned long long>(storePtr->nacksUnknownFrame.exchange(0)),
+                    static_cast<unsigned long long>(g_inpMoves.exchange(0)),
+                    static_cast<unsigned long long>(g_inpButtons.exchange(0)),
+                    static_cast<unsigned long long>(g_inpKeys.exchange(0)));
             }
             statFrames = statBytes = statEncodeUs = statConvertUs = 0;
             statStartUs = now;
         }
-
     }
 };
 
@@ -555,7 +550,10 @@ struct HostPipeline {
 int main(int argc, char** argv) {
     Options opt;
     if (!parseArgs(argc, argv, opt)) {
-        remoteflash::log::error("usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] [--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] [--relay host[:port]] [--state-dir dir] [--force-relay] [--no-adaptive]\n");
+        remoteflash::log::error(
+            "usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] "
+            "[--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] "
+            "[--relay host[:port]] [--state-dir dir] [--force-relay] [--no-adaptive]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -617,7 +615,8 @@ int main(int argc, char** argv) {
                 const auto mode = line == "tempmode daily" ? Passwords::TempPasswordMode::Daily
                                                            : Passwords::TempPasswordMode::AfterUse;
                 passwords.setTempPasswordMode(mode);
-                remoteflash::log::info("temporary password mode: %s\n", mode == Passwords::TempPasswordMode::Daily ? "daily" : "after-use");
+                remoteflash::log::info("temporary password mode: %s\n",
+                                       mode == Passwords::TempPasswordMode::Daily ? "daily" : "after-use");
             }
         };
         std::string pending;
@@ -695,12 +694,12 @@ int main(int argc, char** argv) {
     std::atomic<uint64_t> videoSeq{0};
     const DisplayBounds bounds = media.capture->format().bounds;
     const RECT monitorRect{bounds.left, bounds.top, bounds.right, bounds.bottom};
-    std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session, std::ref(videoSeq),
-                    monitorRect, std::ref(passwords), relayEp, deviceId, opt.forceRelay, std::ref(clipState),
-                    std::cref(identity));
+    std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session,
+                    std::ref(videoSeq), monitorRect, std::ref(passwords), relayEp, deviceId, opt.forceRelay,
+                    std::ref(clipState), std::cref(identity));
 
-    HostPipeline pipeline(opt, std::move(media.capture), std::move(media.converter), std::move(media.encoder),
-                          sock, state, store, session, videoSeq);
+    HostPipeline pipeline(opt, std::move(media.capture), std::move(media.converter), std::move(media.encoder), sock,
+                          state, store, session, videoSeq);
     pipeline.run();
 
     pipeline.lastFrame.reset();

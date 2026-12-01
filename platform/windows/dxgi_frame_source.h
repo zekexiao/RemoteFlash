@@ -13,8 +13,7 @@ namespace remoteflash::media::windows {
 
 class D3d11Frame final : public Frame {
 public:
-    explicit D3d11Frame(Microsoft::WRL::ComPtr<ID3D11Texture2D> texture)
-        : texture_(std::move(texture)) {}
+    explicit D3d11Frame(Microsoft::WRL::ComPtr<ID3D11Texture2D> texture) : texture_(std::move(texture)) {}
     void* nativeHandle() noexcept override { return texture_.Get(); }
 
 private:

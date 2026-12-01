@@ -30,7 +30,7 @@ public:
                 const QByteArray data = dg.data();
                 if (data.size() >= static_cast<int>(remoteflash::relay::kLookupReplySize) &&
                     remoteflash::relay::isControl(reinterpret_cast<const uint8_t*>(data.constData()),
-                                         static_cast<size_t>(data.size())) &&
+                                                  static_cast<size_t>(data.size())) &&
                     static_cast<remoteflash::relay::Type>(data[4]) == remoteflash::relay::Type::LookupReply) {
                     lastReplyMs_ = QDateTime::currentMSecsSinceEpoch();
                     setState(2);

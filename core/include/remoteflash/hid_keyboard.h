@@ -22,6 +22,7 @@ struct HidScanMap {
     uint8_t ext;  // 0 or 0xE0
 };
 
+// clang-format off
 inline constexpr HidScanMap kHidKeyboardMap[] = {
     // letters
     {0x04, 0x1E, 0}, {0x05, 0x30, 0}, {0x06, 0x2E, 0}, {0x07, 0x20, 0}, {0x08, 0x12, 0},
@@ -92,6 +93,7 @@ inline constexpr HidScanMap kHidKeyboardMap[] = {
     {0xE6, 0x38, 0xE0},  // Right Alt
     {0xE7, 0x5B, 0xE0},  // Right GUI
 };
+// clang-format on
 
 inline std::optional<HidScanMap> hidUsageToScan(uint16_t usage) {
     for (const auto& m : kHidKeyboardMap)

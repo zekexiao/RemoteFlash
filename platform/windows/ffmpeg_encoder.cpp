@@ -35,11 +35,17 @@ void logAvError(const char* what, int err) {
 }  // namespace
 
 FfmpegFrame::FfmpegFrame() : frame_(av_frame_alloc()) {}
-FfmpegFrame::~FfmpegFrame() { av_frame_free(&frame_); }
+FfmpegFrame::~FfmpegFrame() {
+    av_frame_free(&frame_);
+}
 // The D3D11 converter needs the texture, not the owning AVFrame wrapper.
-void* FfmpegFrame::nativeHandle() noexcept { return frame_ ? frame_->data[0] : nullptr; }
+void* FfmpegFrame::nativeHandle() noexcept {
+    return frame_ ? frame_->data[0] : nullptr;
+}
 
-FfmpegEncoder::~FfmpegEncoder() { close(); }
+FfmpegEncoder::~FfmpegEncoder() {
+    close();
+}
 
 void FfmpegEncoder::close() {
     avcodec_free_context(&ctx_);

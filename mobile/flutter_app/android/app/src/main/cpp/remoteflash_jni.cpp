@@ -24,12 +24,13 @@ JNIEXPORT jlong JNICALL Java_com_remoteflash_remoteflash_1flutter_NativeBridge_c
     return reinterpret_cast<jlong>(rf_create());
 }
 
-JNIEXPORT void JNICALL Java_com_remoteflash_remoteflash_1flutter_NativeBridge_destroySession(JNIEnv*, jobject, jlong handle) {
+JNIEXPORT void JNICALL Java_com_remoteflash_remoteflash_1flutter_NativeBridge_destroySession(JNIEnv*, jobject,
+                                                                                             jlong handle) {
     rf_destroy(reinterpret_cast<void*>(handle));
 }
 
 JNIEXPORT void JNICALL Java_com_remoteflash_remoteflash_1flutter_NativeBridge_setSurface(JNIEnv* env, jclass, jlong h,
-                                                                            jobject surface) {
+                                                                                         jobject surface) {
     auto s = acquireSession(reinterpret_cast<void*>(h));
     if (!s)
         return;

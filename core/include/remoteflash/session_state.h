@@ -117,8 +117,7 @@ class HostActivationSlot {
 public:
     ActivationVerdict tryActivate(uint64_t candidateId, std::span<const uint8_t> request) {
         if (!free_ && candidateId == owner_) {
-            if (request_.size() == request.size() &&
-                std::equal(request.begin(), request.end(), request_.begin()))
+            if (request_.size() == request.size() && std::equal(request.begin(), request.end(), request_.begin()))
                 return ActivationVerdict::Replay;
             return ActivationVerdict::Error;
         }

@@ -52,9 +52,13 @@ AVPixelFormat getFormat(AVCodecContext* c, const AVPixelFormat* fmts) {
 
 }  // namespace
 
-DecodedFrame::~DecodedFrame() { av_frame_free(&frame); }
+DecodedFrame::~DecodedFrame() {
+    av_frame_free(&frame);
+}
 
-VideoDecoder::~VideoDecoder() { close(); }
+VideoDecoder::~VideoDecoder() {
+    close();
+}
 
 void VideoDecoder::close() {
     avcodec_free_context(&ctx_);

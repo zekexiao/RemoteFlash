@@ -451,8 +451,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         if (identity.valid) {
             uint8_t transcript[kHandshakeTranscriptSize];
             buildHandshakeTranscript(transcript, reply);
-            reply.hasSignature =
-                identitySign(reply.signature.data(), {transcript, sizeof(transcript)}, identity.sk);
+            reply.hasSignature = identitySign(reply.signature.data(), {transcript, sizeof(transcript)}, identity.sk);
         }
         sendMessage(p, reply, false);
         updateHelloMeta(p, h);
@@ -510,8 +509,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
     if (identity.valid) {
         uint8_t transcript[kHandshakeTranscriptSize];
         buildHandshakeTranscript(transcript, reply);
-        reply.hasSignature =
-            identitySign(reply.signature.data(), {transcript, sizeof(transcript)}, identity.sk);
+        reply.hasSignature = identitySign(reply.signature.data(), {transcript, sizeof(transcript)}, identity.sk);
     }
     sendMessage(p, reply, false);
     updateHelloMeta(p, h);
@@ -693,9 +691,8 @@ void HostNetwork::handleClipUpdate(std::vector<uint8_t>& msg) {
         currentClipOrigin = ClipOrigin::Client;
         currentClipStatus = static_cast<uint8_t>(ClipStatus::Applied);
         std::lock_guard lk(clip.m);
-        clip.incoming.push_back(
-            {update.clock, update.mode,
-             std::string(reinterpret_cast<const char*>(update.data.data()), update.data.size())});
+        clip.incoming.push_back({update.clock, update.mode,
+                                 std::string(reinterpret_cast<const char*>(update.data.data()), update.data.size())});
         while (clip.incoming.size() > 4)
             clip.incoming.pop_front();
         remoteflash::log::info("clipboard: received clock %llu mode %u (%zu bytes)\n",
@@ -814,7 +811,7 @@ void HostNetwork::dispatchApp(HostPath& p, std::vector<uint8_t>& msg) {
             return;
         if (res.status != static_cast<uint8_t>(ClipStatus::Applied))
             remoteflash::log::warn("clipboard: client could not apply clock %llu (status %u)\n",
-                                    static_cast<unsigned long long>(res.clock), res.status);
+                                   static_cast<unsigned long long>(res.clock), res.status);
         return;
     }
     case ReliableApp::InputOp: {
@@ -822,7 +819,9 @@ void HostNetwork::dispatchApp(HostPath& p, std::vector<uint8_t>& msg) {
         if (!parseInputOp(msg, op))
             return;
         std::vector<std::vector<uint8_t>> executed;
-        if (!inputPipe.push(op.seq, msg, nowUs(), [this](uint64_t s, const std::vector<uint8_t>& m) { return gate(s, m); }, executed)) {
+        if (!inputPipe.push(
+                op.seq, msg, nowUs(), [this](uint64_t s, const std::vector<uint8_t>& m) { return gate(s, m); },
+                executed)) {
             terminatePath(p, "input sequencing failure");
             return;
         }
@@ -832,17 +831,10 @@ void HostNetwork::dispatchApp(HostPath& p, std::vector<uint8_t>& msg) {
         applyPendingMove();
         return;
     }
-    case ReliableApp::ClipUpdate:
-        handleClipUpdate(msg);
-        return;
-    case ReliableApp::FileMeta:
-        handleFileMessage(msg, true);
-        return;
-    case ReliableApp::FileChunk:
-        handleFileMessage(msg, false);
-        return;
-    default:
-        return;  // tx-only tags never arrive inbound
+    case ReliableApp::ClipUpdate: handleClipUpdate(msg); return;
+    case ReliableApp::FileMeta: handleFileMessage(msg, true); return;
+    case ReliableApp::FileChunk: handleFileMessage(msg, false); return;
+    default: return;  // tx-only tags never arrive inbound
     }
 }
 
@@ -907,9 +899,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         sendMessage(p, Pong{ping.clientTsUs, nowUs()});
         break;
     }
-    case ControlType::Bye:
-        dropPath(p, "client bye");
-        break;
+    case ControlType::Bye: dropPath(p, "client bye"); break;
     case ControlType::Feedback: {
         const Feedback f = readFeedback(r);
         if (!r.ok())
@@ -926,8 +916,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         if (nack.fragCount != 0 && &p == activePath && p.kind == HostPath::Kind::Udp) {
             VideoSink sink;
             sink.udp = p.udp;
-            store.retransmit(nack.frameId, nack.fragCount, nack.bitmap, sink, sock, session, videoSeq,
-                             p.ch.keys.tx);
+            store.retransmit(nack.frameId, nack.fragCount, nack.bitmap, sink, sock, session, videoSeq, p.ch.keys.tx);
         }
         break;
     }
@@ -935,8 +924,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         const ReliableChunk chunk = readReliableChunk(r);
         if (!r.ok())
             break;
-        auto complete =
-            p.ch.receiveChunk(chunk, nowUs(), [&](std::span<const uint8_t> ack) { sendTo(p, ack, true); });
+        auto complete = p.ch.receiveChunk(chunk, nowUs(), [&](std::span<const uint8_t> ack) { sendTo(p, ack, true); });
         if (complete && !complete->empty())
             dispatchApp(p, *complete);
         break;
@@ -969,10 +957,8 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         }
         break;
     }
-    case ControlType::ProbeAck:
-        break;
-    default:
-        break;
+    case ControlType::ProbeAck: break;
+    default: break;
     }
     (void)data;
     (void)n;
@@ -1025,8 +1011,8 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
         if (!p.handshakeEstablished) {
             --p.trialsLeft;
             if (const uint32_t secs = authLimiter.onFailure(p.peerIp, now); secs > 0)
-                remoteflash::log::warn("authentication failures from 0x%08x: handshakes blocked for %u s\n",
-                                       p.peerIp, secs);
+                remoteflash::log::warn("authentication failures from 0x%08x: handshakes blocked for %u s\n", p.peerIp,
+                                       secs);
             if (p.trialsLeft <= 0)
                 resetPathKeys(p);
         }
@@ -1132,7 +1118,8 @@ void HostNetwork::sendBind() {
     if (!forwarderEp)
         return;
     const uint64_t now = nowUs();
-    const bool sessionRelayed = activePath && activePath->kind == HostPath::Kind::Udp && activePath->udp == *forwarderEp;
+    const bool sessionRelayed =
+        activePath && activePath->kind == HostPath::Kind::Udp && activePath->udp == *forwarderEp;
     if (now - pairOfferUs >= 30'000'000 && !sessionRelayed)
         return;
     if (now - lastBindUs < 2'000'000)
@@ -1346,8 +1333,7 @@ void HostNetwork::pollCursor() {
     const POINT pt = cursorInfo.ptScreenPos;
     const LONG w = std::max<LONG>(1, monRect.right - monRect.left - 1);
     const LONG h = std::max<LONG>(1, monRect.bottom - monRect.top - 1);
-    const bool inside = pt.x >= monRect.left && pt.x < monRect.right && pt.y >= monRect.top &&
-                        pt.y < monRect.bottom;
+    const bool inside = pt.x >= monRect.left && pt.x < monRect.right && pt.y >= monRect.top && pt.y < monRect.bottom;
     const bool showing = (cursorInfo.flags & CURSOR_SHOWING) != 0;
     const LONG lx = std::clamp<LONG>(pt.x - monRect.left, 0, w);
     const LONG ly = std::clamp<LONG>(pt.y - monRect.top, 0, h);
@@ -1477,9 +1463,8 @@ void HostNetwork::housekeeping() {
                         remoteflash::log::debug("file transfer: %s completion record expired\n",
                                                 it->second.displayName.c_str());
                     else
-                        remoteflash::log::warn(
-                            "file transfer: %s incomplete, sender vanished - keeping partial file\n",
-                            it->second.displayName.c_str());
+                        remoteflash::log::warn("file transfer: %s incomplete, sender vanished - keeping partial file\n",
+                                               it->second.displayName.c_str());
                     it->second.out.close();
                     it = files.erase(it);
                 } else {
@@ -1493,8 +1478,7 @@ void HostNetwork::housekeeping() {
     while (!pendingApps.empty() && now - pendingApps.front().receivedUs > kPendingAppAgeUs)
         pendingApps.pop_front();
 
-    paths.erase(std::remove_if(paths.begin(), paths.end(), [](const auto& p) { return p->drop; }),
-                paths.end());
+    paths.erase(std::remove_if(paths.begin(), paths.end(), [](const auto& p) { return p->drop; }), paths.end());
 }
 
 void HostNetwork::run() {
@@ -1503,7 +1487,8 @@ void HostNetwork::run() {
 
     sock.setHousekeeping([this] { housekeeping(); }, 2);
 
-    if (!sock.open(hostPort, [this](const Endpoint& from, const uint8_t* data, size_t n) { handleUdp(from, data, n); })) {
+    if (!sock.open(hostPort,
+                   [this](const Endpoint& from, const uint8_t* data, size_t n) { handleUdp(from, data, n); })) {
         remoteflash::log::error("cannot bind UDP port %u\n", hostPort);
         g_shared.run = false;
         return;

@@ -41,8 +41,8 @@ bool DxgiFrameSource::initialize(const CaptureOptions& options) {
     adapter->GetDesc1(&ad);
     DXGI_OUTPUT_DESC od{};
     output->GetDesc(&od);
-    format_.bounds = {od.DesktopCoordinates.left, od.DesktopCoordinates.top,
-                      od.DesktopCoordinates.right, od.DesktopCoordinates.bottom};
+    format_.bounds = {od.DesktopCoordinates.left, od.DesktopCoordinates.top, od.DesktopCoordinates.right,
+                      od.DesktopCoordinates.bottom};
     format_.vendorId = ad.VendorId;
     format_.description = narrow(od.DeviceName) + " on " + narrow(ad.Description);
 

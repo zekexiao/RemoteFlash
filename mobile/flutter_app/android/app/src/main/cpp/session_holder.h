@@ -58,8 +58,7 @@ struct SessionHolder {
                     break;
                 }
             }
-            const int64_t latency =
-                static_cast<int64_t>(t1) - static_cast<int64_t>(client.toLocalUs(captureTsUs));
+            const int64_t latency = static_cast<int64_t>(t1) - static_cast<int64_t>(client.toLocalUs(captureTsUs));
             const uint64_t latencyUs = static_cast<uint64_t>(std::max<int64_t>(latency, 0));
             stats.decodedLatencyUs += latencyUs;
             const uint64_t smooth = stats.currentDecodedLatencyUs.load();
@@ -98,8 +97,7 @@ struct SessionHolder {
             // While output is still owed, poll briefly and drain: the last
             // frame of a static screen must not wait for the next input.
             const uint64_t now = remoteflash::nowUs();
-            const int timeoutMs =
-                decoder.ready() && decoder.pending() > 0 && (now - lastFeedUs) < 200'000 ? 2 : 50;
+            const int timeoutMs = decoder.ready() && decoder.pending() > 0 && (now - lastFeedUs) < 200'000 ? 2 : 50;
             remoteflash::CompleteFrame in;
             if (!client.popCompressedFrame(in, timeoutMs)) {
                 if (decoder.ready()) {
@@ -115,18 +113,17 @@ struct SessionHolder {
             if (!own)
                 continue;  // no surface yet; the stream restarts on a key frame
 
-            const auto size = in.type == remoteflash::FrameType::Key
-                ? remoteflash::sps::dimensions(in.codec, in.data) : std::nullopt;
-            if (!decoder.ready() || decoder.codec() != in.codec ||
-                (size && *size != decoder.configuredSize())) {
+            const auto size =
+                in.type == remoteflash::FrameType::Key ? remoteflash::sps::dimensions(in.codec, in.data) : std::nullopt;
+            if (!decoder.ready() || decoder.codec() != in.codec || (size && *size != decoder.configuredSize())) {
                 if (!size || !decoder.init(in.codec, *size, own)) {
                     client.requestKeyFrame();
                     continue;
                 }
                 feedTimes.clear();
                 awaitingKey = false;
-                RF_LOGI("decoder initialized for codec %d at %dx%d", static_cast<int>(in.codec),
-                        size->width, size->height);
+                RF_LOGI("decoder initialized for codec %d at %dx%d", static_cast<int>(in.codec), size->width,
+                        size->height);
             }
 
             if (awaitingKey && in.type != remoteflash::FrameType::Key)

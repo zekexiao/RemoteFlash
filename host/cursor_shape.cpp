@@ -51,7 +51,6 @@ std::vector<uint32_t> renderCursorPixels(HCURSOR cursor) {
     return pixels;
 }
 
-
 }  // namespace
 
 uint8_t systemCursorShape(HCURSOR cursor) {
@@ -61,20 +60,13 @@ uint8_t systemCursorShape(HCURSOR cursor) {
         std::vector<uint32_t> pixels;
     };
     static Entry entries[] = {
-        {IDC_ARROW, CursorShape::Arrow, {}},
-        {IDC_IBEAM, CursorShape::IBeam, {}},
-        {IDC_WAIT, CursorShape::Wait, {}},
-        {IDC_CROSS, CursorShape::Cross, {}},
-        {IDC_HAND, CursorShape::Hand, {}},
-        {IDC_NO, CursorShape::No, {}},
-        {IDC_SIZEALL, CursorShape::SizeAll, {}},
-        {IDC_SIZENS, CursorShape::SizeNS, {}},
-        {IDC_SIZEWE, CursorShape::SizeWE, {}},
-        {IDC_SIZENWSE, CursorShape::SizeNWSE, {}},
-        {IDC_SIZENESW, CursorShape::SizeNESW, {}},
-        {IDC_APPSTARTING, CursorShape::AppStarting, {}},
-        {IDC_HELP, CursorShape::Help, {}},
-        {IDC_UPARROW, CursorShape::UpArrow, {}},
+        {IDC_ARROW, CursorShape::Arrow, {}},       {IDC_IBEAM, CursorShape::IBeam, {}},
+        {IDC_WAIT, CursorShape::Wait, {}},         {IDC_CROSS, CursorShape::Cross, {}},
+        {IDC_HAND, CursorShape::Hand, {}},         {IDC_NO, CursorShape::No, {}},
+        {IDC_SIZEALL, CursorShape::SizeAll, {}},   {IDC_SIZENS, CursorShape::SizeNS, {}},
+        {IDC_SIZEWE, CursorShape::SizeWE, {}},     {IDC_SIZENWSE, CursorShape::SizeNWSE, {}},
+        {IDC_SIZENESW, CursorShape::SizeNESW, {}}, {IDC_APPSTARTING, CursorShape::AppStarting, {}},
+        {IDC_HELP, CursorShape::Help, {}},         {IDC_UPARROW, CursorShape::UpArrow, {}},
     };
     static HCURSOR cachedCursor = nullptr;
     static uint8_t cachedShape = static_cast<uint8_t>(CursorShape::Arrow);

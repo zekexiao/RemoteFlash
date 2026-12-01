@@ -36,8 +36,8 @@ void onRecv(uv_udp_t* udp, ssize_t nread, const uv_buf_t* buf, const sockaddr* a
         return;
     auto* st = static_cast<LoopState*>(udp->data);
     const auto* sa = reinterpret_cast<const sockaddr_in*>(addr);
-    st->self->recvCb_(Endpoint{sa->sin_addr.s_addr, ntohs(sa->sin_port)},
-                      reinterpret_cast<const uint8_t*>(buf->base), static_cast<size_t>(nread));
+    st->self->recvCb_(Endpoint{sa->sin_addr.s_addr, ntohs(sa->sin_port)}, reinterpret_cast<const uint8_t*>(buf->base),
+                      static_cast<size_t>(nread));
 }
 
 void flushSends(LoopState* st) {

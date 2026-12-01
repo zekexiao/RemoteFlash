@@ -17,19 +17,11 @@ inline void installQtLogHandler() {
     qInstallMessageHandler([](QtMsgType type, const QMessageLogContext&, const QString& msg) {
         const QByteArray utf8 = msg.toUtf8();
         switch (type) {
-        case QtDebugMsg:
-            log::debug("%s", utf8.constData());
-            break;
-        case QtInfoMsg:
-            log::info("%s", utf8.constData());
-            break;
-        case QtWarningMsg:
-            log::warn("%s", utf8.constData());
-            break;
+        case QtDebugMsg: log::debug("%s", utf8.constData()); break;
+        case QtInfoMsg: log::info("%s", utf8.constData()); break;
+        case QtWarningMsg: log::warn("%s", utf8.constData()); break;
         case QtCriticalMsg:
-        case QtFatalMsg:
-            log::error("%s", utf8.constData());
-            break;
+        case QtFatalMsg: log::error("%s", utf8.constData()); break;
         }
     });
 }

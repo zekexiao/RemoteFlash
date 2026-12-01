@@ -24,8 +24,7 @@ public:
         if (!e)
             return false;
         e->lastActivityUs = nowUs;
-        if (e->helloWindowStartUs == 0 || nowUs < e->helloWindowStartUs ||
-            nowUs - e->helloWindowStartUs >= 1'000'000) {
+        if (e->helloWindowStartUs == 0 || nowUs < e->helloWindowStartUs || nowUs - e->helloWindowStartUs >= 1'000'000) {
             e->helloWindowStartUs = nowUs;
             e->helloTokens = 10;
         }

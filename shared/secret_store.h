@@ -20,7 +20,8 @@ inline QString protect(const QString& plain) {
     DATA_BLOB output{};
     if (!CryptProtectData(&input, nullptr, nullptr, nullptr, nullptr, 0, &output))
         return {};
-    const QByteArray encoded = QByteArray(reinterpret_cast<const char*>(output.pbData), static_cast<int>(output.cbData)).toBase64();
+    const QByteArray encoded =
+        QByteArray(reinterpret_cast<const char*>(output.pbData), static_cast<int>(output.cbData)).toBase64();
     LocalFree(output.pbData);
     return QStringLiteral("dpapi:") + QString::fromLatin1(encoded);
 #else
@@ -38,7 +39,8 @@ inline QString unprotect(const QString& stored) {
     DATA_BLOB output{};
     if (!CryptUnprotectData(&input, nullptr, nullptr, nullptr, nullptr, 0, &output))
         return {};
-    const QString plain = QString::fromUtf8(reinterpret_cast<const char*>(output.pbData), static_cast<int>(output.cbData));
+    const QString plain =
+        QString::fromUtf8(reinterpret_cast<const char*>(output.pbData), static_cast<int>(output.cbData));
     SecureZeroMemory(output.pbData, output.cbData);
     LocalFree(output.pbData);
     return plain;

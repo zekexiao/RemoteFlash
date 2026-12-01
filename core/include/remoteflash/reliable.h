@@ -62,8 +62,8 @@ public:
     // still run so completions and the send window behave identically.
     template <typename Fn>
     void poll(uint64_t nowUs, int64_t rttUs, Fn&& fn, bool retransmit = true) {
-        const uint64_t interval = static_cast<uint64_t>(
-            std::clamp<int64_t>(rttUs > 0 ? 2 * rttUs : 700'000, 500'000, 2'000'000));
+        const uint64_t interval =
+            static_cast<uint64_t>(std::clamp<int64_t>(rttUs > 0 ? 2 * rttUs : 700'000, 500'000, 2'000'000));
         for (auto& m : msgs_) {
             if (m.nextTxUs > nowUs)
                 continue;
@@ -168,8 +168,8 @@ public:
         const uint64_t full = fragCount == 64 ? ~0ull : ((1ull << fragCount) - 1);
         if ((inc.mask & full) != full)
             return std::nullopt;
-        std::vector<uint8_t> out(inc.buf.begin(),
-                                 inc.buf.begin() + static_cast<size_t>(fragCount - 1) * kReliableFragPayload + inc.lastLen);
+        std::vector<uint8_t> out(
+            inc.buf.begin(), inc.buf.begin() + static_cast<size_t>(fragCount - 1) * kReliableFragPayload + inc.lastLen);
         incoming_.erase(messageId);
         doneMasks_[messageId] = full;
         doneOrder_.push_back(messageId);

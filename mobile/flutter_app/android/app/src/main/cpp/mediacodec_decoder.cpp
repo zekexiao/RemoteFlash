@@ -59,7 +59,7 @@ void MediaCodecDecoder::close() {
 }
 
 MediaCodecDecoder::FeedResult MediaCodecDecoder::decode(const CompleteFrame& in,
-                                                         const std::function<void(uint64_t)>& onOutput) {
+                                                        const std::function<void(uint64_t)>& onOutput) {
     if (!codec_ || in.data.empty())
         return FeedResult::Fatal;
 

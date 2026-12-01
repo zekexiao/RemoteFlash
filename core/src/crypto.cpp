@@ -82,16 +82,16 @@ size_t encryptDatagram(std::span<uint8_t> out, std::span<const uint8_t> plain, c
 }
 
 size_t decryptDatagram(std::span<uint8_t> out, std::span<const uint8_t> encrypted, const CryptoKey& key) {
-    if (!cryptoInit() || encrypted.size() < kPacketHeaderSize + kAeadTagSize ||
-        encrypted.size() < kAeadTagSize || encrypted.size() - kAeadTagSize > out.size())
+    if (!cryptoInit() || encrypted.size() < kPacketHeaderSize + kAeadTagSize || encrypted.size() < kAeadTagSize ||
+        encrypted.size() - kAeadTagSize > out.size())
         return 0;
     std::array<uint8_t, crypto_aead_chacha20poly1305_ietf_NPUBBYTES> nonce{};
     std::memcpy(nonce.data(), encrypted.data(), kPacketHeaderSize);
     unsigned long long plainLen = 0;
-    if (crypto_aead_chacha20poly1305_ietf_decrypt(
-            out.data() + kPacketHeaderSize, &plainLen, nullptr, encrypted.data() + kPacketHeaderSize,
-            static_cast<unsigned long long>(encrypted.size() - kPacketHeaderSize), encrypted.data(), kPacketHeaderSize,
-            nonce.data(), key.data()) != 0)
+    if (crypto_aead_chacha20poly1305_ietf_decrypt(out.data() + kPacketHeaderSize, &plainLen, nullptr,
+                                                  encrypted.data() + kPacketHeaderSize,
+                                                  static_cast<unsigned long long>(encrypted.size() - kPacketHeaderSize),
+                                                  encrypted.data(), kPacketHeaderSize, nonce.data(), key.data()) != 0)
         return 0;
     std::memcpy(out.data(), encrypted.data(), kPacketHeaderSize);
     return kPacketHeaderSize + static_cast<size_t>(plainLen);
