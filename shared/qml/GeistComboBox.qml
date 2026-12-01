@@ -8,12 +8,12 @@ import QtQuick.Controls.Material
 ComboBox {
     id: box
     hoverEnabled: true
-    implicitHeight: 34
-    font.pixelSize: 13
+    implicitHeight: 38
+    font.pixelSize: 14
 
     contentItem: Text {
         leftPadding: 12
-        rightPadding: 30
+        rightPadding: 32
         text: box.displayText
         font: box.font
         color: Geist.ink
@@ -26,12 +26,12 @@ ComboBox {
         color: Geist.inkTertiary
         font.pixelSize: 12
         anchors.right: parent.right
-        anchors.rightMargin: 10
+        anchors.rightMargin: 12
         anchors.verticalCenter: parent.verticalCenter
     }
 
     background: Rectangle {
-        radius: 6
+        radius: 7
         color: box.enabled ? "#ffffff" : Geist.pageBg
         border.width: 1
         border.color: box.activeFocus || box.popup.visible ? Geist.accent : (box.hovered ? Geist.lineHover : Geist.line)
@@ -40,7 +40,7 @@ ComboBox {
     delegate: ItemDelegate {
         id: itemDelegate
         width: box.width
-        implicitHeight: 34
+        implicitHeight: 38
         highlighted: box.highlightedIndex === index
 
         contentItem: Text {

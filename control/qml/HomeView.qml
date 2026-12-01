@@ -114,6 +114,7 @@ Item {
                     Switch {
                         id: allowSwitch
                         padding: 0
+                        implicitHeight: 38
                         Component.onCompleted: checked = view.settings.savedAllowRemote
                         onCheckedChanged: {
                             if (checked === view.settings.savedAllowRemote)
@@ -289,8 +290,10 @@ Item {
 
                 GeistButton {
                     Layout.fillWidth: true
+                    implicitHeight: 44
                     text: "连接"
                     primary: true
+                    font.pixelSize: 15
                     enabled: addressField.text.trim().length > 0 && clientPasswordField.text.length >= 4
                     onClicked: {
                         clientError.text = "";
@@ -338,8 +341,8 @@ Item {
                         required property string time
 
                         width: ListView.view.width
-                        height: 28
-                        radius: 6
+                        height: 32
+                        radius: 7
                         color: recentMouse.containsMouse ? "#f5f5f5" : "transparent"
 
                         MouseArea {

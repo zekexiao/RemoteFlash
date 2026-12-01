@@ -7,15 +7,15 @@ Rectangle {
     property string iconSource: ""
     signal clicked()
 
-    width: 26
-    height: 26
-    radius: 6
+    width: 30
+    height: 30
+    radius: 7
     color: mouse.containsMouse ? "#f0f0f0" : "transparent"
 
     Image {
         anchors.centerIn: parent
-        width: 14
-        height: 14
+        width: 16
+        height: 16
         source: btn.iconSource
         fillMode: Image.PreserveAspectFit
     }

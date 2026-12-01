@@ -32,7 +32,7 @@ Rectangle {
     signal deleteRequested(real x, real y)
     signal copyRequested(string text)
 
-    readonly property int rowHeight: 54
+    readonly property int rowHeight: 58
     implicitHeight: rowHeight + (expanded ? detailColumn.implicitHeight + 12 : 0)
 
     color: hoverHandler.containsMouse || expanded ? "#fafafa" : "#ffffff"
@@ -54,16 +54,16 @@ Rectangle {
         spacing: 12
 
         Rectangle {
-            width: 32
-            height: 32
-            radius: 7
+            width: 34
+            height: 34
+            radius: 8
             color: "#f5f5f5"
             border.color: Geist.line
 
             Image {
                 anchors.centerIn: parent
-                width: 16
-                height: 16
+                width: 17
+                height: 17
                 source: "icons/icon-device.svg"
                 fillMode: Image.PreserveAspectFit
             }
@@ -89,15 +89,15 @@ Rectangle {
                     visible: row.group.length > 0
                     radius: 999
                     color: "#f0f6ff"
-                    implicitWidth: groupTagText.implicitWidth + 14
-                    implicitHeight: 16
+                    implicitWidth: groupTagText.implicitWidth + 16
+                    implicitHeight: 18
 
                     Text {
                         id: groupTagText
                         anchors.centerIn: parent
                         text: row.group
                         color: Geist.accent
-                        font.pixelSize: 10
+                        font.pixelSize: 11
                     }
                 }
             }
@@ -243,17 +243,17 @@ Rectangle {
 
             GeistButton {
                 text: "编辑"
-                implicitHeight: 28
-                implicitWidth: 62
-                font.pixelSize: 12
+                implicitHeight: 32
+                implicitWidth: 70
+                font.pixelSize: 13
                 onClicked: row.editRequested()
             }
 
             GeistButton {
                 text: "复制 ID"
-                implicitHeight: 28
-                implicitWidth: 72
-                font.pixelSize: 12
+                implicitHeight: 32
+                implicitWidth: 82
+                font.pixelSize: 13
                 onClicked: row.copyRequested(row.target)
             }
 
@@ -262,9 +262,9 @@ Rectangle {
             GeistButton {
                 id: deleteButton
                 text: "删除设备"
-                implicitHeight: 28
-                implicitWidth: 76
-                font.pixelSize: 12
+                implicitHeight: 32
+                implicitWidth: 88
+                font.pixelSize: 13
                 onClicked: row.deleteRequested(deleteButton.x + deleteButton.width / 2,
                                                deleteButton.y + deleteButton.height)
             }

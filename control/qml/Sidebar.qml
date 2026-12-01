@@ -75,8 +75,8 @@ Rectangle {
                 required property int index
 
                 width: ListView.view.width
-                height: 28
-                radius: 6
+                height: 32
+                radius: 7
                 color: sessionMouse.containsMouse ? "#f7f7f7" : "transparent"
 
                 MouseArea {
@@ -112,7 +112,7 @@ Rectangle {
                     Text {
                         text: "✕"
                         color: Geist.inkTertiary
-                        font.pixelSize: 11
+                        font.pixelSize: 13
                         visible: sessionMouse.containsMouse
 
                         MouseArea {

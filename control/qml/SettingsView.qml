@@ -134,7 +134,7 @@ Item {
                                 maximumLength: 32
                                 echoMode: view.permPasswordHidden ? TextInput.Password : TextInput.Normal
                                 selectByMouse: true
-                                implicitHeight: 30
+                                implicitHeight: 34
                             }
 
                             IconButton {
@@ -154,8 +154,8 @@ Item {
                             GeistComboBox {
                                 id: tempModeBox
                                 Layout.fillWidth: true
-                                implicitHeight: 30
-                                font.pixelSize: 12
+                                implicitHeight: 34
+                                font.pixelSize: 13
                                 model: ["连接成功后更新", "每天更新"]
                             }
 
@@ -176,7 +176,7 @@ Item {
                             inputMethodHints: Qt.ImhDigitsOnly
                             validator: IntValidator { bottom: 1; top: 65535 }
                             font.family: "Consolas"
-                            implicitHeight: 30
+                            implicitHeight: 34
                         }
                     }
 
@@ -191,10 +191,10 @@ Item {
                                 inputMethodHints: Qt.ImhDigitsOnly
                                 validator: IntValidator { bottom: 1; top: 1000 }
                                 font.family: "Consolas"
-                                implicitHeight: 30
+                                implicitHeight: 34
                             }
 
-                            Text { text: "fps"; color: Geist.inkTertiary; font.pixelSize: 12 }
+                            Text { text: "fps"; color: Geist.inkTertiary; font.pixelSize: 13 }
                         }
                     }
 
@@ -209,10 +209,10 @@ Item {
                                 inputMethodHints: Qt.ImhDigitsOnly
                                 validator: IntValidator { bottom: 1; top: 500 }
                                 font.family: "Consolas"
-                                implicitHeight: 30
+                                implicitHeight: 34
                             }
 
-                            Text { text: "Mbps"; color: Geist.inkTertiary; font.pixelSize: 12 }
+                            Text { text: "Mbps"; color: Geist.inkTertiary; font.pixelSize: 13 }
                         }
                     }
 
@@ -221,8 +221,8 @@ Item {
                         GeistComboBox {
                             id: codecBox
                             Layout.fillWidth: true
-                            implicitHeight: 30
-                            font.pixelSize: 12
+                            implicitHeight: 34
+                            font.pixelSize: 13
                             model: ["HEVC（推荐）", "H.264"]
                         }
                     }
@@ -235,7 +235,7 @@ Item {
                             inputMethodHints: Qt.ImhDigitsOnly
                             validator: IntValidator { bottom: 0; top: 64 }
                             font.family: "Consolas"
-                            implicitHeight: 30
+                            implicitHeight: 34
                         }
                     }
 
@@ -249,7 +249,7 @@ Item {
                             CheckBox {
                                 id: adaptiveBox
                                 text: "自适应码率和帧率"
-                                font.pixelSize: 12
+                                font.pixelSize: 13
                                 padding: 0
                             }
 
@@ -309,7 +309,7 @@ Item {
                             inputMethodHints: Qt.ImhDigitsOnly
                             validator: IntValidator { bottom: 1; top: 65535 }
                             font.family: "Consolas"
-                            implicitHeight: 30
+                            implicitHeight: 34
                         }
                     }
 
@@ -322,7 +322,7 @@ Item {
                             hint: "可选，主机名或 IP"
                             font.family: "Consolas"
                             selectByMouse: true
-                            implicitHeight: 30
+                            implicitHeight: 34
                         }
                     }
 
@@ -336,7 +336,7 @@ Item {
                             CheckBox {
                                 id: forceRelayBox
                                 text: "强制中继模式"
-                                font.pixelSize: 12
+                                font.pixelSize: 13
                                 padding: 0
                             }
 
@@ -409,16 +409,16 @@ Item {
 
                                 GeistButton {
                                     text: "打开目录"
-                                    implicitHeight: 28
-                                    implicitWidth: 86
+                                    implicitHeight: 32
+                                    implicitWidth: 96
                                     onClicked: logManager.openLogDir()
                                 }
 
                                 GeistButton {
                                     id: clearButton
                                     text: "清除日志"
-                                    implicitHeight: 28
-                                    implicitWidth: 86
+                                    implicitHeight: 32
+                                    implicitWidth: 96
                                     onClicked: {
                                         const locked = logManager.clearLogs();
                                         clearFeedback.text = locked === 0

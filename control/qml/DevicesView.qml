@@ -64,8 +64,9 @@ Item {
                 GeistButton {
                     text: "+ 添加设备"
                     primary: true
-                    implicitHeight: 30
-                    implicitWidth: 110
+                    implicitHeight: 42
+                    implicitWidth: 140
+                    font.pixelSize: 15
                     onClicked: editDialog.openForAdd()
                 }
             }
@@ -74,7 +75,7 @@ Item {
             GeistField {
                 Layout.fillWidth: true
                 hint: "搜索名称或地址"
-                implicitHeight: 34
+                implicitHeight: 38
                 onTextChanged: view.searchText = text.trim().toLowerCase()
             }
 
@@ -242,18 +243,18 @@ Item {
 
                 GeistButton {
                     text: "取消"
-                    implicitHeight: 26
-                    implicitWidth: 52
-                    font.pixelSize: 12
+                    implicitHeight: 34
+                    implicitWidth: 66
+                    font.pixelSize: 13
                     onClicked: confirmDelete.close()
                 }
 
                 GeistButton {
                     text: "删除"
                     primary: true
-                    implicitHeight: 26
-                    implicitWidth: 52
-                    font.pixelSize: 12
+                    implicitHeight: 34
+                    implicitWidth: 66
+                    font.pixelSize: 13
                     onClicked: {
                         view.model.removeDevice(confirmDelete.targetKey);
                         confirmDelete.close();
@@ -281,9 +282,9 @@ Item {
 
             MenuItem {
                 text: "重命名分组"
-                font.pixelSize: 12
+                font.pixelSize: 13
                 width: groupMenu.width - 8
-                height: 32
+                height: 36
                 onTriggered: {
                     nameDialog.mode = "rename";
                     nameDialog.originalName = groupMenu.targetGroup;
@@ -293,9 +294,9 @@ Item {
 
             MenuItem {
                 text: "删除分组"
-                font.pixelSize: 12
+                font.pixelSize: 13
                 width: groupMenu.width - 8
-                height: 32
+                height: 36
                 contentItem: Text {
                     text: parent.text
                     color: Geist.danger
@@ -354,16 +355,16 @@ Item {
 
                 GeistButton {
                     text: "取消"
-                    implicitWidth: 72
-                    implicitHeight: 30
+                    implicitWidth: 86
+                    implicitHeight: 40
                     onClicked: nameDialog.close()
                 }
 
                 GeistButton {
                     text: "保存"
                     primary: true
-                    implicitWidth: 72
-                    implicitHeight: 30
+                    implicitWidth: 86
+                    implicitHeight: 40
                     enabled: groupNameField.text.trim().length > 0
                     onClicked: {
                         if (nameDialog.mode === "add")
@@ -469,8 +470,8 @@ Item {
             GeistComboBox {
                 id: dlgGroup
                 Layout.fillWidth: true
-                implicitHeight: 30
-                font.pixelSize: 12
+                implicitHeight: 34
+                font.pixelSize: 13
                 model: ["未分组"].concat(view.model.groups)
             }
 
@@ -492,16 +493,16 @@ Item {
 
                 GeistButton {
                     text: "取消"
-                    implicitWidth: 72
-                    implicitHeight: 30
+                    implicitWidth: 86
+                    implicitHeight: 40
                     onClicked: editDialog.close()
                 }
 
                 GeistButton {
                     text: "保存"
                     primary: true
-                    implicitWidth: 72
-                    implicitHeight: 30
+                    implicitWidth: 86
+                    implicitHeight: 40
                     enabled: dlgTarget.text.trim().length > 0
                     onClicked: {
                         const target = dlgTarget.text.trim();

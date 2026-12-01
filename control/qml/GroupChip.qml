@@ -17,9 +17,9 @@ Rectangle {
     // Positions are the mouse point inside this chip; the caller maps them.
     signal menuRequested(real x, real y)
 
-    implicitHeight: 26
-    implicitWidth: row.implicitWidth + 22
-    radius: 13
+    implicitHeight: 34
+    implicitWidth: row.implicitWidth + 30
+    radius: 17
     color: chip.active ? Geist.ink : (chip.ghost ? "transparent" : "#ffffff")
     border.color: chip.active ? Geist.ink : Geist.line
     border.width: 1
@@ -33,19 +33,19 @@ Rectangle {
     Row {
         id: row
         anchors.centerIn: parent
-        spacing: 5
+        spacing: 6
 
         Text {
             text: chip.label
             color: chip.active ? "#ffffff" : (chip.ghost ? Geist.inkTertiary : Geist.inkSecondary)
-            font.pixelSize: 12
+            font.pixelSize: 14
         }
 
         Text {
             visible: chip.count >= 0
             text: chip.count
             color: chip.active ? "#aaaaaa" : Geist.inkTertiary
-            font.pixelSize: 10
+            font.pixelSize: 11
         }
     }
 
