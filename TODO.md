@@ -19,11 +19,14 @@ Implemented:
   logon screen and cannot open the secure desktop's input desktop.- The host's stdin/stdout protocol is unchanged; the service is its parent. The
   service brokers it to the control center over the named pipe
   `\\.\pipe\remoteflash-service` (ACL: SYSTEM + Administrators + Interactive).
-  Only the privileged part - the SYSTEM capture host - needs the service; the
-  control center runs as a normal user. Each connection is checked against the
-  active console session, so RDP/background/FUS sessions are rejected and
-  clients are dropped when the console moves. A rejected session reports why
-  instead of falling back to a portable host. Commands are the
+  The control center runs as a normal user and only the host is privileged;
+  starting it requires consent: a non-elevated `start` is refused with
+  `error elevation-required` and the control center relaunches itself with
+  `--elevated-start` through UAC to re-send the command (one-shot helper, no
+  window). Connections are also checked against the active console session, so
+  RDP/background/FUS sessions are rejected and clients are dropped when the
+  console moves; a rejected session reports why instead of falling back to a
+  portable host. Commands are the
   same `rotate` / `permanent` / `tempmode` lines; `start ...` carries the host
   configuration. Host output is relayed verbatim plus `@event service ...`
   lifecycle events, and a newly connected control center gets a log ring plus

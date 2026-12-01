@@ -19,6 +19,7 @@
 #include <QVariant>
 #include <QWKQuick/qwkquickglobal.h>
 
+#include <cstring>
 #include <memory>
 
 #ifdef Q_OS_WIN
@@ -26,6 +27,7 @@
 #endif
 
 #include "connect_args.h"
+#include "elevated_start.h"
 #include "qt_log.h"
 #include "remoteflash/log.h"
 
@@ -173,6 +175,15 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setApplicationName(QStringLiteral("remoteflash"));
     QCoreApplication::setOrganizationName(QStringLiteral("remoteflash"));
     QQuickStyle::setStyle(QStringLiteral("Material"));
+
+    // Elevated one-shot helper (see elevated_start.h): no window, no singleton,
+    // just hand the persisted host configuration to the service and exit.
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--elevated-start") == 0) {
+            remoteflash::log::init("control");
+            return runElevatedStart();
+        }
+    }
 
     const QString lockPath = instanceLockPath();
     const QString serverName = instanceServerName(lockPath);

@@ -10,6 +10,7 @@
 #include <iterator>
 
 #include "child_job.h"
+#include "elevation.h"
 #include "remoteflash/log.h"
 #include "service_link.h"
 #include "service_protocol.h"
@@ -352,9 +353,30 @@ void HostProcess::handleServiceEvent(const QString& value) {
         setRunning(false);
         setStatusText(QStringLiteral("后台启动失败"));
         appendLog(QStringLiteral("[界面] ") + value);
+    } else if (value == QStringLiteral("error elevation-required")) {
+        requestHostElevation();
     } else if (value.startsWith(QStringLiteral("error"))) {
         appendLog(QStringLiteral("[界面] ") + value);
     }
+}
+
+void HostProcess::requestHostElevation() {
+    if (remoteflash::elevation::isElevated())
+        return;
+    // ShellExecute("runas") blocks for the UAC prompt; paint the status first
+    // so the user knows why the window is frozen.
+    setStatusText(QStringLiteral("正在请求管理员授权..."));
+    QTimer::singleShot(50, this, [this] {
+        if (remoteflash::elevation::runElevated({QStringLiteral("--elevated-start")})) {
+            appendLog(QStringLiteral("[界面] 已通过 UAC 请求启动后台"));
+            setStatusText(QStringLiteral("正在启动后台..."));
+            return;
+        }
+        appendLog(QStringLiteral("[界面] 已取消管理员授权，未启动后台"));
+        setStatusText(QStringLiteral("需要管理员权限"));
+        wanted_ = false;
+        setRunning(false);
+    });
 }
 
 void HostProcess::gracefulStop() {

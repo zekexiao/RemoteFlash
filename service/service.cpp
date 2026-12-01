@@ -221,13 +221,13 @@ void ServiceRuntime::run() {
         WaitForSingleObject(wake_, 500);
         if (stop_)
             break;
-        std::deque<std::string> commands;
+        std::deque<Command> commands;
         {
             std::lock_guard lk(commandsMutex_);
             commands.swap(commands_);
         }
-        for (const std::string& line : commands)
-            handleCommand(line);
+        for (const Command& command : commands)
+            handleCommand(command.line, command.elevated);
         reapClients();
         reconcile();
     }
@@ -306,6 +306,22 @@ void ServiceRuntime::acceptLoop() {
             continue;
         }
         client->session = clientSession;
+        // Launching the SYSTEM host needs explicit user consent, which the
+        // control center obtains through UAC and this pipe observes as an
+        // elevated sender token.
+        HANDLE clientProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, clientPid);
+        if (clientProcess) {
+            HANDLE token = nullptr;
+            if (OpenProcessToken(clientProcess, TOKEN_QUERY, &token)) {
+                TOKEN_ELEVATION elevation{};
+                DWORD elevationSize = sizeof(elevation);
+                client->elevated =
+                    GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &elevationSize) &&
+                    elevation.TokenIsElevated != 0;
+                CloseHandle(token);
+            }
+            CloseHandle(clientProcess);
+        }
         client->id = nextClientId_++;
         client->pipe = pipe;
         PipeClient* raw = client.get();
@@ -341,7 +357,7 @@ void ServiceRuntime::clientReader(PipeClient* client) {
             pending.erase(0, end + 1);
             if (!line.empty()) {
                 std::lock_guard lk(commandsMutex_);
-                commands_.push_back(std::move(line));
+                commands_.push_back({std::move(line), client->elevated});
             }
         }
         if (pending.size() > 64 * 1024)
@@ -517,13 +533,21 @@ void ServiceRuntime::closeAllClients() {
 // Commands and host output
 // ---------------------------------------------------------------------------
 
-void ServiceRuntime::handleCommand(const std::string& line) {
+void ServiceRuntime::handleCommand(const std::string& line, bool elevated) {
     if (line.empty())
         return;
     if (line == "start" || line.rfind("start ", 0) == 0) {
         HostConfig next;
         if (!parseStart(line, next)) {
             broadcast("@event service error invalid-start");
+            return;
+        }
+        if (!hostPi_.hProcess && !elevated) {
+            // Starting the SYSTEM capture host is the privileged action; the
+            // control center reacts to this by asking for UAC and re-sending
+            // the same command from an elevated helper process.
+            remoteflash::log::info("service: rejecting unprivileged host start\n");
+            broadcast("@event service error elevation-required");
             return;
         }
         const bool argsChanged = !cfg_.sameHostArgs(next);

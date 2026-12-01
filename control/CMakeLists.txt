@@ -73,6 +73,8 @@ qt_add_qml_module(remoteflash
   SOURCES
     host_process.h host_process.cpp
     service_link.h service_link.cpp
+    elevation.h elevation.cpp
+    elevated_start.h elevated_start.cpp
     log_manager.h
     device_model.h
     relay_probe.h

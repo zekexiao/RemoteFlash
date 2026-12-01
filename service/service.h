@@ -29,6 +29,9 @@ struct PipeClient {
     // clients from any session other than the active console session, and
     // re-checks when the console moves (fast user switching).
     DWORD session = 0;
+    // Token elevation of the connecting process. Launching the SYSTEM host
+    // requires an elevated sender (the control center's UAC helper).
+    bool elevated = false;
     std::thread reader;
     std::thread writer;
     std::mutex m;
@@ -76,7 +79,7 @@ private:
     void reapClients();
     void closeAllClients();
 
-    void handleCommand(const std::string& line);
+    void handleCommand(const std::string& line, bool elevated);
     void handleHostLine(const std::string& line);
 
     void reconcile();
@@ -111,7 +114,11 @@ private:
     HANDLE acceptPipe_ = nullptr;
 
     std::mutex commandsMutex_;
-    std::deque<std::string> commands_;
+    struct Command {
+        std::string line;
+        bool elevated = false;
+    };
+    std::deque<Command> commands_;
 
     std::mutex clientsMutex_;
     std::vector<std::unique_ptr<PipeClient>> clients_;

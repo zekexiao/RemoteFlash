@@ -454,15 +454,21 @@ The host's stdin/stdout line protocol is deliberately unchanged: the service is
 simply its parent, and brokers that channel to the control center over the
 named pipe `\\.\pipe\remoteflash-service` (`PIPE_REJECT_REMOTE_CLIENTS`, ACL:
 SYSTEM, Administrators and Interactive). The privileged part - the SYSTEM
-capture host - stays behind the service, so the control center needs no
-elevation. Instead every connection is additionally checked against the
-*active console session* (`GetNamedPipeClientProcessId` ->
-`ProcessIdToSessionId`): only the user sitting at the console, who could
-already capture that screen by logging in, may drive it; RDP/background/FUS
-sessions are disconnected, and clients are re-checked when the console moves
-(fast user switching). A rejected session reports why and does not fall back
-to a portable host, which would fight the service for the port. The wire
-contract is
+capture host - stays behind the service, and launching it needs consent: the
+service rejects a `start` from a non-elevated client with
+`@event service error elevation-required`, and the control center responds by
+launching itself with `--elevated-start` through UAC. That helper (no window,
+no singleton) re-reads the persisted host config and permanent password,
+re-sends the command as an elevated client and exits; the normal control
+center keeps running unprivileged and just receives the events. Config
+changes while the host is already running are accepted without re-consent.
+Every connection is additionally checked against the *active console session*
+(`GetNamedPipeClientProcessId` -> `ProcessIdToSessionId`): only the user
+sitting at the console, who could already capture that screen by logging in,
+may drive it; RDP/background/FUS sessions are disconnected, and clients are
+re-checked when the console moves (fast user switching). A rejected session
+reports why and does not fall back to a portable host, which would fight the
+service for the port. The wire contract is
 `shared/service_protocol.h`: `start port=... fps=... codec=...` (a full config
 line), `stop`, `rotate`, `permanent <pw>`, `tempmode ...` down; host output
 lines verbatim plus `@event service starting|running|waiting-session|stopped|

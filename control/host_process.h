@@ -96,6 +96,9 @@ private:
     // process and the lifetime. These send the same commands the stdin channel
     // used to carry and consume the same output lines through the pipe.
     bool startServiceMode(const Config& config);
+    // The service refused to launch the SYSTEM host without consent: ask for
+    // UAC and let the one-shot elevated helper re-send the command.
+    void requestHostElevation();
     void sendServiceCommand(const QString& line);
     void handleServiceLine(const QString& line);
     void handleServiceEvent(const QString& value);
