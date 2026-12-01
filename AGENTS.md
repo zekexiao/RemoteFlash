@@ -60,6 +60,8 @@ remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android �
 
 Windows 首次配置和部署步骤维护在 [README.md](README.md)。[dobuild.bat](dobuild.bat) 构建已有的 `win-release` 目录并运行 CTest，日志写到 `build_log.txt`。所有 Windows 可执行文件默认输出到 `build/win-release/bin/`，PDB 输出到 `build/win-release/symbols/`。[安装脚本](packaging/windows/build_installer.ps1) 使用 Inno Setup。Windows CI 维护滚动 alpha 预发布，Android CI 发布 arm64 APK 工作流产物。
 
+C++ 代码风格由 [.clang-format](.clang-format) 定义。提交前运行 `python tools/format.py` 格式化，`python tools/format.py --check` 只做检查；格式 CI 在推送和 PR 时执行同一检查。脚本要求 clang-format 21，用 `pip install clang-format==21.1.6` 安装，或用 `CLANG_FORMAT` 指向同主版本的可执行文件。手工排版的表格和枚举用 `// clang-format off` 和 `// clang-format on` 包住。
+
 | 改动范围 | 对应检查 |
 |---|---|
 | `core/`、线格式和会话状态 | 构建后运行 `ctest --preset win-release --output-on-failure`。协议层适用时核对 v3 的固定字节样例。`core/` 和 `session/` 的源文件列表在 `cmake/RemoteflashSources.cmake`，Windows 与 Android 构建共用。 |

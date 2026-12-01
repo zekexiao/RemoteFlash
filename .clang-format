@@ -1,0 +1,39 @@
+# C++ style for remoteflash. Run tools/format.py; see AGENTS.md.
+# Pinned to clang-format 21 (tools/format.py checks the major version):
+# other majors format some constructs differently.
+Language: Cpp
+BasedOnStyle: Google
+Standard: c++20
+ColumnLimit: 120
+IndentWidth: 4
+AccessModifierOffset: -4
+IndentCaseLabels: false
+NamespaceIndentation: None
+PointerAlignment: Left
+DerivePointerAlignment: false
+SpacesBeforeTrailingComments: 2
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: true
+AllowShortLambdasOnASingleLine: All
+BreakConstructorInitializers: BeforeColon
+PackConstructorInitializers: NextLine
+ConstructorInitializerIndentWidth: 4
+ContinuationIndentWidth: 4
+BinPackArguments: true
+BinPackParameters: true
+AlignAfterOpenBracket: Align
+AlignTrailingComments:
+  Kind: Leave
+AlignEscapedNewlines: Left
+Cpp11BracedListStyle: true
+# Windows headers are order-sensitive (winsock2.h before windows.h), and
+# include groups are deliberate: keep the order as written.
+SortIncludes: Never
+IncludeBlocks: Preserve
+ReflowComments: false
+LineEnding: CRLF
+InsertNewlineAtEOF: true
