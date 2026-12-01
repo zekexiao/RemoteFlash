@@ -1,83 +1,77 @@
-# remoteflash v3 实施设计与交接
+# remoteflash v3 实现与验证
 
-本设计对应已评审的 [v3 协议](PROTOCOL-v3.md)。线上编号、字段顺序、方向、超时和授权语义以协议为准。下面给出代码落点、线程边界和交付顺序。交付单位包括 Windows 主机、桌面和 Android 控制端、master、forwarder；Linux/macOS 的输入及剪贴板适配边界一并定义，新增原生主机产品另行排期。
+[v3 协议规范](PROTOCOL-v3.md)规定线格式、状态转换和业务回执。本文按代码入口记录当前实现及已知差异，并按源码基线区分已观察到的验证结果和待验收场景。维护时同步核对 Windows 主机、共享控制端会话层及 Android FFI、master 和 forwarder。发布需要配套的 v3 组件，安装与部署步骤见 [README](README.md)，后续工作见 [TODO](TODO.md)。
 
-## 一、分工与合入顺序
+## 代码入口与线程边界
 
-| 工作包 | 主要入口 | 可开工条件 | 交付给下一位的结果 |
-|---|---|---|---|
-| A 公共协议与状态 | `core/include/remoteflash/{protocol,relay_protocol,reliable,replay_window}.h`、`tests/core_tests.cpp` | 已通过的协议 | 序列化、TCP 拆帧、候选/会话状态转换和授权判定的无 Qt 测试；固定字节向量供 B–D 共用 |
-| B 接入基础设施 | `relay/{common,master_main,forwarder_main}.cpp`、`docker-compose.yml` | A 的 TFR3 和分帧接口 | 主机注册推送、TCP 查询、两条出站连接配对、同时可用的 UDP 服务；可用模拟端独立验证 |
-| C 端点建连与承载 | `core/src/uv_socket.cpp`、`session/{stream_net,stream_client}.cpp`、`host/{host_network,passwords}.cpp` | A；与 B 并行，联调需要 B | 两端经同一会话分发器走 UDP/TCP，路径竞速、探测、单次激活、重连 |
-| D 业务及平台适配 | `host/{input_inject,clipboard_sync,file_receiver}.cpp`、`client/video_item.cpp`、`session/stream_client.h`、Android `rf_ffi.cpp` 与 Flutter `lib/` | A 的类型及结果事件；与 B/C 并行 | 输入排序、授权执行、系统剪贴板回执、文件写入进度；Qt 与 Flutter 只传业务动作 |
-| E 集成与交付 | `tests/`、`mobile/flutter_app/test/`、现有构建和部署入口 | B–D | 文末验收记录、配套版本的端点及服务端制品 |
+| 范围 | 代码入口 | 职责 |
+| --- | --- | --- |
+| 线格式与密码学 | [protocol.h](core/include/remoteflash/protocol.h)、[relay_protocol.h](core/include/remoteflash/relay_protocol.h)、[crypto.cpp](core/src/crypto.cpp)、[replay_window.h](core/include/remoteflash/replay_window.h) | 会话包头、握手、控制及业务消息、TFR3、方向密钥、AEAD 和认证后的重放检查。互操作向量集中在[协议规范](PROTOCOL-v3.md#互操作固定样例)。 |
+| 可靠收发与状态 | [reliable.h](core/include/remoteflash/reliable.h)、[session_state.h](core/include/remoteflash/session_state.h) | 分片与确认位图、授权快照、主机唯一激活槽、有序输入和剪贴板逻辑时钟。重组完成与系统操作结果使用独立回执。 |
+| 端点承载 | [record_framing.h](core/include/remoteflash/record_framing.h)、[uv_socket.cpp](core/src/uv_socket.cpp)、[uv_tcp.cpp](core/src/uv_tcp.cpp) | UDP 回调与端点网络任务、TCP 长度分帧与写队列。`TcpConn` 在独立 libuv 循环中接收记录，端点将 TCP 回调交回会话网络线程。写缓冲区由写请求持有到完成回调。 |
+| master 与 forwarder | [master_main.cpp](relay/master_main.cpp)、[forwarder_main.cpp](relay/forwarder_main.cpp)、[common.cpp](relay/common.cpp)、[docker-compose.yml](docker-compose.yml) | 按传输维护登记，分发配对信息，转发记录。Bind 之后同次读取中的后续记录继续交给配对状态处理，配对前的待转发数据有界。部署时同步核对映射与宣告的 UDP/TCP 端口，以及 master 的 UDP NAT 探测端口。 |
+| 共享控制端 | [stream_client.h](session/stream_client.h)、[stream_client.cpp](session/stream_client.cpp)、[stream_net.cpp](session/stream_net.cpp) | Windows 与 Android 共用建连、候选、激活、探测、可靠收发及业务队列。会话就绪以 `ClientStats::activated` 为准。Qt 和 Flutter 将业务动作交给 `StreamClient`，网络循环处理发送与回复。 |
+| Windows 主机 | [host_network.cpp](host/host_network.cpp)、[passwords.cpp](host/passwords.cpp)、[input_inject.cpp](host/input_inject.cpp)、[clipboard_sync.cpp](host/clipboard_sync.cpp)、[file_receiver.cpp](host/file_receiver.cpp) | 网络循环处理注册、握手、激活和授权，向系统注入输入。剪贴板工作线程读写 OS 并把结果交回网络层。文件回执对应元信息接受或分块写入，保留现有文件名净化、重名分配和部分文件处理。 |
+| 视频与桌面控制端 | [host/main.cpp](host/main.cpp)、[packetizer.cpp](core/src/packetizer.cpp)、[reassembler.cpp](core/src/reassembler.cpp)、[video_item.cpp](client/video_item.cpp) | 主机采集、编码与发送，控制端重组、解码和显示。Qt 按实际视频矩形映射坐标并接入物理键、失焦和系统剪贴板。 |
+| Android 控制端 | [session_page.dart](mobile/flutter_app/lib/session_page.dart)、[text_sync.dart](mobile/flutter_app/lib/text_sync.dart)、[native_session.dart](mobile/flutter_app/lib/native_session.dart)、[rf_ffi.cpp](mobile/flutter_app/android/app/src/main/cpp/rf_ffi.cpp)、[MainActivity.kt](mobile/flutter_app/android/app/src/main/kotlin/com/remoteflash/remoteflash_flutter/MainActivity.kt) | Flutter 处理触控板、键盘、文本差异及剪贴板菜单，经 FFI 接入共享会话层。平台接线负责原生会话生命周期与视频纹理。 |
 
-A 的第一份提交先固定字节样例和类型，B–D 可以并行使用模拟对端，最终同一发布批次切换 v3。分支协作时由 A 维护公共枚举及解析器，避免各端各自分配编号。
+端点接收路径依次完成分帧、候选查找、握手或 AEAD 验证、重放检查、可靠重组及业务分发。候选维护自身密钥、包序号和可靠收发状态。状态变更与平台工作队列交接时，应核对会话归属和授权版本。实际执行系统调用之前仍须按规范复核权限，尤其是断线、撤权和会话切换期间。
 
-## 二、线格式与收发接口
+## 当前实现与规范差异
 
-网络线程的输入为 `(候选句柄, 传输类型, 完整记录)`。UDP 的一次有效 receive 直接得到一条记录。TCP 解码器分别积累两个长度字节和指定数量的正文，一次 read 可以产出零条或多条记录；EOF 还有残留字节时按截断关闭。长度通过校验后才分配正文。写入 libuv 的缓冲区由写请求持有到完成回调，关闭或取消后回调只释放自己的缓冲区。forwarder 必须把 Bind 后同一次 read 中剩余的完整或部分记录交给配对状态处理。
+以下结论来自源码基线 `57d7b2c` 的代码审阅。运行证据见[验证记录](#验证记录)。
 
-记录按顺序经过分帧、候选查找、握手或 AEAD 校验、重放窗口、可靠重组、应用消息解析、授权/顺序判定、执行。重放窗口在认证成功后才提交。解码类型、精确长度、布尔值及可变长字段都在公共解析器验证。TCP 写队列报告“已接纳 / 背压 / 已关闭”；只有成功进入队列的可靠分片可以标记为已送出。TCP 分片保持一次发送，UDP 继续使用位图重传。两者都保留 ReliableAck，业务应用结果单独处理。
+### 路径与探测
 
-以下是互操作测试固定样例，均为十六进制。前两行是重组后的应用消息；第三行是送入 TCP 基础设施解析器的完整字节流。
+| 项目 | 当前行为及差异 | 代码入口 |
+| --- | --- | --- |
+| UDP 打洞与中继 | 控制端在直连端点收到认证流量后可以采用该地址。打洞窗口内两次 Hello 实际发往同一个 UDP 目的地，第二次没有发往 `directEp`。当前主机会记录 NAT 类型，但发送打洞包时没有按类型分支。 | [stream_net.cpp](session/stream_net.cpp)（`sendRecord`、`handleUdp`、Hello 定时发送）、[host_network.cpp](host/host_network.cpp)（`sendPunch`） |
+| 启动时的 TCP 兜底 | 设备 ID 控制端在两秒内无 UDP 证明时开启 TCP 查询调度，候选未建立时可重复发起查询。UDP socket 打开失败时立即启动 TCP，UDP 发送接口没有逐候选反馈明确无路由的结果。主机本地 UDP 绑定失败会退出网络线程，无法继续 TCP 注册。UDP 绑定成功但链路拦截 UDP 是另一种场景，需要端到端验收。`REMOTEFLASH_TCP_ONLY` 仅强制控制端走 TCP。 | [stream_net.cpp](session/stream_net.cpp)、[host_network.cpp](host/host_network.cpp)、[uv_socket.cpp](core/src/uv_socket.cpp) |
+| 活跃 UDP 会话切换到 TCP | 主机有活跃会话时暂存 `PairOffer`，等会话槽释放后才处理。控制端等待 TCP 候选的匹配 Pong，随后才向旧路径发 Bye。两端的等待顺序使当前实现无法完成规范规定的先验证再释放流程。控制端使用现有 `password_` 建立候选，未接入临时密码轮换后的重新输入提示。 | [host_network.cpp](host/host_network.cpp)（`handlePairOffer`、定时处理）、[stream_net.cpp](session/stream_net.cpp)（`Pong`、`requestTcpFailover`） |
+| 满载 UDP 探测 | 主机将 `ProbeData` 放入 UDP 发送队列后就可发送 `ProbeSent`，实际 socket 发送结果未反馈。客户端仅匹配当前探测 ID，未接受上轮有效的迟到 `ProbeData`。轮次超时采用最新 RTT 样本，规范采用平滑 RTT。会话激活会重置探测状态，同一候选改用直连地址时未按路径变化重置诊断。 | [host_network.cpp](host/host_network.cpp)（`sendTo`、`ProbeRequest`）、[uv_socket.cpp](core/src/uv_socket.cpp)、[stream_net.cpp](session/stream_net.cpp)（探测消息、`handleUdp`、探测定时器） |
+| TCP 背压与优先级 | 端点 `TcpConn` 分设控制与普通队列，各限 1 MiB，优先提交控制记录。forwarder 通过暂停和恢复对侧读取传递背压。可靠分片入队成功后才标记已发送。文件分片也走端点的控制优先队列，与其他可靠消息共享预算，尚未实现规范要求的控制相对文件优先。主机视频分片遭背压拒绝时请求新关键帧，慢读下的降载和依赖链恢复仍需联调。 | [uv_tcp.cpp](core/src/uv_tcp.cpp)、[common.cpp](relay/common.cpp)、[reliable.h](core/include/remoteflash/reliable.h)、[stream_net.cpp](session/stream_net.cpp)、[host/main.cpp](host/main.cpp) |
 
-| 场景 | 字节 | 预期 |
-|---|---|---|
-| 只读开会话，本端具备物理键能力 | `01 01 00 00 00 00 00 00 00` | SessionOpen，caps=1，allow=0，隐含授权版本 1 |
-| 授予物理键 | `02 02 00 00 00 00 00 00 00 01 00 00 00` | AllowUpdate，revision=2，allow=1 |
-| 查询设备 123456789 | `0e 00 54 46 52 33 03 31 32 33 34 35 36 37 38 39` | 长度 14，魔数 TFR3，LookupId，九个 ASCII 数字 |
+### 授权与业务
 
-边界固定为 UDP 记录 1400、视频编码数据 1348、可靠分片数据 960、可靠消息 61440、剪贴板文本 57344 字节。控制消息通常较小，满载 ProbeData 也必须通过接收缓冲区、解密暂存区和控制分发器。测试要走真实序列化入口，检查最终发给 socket 的长度。文件块携带 `auth` 之后仍须计入可靠消息总长。
+| 项目 | 当前行为及差异 | 代码入口 |
+| --- | --- | --- |
+| 初始授权 | 共同状态层按初始版本 1 安装快照，拒绝保留 Allow 位及声明能力以外的位。控制端激活时安装主机初始快照并尝试合入提前到达的更新，但未立即刷新 `effectiveAllow_`。控制端还额外发送一次初始版本的 `AllowUpdate`，正常初始版本为 1。相同快照可被幂等接受，规范从版本 2 发变更。 | [session_state.h](core/include/remoteflash/session_state.h)（`RemoteAuthz`）、[stream_net.cpp](session/stream_net.cpp)（`updateEffective`、`activateSession`） |
+| 授权变化与暂存 | 主机的本地授权固定为全部已定义位，版本为 1。主机在有效远端版本推进时重置输入状态，文件撤权时关闭在途文件。有序输入使用 64 条、256 KiB、5 秒的预算。主机另存等待授权更新的文件与剪贴板消息，定时丢弃过期项。控制端直接忽略超前版本的剪贴板消息，也未暂存激活前抵达的剪贴板业务消息。跨线程剪贴板写入前的版本复核仍需完善。 | [session_state.h](core/include/remoteflash/session_state.h)（`InputPipeline`）、[host_network.cpp](host/host_network.cpp)（`kHostAllow`、`stashFuture`、`handleAllowUpdate`）、[clipboard_sync.cpp](host/clipboard_sync.cpp)、[stream_net.cpp](session/stream_net.cpp)（`dispatchReliable`） |
+| 输入队列与解析 | 若干控制端输入入口将待分配序号的队列限为 256 条，超限时丢弃最旧项。`Edit`、`ReleaseAll` 和 `Paste` 的入口没有统一应用该上限。`InputOp` 解析检查 `CommitText` 的字节长度，完整的 UTF-8 与 `down` 取值验证仍待覆盖。收到未处理的 TCP 消息类型时，部分分发器忽略记录，未采用规范的关闭行为。 | [stream_client.cpp](session/stream_client.cpp)（输入队列）、[protocol.h](core/include/remoteflash/protocol.h)（`parseInputOp`）、[master_main.cpp](relay/master_main.cpp)（TCP 分发） |
+| 媒体配置与指针 | 主机独立检查 `SessionConfig` 版本、1..1000 Mbps 码率和 1..240 FPS 帧率，字段越界只影响该字段。Button 和 Wheel 携带事件坐标并引用最近发送的移动序号，`PointerMove.afterOp` 引用最近 Button 的操作序号。Windows 主机依次处理离散输入及移动依赖。 | [host_network.cpp](host/host_network.cpp)（`dispatchApp`、`executeOp`、`handlePointerMove`）、[stream_net.cpp](session/stream_net.cpp)（输入及移动发送） |
+| Windows 剪贴板 | 桌面控制端默认关闭自动同步。主机支持接收 Text 和 Clear，读取本地剪贴板时把没有文本映射为空值，非空文本变为空时发送 Clear。Qt 的本地变更回调跳过空文本。共享会话层收到 Clear 时会提前回 `Applied`，主机写入辅助函数也未检查所有 OS 写入调用的结果。空字符串与清空的往返、回执与 OS 结果的一致性仍有差异。 | [clipboard_sync.cpp](host/clipboard_sync.cpp)、[video_item.cpp](client/video_item.cpp)（`pollClipboard`）、[stream_net.cpp](session/stream_net.cpp)（`ClipUpdate`） |
+| 指定版本粘贴 | Qt 的粘贴入口请求最近发布的剪贴板版本，共享控制端未等待对应 `ClipResult=Applied`。主机比较已应用版本与剪贴板工作线程记录的本地变更代次，再提交粘贴快捷键。剪贴板变更识别依赖轮询，执行时未直接核对当前 OS 剪贴板版本。`PasteResult` 已按 `InputOp.seq` 关联。 | [video_item.cpp](client/video_item.cpp)（`pasteClipboard`）、[stream_client.cpp](session/stream_client.cpp)（`postPaste`）、[host_network.cpp](host/host_network.cpp)（`doPaste`）、[clipboard_sync.cpp](host/clipboard_sync.cpp) |
+| Android 手动剪贴板 | `rf_set_config` 启用手动操作所需的授权，手机剪贴板由用户触发读取或写入。复制远端内容使用已收到的更新，当前没有请求主机立即读取剪贴板的协议消息。Flutter 菜单只写非空文本，空 Text 和 Clear 尚无完整的系统处理。FFI 在取出更新时已报告 `Applied`，早于 Dart 的 `Clipboard.setData` 结果。 | [native_session.dart](mobile/flutter_app/lib/native_session.dart)（`copyRemoteClipboard`、`sendPhoneClipboard`）、[rf_ffi.cpp](mobile/flutter_app/android/app/src/main/cpp/rf_ffi.cpp) |
+| Android IME | Flutter 对编辑中的文本计算差异，包括 IME 组合阶段；FFI 将退格、回车、Tab 映射为 `Edit`，把其余文本片段交为 `CommitText`。协议要求本地完成合成后再发送最终提交，当前行为需要用真机输入法确认实际效果。 | [session_page.dart](mobile/flutter_app/lib/session_page.dart)（`_syncTypedText`）、[text_sync.dart](mobile/flutter_app/lib/text_sync.dart)、[rf_ffi.cpp](mobile/flutter_app/android/app/src/main/cpp/rf_ffi.cpp) |
 
-## 三、连接状态及资源所有权
+Linux/macOS 原生输入与剪贴板适配留待后续实现。Linux 需映射 evdev，并按桌面环境使用已获准的注入和 `CLIPBOARD` 接口。macOS 需映射虚拟键码并通过系统剪贴板变更计数追踪版本。平台须验证权限授予与撤销、失焦、多布局及 IME，再宣告对应能力。
 
-每次用户连接创建一个本地连接代次。每个候选各自拥有密钥、包序号、重放窗口、未完成的 Ping、可靠收发器和定时器。异步 DNS、socket、媒体回调都携带代次和候选句柄；迟到的旧回调不能修改新会话。网络线程串行提交主机活跃槽、输入序号和授权快照。Qt、Flutter 以及系统剪贴板回调均通过队列交回该线程。
+## 验证记录
 
-| 当前状态与事件 | 动作 | 可见结果 |
-|---|---|---|
-| 查询中；到 2 秒仍无已证明候选 | 启动一次 TCP 查询，UDP 尝试继续；所有 UDP 候选明确无路由时立即启动 | 仍在连接 |
-| 等待证明；同一候选返回有效加密 Pong | 匹配本次 Ping 后候选可选；控制端只选一个发送 SessionOpen | 尚不能发送业务 |
-| 主机接受 SessionOpen | 原子占用空闲槽，保存原请求/回复，按密码模式执行一次轮换，然后发布初始授权 | 相同请求只重发原回复；其他候选不得夺槽 |
-| 客户端收到有效 SessionOpen 回复 | 安装双方快照，应用暂存的最新授权，丢弃其他候选，发送媒体配置 | 对 UI 发布一次 connected |
-| 探测确认满载 UDP 失败 | 准备 TCP 候选并验证凭据；收到匹配 Pong 后释放 UDP，再提交新的 SessionOpen | 在 TCP 激活后恢复输入、请求关键帧；一次性密码已轮换时走正常凭据提示 |
-| 关闭、失败、超时 | 停止定时器，释放会话注入的键/按钮，关闭未完成写入，清除重组、授权缓存、待粘贴和待发送操作 | UI 只收到一次终态，新会话重新从 revision=1、seq=1 开始 |
+### 已观察结果
 
-区分候选级失败与连接级失败。一个 UDP 候选超时只淘汰该候选；主机身份校验失败或明确拒绝授权按协议终止整个连接。区分 TCP 认证失败发生在旧会话释放前还是之后，避免向 UI 声称已恢复一条实际关闭的 UDP 路径。用单调时钟驱动计时器，测试注入时钟推进 2 秒/5 秒及三个探测窗口。
+本地验证记录的源码基线为 `57d7b2c`。这里记录成功的测试目标及其覆盖范围。
 
-master 保存 `(传输, 设备 ID) → 登记代次、活连接或 UDP 端点、身份键、最后刷新时间`。TCP 断开只删除自身代次。转发器登记同样区分 TCP 与 UDP；TCP forwarder 的监听可用后才发布对应登记。配对表按 token 关联两条 TCP 连接，30 秒未配齐清理，完成后双方拥有同一配对生命周期。部署需同时发布 master 与 forwarder 的 TCP 和 UDP 端口，包含每个 forwarder 实际对外映射的端口。保留 UDP NAT 探测专用端口。TCP-only 验收从冷启动注册开始，以免缓存的 UDP 登记掩盖缺失步骤。
+| 检查 | 结果 | 覆盖范围 |
+| --- | --- | --- |
+| Windows `ctest --preset win-release --output-on-failure` | 1/1 通过 | [核心测试](tests/core_tests.cpp)，含固定字节向量、TCP 分帧、可靠分片的模拟背压、授权快照、激活槽、输入排序、剪贴板消息及探测大小。 |
+| 在 `mobile/flutter_app` 执行 `flutter test` | 21/21 通过 | [Flutter 单元测试](mobile/flutter_app/test/)，含文本差异与分块、虚拟键盘和设置存储。 |
+| Windows `python tests/relay_tcp_e2e.py` | `RELAY TCP E2E PASS` | 本地 master、forwarder 加脚本模拟端点，覆盖 TCP 注册、查询、PairOffer、Bind、双向转发、第三连接拒绝和配对关闭。[脚本](tests/relay_tcp_e2e.py) |
 
-## 四、业务执行顺序
+上述记录的范围是核心与 Flutter 单元测试、TCP 中继模拟端点环回。真实 Windows 或 Android 端点的切换、IME、系统剪贴板、硬件编解码和 WAN 仍待验收。
 
-**初始授权和更新。** 每端保存本地与远端各一份 `{caps, allow, revision}`，会话内 caps 固定。初始 allow 在发出 SessionOpen 时取样，revision=1。只有双方的初始快照均已安装，才向业务层发布 `effective = local.caps & remote.caps & local.allow & remote.allow`，并落实位 5 对位 3 的依赖。重复 SessionOpen 回复只确认原候选。提前到达的 AllowUpdate 按候选暂存，先安装初始快照，再执行最新更新，然后检查暂存操作。SessionConfig 自用独立 revision。
+### 待验收场景
 
-**执行时复核。** 比较 `auth.senderAllowRev` 与接收端记录的远端版本，比较 `auth.receiverAllowRev` 与本地版本。旧操作按规范消费或拒绝；远端版本尚未到达时受 64 条、256 KiB、5 秒总预算约束。接收方版本已过期即可拒绝，不能通过等待重新授权让它生效。网络线程向 UI/OS 线程投递的任务携带会话代次及授权版本，执行系统调用前再复核。撤权与执行必须在同一执行队列排序，或通过同步状态完成最终检查。每一轮撤权释放输入、取消相关待执行任务，清理动作走独立入口。应用操作可排队，不得让无限数量的半成品在可靠重组层占用内存。
+| 环境 | 场景 | 需观察的结果 |
+| --- | --- | --- |
+| Windows 真端点、WAN | 按 IP 直连，设备 ID 的 UDP 打洞、强制 UDP 中继和 TCP 中继。分别阻断主机、控制端和双方的网络 UDP，从冷启动注册开始。另测主机本地 UDP 绑定失败。 | 记录实际承载并确认会话激活、画面显示、输入和双向文本同步。区分链路阻断与本地绑定失败。 |
+| Windows 真端点、可控网络 | UDP/TCP 候选先后完成，UDP 握手超过 2 秒，仅收到 LookupReply、KeyReply 或不匹配的 Pong。 | 正常 UDP 保持优先，延迟时并行查询，仅匹配的认证 Pong 完成候选证明。只激活一次，临时密码只按模式轮换一次。 |
+| Windows 真端点、可控网络 | 首帧前满载 UDP 交付失败，小包仍通。另测单轮丢失、迟到满载包、ACK 丢失、途中改换路径、重组后的解码故障及首帧后的静止画面。 | 按规定收集三轮证据，或由首帧和有效满载包结束诊断。切换测试需见到重新认证、TCP 激活和首帧；准备失败时旧会话继续可用。另核对临时密码轮换后的提示以及 Bye 未抵达时的重试。 |
+| Windows 真端点 | 初始只读与初始允许输入，重复 SessionOpen，授权更新先于回复，按住 Ctrl 时撤权和重授，过期操作或配置迟到。 | 初始 `(1,1)` 即可使用允许的操作，迟到快照不覆盖新状态，撤权释放输入，过期操作按序消费，后续操作继续。 |
+| Windows 双机 | 打乱离散输入的抵达顺序，拖动中丢移动包，失焦及断开。测试左右修饰键、本机布局、同时复制、空文本、清空、57344/57345 字节、重复粘贴和粘贴前本地覆盖。 | 拖动和编辑执行顺序正确，释放后无黏键。两侧独立系统剪贴板收敛，业务回执对应系统写入，过期版本不触发粘贴，重复操作按各自 `seq` 关联。 |
+| Windows 真端点、慢读 TCP | 分帧边界、断线重连，上传期间输入和撤权，空文件及部分传输失败，慢接收端的媒体背压。 | 队列有界，控制优先，视频从关键帧恢复，文件进度按实际写入计算，旧会话操作不进入新会话。 |
+| Android 模拟器、真机 | 按 [Android 构建说明](mobile/flutter_app/README.md) 为对应 ABI 构建 APK。模拟器连 Windows 核对会话和画面，真机验证中文 IME、虚拟键盘、触控板、手动剪贴板、权限和前后台切换。 | 远端执行顺序与输入一致，检查组合阶段和最终提交的次数。系统读写及回执符合当前授权，纹理确有显示。硬件解码需要在设备上核实。 |
+| Windows 真机、后续平台 | 核实 Windows DXGI、AMF/NVENC、D3D11VA 与显示链路。待 Linux/macOS 原生适配可用后验收多布局、修饰键、IME、权限撤销及失焦。 | 以真实画面和系统输入结果验收，分别记录平台、硬件及软件版本。 |
+| 配套组件、WAN | 验证密码错误、身份 pin 变化、可识别的 v2/v3 版本冲突、forwarder 只登记 UDP 时的 TCP 查询，以及真实网络上的端口映射。 | 身份或版本失败可诊断，TCP 查询只选 TCP 登记，访问端口与 forwarder 的宣告一致。 |
 
-**输入。** 复用一条 InputOp 序列承载按键、点击、滚轮、提交文字、编辑和指定版本粘贴。发送窗口满时先进入有界业务队列，真正接纳消息时才分配 seq；已有 seq 的消息不能静默取消而留下永久缺口。队列无法前进时结束会话并释放输入。鼠标移动走独立的最新位置槽；先处理 Button 的 seq，再显示依赖它的移动。执行 Button/Wheel 使用该事件自身坐标。失焦释放所有本会话注入的键；任一端授权版本变化也重置按住状态，包括只切换剪贴板的情况。
-
-**剪贴板。** 平台回报区分文本、空文本、清空和无法读取。只有本地读取权限、方向位和当前会话允许时读取内容。主机/控制端完成 OS 写入后才产生 ClipResult；回调中的写入代次用于抑制回声。保留已应用的 `(clock, origin)` 和可用的 OS 变更标识，本地发生更改即使文字相同也使旧版本失效。平台无法保证版本检查时清除“指定版本粘贴”能力位。PasteResult 关联 InputOp.seq；点击两次粘贴产生两个 seq，重发同一 seq 只执行一次。客户端界面根据业务结果展示成功或过期。
-
-**文件。** 把 `ReliableTx::onAck` 的完成事件用于释放发送窗口。文件元信息经主机批准且文件已创建后回 FileResult，发送方随后读块；按偏移写入成功后回分块结果，按 `(fileId, part)` 去重累加进度。取消、会话关闭或位 6 撤销后关闭句柄，迟到回调不得重新打开文件；重试创建新 fileId。沿用现有文件名净化、重名分配和部分文件保留策略。
-
-## 五、平台接线
-
-| 平台或层 | 实施入口和交付边界 |
-|---|---|
-| Windows 桌面控制端 | 在 `client/video_item.cpp` 把物理键转为 HID 页/usage，保留左右修饰键。只有走文本输入路径的事件才产生 CommitText；同一个系统事件不能同时走两条路径。坐标使用视频显示矩形。 |
-| Windows 主机 | `host/input_inject.cpp` 负责 HID 到扫描码/扩展位、Unicode 文本和按钮映射。`host/clipboard_sync.cpp` 的系统写入结果回到网络层。网络层持有协议版本和操作序号，平台层持有已注入键集合及系统剪贴板变更标识。 |
-| Android 控制端 | Flutter `text_sync.dart` 区分 IME 组合和最终提交，将退格、回车、Tab 转为 Edit；`native_session.dart` 与 `rf_ffi.cpp` 把类型化动作交给共享 session。首版只申明实际实现的能力。前台主动读取剪贴板由用户操作触发，系统拒绝应更新本端授权。 |
-| Linux/macOS 后续适配 | 共用输入事件、剪贴板读写结果和权限变化回调。Linux 映射 evdev，按桌面环境使用实际获准的注入和 CLIPBOARD 接口；macOS 映射虚拟键码，通过系统剪贴板变更计数追踪版本。各自用真机验证权限授予、撤销、失焦、多布局和 IME 后再宣告相应能力。 |
-
-## 六、验证与移交记录
-
-| 验证层 | 操作 | 可判定的通过条件 |
-|---|---|---|
-| 字节与分帧 | 在 `tests/core_tests.cpp` 加上述固定向量、逐字节输入、多条粘连、截断、长度 0/1401、标签 1–10 往返 | 两端编码一致；非法输入不执行应用操作；UDP 满载探测输出恰好 1400 字节 |
-| 状态机 | 模拟 SessionOpen 回复与 AllowUpdate 乱序、重复开会话、旧代次回调、并发候选、按住 Ctrl 撤权后重授 | 单次激活和轮换、有效权限正确、旧输入不重放、无黏键 |
-| 转发与路径 | 分别阻断主机、客户端、双方 UDP；单独延迟 UDP 握手；仅丢主机到客户端的 1400 字节包 | 从设备 ID 查找到 TCP 首帧和双向操作；延迟握手仍可竞速；三轮探测只在协议规定的证据下触发切换 |
-| 业务与背压 | 传文件期间连续点击、组合输入、撤权；交换空文本、清空及 57344/57345 字节；TCP 慢读 | 输入顺序完整、进度按实际写入、排队有界；过期粘贴不执行；超长剪贴板不覆盖对端 |
-| 平台联调 | Windows 双机直连与 TCP 中继；Android 模拟器访问 Windows，再用真机验证 IME 和剪贴板权限 | 客户端确有画面，主机确实收到输入。双向剪贴板在独立系统剪贴板上验证；记录模式、方向、系统版本和结果 |
-
-Windows 使用仓库的 `dobuild.bat` 构建并运行 CTest，核心测试可单独执行 `ctest --preset win-release`。Android 在 `mobile/flutter_app` 运行 `flutter test` 并构建 arm64 release APK。服务端按仓库 Compose 部署验证实际暴露的 TCP/UDP 端口。验收日志只记录候选类型、状态转换、授权版本、探测轮次、队列水位、关闭原因和结果码；不要记录密码、配对 token、输入内容、剪贴板正文或文件数据。
-
-交付时附上对应代码版本、通过的协议用例、两端及服务端日志时间段、真实设备与模拟环境的区分，以及未执行项目。本文列出的是待实施和待验证事项。
+Windows 构建入口 [dobuild.bat](dobuild.bat) 会运行 CTest。后续记录应注明源码版本、用例、承载、操作系统或设备、模拟与真实端点的范围及结果。验收材料可记录状态、授权版本、探测轮次、队列水位、关闭原因和结果码。凭据、配对令牌、输入内容、剪贴板正文和文件数据应从验收材料中省略。

@@ -1,76 +1,50 @@
-# TODO
+# 待办事项
 
-## Android IME ordering on lossy connections
+开发约定见 [AGENTS.md](AGENTS.md)。v3 协议要求见 [PROTOCOL-v3.md](PROTOCOL-v3.md)，代码差异和验收状态见 [PROTOCOL-v3-implementation.md](PROTOCOL-v3-implementation.md)。
 
-- Preserve the order of text edits across reliable messages. If a composition update arrives before the characters it replaces, its backspace can delete existing remote text. Verify with a delayed first message and a later IME correction, including when the first message is retransmitted.
+## 实现缺口
 
-## Service mode (phase 1-2 implemented, needs real-machine verification)
+### v3 连接与输入
 
-Goal: capture and input must work on the UAC prompt and on the lock screen,
-where a plain user-session host is blind. The sign-in screen after logoff is
-not covered: the control center that grants consent cannot run there, so that
-needs an explicit persistent background agent (item 1 below).
+- [ ] 修复 UDP 打洞时的双发。控制端当前把两份握手消息都发往同一端点，应分别发往中继和直连候选。在不同 NAT 后的两台设备上验证直连升级、打洞失败时保留中继，以及强制中继模式。
+- [ ] 补齐活跃 UDP 会话向 TCP 的迁移。主机当前会推迟处理活跃会话期间收到的 TCP 配对邀请。允许主机准备并认证 TCP 候选，同时保留旧会话。按实施文档验收切换、准备失败和临时密码已轮换的情形。
+- [ ] 补齐会话初始化。以 `SessionOpen` 建立初始授权，移除冗余的初始 `AllowUpdate`，并处理早到的授权更新和业务消息。覆盖初始只读、立即撤权和重复回复。
+- [ ] 补齐剪贴板清空与写入回执。控制端应在系统剪贴板完成清空后才报告成功，并在执行排队的写入前复核授权。按实施文档验收撤权、过期粘贴和重复版本。
+- [ ] 让 Android IME 在本地完成组合后只发送最终提交。目前文字和编辑操作已经按序传输，但主机仍会看到中间组合文本。保留退格、回车和 Tab 的顺序，按下方弱网用例回归。
 
-Implemented:
+### Windows 服务与共享
 
-- `remoteflash_service.exe` (SYSTEM, auto-start, SCM restart-on-crash) watches
-  the active console session and launches `remoteflash_host.exe` inside it with
-  a *duplicated SYSTEM token* whose `TokenSessionId` is set to that session
-  (`CreateProcessAsUser`). A user token would not work: it does not exist at the
-  logon screen and cannot open the secure desktop's input desktop.
-- The host's stdin/stdout protocol is unchanged; the service is its parent. The
-  service brokers it to the control center over the named pipe
-  `\\.\pipe\remoteflash-service` (ACL: SYSTEM + Administrators + Interactive).
-  The control center runs as a normal user and only the host is privileged;
-  starting it requires consent: a non-elevated `start` is refused with
-  `error elevation-required` and the control center relaunches itself with
-  `--elevated-start` through UAC to re-send the command (one-shot helper, no
-  window). Connections are also checked against the active console session, so
-  RDP/background/FUS sessions are rejected and clients are dropped when the
-  console moves; a rejected session reports why instead of falling back to a
-  portable host. Commands are the
-  same `rotate` / `permanent` / `tempmode` lines; `start ...` carries the host
-  configuration. Host output is relayed verbatim plus `@event service ...`
-  lifecycle events, and a newly connected control center gets a log ring plus
-  the last `@event` values as a snapshot.
-- `--state-dir` moves device.id, identity.key, password.dat and logs to
-  `C:\ProgramData\remoteflash` with a SYSTEM+Administrators-only DACL.
-  `remoteflash_service.exe --install` migrates the installing user's files and
-  the permanent password is stored there machine-DPAPI-protected.
-- Desktop following: the capture thread and the network thread call
-  `OpenInputDesktop` + `SetThreadDesktop` (throttled) before capture restarts,
-  input injection and cursor polling, so lock/UAC desktops are followed.
-- The control center detects the service (`WaitNamedPipe`) and switches
-  `HostProcess` into service mode; the portable QProcess path remains the
-  fallback. Sharing follows the control center connection: the last control
-  center to disconnect stops the host (quit, crash and logoff alike), so
-  nothing runs behind the user's back. Lock screen and UAC prompts in a running
-  session are therefore covered; the sign-in screen *after logoff* is not, and
-  would need an explicit persistent-agent mode (product decision, not a side
-  effect).
+- [ ] 修正重启状态提示，核对恢复延迟。仅在仍请求共享且有控制中心连接时自动重启共享主机，界面应反映这一条件。分别验证 Windows 服务崩溃后的 5/15/60 秒恢复延迟和服务内启动主机的 1/2/4/8/16/30 秒退避，核对主机启动成功即重置计数与稳定运行后重置的差异。
+- [ ] 在采集管线重建时按当前输出刷新 `monitorRect`。在分辨率、显示模式或桌面切换后核对画面边缘的点击位置。
+- [ ] 完善控制台会话切换后的重连。主机重启会中断远控，使用后已轮换的临时密码无法直接复用。先明确重连时的凭据交互，再评估短时重连凭据及其跨端协议变更。
+- [ ] 支持多端同时观看。当前只支持一个活跃客户端，先明确输入控制权和会话隔离规则，再改造主机的会话管理。
+- [ ] 跟踪远端 Ctrl+Alt+Del 支持。
 
-Still open:
+## 真机与集成验证
 
-1. Verification on a real machine: lock screen, UAC prompt, fast user
-   switching, and the service/deploy path. Pre-login (after logoff) requires
-   the persistent-agent mode above.
-2. Ctrl+Alt+Del injection: needs a client-side trigger (the client OS eats the
-   local Ctrl+Alt+Del), a pipe `sas` command and `SendSAS(FALSE)` from the
-   service, plus a `SoftwareSASGeneration` policy set at install time.
-3. Session-switch continuity: the host is relaunched on logon/logoff, so the
-   remote session drops. With the default `after-use` rotation the temporary
-   password has already burned; a short-lived reconnect ticket (protocol change
-   across all endpoints) is needed for seamless reconnects.
-4. The host still uses a fixed `monitorRect` captured at startup; a mode change
-   or desktop switch can leave input mapping stale. Refresh it from the capture
-   format when the pipeline restarts.
-5. Multi-viewer: the single-ClientState model in host_network.cpp is the next
-   structural ceiling.
-6. File transfer as SYSTEM: the receiver impersonates the console user and
-   resolves that user's Downloads (so SYSTEM cannot be lured through a
-   junction), but it should also be verified with two real accounts.
-7. RDP sessions are out of scope: `WTSGetActiveConsoleSessionId` tracks the
-   physical console only.
+- [ ] **Windows 服务安装与桌面切换。** 在真机上验证安装和升级后的服务启动、设备身份与临时密码迁移、UAC 提示和锁屏上的画面与输入，以及快速用户切换（FUS）后旧会话退出和当前控制台的共享状态。核对管道访问控制、服务命令校验、`ProgramData` 权限及永久密码的 DPAPI 保护。服务模式范围限于物理控制台，确认 RDP 会话中的控制中心无法操作服务。
+- [ ] **SYSTEM 模式下的文件写入。** 用两个实际 Windows 账户分别作为活动控制台用户，验证上传进入各自的「下载」目录，创建文件时遵循该用户的权限，并核对目标文件内容。
+- [ ] **Android 控制 Windows 的弱网输入。** 用真机中文 IME 输入，通过弱网测试延迟第一条编辑消息，让后续修正先抵达，并覆盖首条消息重传。确认主机原有文本未被误删，最终文本和编辑顺序与控制端一致，提交只执行一次。另用真机验证剪贴板权限，并在两台独立设备上验收双向剪贴板同步。
+- [ ] **硬件编码与隧道。** 在 NVIDIA 真机确认 NVENC 运行中调整码率生效，并验证 Tailscale 直连和 DERP 路径上的串流稳定性。
+- [ ] **Android 构建与播放。** 验收 ARM64 真机的解码色彩和会话体验，并在本地构建和运行 x86-64 模拟器 APK。
 
-Security review points: the pipe ACL, per-message validation in the service,
-the ProgramData DACL and the machine-DPAPI permanent password.
+## 产品决策
+
+- [ ] 决定是否提供注销后的常驻后台共享。当前最后一个控制中心断开即停止共享，注销后的登录界面不在现有服务模式的覆盖范围内。若支持常驻模式，先明确启用授权、停止方式和开机后的行为。
+
+## 后续路线图
+
+### 文件传输与剪贴板
+
+- [ ] 增加主机到控制端的下载能力和入口，补齐 Android 文件传输界面。
+- [ ] 支持续传。保存部分文件和已接收分块的记录，确认文件一致后再补传缺块。
+- [ ] 增加远端目录浏览与文件选择。
+- [ ] 支持图片及富文本剪贴板。
+- [ ] 增加传输取消、暂停与继续，并显示单项传输速率。
+- [ ] 支持多文件并行传输。
+
+### Android
+
+- [ ] 为 CI 配置正式发布签名，验证签名后的 ARM64 APK 可安装并能覆盖同签名的旧版本。
+- [ ] 评估从 `createSurfaceTexture` 迁移到 `createSurfaceProducer`，在真机上对比解码显示延迟，验证旋转及前后台切换。
+- [ ] 在 Android 会话界面接入主机光标形状，验证远端光标与本地触控板指示的位置和显示时机。

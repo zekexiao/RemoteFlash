@@ -1,106 +1,81 @@
 # remoteflash
 
-低延迟远程桌面：Windows 端（Qt 6 + C++20）+ 自建中继基础设施（可 Docker 部署）。自定义 UDP 协议、硬件编解码、端到端加密、NAT 打洞。
+RemoteFlash 可从 Windows 或 Android 控制 Windows 电脑。局域网可通过 IP 直连，跨网可通过 9 位设备 ID 和自建中继连接。中继可部署在 Linux 上。
 
-## 特性
+## 架构与平台
 
-- **低延迟**：自定义 UDP 协议（NACK 选择性重传 + 自适应码率帧率），本机实测 capture→render 约 15-20ms
-- **硬件编解码**：编码侧 AMF/NVENC/QSV（HEVC/H.264），解码侧 D3D11VA 零拷贝渲染
-- **端到端加密**：密码派生密钥 + X25519 握手 + AEAD，中继和转发服务器只见密文
-- **设备 ID 直连**：9 位设备 ID（RustDesk 风格），不需要知道对方 IP
-- **NAT 打洞**：配对后交换公网 endpoint 尝试直连，成功则流量绕开转发服务器；失败静默留在转发路径
-- **强制中继模式**：完全禁用直连，隐藏双方真实 IP
-- **多会话并行**：控制台 + 独立会话进程，一窗一设备，可并行控制多台；单个解码崩溃波及其他会话
-- **中继水平扩容**：发现服务与转发服务分离，转发服务器可无状态扩缩容
+- **Windows 控制中心**（`control/`）的 `remoteflash.exe` 管理设备、设置、历史和共享。每个连接由 `remoteflash_client.exe`（`client/`）在独立进程和窗口中运行。可同时控制多台设备，单个解码进程崩溃只会结束对应会话。
+- **Windows 共享主机**（`remoteflash_host.exe`，位于 `host/`）使用 DXGI 采集，使用 AMF 或 NVENC 编码 HEVC/H.264。Windows 控制端使用 D3D11VA 解码，Android 控制端使用 MediaCodec 解码。[Android 构建说明](mobile/flutter_app/README.md)
+- **中继**（`relay/`）由 `remoteflash_master` 负责发现、注册和配对，`remoteflash_forwarder` 转发会话流量。可以部署多个转发服务，发现服务在可用转发服务之间轮询分配新配对。Windows 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
 
-## 架构
+## 部署中继
 
-```
-┌──────────────── Windows 端 ────────────────┐   ┌──────────── 中继基础设施（Linux/Docker）────────────┐
-│  remoteflash.exe   控制台（管理/设置/历史/会话） │   │  remoteflash_master     发现服务：注册/查找/配对协调         │
-│  remoteflash_client.exe 会话进程（每个连接一个）      │   │  remoteflash_forwarder  转发服务：纯数据平面，可开 N 台      │
-│  remoteflash_host.exe   共享后台（采集/编码/注入）    │   │                无状态，从 Bind 数据报自学配对       │
-└─────────────────────────────────────────────┘   └────────────────────────────────────────────────────┘
-```
-
-进程隔离是刻意的：`remoteflash` 不含任何视频管线，一路会话的解码器/驱动崩溃只影响它自己的窗口。
-
-## 快速开始
-
-### 1. 部署中继（一台有公网 IP 的 VPS）
+在装有 Docker Compose 的服务器上，从仓库根目录执行。将示例地址换成控制端和共享主机都能访问的公网 IPv4 地址，并输入此部署专用的高强度随机密钥。保留该密钥供后续部署使用。
 
 ```bash
-git clone <repo> && cd remoteflash
-REMOTEFLASH_PUBLIC_IP=<VPS公网IP> docker compose up -d
+export REMOTEFLASH_PUBLIC_IP='203.0.113.10'
+read -rsp '请输入中继注册密钥 ' REMOTEFLASH_FORWARDER_SECRET
+printf '\n'
+REMOTEFLASH_FORWARDER_SECRET="${REMOTEFLASH_FORWARDER_SECRET:?请提供部署专用密钥}" \
+  docker compose up -d
 ```
 
-这会启动一个 master（UDP 47810）+ 两个 forwarder（UDP 47811/47812）。小规模用也可以只保留一个 forwarder；大规模时把 forwarder 分散到多台 VPS，各自 `remoteflash_forwarder --master <master地址>` 即可，master 自动轮询分配。
+| 用途 | 公网端口 |
+|---|---|
+| 发现、注册和配对 | `47810/udp`、`47810/tcp` |
+| NAT 探测 | `47812/udp` |
+| 两个转发服务 | `47811/udp`、`47811/tcp`、`47813/udp`、`47813/tcp` |
 
-**生产部署务必设置注册密钥**，否则任何能连到 master 的机器都能加入你的转发池：
+在防火墙和端口映射中放行对应端口。Compose 内置的固定密钥只用于开发。手动部署时，给 master 的 `--forwarder-secret` 和每个 forwarder 的 `--master-secret` 设置相同密钥。该密钥用于转发服务注册，设备连接仍使用共享主机的访问密码。[Compose 配置](docker-compose.yml)
 
-```bash
-REMOTEFLASH_PUBLIC_IP=<VPS公网IP> REMOTEFLASH_FORWARDER_SECRET=<随机长字符串> docker compose up -d
+## 构建 Windows 端
+
+准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.25 或更新版本、Ninja、Git、已初始化的 vcpkg，以及带 `qtshadertools` 模块的 Qt 6.10.3 `msvc2022_64`。在 Visual Studio 的 **x64 Native Tools Command Prompt** 中从仓库根目录执行。将示例 vcpkg 路径换成实际路径。
+
+```bat
+set "VCPKG_ROOT=C:\vcpkg"
+cmake --preset win-release
+cmake --build --preset win-release
+ctest --preset win-release
 ```
 
-手工运行时对应 `remoteflash_master --forwarder-secret <密钥>` 和 `remoteflash_forwarder --master-secret <密钥>`。
+[构建预设](CMakePresets.json)默认查找 `C:/Qt/6.10.3/msvc2022_64`。Qt 安装在其他位置时，在配置命令末尾加上 `"-DCMAKE_PREFIX_PATH=实际的 Qt 安装路径"`。vcpkg 依赖见[清单](vcpkg.json)。使用默认 Visual Studio Community 安装路径时，首次配置完成后也可运行 [dobuild.bat](dobuild.bat) 构建和测试，日志写入 `build_log.txt`。
 
-### 2. 构建 Windows 端
+从 `build/win-release/bin/` 启动 `remoteflash.exe`。便携分发时保留整个目录及其 Qt 运行时，目标机器需安装 x64 Microsoft Visual C++ Redistributable。[Windows CI 工作流](.github/workflows/build-windows.yml)构建并测试 Windows 版本，打包安装程序，并在 `main` 推送时更新 `alpha` 预发行版。
 
-依赖：Windows + MSVC + Qt 6.7+ + vcpkg（ffmpeg/libsodium/libuv，见 `vcpkg.json`）。
+## 共享和连接
+
+1. 在被控的 Windows 电脑启动 `remoteflash.exe`。使用设备 ID 连接时，先在主机和控制端的设置中填写相同的中继主机名或 IP，默认端口为 `47810`。然后在主机的主页开启共享。
+2. 用 Windows 或 Android 控制端输入主机的 9 位设备 ID 和访问密码。局域网也可以直接输入主机的 IP 地址。
+3. Windows 会话在独立窗口打开，按 F11 切换全屏。控制中心会记录已建立的连接，可从历史记录重连。
+
+临时密码默认在首次成功使用后轮换，也可设为每天轮换，或在主页手动刷新。永久密码可在设置中配置，修改或清除前一直有效。两种密码都需要主机正在共享。
+
+也可在 `build/win-release/bin/` 中从 PowerShell 7.2 或更新版本启动。在主机和控制端分别执行对应命令，用实际的中继地址和主机设备 ID 替换示例值。
 
 ```powershell
-.\dobuild.bat
+.\remoteflash_host.exe --relay relay.example.com
+Read-Host -Prompt '访问密码' -MaskInput | .\remoteflash_client.exe --id 123456789 --relay relay.example.com --password-stdin
 ```
 
-首次使用且尚无 `build/win-release` 时，先运行 `cmake --preset win-release`。脚本会完成编译和 CTest，日志保存在 `build_log.txt`。
+### 连接路径与隐私
 
-产物在 `build/win-release/bin/`：`remoteflash.exe`、`remoteflash_client.exe`、`remoteflash_host.exe` 及 Qt 运行时，整个目录拷走即可分发。
-
-### 3. 使用
-
-两台机器都启动 `remoteflash.exe`，在**设置**里填上中继服务器地址（只需主机名/IP，默认端口 47810）。
-
-- **被控端**：主页点"开始共享"，把显示的 9 位设备 ID 和临时密码发给对方（临时密码用后自动失效并轮换，也可设置长期密码用于无人值守访问）
-- **控制端**：主页输入 ID + 密码点"连接"——会话在独立窗口中打开，F11 全屏，可同时连接多台
-- 也可以直接填 IP 地址连接（局域网内无需中继）
-- 连接历史自动记录，一键重连
-
-命令行方式（脚本化）：
-
-```
-remoteflash_host --relay <中继地址>                 # 共享后台
-remoteflash_client --id <9位ID> --password <密码> --relay <中继地址>
-```
-
-## 工作模式
-
-| 模式 | 说明 |
+| 模式 | 行为 |
 |---|---|
-| IP 直连 | 局域网或对端有公网 IP，无需中继，延迟最低 |
-| ID + 中继 | 双方都在 NAT 后：先走 forwarder 转发，同时尝试打洞 |
-| 打洞升级 | 打洞成功后流量自动切换为 P2P 直连，forwarder 卸载 |
-| 强制中继 | `--force-relay` 或设置中勾选：禁用一切直连，隐藏真实 IP |
+| IP 直连 | 直接向主机建立 UDP 会话，无需中继。 |
+| 设备 ID | 通过中继发现和配对。UDP 不可用或迟迟未取得双向确认时，客户端可尝试用 TCP 中继建立会话。UDP 打洞和已建立会话切换至 TCP 仍有已知问题待修复和验收。 |
+| 强制中继 | 使用设备 ID 连接且双方均开启时，跳过 UDP 直连尝试。可在设置中开启，Windows 命令行也可使用 `--force-relay`。在 UDP 发现流程中，发现服务仍会向双方发送对端的公网 IP 和端口。 |
 
-## 安全模型
+访问密码只在端点本地用于派生密钥。会话载荷端到端加密。中继服务可见发现与配对信息、连接地址、初始握手和明文包头。
 
-- 密码是端到端密钥材料，**永不发送到任何服务器**；中继基础设施只见到密文
-- 转发服务器的配对令牌是 128 位随机数，每次配对独立，本身就是授权凭证
-- 临时密码持久化保存，用后或每日自动轮换，可随时手动刷新；长期密码永不过期
+### Windows 服务模式
 
-## 目录结构
-
-```
-core/       协议、加密、UDP、组包/重组（静态库）
-host/       remoteflash_host：DXGI 采集、硬件编码、输入注入
-client/     remoteflash + remoteflash_client：Qt/QML 界面、解码渲染、会话网络
-relay/      remoteflash_master + remoteflash_forwarder + 共享内核 + Dockerfile
-tests/      core 单元测试
-```
+管理员安装时可选装 Windows 服务。服务在活动控制台会话中以 LocalSystem 运行共享主机，启动主机需要管理员授权。最后一个控制中心断开后，共享主机停止。当前服务模式覆盖已登录用户发起的共享，锁屏和 UAC 操作仍需真机验收。
 
 ## 文档
 
-`AGENTS.md` 记录了面向开发者的架构细节：协议设计、NAT 打洞流程、多进程模型、中继拆分、Docker 部署的网络注意事项等。
+[开发指南](AGENTS.md) · [协议](PROTOCOL-v3.md) · [已知限制和验收](PROTOCOL-v3-implementation.md) · [待办](TODO.md)
 
 ## 许可证
 
-本项目采用 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0-only）发布。修改后的版本再分发时必须继续以 AGPLv3 提供对应源代码；如果修改版通过网络向用户提供服务，也必须向这些用户提供对应源代码。商业使用本身不被禁止。
+本项目采用 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0-only）发布。再分发修改版时须按 AGPLv3 提供对应源代码。通过网络向用户提供修改版服务时，也须向这些用户提供对应源代码。该许可证允许商业使用。
