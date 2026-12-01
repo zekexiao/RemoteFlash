@@ -16,6 +16,12 @@ Item {
     property bool sessionActive: false
     property bool showStats: true
     property bool connectHelpVisible: false
+    // 0: one-way (client -> host). The local system cursor stays visible and
+    //    takes the shape the host reports; the host position is not drawn.
+    // 1: two-way (game mode). The local cursor is hidden and the cursor is
+    //    drawn where the host reports it, so host-side moves show up too.
+    property int mouseMode: 0
+    readonly property bool remoteCursorMode: mouseMode === 1
 
     signal disconnectRequested()
     signal fullscreenRequested()
@@ -42,6 +48,7 @@ Item {
         video.cfgBitrateMbps = Number(sessCfg.value(key + "/bitrate", 8));
         video.cfgFps = Number(sessCfg.value(key + "/fps", 144));
         video.cfgClipboardSync = Number(sessCfg.value(key + "/clipboard", 0)) !== 0;
+        root.mouseMode = Number(sessCfg.value(key + "/mouseMode", 0)) === 1 ? 1 : 0;
     }
 
     function saveSessionConfig() {
@@ -49,6 +56,27 @@ Item {
         sessCfg.setValue(key + "/bitrate", video.cfgBitrateMbps);
         sessCfg.setValue(key + "/fps", video.cfgFps);
         sessCfg.setValue(key + "/clipboard", video.cfgClipboardSync ? 1 : 0);
+        sessCfg.setValue(key + "/mouseMode", root.mouseMode);
+    }
+
+    // Host CursorShape numbers (protocol.h) to the local system cursor.
+    function localCursorShape(shape) {
+        switch (shape) {
+        case 1: return Qt.IBeamCursor;
+        case 2: return Qt.WaitCursor;
+        case 3: return Qt.CrossCursor;
+        case 4: return Qt.PointingHandCursor;
+        case 5: return Qt.ForbiddenCursor;
+        case 6: return Qt.SizeAllCursor;
+        case 7: return Qt.SizeVerCursor;
+        case 8: return Qt.SizeHorCursor;
+        case 9: return Qt.SizeFDiagCursor;
+        case 10: return Qt.SizeBDiagCursor;
+        case 11: return Qt.BusyCursor;
+        case 12: return Qt.WhatsThisCursor;
+        case 13: return Qt.UpArrowCursor;
+        default: return Qt.ArrowCursor;
+        }
     }
 
     Component.onCompleted: loadSessionConfig()
@@ -127,7 +155,9 @@ Item {
     MouseArea {
         anchors.fill: parent
         hoverEnabled: true
-        cursorShape: video.cursorVisible ? Qt.BlankCursor : Qt.ArrowCursor
+        cursorShape: root.remoteCursorMode
+                     ? (video.cursorVisible ? Qt.BlankCursor : Qt.ArrowCursor)
+                     : (video.cursorVisible ? root.localCursorShape(video.cursorShape) : Qt.ArrowCursor)
         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton | Qt.BackButton | Qt.ForwardButton
 
         function tfButton(b) {
@@ -152,7 +182,7 @@ Item {
     RemoteCursor {
         id: remoteCursor
         z: 10
-        visible: video.cursorVisible
+        visible: root.remoteCursorMode && video.cursorVisible
         shape: video.cursorShape
         x: root.videoContentRect().x + video.cursorX * root.videoContentRect().width - hotspotX
         y: root.videoContentRect().y + video.cursorY * root.videoContentRect().height - hotspotY
@@ -411,6 +441,24 @@ Item {
                 currentIndex: Math.max(0, values.indexOf(video.cfgFps))
                 onActivated: {
                     video.cfgFps = values[currentIndex];
+                    root.saveSessionConfig();
+                    video.forceActiveFocus();
+                }
+            }
+
+            Label {
+                text: "鼠标模式"
+                font.pixelSize: 12
+                color: "#6e6e73"
+            }
+
+            GeistComboBox {
+                id: mouseModeBox
+                width: parent.width
+                model: ["单向（本机 → 远程）", "双向（游戏模式）"]
+                currentIndex: root.mouseMode
+                onActivated: {
+                    root.mouseMode = currentIndex;
                     root.saveSessionConfig();
                     video.forceActiveFocus();
                 }
