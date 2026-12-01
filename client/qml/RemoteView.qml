@@ -117,11 +117,8 @@ Item {
             video.releaseAllKeys();
     }
 
-    Shortcut {
-        sequence: "Ctrl+Shift+V"
-        enabled: root.sessionActive
-        onActivated: video.pasteClipboard()
-    }
+    // The view owns the keyboard while it has focus, so there is no local
+    // shortcut to paste the client clipboard; the toolbar button does it.
 
     Rectangle {
         anchors.fill: parent
@@ -139,15 +136,17 @@ Item {
         forceRelay: root.forceRelay
         focus: true
 
-        // System keys (Alt+Tab, the Windows key, Ctrl+Alt+Del) never reach us.
+        // Fallback for events that reach Qt (injected input, or a hook that
+        // could not be installed). The low-level hook normally owns the
+        // keyboard while this view has focus. Ctrl+Alt+Del never reaches it.
         Keys.onPressed: function(ev) {
             if (!ev.isAutoRepeat)
-                video.sendKey(ev.nativeVirtualKey, ev.nativeScanCode, true);
+                video.sendKey(ev.nativeScanCode, true);
             ev.accepted = true;
         }
         Keys.onReleased: function(ev) {
             if (!ev.isAutoRepeat)
-                video.sendKey(ev.nativeVirtualKey, ev.nativeScanCode, false);
+                video.sendKey(ev.nativeScanCode, false);
             ev.accepted = true;
         }
     }
@@ -253,6 +252,15 @@ Item {
                 focusPolicy: Qt.NoFocus
                 onClicked: {
                     root.fullscreenRequested();
+                    video.forceActiveFocus();
+                }
+            }
+
+            GeistButton {
+                text: "粘贴本机"
+                focusPolicy: Qt.NoFocus
+                onClicked: {
+                    video.pasteClipboard();
                     video.forceActiveFocus();
                 }
             }

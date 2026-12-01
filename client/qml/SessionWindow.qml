@@ -4,8 +4,10 @@ import QtQuick.Controls.Material
 import remoteflash
 
 // One independent top-level window per remote session, Sunlogin-style: it can
-// be maximized, fullscreened (F11) and moved across monitors on its own. The
-// window lifetime is the session lifetime; closing it ends the session.
+// be maximized, fullscreened (toolbar button) and moved across monitors on its
+// own. The window lifetime is the session lifetime; closing it ends the
+// session. While the remote picture has focus every key goes to the host, so
+// F11 is not a local shortcut.
 ApplicationWindow {
     id: win
 
@@ -38,11 +40,6 @@ ApplicationWindow {
         const scale = Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1;
         x = Math.max(0, Screen.width / scale / 2 - width / 2);
         y = Math.max(0, Screen.height / scale / 2 - height / 2);
-    }
-
-    Shortcut {
-        sequence: "F11"
-        onActivated: win.toggleFullScreen()
     }
 
     RemoteView {

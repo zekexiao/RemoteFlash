@@ -54,9 +54,10 @@ Linux/macOS 原生输入与剪贴板适配留待后续实现。Linux 需映射 e
 
 | 检查 | 结果 | 覆盖范围 |
 | --- | --- | --- |
-| Windows `ctest --preset win-release --output-on-failure` | 2/2 通过 | `remoteflash_tests` 运行[核心测试](tests/core_tests.cpp)，含固定字节向量、TCP 分帧、可靠分片的模拟背压、`SecureChannel` 加密与可靠收发、授权快照、激活槽、输入排序、剪贴板消息及探测大小。`relay_tcp_e2e` 运行下一行的中继脚本。 |
+| Windows `ctest --preset win-release --output-on-failure` | 2/2 通过 | `remoteflash_tests` 运行[核心测试](tests/core_tests.cpp)，含固定字节向量、TCP 分帧、可靠分片的模拟背压、`SecureChannel` 加密与可靠收发、授权快照、激活槽、输入排序、HID 键位映射双向往返、剪贴板消息及探测大小。`relay_tcp_e2e` 运行下一行的中继脚本。 |
 | 在 `mobile/flutter_app` 执行 `flutter test` | 21/21 通过 | [Flutter 单元测试](mobile/flutter_app/test/)，含文本差异与分块、虚拟键盘和设置存储。 |
 | `tests/relay_tcp_e2e.py`（CTest 的 `relay_tcp_e2e`） | `RELAY TCP E2E PASS` | 本地 master、forwarder 加脚本模拟端点，覆盖 TCP 注册、查询、PairOffer、Bind、双向转发、第三连接拒绝和配对关闭。[脚本](tests/relay_tcp_e2e.py) |
+| 客户端键盘捕获（本机 UDP 环回） | 聚焦时独立钩子线程安装并记录 `capture on`；最小化/失焦释放；注入键不再回发；关闭进程干净退出 | 覆盖 `WH_KEYBOARD_LL` 线程、焦点/最小化生命周期和 `LLKHF_INJECTED` 过滤（自动化注入全部带该标志，物理按键捕获需双机验收）。`Ctrl+Alt+Del` 和安全桌面不经过钩子。 |
 
 上述记录的范围是核心与 Flutter 单元测试、TCP 中继模拟端点环回。真实 Windows 或 Android 端点的切换、IME、系统剪贴板、硬件编解码和 WAN 仍待验收。
 

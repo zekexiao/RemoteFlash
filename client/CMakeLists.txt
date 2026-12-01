@@ -16,6 +16,7 @@ qt_add_executable(remoteflash_client
   main.cpp
   desktop_decoder.h desktop_decoder.cpp
   video_decoder.h video_decoder.cpp
+  keyboard_hook.h keyboard_hook.cpp
   appicon.qrc
 )
 if(WIN32)

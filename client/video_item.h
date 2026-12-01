@@ -8,6 +8,8 @@
 #include <memory>
 #include <set>
 
+#include "keyboard_hook.h"
+
 namespace remoteflash {
 class StreamClient;
 class DesktopDecoder;
@@ -76,7 +78,7 @@ public:
     Q_INVOKABLE void sendMouseMove(float x, float y);
     Q_INVOKABLE void sendMouseButton(int button, bool down, float x, float y);
     Q_INVOKABLE void sendWheel(int dxUnits, int dyUnits, float x, float y);
-    Q_INVOKABLE void sendKey(int virtualKey, int nativeScanCode, bool down);
+    Q_INVOKABLE void sendKey(int nativeScanCode, bool down);
     Q_INVOKABLE void pasteClipboard();
     // Releases every key currently held down; call when the window loses focus,
     // otherwise key-up events swallowed by the focus change stick on the host.
@@ -111,6 +113,9 @@ signals:
 
 protected:
     void componentComplete() override;
+    void focusInEvent(QFocusEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
+    void itemChange(ItemChange change, const ItemChangeData& value) override;
 
 private:
     void restart();
@@ -118,6 +123,13 @@ private:
     void updateCursor();
     void pollClipboard();
     void pollFileTransfer();
+    void updateKeyboardHook();
+    bool keyboardCaptureWanted() const;
+    // Maps one physical key to HID and queues it. Returns false for keys the
+    // table does not cover, so the caller can leave them to the local system.
+    bool forwardKey(int scan, bool extended, bool down);
+    QMetaObject::Connection windowActiveConnection_;
+    QMetaObject::Connection windowVisibilityConnection_;
 
     int cfgBitrateMbps_ = 8;
     int cfgFps_ = 144;
@@ -132,6 +144,9 @@ private:
     // stopped before the session it consumes from goes away.
     std::shared_ptr<remoteflash::DesktopDecoder> decoder_;
     std::set<uint16_t> pressedKeys_;
+    // Declared after client_ so its worker thread is gone before the session.
+    KeyboardHook keyboardHook_;
+    bool captureRequested_ = false;
     QString host_;
     int port_ = 0;
     QString password_;
