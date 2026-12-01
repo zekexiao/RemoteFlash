@@ -19,13 +19,14 @@
 
 ## 当前实现与规范差异
 
-以下结论来自源码基线 `57d7b2c` 的代码审阅。运行证据见[验证记录](#验证记录)。
+以下结论来自源码基线 `57d7b2c` 及后续连接恢复改动的代码审阅。运行证据见[验证记录](#验证记录)。
 
 ### 路径与探测
 
 | 项目 | 当前行为及差异 | 代码入口 |
 | --- | --- | --- |
-| UDP 打洞与中继 | 控制端在直连端点收到认证流量后可以采用该地址。打洞窗口内两次 Hello 实际发往同一个 UDP 目的地，第二次没有发往 `directEp`。当前主机会记录 NAT 类型，但发送打洞包时没有按类型分支。 | [stream_net.cpp](session/stream_net.cpp)（`sendRecord`、`handleUdp`、Hello 定时发送）、[host_network.cpp](host/host_network.cpp)（`sendPunch`） |
+| UDP 打洞与中继 | 控制端收到主机的 `Punch` 后，在打洞窗口内把 Hello 和 Ping 另发一份到 `directEp`，两份记录独立密封；直连端点收到认证流量后采用该地址。`Bind` 始终发往 forwarder，直连升级后仍保留中继槽。当前主机会记录 NAT 类型，但发送打洞包时没有按类型分支。 | [stream_net.cpp](session/stream_net.cpp)（`sendRecordTo`、`handleUdp`、Hello/Ping 定时发送）、[host_network.cpp](host/host_network.cpp)（`sendPunch`） |
+| 网络变化后的重连 | 活跃路径 4 秒没有认证流量，或 5 秒没有匹配的 `Pong` 时，控制端结束本地会话并丢弃该路径，不在原地址上无限重握手。`deactivateSession` 重置候选密钥和发现计时，housekeeping 立即重新 `LookupId`，从 master 获取新 token 和 `PeerInfo`，随后按 UDP 优先、2 秒后并行 TCP 的规则重连。主机仍每 10 秒刷新注册，主机自身公网端点变化时最多要等下一次注册；控制端 master 的 DNS 结果和 UDP socket 绑定只在启动时确定。 | [stream_net.cpp](session/stream_net.cpp)（`deactivateSession`、`housekeeping`、`handleUdpLookupReply`）、[host_network.cpp](host/host_network.cpp)（`sendRegistration`） |
 | 启动时的 TCP 兜底 | 设备 ID 控制端在两秒内无 UDP 证明时开启 TCP 查询调度，候选未建立时可重复发起查询。UDP socket 打开失败时立即启动 TCP，UDP 发送接口没有逐候选反馈明确无路由的结果。主机本地 UDP 绑定失败会退出网络线程，无法继续 TCP 注册。UDP 绑定成功但链路拦截 UDP 是另一种场景，需要端到端验收。`REMOTEFLASH_TCP_ONLY` 仅强制控制端走 TCP。 | [stream_net.cpp](session/stream_net.cpp)、[host_network.cpp](host/host_network.cpp)、[uv_socket.cpp](core/src/uv_socket.cpp) |
 | 活跃 UDP 会话切换到 TCP | 主机有活跃会话时暂存 `PairOffer`，等会话槽释放后才处理。控制端等待 TCP 候选的匹配 Pong，随后才向旧路径发 Bye。两端的等待顺序使当前实现无法完成规范规定的先验证再释放流程。控制端使用现有 `password_` 建立候选，未接入临时密码轮换后的重新输入提示。 | [host_network.cpp](host/host_network.cpp)（`handlePairOffer`、定时处理）、[stream_net.cpp](session/stream_net.cpp)（`Pong`、`requestTcpFailover`） |
 | 满载 UDP 探测 | 主机将 `ProbeData` 放入 UDP 发送队列后就可发送 `ProbeSent`，实际 socket 发送结果未反馈。客户端仅匹配当前探测 ID，未接受上轮有效的迟到 `ProbeData`。轮次超时采用最新 RTT 样本，规范采用平滑 RTT。会话激活会重置探测状态，同一候选改用直连地址时未按路径变化重置诊断。 | [host_network.cpp](host/host_network.cpp)（`sendTo`、`ProbeRequest`）、[uv_socket.cpp](core/src/uv_socket.cpp)、[stream_net.cpp](session/stream_net.cpp)（探测消息、`handleUdp`、探测定时器） |
@@ -68,6 +69,7 @@ Linux/macOS 原生输入与剪贴板适配留待后续实现。Linux 需映射 e
 | Windows 真端点、WAN | 按 IP 直连，设备 ID 的 UDP 打洞、强制 UDP 中继和 TCP 中继。分别阻断主机、控制端和双方的网络 UDP，从冷启动注册开始。另测主机本地 UDP 绑定失败。 | 记录实际承载并确认会话激活、画面显示、输入和双向文本同步。区分链路阻断与本地绑定失败。 |
 | Windows 真端点、可控网络 | UDP/TCP 候选先后完成，UDP 握手超过 2 秒，仅收到 LookupReply、KeyReply 或不匹配的 Pong。 | 正常 UDP 保持优先，延迟时并行查询，仅匹配的认证 Pong 完成候选证明。只激活一次，临时密码只按模式轮换一次。 |
 | Windows 真端点、可控网络 | 首帧前满载 UDP 交付失败，小包仍通。另测单轮丢失、迟到满载包、ACK 丢失、途中改换路径、重组后的解码故障及首帧后的静止画面。 | 按规定收集三轮证据，或由首帧和有效满载包结束诊断。切换测试需见到重新认证、TCP 激活和首帧；准备失败时旧会话继续可用。另核对临时密码轮换后的提示以及 Bye 未抵达时的重试。 |
+| Windows 双机、网络切换 | 会话建立后断开并恢复一侧接口，或切换 Wi-Fi/蜂窝；分别测仅控制端 NAT 重绑定、仅主机公网端点变化、直连升级后断链、强制 UDP 中继和 TCP 承载。 | 控制端约 4–5 秒内结束旧会话并重新查询 master，取新 token 后重新打洞或走中继/TCP 激活；记录恢复时间、实际承载和旧 token 的绑定清理，确认没有重复会话或无限原地重握手。 |
 | Windows 真端点 | 初始只读与初始允许输入，重复 SessionOpen，授权更新先于回复，按住 Ctrl 时撤权和重授，过期操作或配置迟到。 | 初始 `(1,1)` 即可使用允许的操作，迟到快照不覆盖新状态，撤权释放输入，过期操作按序消费，后续操作继续。 |
 | Windows 双机 | 打乱离散输入的抵达顺序，拖动中丢移动包，失焦及断开。测试左右修饰键、本机布局、同时复制、空文本、清空、57344/57345 字节、重复粘贴和粘贴前本地覆盖。 | 拖动和编辑执行顺序正确，释放后无黏键。两侧独立系统剪贴板收敛，业务回执对应系统写入，过期版本不触发粘贴，重复操作按各自 `seq` 关联。 |
 | Windows 真端点、慢读 TCP | 分帧边界、断线重连，上传期间输入和撤权，空文件及部分传输失败，慢接收端的媒体背压。 | 队列有界，控制优先，视频从关键帧恢复，文件进度按实际写入计算，旧会话操作不进入新会话。 |

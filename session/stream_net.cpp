@@ -38,6 +38,17 @@ std::string knownHostsPath(const std::string& stateDir) {
     return {};
 }
 
+// The host releases a silent client after 3 s (kClientTimeoutUs), so an active
+// path that stops authenticating is already gone on the other side. Retrying
+// the handshake on that address can never recover a NAT rebinding or an
+// interface switch; the session has to go back through the master for a fresh
+// token and PeerInfo. Give one in-flight exchange the benefit of the doubt,
+// then tear the dead path down.
+constexpr uint64_t kActivePathLossUs = 4'000'000;
+// Pings run every second. Receiving media while replies stop arriving means
+// only the client->host direction is dead; that is just as unusable.
+constexpr uint64_t kHeartbeatLossUs = 5'000'000;
+
 }  // namespace
 
 // v3 client session core.
@@ -53,6 +64,10 @@ std::string knownHostsPath(const std::string& stateDir) {
 // reply activates exactly one session and retires the rest. A full-load UDP
 // probe (no first frame within the window) can then hand the live session
 // over to a fresh TCP candidate: Bye on the old path, SessionOpen on the new.
+// A live path that stops answering is never re-handshaken in place: the host
+// has already timed it out, and after a NAT/interface change the address
+// itself is gone. The epoch ends and rendezvous restarts for a fresh token,
+// PeerInfo and punch.
 // The client session state machine. Its state is single-threaded on the UDP
 // socket's libuv loop (receive callback, housekeeping timer and posted tasks);
 // run() owns the socket lifetime from the parked net thread, and becomes the
@@ -115,12 +130,17 @@ private:
         bool drop = false;
         uint64_t createdAtUs = 0;
         uint64_t lastHelloUs = 0, lastValidUs = 0, lastPingUs = 0, lastBindUs = 0;
+        uint64_t lastPongUs = 0;  // last authenticated Pong (bidirectional proof)
         uint64_t pingTs = 0;
         bool validSinceKeys = false;
         RemoteAuthz host;  // the host's caps/allow/revision as we know them
         std::optional<AllowUpdateMsg> stagedAllow;  // updates before activation
         std::optional<Endpoint> directEp;  // punched direct endpoint (UDP)
         uint64_t punchUntilUs = 0;
+        bool punchSeen = false;  // a Punch from the direct endpoint reached us
+        // Bind always targets the relay forwarder, even after the session
+        // upgraded to a punched direct path; c.udp then points elsewhere.
+        std::optional<Endpoint> bindEp;
     };
 
     std::vector<std::shared_ptr<Candidate>> cands;
@@ -226,8 +246,11 @@ private:
     void updateEffective();
     auto makeCandidate(Xport xp) -> std::shared_ptr<Candidate>;
     bool sendRecord(Candidate& c, std::span<const uint8_t> payload);
+    bool sendRecordTo(Candidate& c, const Endpoint& dest, std::span<const uint8_t> payload);
     template <typename Msg>
     bool sendMessage(Candidate& c, const Msg& msg);
+    template <typename Msg>
+    bool sendMessageTo(Candidate& c, const Endpoint& dest, const Msg& msg);
     void resetCandidateKeys(Candidate& c);
     void closeCandidateTcp(Candidate& c);
     void killCandidate(Candidate& c);
@@ -313,6 +336,28 @@ bool StreamClient::NetSession::sendMessage(Candidate& c, const Msg& msg) {
     return w.ok() && sendRecord(c, {payload, w.size()});
 }
 
+// Punch traffic: a second copy of the same message to the direct endpoint.
+// It is sealed separately so both paths carry a usable sequence number; the
+// host adopts whichever copy arrives with an authenticated record.
+bool StreamClient::NetSession::sendRecordTo(Candidate& c, const Endpoint& dest, std::span<const uint8_t> payload) {
+    if (c.drop || c.xport != Xport::Udp || udpPathDead)
+        return false;
+    uint8_t wire[kMaxDatagram + 64];
+    const size_t n = c.ch.sealControl(wire, payload, c.ch.encrypted);
+    if (!n)
+        return false;
+    client.sock_.send(dest, {wire, n});
+    return true;
+}
+
+template <typename Msg>
+bool StreamClient::NetSession::sendMessageTo(Candidate& c, const Endpoint& dest, const Msg& msg) {
+    uint8_t payload[kMaxDatagram];
+    ByteWriter w(payload);
+    write(w, msg);
+    return w.ok() && sendRecordTo(c, dest, {payload, w.size()});
+}
+
 void StreamClient::NetSession::resetCandidateKeys(Candidate& c) {
     c.ch.reset();
     c.proofed = false;
@@ -320,6 +365,7 @@ void StreamClient::NetSession::resetCandidateKeys(Candidate& c) {
     generateKeyPair(c.kp);  // fresh handshake epoch
     c.lastHelloUs = 0;
     c.lastPingUs = 0;
+    c.lastPongUs = 0;
     c.pingTs = 0;
     c.host.reset();
     c.stagedAllow.reset();
@@ -373,8 +419,10 @@ bool StreamClient::NetSession::anyUdpProofed() {
 
 void StreamClient::NetSession::deactivateSession(const char* why) {
     remoteflash::log::info("client: session down (%s)\n", why);
-    if (active)
+    if (active) {
         active->active = false;
+        resetCandidateKeys(*active);  // the old epoch can never resume
+    }
     active = nullptr;
     pending = nullptr;
     client.stats.activated = false;
@@ -409,6 +457,20 @@ void StreamClient::NetSession::deactivateSession(const char* why) {
     client.decoderNeedsKey_ = true;
     bestRttUs = std::numeric_limits<int64_t>::max();
     pongSamples = 0;
+    // A disconnected session goes back through the master: the pairing token
+    // and both NAT mappings from the previous epoch may be gone. Look up
+    // immediately; the TCP race restarts after the usual UDP head start.
+    udpLookupSentUs = 0;
+    udpPairedAtUs = 0;
+    tcpLookupNextUs = 0;
+    failoverCooldownUs = 0;
+    if (udpPathDead) {
+        tcpRaceTriggered = true;
+        firstLookupUs = nowUs();
+    } else {
+        tcpRaceTriggered = false;
+        firstLookupUs = 0;
+    }
     {
         std::lock_guard lk(client.inputMutex_);
         client.opIn_.clear();
@@ -731,6 +793,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
             break;  // only the reply to OUR outstanding ping proves bidirectionality
         const uint64_t t = nowUs();
         const int64_t rtt = static_cast<int64_t>(t - p.clientTsUs);
+        c.lastPongUs = t;
         if (!active || &c == active)
             client.stats.rttUs = rtt;
         ++pongSamples;
@@ -945,10 +1008,9 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const End
             runOnLoop([&, s] {
                 if (s->drop)
                     return;  // closed by us as part of the teardown
-                if (s->active)
-                    deactivateSession("tcp connection closed");
-                else
-                    killCandidate(*s);
+                // An active TCP path that dies must not linger as a live
+                // candidate: it would block the next TCP lookup for its TTL.
+                killCandidate(*s);
             });
         });
     if (!ok) {
@@ -1109,13 +1171,24 @@ void StreamClient::NetSession::handleUdpLookupReply(const uint8_t* buf, size_t n
             udpCand = cand.get();  // latest wins: old ones age out by TTL
     if (!udpCand)
         udpCand = makeCandidate(Xport::Udp).get();
+    const uint64_t now = nowUs();
+    const bool tokenChanged =
+        !udpCand->hasToken || std::memcmp(udpCand->bindToken, buf + 6, remoteflash::relay::kTokenSize) != 0;
     const bool moved = udpCand->udp != fwd;
     std::memcpy(udpCand->bindToken, buf + 6, remoteflash::relay::kTokenSize);
     udpCand->hasToken = true;
     udpCand->udp = fwd;
-    udpPairedAtUs = nowUs();
-    if (moved) {
-        udpCand->lastBindUs = 0;  // bind immediately on the next tick
+    udpCand->bindEp = fwd;
+    udpPairedAtUs = now;
+    if (tokenChanged || moved) {
+        // Fresh rendezvous epoch (initial pairing, or a NAT change that forced
+        // a re-lookup): bind immediately, do not keep a direct hint from the
+        // previous network, and do not let the candidate TTL retire it.
+        udpCand->lastBindUs = 0;
+        udpCand->createdAtUs = now;
+        udpCand->directEp.reset();
+        udpCand->punchUntilUs = 0;
+        udpCand->punchSeen = false;
         remoteflash::log::info("client: paired through udp forwarder %s\n", fwd.toString().c_str());
     }
 }
@@ -1143,6 +1216,7 @@ void StreamClient::NetSession::handleUdp(const Endpoint& from, const uint8_t* bu
                 remoteflash::log::info("client: adopted punch source %s (symmetric host nat)\n",
                                        from.toString().c_str());
             }
+            cand->punchSeen = true;  // the host->client direction of the direct path works
             return;
         }
         return;
@@ -1269,9 +1343,30 @@ void StreamClient::NetSession::housekeeping() {
         Candidate& c = *cand;
         if (c.drop)
             continue;
+        if (c.quiet)
+            continue;  // retired by the failover handover, keep silent
         // Un-proved candidates are temporary experiments: retire them.
         const uint64_t ttl = c.xport == Xport::Tcp ? 10'000'000 : 15'000'000;
         if (!c.proofed && !c.active && now - c.createdAtUs > ttl) {
+            killCandidate(c);
+            continue;
+        }
+        // A live session whose path stopped authenticating is already gone on
+        // the host (it times a silent client out after 3 s). Re-handshaking in
+        // place can never recover a NAT rebinding or an interface switch - the
+        // peer abandoned that address - so end the epoch and let housekeeping
+        // re-enter the master for a fresh token and PeerInfo.
+        if (&c == active && c.ch.encrypted && now - c.lastValidUs > kActivePathLossUs) {
+            remoteflash::log::warn("client: no authenticated traffic for %llu ms, restarting discovery\n",
+                                   static_cast<unsigned long long>((now - c.lastValidUs) / 1000));
+            killCandidate(c);
+            continue;
+        }
+        // Inbound media can keep lastValidUs fresh while the client->host
+        // direction is dead; only a matching Pong proves both directions.
+        if (&c == active && c.proofed && now - c.lastPongUs > kHeartbeatLossUs) {
+            remoteflash::log::warn("client: no heartbeat reply for %llu ms, restarting discovery\n",
+                                   static_cast<unsigned long long>((now - c.lastPongUs) / 1000));
             killCandidate(c);
             continue;
         }
@@ -1285,16 +1380,11 @@ void StreamClient::NetSession::housekeeping() {
                     killCandidate(c);  // cancelFailover follows via the watchdog
                     continue;
                 }
-                if (!c.active)
-                    client.stats.failReason = kSessionFailAuth;
+                client.stats.failReason = kSessionFailAuth;
             }
             resetCandidateKeys(c);
-            if (c.active)
-                pending = &c;  // re-negotiate after re-proof
             continue;
         }
-        if (c.quiet)
-            continue;  // retired by the failover handover, keep silent
 
         // Hellos: handshake, keepalive, codec caps, key-frame requests.
         const bool needKey = (&c == active) && reassembler.needKeyFrame();
@@ -1316,13 +1406,13 @@ void StreamClient::NetSession::housekeeping() {
                 lastKeyReqSentUs = now;
             }
             sendMessage(c, h);
-            if (c.xport == Xport::Udp && !client.forceRelay_ && c.directEp && now < c.punchUntilUs &&
+            if (c.xport == Xport::Udp && !client.forceRelay_ && c.directEp && c.punchSeen && now < c.punchUntilUs &&
                 *c.directEp != c.udp)
-                sendMessage(c, h);  // dual-send until the punch lands
-            if (c.xport == Xport::Udp && c.hasToken && now - c.lastBindUs >= 2'000'000) {
+                sendMessageTo(c, *c.directEp, h);  // real second copy: relay + direct
+            if (c.xport == Xport::Udp && c.hasToken && c.bindEp && now - c.lastBindUs >= 2'000'000) {
                 uint8_t bind[32];
                 const size_t bn = remoteflash::relay::writeBind(bind, c.bindToken);
-                client.sock_.send(c.udp, {bind, bn});  // cheap insurance vs forwarder restarts
+                client.sock_.send(*c.bindEp, {bind, bn});  // keep the relay slot warm across path changes
                 c.lastBindUs = now;
             }
             c.lastHelloUs = now;
@@ -1331,10 +1421,17 @@ void StreamClient::NetSession::housekeeping() {
         if (c.ch.encrypted && now - c.lastPingUs >= 1'000'000) {
             c.pingTs = now;
             sendMessage(c, Ping{c.pingTs});
+            if (c.xport == Xport::Udp && !client.forceRelay_ && c.directEp && c.punchSeen && now < c.punchUntilUs &&
+                *c.directEp != c.udp)
+                sendMessageTo(c, *c.directEp, Ping{c.pingTs});  // prove the punched path in both directions
             c.lastPingUs = now;
         }
     }
     purgeCandidates();
+    // IP-direct mode has no rendezvous to rebuild a path from: recreate the
+    // single direct candidate so a lost session keeps retrying the host.
+    if (!client.idMode_ && !active && std::none_of(cands.begin(), cands.end(), [](const auto& c) { return !c->drop; }))
+        makeCandidate(Xport::Udp)->udp = hostEp;
 
     // Failover watchdog.
     if (failoverActive) {
