@@ -12,6 +12,7 @@
 #include "remoteflash/auth_limiter.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/crypto.h"
+#include "remoteflash/hid_keyboard.h"
 #include "remoteflash/known_hosts.h"
 #include "remoteflash/mailbox.h"
 #include "remoteflash/nat_probe.h"
@@ -1378,6 +1379,32 @@ static void testV3InputPipeline() {
     CHECK(!ok);
 }
 
+static void testHidKeyboardMap() {
+    // Both directions share the table, so every entry except the documented
+    // non-US '#' alias must round-trip. A scan code that appears twice with
+    // the same extended flag shadows the later key (for example a wrong 'v'
+    // entry would turn Left Shift into 'v').
+    for (const auto& m : kHidKeyboardMap) {
+        const auto fwd = hidUsageToScan(m.usage);
+        CHECK(fwd && fwd->scan == m.scan && fwd->ext == m.ext);
+        const auto rev = hidScanToUsage(m.scan, m.ext != 0);
+        CHECK(rev.has_value());
+        if (rev && m.usage != 0x32)  // non-US '#': aliases backslash scan 0x2B
+            CHECK(*rev == m.usage);
+    }
+    auto rev = [](uint8_t scan, bool ext) { return hidScanToUsage(scan, ext).value_or(0xFFFF); };
+    CHECK(rev(0x2F, false) == 0x19);  // v
+    CHECK(rev(0x2A, false) == 0xE1);  // Left Shift
+    CHECK(rev(0x34, false) == 0x37);  // .
+    CHECK(rev(0x35, false) == 0x38);  // /
+    CHECK(rev(0x48, true) == 0x52);   // Up, extended
+    CHECK(rev(0x48, false) == 0x60);  // keypad 8
+    CHECK(rev(0x51, false) == 0x5B);  // keypad 3
+    CHECK(rev(0x49, false) == 0x61);  // keypad 9
+    CHECK(rev(0x51, true) == 0x4E);   // PageDown, extended
+    CHECK(rev(0x5C, true) == 0xE7);   // Right GUI
+}
+
 static void testV3ClipClock() {
     ClipClock client(ClipOrigin::Client), host(ClipOrigin::Host);
     CHECK(client.publish() == 1);
@@ -1428,6 +1455,7 @@ int main() {
     testV3AuthzLedger();
     testV3HostSlot();
     testV3InputPipeline();
+    testHidKeyboardMap();
     testV3ClipClock();
     if (g_failures == 0)
         std::printf("all core tests passed\n");
