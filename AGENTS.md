@@ -62,8 +62,8 @@ Windows 首次配置和部署步骤维护在 [README.md](README.md)。[dobuild.b
 
 | 改动范围 | 对应检查 |
 |---|---|
-| `core/`、线格式和会话状态 | 构建后运行 `ctest --preset win-release --output-on-failure`。协议层适用时核对 v3 的固定字节样例。 |
-| master 或 forwarder | Windows 中继二进制构建后，端口空闲时运行 `python tests/relay_tcp_e2e.py`。脚本使用模拟端，真实端点路径另做联调。 |
+| `core/`、线格式和会话状态 | 构建后运行 `ctest --preset win-release --output-on-failure`。协议层适用时核对 v3 的固定字节样例。`core/` 和 `session/` 的源文件列表在 `cmake/RemoteflashSources.cmake`，Windows 与 Android 构建共用。 |
+| master 或 forwarder | CTest 的 `relay_tcp_e2e` 运行 `tests/relay_tcp_e2e.py`，需要 Python 3 和空闲的 47810/47811 端口。脚本使用模拟端，真实端点路径另做联调。 |
 | Windows UI、渲染、主机 | 用测试凭据做环回连接。检查会话确实激活、窗口确实绘制、输入坐标和失焦行为正确；统计帧数只反映管线的一部分。使用默认 Qt 平台插件。 |
 | UDP 视频丢包、TCP 启动、上传 | 在独立测试进程中使用 `REMOTEFLASH_DROP_PERCENT=5` 模拟客户端 UDP 视频丢包，使用 `REMOTEFLASH_TCP_ONLY=1` 验证客户端通过 TCP 中继建连，或设置 `REMOTEFLASH_TEST_SEND_FILE` 为专用测试文件的路径。 |
 | Android UI 或 FFI | 在 `mobile/flutter_app` 运行 `flutter test`。涉及原生跨端行为时按 [Android 构建说明](mobile/flutter_app/README.md) 构建 APK 并做设备联调。 |

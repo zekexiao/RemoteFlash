@@ -1,15 +1,4 @@
-# libuv comes from vcpkg on Windows developer machines and from the system
-# package manager inside the Linux Docker build; support both.
-find_package(libuv CONFIG QUIET)
-if(NOT TARGET libuv::uv AND NOT TARGET libuv::uv_a)
-  find_path(LIBUV_INCLUDE_DIR uv.h REQUIRED)
-  find_library(LIBUV_LIBRARY NAMES uv libuv REQUIRED)
-  add_library(libuv::uv UNKNOWN IMPORTED)
-  set_target_properties(libuv::uv PROPERTIES
-    IMPORTED_LOCATION "${LIBUV_LIBRARY}"
-    INTERFACE_INCLUDE_DIRECTORIES "${LIBUV_INCLUDE_DIR}")
-  message(STATUS "using system libuv: ${LIBUV_LIBRARY}")
-endif()
+include(${CMAKE_SOURCE_DIR}/cmake/RemoteflashLibuv.cmake)
 
 # libsodium: vcpkg config on Windows dev machines, system library in the
 # Docker build. Only the HMAC primitive is used (forwarder registration auth).
@@ -27,7 +16,7 @@ endif()
 # Shared kernel: libuv socket glue used by both relay-role binaries.
 add_library(remoteflash_relay_common STATIC common.h common.cpp)
 target_include_directories(remoteflash_relay_common PUBLIC ../core/include ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(remoteflash_relay_common PUBLIC $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv> unofficial-sodium::sodium)
+target_link_libraries(remoteflash_relay_common PUBLIC remoteflash_libuv unofficial-sodium::sodium)
 if(WIN32)
   target_link_libraries(remoteflash_relay_common PUBLIC ws2_32)
 endif()

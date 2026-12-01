@@ -1,31 +1,13 @@
 find_package(unofficial-sodium CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 
-# libuv comes from vcpkg on Windows developer machines and from the system
-# package manager inside the Linux Docker build; support both.
-find_package(libuv CONFIG QUIET)
-if(NOT TARGET libuv::uv AND NOT TARGET libuv::uv_a)
-  find_path(LIBUV_INCLUDE_DIR uv.h REQUIRED)
-  find_library(LIBUV_LIBRARY NAMES uv libuv REQUIRED)
-  add_library(libuv::uv UNKNOWN IMPORTED)
-  set_target_properties(libuv::uv PROPERTIES
-    IMPORTED_LOCATION "${LIBUV_LIBRARY}"
-    INTERFACE_INCLUDE_DIRECTORIES "${LIBUV_INCLUDE_DIR}")
-  message(STATUS "using system libuv: ${LIBUV_LIBRARY}")
-endif()
-
-add_library(remoteflash_core STATIC
-  src/crypto.cpp
-  src/endpoint.cpp
-  src/packetizer.cpp
-  src/reassembler.cpp
-  src/udp_socket.cpp
-  src/log.cpp
-  src/uv_socket.cpp
-  src/uv_tcp.cpp
-)
+include(${CMAKE_SOURCE_DIR}/cmake/RemoteflashLibuv.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/RemoteflashSources.cmake)
+remoteflash_prefix_sources(remoteflash_core_sources ${CMAKE_SOURCE_DIR}
+  ${REMOTEFLASH_CORE_PORTABLE_SOURCES} ${REMOTEFLASH_CORE_DESKTOP_SOURCES})
+add_library(remoteflash_core STATIC ${remoteflash_core_sources})
 target_include_directories(remoteflash_core PUBLIC include)
-target_link_libraries(remoteflash_core PUBLIC unofficial-sodium::sodium spdlog::spdlog $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv>)
+target_link_libraries(remoteflash_core PUBLIC unofficial-sodium::sodium spdlog::spdlog remoteflash_libuv)
 if(WIN32)
   target_link_libraries(remoteflash_core PUBLIC ws2_32)
 endif()

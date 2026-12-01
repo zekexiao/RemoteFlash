@@ -28,27 +28,20 @@ set_target_properties(remoteflash_uv PROPERTIES
   IMPORTED_LOCATION "${VCPKG_ANDROID}/lib/libuv.a"
   INTERFACE_INCLUDE_DIRECTORIES "${VCPKG_ANDROID}/include")
 
-# Core + session compile from the shared repository sources. udp_socket.cpp is
-# the legacy winsock transport and stays desktop-only; everything networked on
-# mobile goes through UvSocket.
-add_library(remoteflash_core STATIC
-  ${REMOTEFLASH_ROOT}/core/src/crypto.cpp
-  ${REMOTEFLASH_ROOT}/core/src/endpoint.cpp
-  ${REMOTEFLASH_ROOT}/core/src/packetizer.cpp
-  ${REMOTEFLASH_ROOT}/core/src/reassembler.cpp
-  ${REMOTEFLASH_ROOT}/core/src/uv_socket.cpp
-  ${REMOTEFLASH_ROOT}/core/src/uv_tcp.cpp
-)
+# Core + session compile from the shared repository source lists. The
+# desktop-only core sources (winsock transport, spdlog logger) are left out;
+# everything networked on mobile goes through UvSocket, and android_log.cpp
+# provides the logger.
+include(${REMOTEFLASH_ROOT}/cmake/RemoteflashSources.cmake)
+remoteflash_prefix_sources(remoteflash_core_sources ${REMOTEFLASH_ROOT} ${REMOTEFLASH_CORE_PORTABLE_SOURCES})
+add_library(remoteflash_core STATIC ${remoteflash_core_sources})
 target_include_directories(remoteflash_core PUBLIC ${REMOTEFLASH_ROOT}/core/include)
 target_compile_features(remoteflash_core PUBLIC cxx_std_20)
 
 target_link_libraries(remoteflash_core PUBLIC remoteflash_sodium remoteflash_uv)
 
-add_library(remoteflash_session STATIC
-  ${REMOTEFLASH_ROOT}/session/stream_client.h
-  ${REMOTEFLASH_ROOT}/session/stream_client.cpp
-  ${REMOTEFLASH_ROOT}/session/stream_net.cpp
-)
+remoteflash_prefix_sources(remoteflash_session_sources ${REMOTEFLASH_ROOT} ${REMOTEFLASH_SESSION_SOURCES})
+add_library(remoteflash_session STATIC ${remoteflash_session_sources})
 target_include_directories(remoteflash_session PUBLIC ${REMOTEFLASH_ROOT}/session)
 target_link_libraries(remoteflash_session PUBLIC remoteflash_core)
 

@@ -85,8 +85,9 @@ jobs:
       - name: Build
         run: cmake --build --preset win-release
 
+      # Core unit tests plus the relay TCP end-to-end (tests/relay_tcp_e2e.py).
       - name: Test
-        run: ctest --preset win-release
+        run: ctest --preset win-release --output-on-failure
 
       - name: Download vc_redist
         shell: pwsh

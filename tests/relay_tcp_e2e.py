@@ -26,10 +26,13 @@ def reg(conn): return frame(MAGIC + bytes([REGISTER]) + id9 + key)
 def lookup(): return frame(MAGIC + bytes([LOOKUP]) + id9)
 def bind(tok): return frame(MAGIC + bytes([BIND]) + tok)
 
+# Optional argument: the directory holding the relay binaries (CTest passes
+# it); defaults to the win-release preset output.
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-bin_ = os.path.join(here, 'build', 'win-release', 'bin')
-master = subprocess.Popen([os.path.join(bin_, 'remoteflash_master.exe')], stdout=subprocess.DEVNULL)
-fwd = subprocess.Popen([os.path.join(bin_, 'remoteflash_forwarder.exe'), '--master', '127.0.0.1',
+bin_ = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, 'build', 'win-release', 'bin')
+exe = '.exe' if os.name == 'nt' else ''
+master = subprocess.Popen([os.path.join(bin_, 'remoteflash_master' + exe)], stdout=subprocess.DEVNULL)
+fwd = subprocess.Popen([os.path.join(bin_, 'remoteflash_forwarder' + exe), '--master', '127.0.0.1',
                         '--advertise-ip', '127.0.0.1'], stdout=subprocess.DEVNULL)
 try:
     time.sleep(1.0)

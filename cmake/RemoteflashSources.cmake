@@ -1,0 +1,33 @@
+# Source lists shared by the desktop build (core/, session/) and the Android
+# NDK build (mobile/flutter_app/android/app/src/main/cpp). Paths are relative
+# to the repository root; callers prefix them with their own root variable.
+
+set(REMOTEFLASH_CORE_PORTABLE_SOURCES
+  core/src/crypto.cpp
+  core/src/endpoint.cpp
+  core/src/packetizer.cpp
+  core/src/reassembler.cpp
+  core/src/uv_socket.cpp
+  core/src/uv_tcp.cpp
+)
+
+# Desktop only: the legacy winsock transport and the spdlog-backed logger.
+# Android provides its own logcat logger and networks through UvSocket only.
+set(REMOTEFLASH_CORE_DESKTOP_SOURCES
+  core/src/udp_socket.cpp
+  core/src/log.cpp
+)
+
+set(REMOTEFLASH_SESSION_SOURCES
+  session/stream_client.h
+  session/stream_client.cpp
+  session/stream_net.cpp
+)
+
+function(remoteflash_prefix_sources out_var root)
+  set(prefixed)
+  foreach(source IN LISTS ARGN)
+    list(APPEND prefixed "${root}/${source}")
+  endforeach()
+  set(${out_var} "${prefixed}" PARENT_SCOPE)
+endfunction()

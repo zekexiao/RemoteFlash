@@ -3,7 +3,7 @@
 #   docker build -f relay/Dockerfile -t remoteflash-relay .
 #
 # One image carries both binaries; the compose file (or the command line)
-# picks the role. The image only needs libuv - no Qt, no FFmpeg, no libsodium.
+# picks the role. The image only needs libuv and libsodium - no Qt, no FFmpeg.
 
 FROM debian:bookworm-slim AS build
 RUN apt-get update \
@@ -12,6 +12,7 @@ RUN apt-get update \
 
 WORKDIR /src
 COPY CMakeLists.txt ./
+COPY cmake/RemoteflashLibuv.cmake ./cmake/
 COPY core/include ./core/include
 COPY relay ./relay
 
