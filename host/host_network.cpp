@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -1478,22 +1479,30 @@ void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendSt
     while (g_shared.run)
         Sleep(50);
 
-    shuttingDown.store(true);
-    if (activePath && activePath->encrypted) {
-        for (int i = 0; i < 3; ++i)
-            sendMessage(*activePath, Bye{});
-    }
-    if (masterTcp) {
-        auto conn = masterTcp;
-        masterTcp.reset();
-        conn->close();
-    }
-    for (auto& p : paths) {
-        if (p->tcp) {
-            auto conn = p->tcp;
-            p->tcp.reset();
+    // Session state and TcpConn::close() belong to the UDP loop thread. Closing
+    // from here raced the housekeeping pass and the posted onClosed tasks,
+    // which close the same connections on the loop thread.
+    std::promise<void> shutdownDone;
+    sock.post([&] {
+        shuttingDown.store(true);
+        if (activePath && activePath->encrypted) {
+            for (int i = 0; i < 3; ++i)
+                sendMessage(*activePath, Bye{});
+        }
+        if (masterTcp) {
+            auto conn = masterTcp;
+            masterTcp.reset();
             conn->close();
         }
-    }
+        for (auto& p : paths) {
+            if (p->tcp) {
+                auto conn = p->tcp;
+                p->tcp.reset();
+                conn->close();
+            }
+        }
+        shutdownDone.set_value();
+    });
+    shutdownDone.get_future().wait();
     sock.close();
 }
