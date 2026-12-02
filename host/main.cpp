@@ -150,6 +150,7 @@ struct HostPipeline {
     AdaptiveController adaptive;
     uint64_t targetBitrate;
     int targetFps;
+    uint16_t fecGroupSize = 0;  // 0 = no parity; data fragments per parity group
     uint64_t frameIntervalUs;
     EncoderConfig encoderCfg;
     uint64_t encoderBitrate = 0;
@@ -254,6 +255,15 @@ struct HostPipeline {
             }
             hostBytesSinceFeedback = 0;
             adaptive.update(sample, nowUs());
+            // FEC level follows the downlink loss the client reports. Parity
+            // repairs isolated loss without waiting the retransmit RTT, which
+            // is what latency-sensitive input on a lossy link needs.
+            {
+                const uint64_t reported = static_cast<uint64_t>(sample.packetsReceived) + sample.packetsLost;
+                const uint32_t permille =
+                    reported ? static_cast<uint32_t>(static_cast<uint64_t>(sample.packetsLost) * 1000 / reported) : 0;
+                fecGroupSize = permille >= 100 ? 4 : permille >= 40 ? 6 : permille >= 10 ? 10 : 0;
+            }
             const uint64_t newBitrate = adaptive.bitrate();
             const int newFps = adaptive.fps();
             if (newBitrate != targetBitrate || newFps != targetFps) {
@@ -438,30 +448,33 @@ struct HostPipeline {
         // the whole frame into the socket at once: bursts overflow the
         // queues of anything slower than a LAN switch.
         const uint64_t paceRate = std::max(targetBitrate, encoderBitrate) * 5 / 4;  // 25% headroom
-        packetizeFrame(info, data, session, videoSeq, [&](std::span<const uint8_t> d) {
-            uint8_t encrypted[kMaxDatagram];
-            const size_t encryptedLen = encryptDatagram(encrypted, d, clientTxKey);
-            if (!encryptedLen) {
-                ++statSendFailures;
-                return;
-            }
-            const uint64_t intervalUs = static_cast<uint64_t>(encryptedLen) * 8 * 1'000'000 / paceRate;
-            uint64_t now = nowUs();
-            if (nextSendUs > now) {
-                if (nextSendUs - now > 2000)
-                    Sleep(static_cast<DWORD>((nextSendUs - now - 1000) / 1000));
-                while ((now = nowUs()) < nextSendUs)
-                    YieldProcessor();
-            }
-            if (!sendVideoDatagram(sink, sock, {encrypted, encryptedLen})) {
-                ++statSendFailures;
+        packetizeFrame(
+            info, data, session, videoSeq,
+            [&](std::span<const uint8_t> d) {
+                uint8_t encrypted[kMaxDatagram];
+                const size_t encryptedLen = encryptDatagram(encrypted, d, clientTxKey);
+                if (!encryptedLen) {
+                    ++statSendFailures;
+                    return;
+                }
+                const uint64_t intervalUs = static_cast<uint64_t>(encryptedLen) * 8 * 1'000'000 / paceRate;
+                uint64_t now = nowUs();
+                if (nextSendUs > now) {
+                    if (nextSendUs - now > 2000)
+                        Sleep(static_cast<DWORD>((nextSendUs - now - 1000) / 1000));
+                    while ((now = nowUs()) < nextSendUs)
+                        YieldProcessor();
+                }
+                if (!sendVideoDatagram(sink, sock, {encrypted, encryptedLen})) {
+                    ++statSendFailures;
                 // A backpressured TCP queue means this frame cannot complete;
                 // resync from a key frame once the queue drains.
-                std::lock_guard lk(state.m);
-                state.keyRequested = true;
-            }
-            nextSendUs = std::max<uint64_t>(now, nextSendUs) + intervalUs;
-        });
+                    std::lock_guard lk(state.m);
+                    state.keyRequested = true;
+                }
+                nextSendUs = std::max<uint64_t>(now, nextSendUs) + intervalUs;
+            },
+            fecGroupSize);
         lastSentId = id;
         lastSendUs = nowUs();
         ++statFrames;

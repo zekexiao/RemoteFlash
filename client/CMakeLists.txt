@@ -17,6 +17,7 @@ qt_add_executable(remoteflash_client
   desktop_decoder.h desktop_decoder.cpp
   video_decoder.h video_decoder.cpp
   keyboard_hook.h keyboard_hook.cpp
+  network_monitor.h network_monitor.cpp
   appicon.qrc
 )
 if(WIN32)
@@ -53,7 +54,7 @@ target_include_directories(remoteflash_client PRIVATE ${CMAKE_SOURCE_DIR}/shared
 target_link_libraries(remoteflash_client PRIVATE remoteflash_core remoteflash_session remoteflash_ffmpeg Qt6::Quick Qt6::GuiPrivate Qt6::QuickControls2 Qt6::Network Qt6::Widgets)
 
 if(WIN32)
-  target_link_libraries(remoteflash_client PRIVATE d3d11 dxguid)
+  target_link_libraries(remoteflash_client PRIVATE d3d11 dxguid iphlpapi)
 
   remoteflash_deploy_qt(remoteflash_client "${CMAKE_CURRENT_SOURCE_DIR}/qml")
 endif()

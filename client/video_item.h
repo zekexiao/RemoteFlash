@@ -9,6 +9,7 @@
 #include <set>
 
 #include "keyboard_hook.h"
+#include "network_monitor.h"
 
 namespace remoteflash {
 class StreamClient;
@@ -143,6 +144,8 @@ private:
     // Declared after client_ so it destructs first: the decode thread must be
     // stopped before the session it consumes from goes away.
     std::shared_ptr<remoteflash::DesktopDecoder> decoder_;
+    // Interface changes only wake the session; no socket is re-bound here.
+    std::unique_ptr<NetworkMonitor> networkMonitor_;
     std::set<uint16_t> pressedKeys_;
     // Declared after client_ so its worker thread is gone before the session.
     KeyboardHook keyboardHook_;

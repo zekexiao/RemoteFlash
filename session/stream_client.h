@@ -53,6 +53,13 @@ struct ClientStats {
     // handshaking candidate never looks usable.
     std::atomic<bool> activated{false};
     std::atomic<bool> overTcp{false};  // current path transport
+    // Measured path state, published by the session for the UI: 0 = relay
+    // UDP, 1 = direct UDP (punched), 2 = TCP. Score is 0..1000.
+    std::atomic<int> pathKind{-1};
+    std::atomic<int> qualityScore{0};
+    std::atomic<uint32_t> pathLossPermille{0};
+    std::atomic<uint64_t> jitterUs{0};
+    std::atomic<bool> udpMediaStalled{false};
 };
 
 // One received clipboard version awaiting UI application. mode: ClipMode.
@@ -113,6 +120,13 @@ public:
     bool start(const std::string& host, uint16_t port, std::string password, const std::string& relay = "",
                const std::string& id = "", bool forceRelay = false);
     void stop();
+
+    // The platform reports an interface/route change (Wi-Fi to cellular, a
+    // cable moved, a VPN came up). The session then re-binds the relay,
+    // re-probes every path and shortens its loss timeouts; a live session
+    // moves to the best surviving standby instead of waiting out the normal
+    // heartbeat window.
+    void notifyNetworkChanged() { netChangeGeneration_.fetch_add(1, std::memory_order_relaxed); }
 
     // Directory for per-device state (known_hosts today). Call before start;
     // empty falls back to the platform default (%APPDATA% on Windows).
@@ -240,6 +254,7 @@ private:
 
     std::atomic<uint8_t> codecCaps_{0};  // kCodecCap* bitmask, written once at startup
     std::atomic<uint32_t> effectiveAllow_{0};
+    std::atomic<uint64_t> netChangeGeneration_{0};  // bumped by notifyNetworkChanged()
 
     std::mutex fileMutex_;
     std::deque<std::string> fileQueue_;   // paths written by the UI thread

@@ -22,9 +22,53 @@ void Reassembler::declareLoss() {
 
 void Reassembler::push(const VideoHeader& h, std::span<const uint8_t> payload, uint64_t nowUs,
                        std::vector<CompleteFrame>& out) {
-    if (h.fragCount == 0 || h.fragIndex >= h.fragCount || h.frameSize == 0 || h.frameSize > kMaxFrameSize)
+    if (h.frameSize == 0 || h.frameSize > kMaxFrameSize)
         return;
-    if (h.fragCount != (h.frameSize + kMaxVideoPayload - 1) / kMaxVideoPayload)
+    const size_t dataFrags = (static_cast<size_t>(h.frameSize) + kMaxVideoPayload - 1) / kMaxVideoPayload;
+
+    if (isFecParity(h)) {
+        const uint16_t groupSize = fecGroupSize(h);
+        if (groupSize < kFecGroupMin || groupSize > kFecGroupMax || h.fragCount == 0 || h.fragIndex >= h.fragCount)
+            return;
+        const size_t start = static_cast<size_t>(h.fragIndex) * groupSize;
+        if (start >= dataFrags || dataFrags - start < 2)
+            return;
+        const size_t covered = std::min<size_t>(groupSize, dataFrags - start);
+        if (covered < 2)
+            return;
+        const size_t parityLen =
+            std::min(kMaxVideoPayload, static_cast<size_t>(h.frameSize) - start * kMaxVideoPayload);
+        if (payload.size() != parityLen)
+            return;
+        if (lastDelivered_ && h.frameId <= *lastDelivered_)
+            return;
+        if (needKey_ && h.type != FrameType::Key)
+            return;
+
+        auto [it, inserted] = slots_.try_emplace(h.frameId);
+        Slot& s = it->second;
+        if (inserted) {
+            s.meta = h;
+            s.meta.fragCount = static_cast<uint16_t>(dataFrags);
+            s.meta.reserved = 0;
+            s.data.resize(h.frameSize);
+            s.have.assign(dataFrags, false);
+            s.firstSeenUs = nowUs;
+        } else if (s.meta.frameSize != h.frameSize || s.meta.fragCount != dataFrags || s.meta.type != h.type) {
+            return;
+        }
+        if (s.parity.count(h.fragIndex))
+            return;
+        s.parity[h.fragIndex] = Parity{groupSize, std::vector<uint8_t>(payload.begin(), payload.end())};
+        tryRecover(s);
+        if (s.complete())
+            drain(out);
+        else if (slots_.size() > kMaxSlots)
+            declareLoss();
+        return;
+    }
+
+    if (h.fragCount == 0 || h.fragIndex >= h.fragCount || h.fragCount != dataFrags)
         return;
     const size_t off = static_cast<size_t>(h.fragIndex) * kMaxVideoPayload;
     const bool last = h.fragIndex + 1 == h.fragCount;
@@ -81,17 +125,63 @@ void Reassembler::push(const VideoHeader& h, std::span<const uint8_t> payload, u
         declareLoss();
 }
 
+void Reassembler::tryRecover(Slot& s) {
+    if (s.parity.empty())
+        return;
+    std::vector<uint16_t> done;
+    for (const auto& [group, px] : s.parity) {
+        const size_t start = static_cast<size_t>(group) * px.groupSize;
+        if (start >= s.meta.fragCount)
+            continue;
+        const size_t end = std::min<size_t>(start + px.groupSize, s.meta.fragCount);
+        size_t missing = SIZE_MAX;
+        size_t holes = 0;
+        for (size_t i = start; i < end; ++i) {
+            if (!s.have[i]) {
+                missing = i;
+                ++holes;
+            }
+        }
+        if (holes != 1)
+            continue;
+        const size_t off = missing * kMaxVideoPayload;
+        const size_t len = std::min(kMaxVideoPayload, static_cast<size_t>(s.meta.frameSize) - off);
+        std::array<uint8_t, kMaxVideoPayload> buf{};
+        std::memcpy(buf.data(), px.data.data(), px.data.size());
+        for (size_t i = start; i < end; ++i) {
+            if (i == missing)
+                continue;
+            const size_t srcOff = i * kMaxVideoPayload;
+            const size_t srcLen = std::min(kMaxVideoPayload, static_cast<size_t>(s.meta.frameSize) - srcOff);
+            for (size_t b = 0; b < srcLen; ++b)
+                buf[b] ^= s.data[srcOff + b];
+        }
+        std::memcpy(s.data.data() + off, buf.data(), len);
+        s.have[missing] = true;
+        ++s.received;
+        done.push_back(group);
+    }
+    for (const uint16_t g : done)
+        s.parity.erase(g);
+}
+
 void Reassembler::expire(uint64_t nowUs, uint64_t frameTimeoutUs) {
     // Only the frame that blocks the chain can expire: the ones behind it are
     // being repaired in parallel and their turn has not even come. The timeout
-    // starts when a frame becomes the blocker.
+    // starts when a frame becomes the blocker. A large paced frame (especially
+    // a key frame at a low bitrate) legitimately takes many milliseconds per
+    // fragment to serialize, so the wait budget grows with the remaining
+    // fragments instead of declaring loss mid-frame.
     uint32_t head = 0;
     bool haveHead = false;
+    uint64_t waitBudgetUs = frameTimeoutUs;
     if (needKey_) {
         for (const auto& [id, s] : slots_) {
             if (!s.complete() && s.meta.type == FrameType::Key) {
                 head = id;
                 haveHead = true;
+                const uint64_t remaining = s.meta.fragCount > s.received ? s.meta.fragCount - s.received : 0;
+                waitBudgetUs += std::min<uint64_t>(s.arrivalEmaUs * remaining, 2'000'000);
                 break;
             }
         }
@@ -99,6 +189,9 @@ void Reassembler::expire(uint64_t nowUs, uint64_t frameTimeoutUs) {
         if (auto it = slots_.find(*lastDelivered_ + 1); it != slots_.end() && !it->second.complete()) {
             head = it->first;
             haveHead = true;
+            const Slot& s = it->second;
+            const uint64_t remaining = s.meta.fragCount > s.received ? s.meta.fragCount - s.received : 0;
+            waitBudgetUs += std::min<uint64_t>(s.arrivalEmaUs * remaining, 2'000'000);
         }
     }
 
@@ -107,7 +200,7 @@ void Reassembler::expire(uint64_t nowUs, uint64_t frameTimeoutUs) {
     } else if (!headSinceUs_ || headId_ != head) {
         headId_ = head;
         headSinceUs_ = nowUs;
-    } else if (nowUs - headSinceUs_ > frameTimeoutUs) {
+    } else if (nowUs - headSinceUs_ > waitBudgetUs) {
         declareLoss();
         return;
     }

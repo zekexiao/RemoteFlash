@@ -1,6 +1,10 @@
 package com.remoteflash.remoteflash_flutter
 
 import android.media.MediaCodecList
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -31,10 +35,13 @@ class MainActivity : FlutterActivity() {
     private var textureEntry: TextureRegistry.SurfaceTextureEntry? = null
     private var surface: Surface? = null
     private var sessionHandle = 0L
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
-        MethodChannel(engine.dartExecutor.binaryMessenger, "remoteflash/bridge").setMethodCallHandler { call, result ->
+        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "remoteflash/bridge")
+        startNetworkMonitor(channel)
+        channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "createSession" -> {
                     if (sessionHandle != 0L || isDestroyed || isFinishing) {
@@ -121,6 +128,36 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // Wi-Fi/cellular/VPN changes: the session re-probes its UDP relay, direct
+    // and TCP paths and moves to the best survivor instead of waiting out the
+    // heartbeat timeout.
+    private fun startNetworkMonitor(channel: MethodChannel) {
+        if (networkCallback != null) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = notifyNetworkChanged(channel)
+            override fun onLost(network: Network) = notifyNetworkChanged(channel)
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {}
+        }
+        try {
+            cm.registerDefaultNetworkCallback(callback)
+        } catch (_: Exception) {
+            return
+        }
+        networkCallback = callback
+    }
+
+    private fun notifyNetworkChanged(channel: MethodChannel) {
+        runOnUiThread { channel.invokeMethod("networkChanged", null) }
+    }
+
+    private fun stopNetworkMonitor() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+            ?.unregisterNetworkCallback(callback)
+    }
+
     private fun keystoreKey(): javax.crypto.SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getEntry("remoteflash_recents", null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
@@ -162,6 +199,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        stopNetworkMonitor()
         closeSession()
         super.onDestroy()
     }

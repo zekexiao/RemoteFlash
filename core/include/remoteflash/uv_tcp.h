@@ -82,6 +82,8 @@ public:
     // (any thread) can never overlap, and start() can publish the handle
     // before returning without racing close().
     std::mutex asyncMutex_;
+    // Serializes close(): two threads must never join the same thread.
+    std::mutex closeMutex_;
     void* async_ = nullptr;  // uv_async_t*, valid while the loop runs
 
     // Wakes the loop thread, if it is still accepting wakeups. Thread-safe.

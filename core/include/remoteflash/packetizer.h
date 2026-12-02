@@ -18,9 +18,11 @@ struct FrameInfo {
 
 // Splits one encoded frame into datagrams and hands each to `send`.
 // `seq` is the per-direction packet counter and is advanced per datagram.
-// Returns false if the frame is empty or too large.
+// `fecGroupSize` >= 2 adds one XOR parity fragment per group of that many
+// data fragments (0 = no FEC). Returns false if the frame is empty or too
+// large.
 bool packetizeFrame(const FrameInfo& info, std::span<const uint8_t> data, uint16_t session, std::atomic<uint64_t>& seq,
-                    const std::function<void(std::span<const uint8_t>)>& send);
+                    const std::function<void(std::span<const uint8_t>)>& send, uint16_t fecGroupSize = 0);
 
 // Serializes one fragment of a frame into `out`, exactly as packetizeFrame
 // would have produced it. Returns the datagram size, 0 on bad input.

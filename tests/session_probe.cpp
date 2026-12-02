@@ -1,0 +1,126 @@
+// Headless loopback probe for the shared session layer. It connects to a
+// running host (IP mode or device-id mode through a master), waits for
+// activation, consumes video frames and then reports a network change. Not
+// part of ctest: it needs a host process and a desktop.
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+
+#include "stream_client.h"
+
+using namespace remoteflash;
+
+namespace {
+
+double nowMs() {
+    using namespace std::chrono;
+    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+
+const char* pathName(int kind) {
+    switch (kind) {
+    case 0: return "relay-udp";
+    case 1: return "direct-udp";
+    case 2: return "tcp";
+    default: return "none";
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const char* host = argc > 1 ? argv[1] : "127.0.0.1";
+    const int port = argc > 2 ? std::atoi(argv[2]) : 47800;
+    const char* password = argc > 3 ? argv[3] : "123456";
+    const char* relay = argc > 4 ? argv[4] : "";
+    const char* id = argc > 5 ? argv[5] : "";
+    const bool forceRelay = argc > 6 && std::atoi(argv[6]) != 0;
+
+    StreamClient client;
+    if (!client.start(host, static_cast<uint16_t>(port), password, relay, id, forceRelay)) {
+        std::printf("PROBE FAIL start\n");
+        return 1;
+    }
+
+    std::atomic<bool> running{true};
+    std::atomic<uint64_t> consumed{0};
+    std::thread consumer([&] {
+        CompleteFrame frame;
+        while (running.load()) {
+            if (client.popCompressedFrame(frame, 100))
+                consumed.fetch_add(1);
+        }
+    });
+
+    const double started = nowMs();
+    bool activated = false;
+    while (nowMs() - started < 15000) {
+        if (client.stats.activated.load()) {
+            activated = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    std::printf("activation=%d ms=%.0f path=%s quality=%d rttMs=%.2f loss=%u jitterMs=%.2f\n", activated ? 1 : 0,
+                nowMs() - started, pathName(client.stats.pathKind.load()), client.stats.qualityScore.load(),
+                client.stats.rttUs.load() / 1000.0, client.stats.pathLossPermille.load(),
+                client.stats.jitterUs.load() / 1000.0);
+
+    // Watch path transitions for six seconds: in relay mode the punched
+    // direct candidate should win once it has a stable lead.
+    const long watchMs = [] {
+        const char* v = std::getenv("PROBE_WATCH_MS");
+        return v ? std::atol(v) : 6000L;
+    }();
+    int lastKind = client.stats.pathKind.load();
+    const double watchStart = nowMs();
+    while (nowMs() - watchStart < watchMs) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const int kind = client.stats.pathKind.load();
+        if (kind != lastKind) {
+            std::printf("path-change at %.0f ms: %s -> %s (quality %d, loss %u)\n", nowMs() - started,
+                        pathName(lastKind), pathName(kind), client.stats.qualityScore.load(),
+                        client.stats.pathLossPermille.load());
+            lastKind = kind;
+        }
+    }
+    const uint64_t frames = consumed.load();
+    std::printf("steady path=%s frames=%llu lossEvents=%llu lostPackets=%llu nacks=%llu backlogDrops=%llu rttMs=%.2f "
+                "quality=%d\n",
+                pathName(lastKind), static_cast<unsigned long long>(frames),
+                static_cast<unsigned long long>(client.stats.lossEvents.load()),
+                static_cast<unsigned long long>(client.stats.packetsLost.load()),
+                static_cast<unsigned long long>(client.stats.nacksSent.load()),
+                static_cast<unsigned long long>(client.stats.backlogDrops.load()), client.stats.rttUs.load() / 1000.0,
+                client.stats.qualityScore.load());
+
+    if (!std::getenv("PROBE_NO_CHANGE"))
+        client.notifyNetworkChanged();
+    const double changeStart = nowMs();
+    int afterKind = lastKind;
+    while (nowMs() - changeStart < 4000) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const int kind = client.stats.pathKind.load();
+        if (kind != afterKind) {
+            std::printf("after-change path %s -> %s at %.0f ms\n", pathName(afterKind), pathName(kind),
+                        nowMs() - changeStart);
+            afterKind = kind;
+        }
+    }
+    const bool stillActive = client.stats.activated.load();
+    std::printf("after-change activated=%d path=%s quality=%d frames=%llu\n", stillActive ? 1 : 0,
+                pathName(afterKind), client.stats.qualityScore.load(),
+                static_cast<unsigned long long>(client.stats.framesDecoded.load()));
+
+    running = false;
+    std::printf("stopping consumer\n");
+    consumer.join();
+    std::printf("stopping client\n");
+    client.stop();
+    std::printf("stopped\n");
+    const bool ok = activated && stillActive && frames > 0;
+    std::printf("PROBE %s\n", ok ? "PASS" : "FAIL");
+    return ok ? 0 : 1;
+}

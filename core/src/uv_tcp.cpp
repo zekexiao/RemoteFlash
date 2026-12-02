@@ -254,6 +254,7 @@ void TcpConn::wakeLoop() {
 }
 
 void TcpConn::close() {
+    std::lock_guard closeLock(closeMutex_);
     if (!thread_.joinable())
         return;
     stopping_.store(true);

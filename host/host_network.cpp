@@ -70,13 +70,12 @@ struct HostPath {
 
     bool active = false;
     bool drop = false;
-};
 
-struct PendingPairOffer {
-    uint8_t token[remoteflash::relay::kTokenSize] = {};
-    Endpoint forwarder{};
-    bool tcp = false;
-    uint64_t receivedUs = 0;
+    // Control-record counters for the per-path quality estimate. tx is
+    // advanced by sendTo(), rx by handleEncrypted(); Pong reports both so the
+    // client can compute loss in each direction without extra messages.
+    uint32_t txRecords = 0;
+    uint32_t rxRecords = 0;
 };
 
 struct PendingApp {
@@ -139,7 +138,7 @@ private:
     bool sendMessage(HostPath& p, const Msg& msg, bool encrypt = true);
     void clearPendingInput();
     void resetPathKeys(HostPath& p);
-    void endActiveSession(const char* why);
+    void endActiveSession(const char* why, bool announce = true);
     void dropPath(HostPath& p, const char* why);
     void terminatePath(HostPath& p, const char* why);
     bool activatePath(HostPath& p, const SessionOpenMsg& request);
@@ -171,6 +170,9 @@ private:
     void handleMasterTcpRecord(const uint8_t* rec, size_t n);
     void ensureMasterTcp();
     void handleUdp(const Endpoint& from, const uint8_t* data, size_t n);
+    HostPath* pathForSource(const Endpoint& from);
+    HostPath* rebindPath(const Endpoint& from, const uint8_t* data, size_t n);
+    HostPath* createUdpPath(const Endpoint& from);
     void pollCursor();
     void pumpReliable(HostPath& p, uint64_t now);
     void pumpClipboard(HostPath& p);
@@ -180,9 +182,9 @@ private:
     uint8_t wire[kMaxDatagram + 64];
 
     std::vector<std::shared_ptr<HostPath>> paths;
-    std::shared_ptr<HostPath> udpPath;
     HostPath* activePath = nullptr;
     uint64_t nextPathId = 1;
+    uint64_t sessionNonce = 0;  // client-chosen, from the accepted SessionOpen
 
     HostActivationSlot slot;
     RemoteAuthz clientAuthz;
@@ -219,7 +221,6 @@ private:
     int consecutiveCollisions = 0;
     bool relayRegisteredEventSent = false;
     uint64_t lastDailyCheckUs = 0;
-    std::optional<PendingPairOffer> pendingPairOffer;
     std::optional<Endpoint> punchEp;
     uint64_t punchUntilUs = 0, lastPunchUs = 0;
 
@@ -245,6 +246,7 @@ bool HostNetwork::sendTo(HostPath& p, std::span<const uint8_t> payload, bool enc
     if (!n)
         return false;
     const std::span<const uint8_t> out{wire, n};
+    ++p.txRecords;
     if (p.kind == HostPath::Kind::Tcp)
         return p.tcp && p.tcp->sendRecord(out, /*priority=*/true) == TcpConn::SendResult::Accepted;
     if (!p.udp.ip)
@@ -280,7 +282,7 @@ void HostNetwork::resetPathKeys(HostPath& p) {
     p.trialsLeft = 0;
 }
 
-void HostNetwork::endActiveSession(const char* why) {
+void HostNetwork::endActiveSession(const char* why, bool announce) {
     const bool hadSession = activePath != nullptr || slot.active();
     if (hadSession)
         remoteflash::log::info("session closed (%s)\n", why);
@@ -298,6 +300,7 @@ void HostNetwork::endActiveSession(const char* why) {
     g_shared.clientCapBitrateMbps.store(0);
     g_shared.clientCapFps.store(0);
     slot.release();
+    sessionNonce = 0;
     if (activePath)
         activePath->active = false;
     activePath = nullptr;
@@ -323,13 +326,14 @@ void HostNetwork::endActiveSession(const char* why) {
         state.lastFrameId.reset();
         state.lastHelloUs = 0;
     }
-    if (hadSession)
+    if (hadSession && announce)
         remoteflash::log::event("state", "listening");
 }
 
 void HostNetwork::dropPath(HostPath& p, const char* why) {
     if (p.drop)
         return;
+    remoteflash::log::info("path %llu dropped (%s)\n", static_cast<unsigned long long>(p.id), why);
     p.drop = true;
     if (p.active)
         endActiveSession(why);  // candidates never disturb an active session
@@ -338,8 +342,6 @@ void HostNetwork::dropPath(HostPath& p, const char* why) {
         p.tcp.reset();
         conn->close();  // always runs on the UDP loop thread
     }
-    if (udpPath.get() == &p)
-        udpPath.reset();
 }
 
 void HostNetwork::terminatePath(HostPath& p, const char* why) {
@@ -388,17 +390,15 @@ bool HostNetwork::activatePath(HostPath& p, const SessionOpenMsg& request) {
         state.lastHelloUs = nowUs();
         state.keyRequested = true;
     }
+    // Standby paths stay alive: the client scores them and moves the session
+    // with SwitchPath instead of paying a fresh rendezvous and handshake.
+    // Paths from another principal can never carry this session's nonce, and
+    // the standby cap below bounds the resources they can hold.
     for (auto& other : paths) {
         if (other.get() == &p || other->drop)
             continue;
-        other->drop = true;
-        if (other.get() == udpPath.get())
-            udpPath.reset();
-        if (other->tcp) {
-            auto conn = other->tcp;
-            other->tcp.reset();
-            conn->close();
-        }
+        other->active = false;
+        other->ch.rtx.reset();  // queued app replies belong to the previous epoch
     }
     const uint32_t eff = effective();
     remoteflash::log::info("session activated over %s, effective allow 0x%x\n",
@@ -432,15 +432,12 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
     // went quiet for two seconds could be steered away from its real client.
     // Rate limiting and logging still follow the true source below, so a
     // forged Hello keeps spending its own budget instead of the real peer's.
-    const bool sameHandshake = !p.haveKeys || p.clientPublic == h.publicKey;
+    // Each UDP path is keyed by its source endpoint, so a Hello cannot move a
+    // path to an address of its choosing. `peerIp` only feeds the auth
+    // limiter and logs.
     if (from) {
         p.peerIp = from->ip;
-        if (sameHandshake && p.udp != *from) {
-            const bool fromRelay = forwarderEp && *from == *forwarderEp;
-            const bool haveDirect = p.udp.ip && !(forwarderEp && p.udp == *forwarderEp);
-            if (!(fromRelay && haveDirect))
-                p.udp = *from;
-        }
+        p.udp = *from;
     }
     if (h.version != kProtocolVersion) {
         if (now - lastVersionWarnUs >= 5'000'000) {
@@ -739,6 +736,7 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
     }
     if (!activatePath(p, request))
         return;
+    sessionNonce = request.nonce;
     // Rotation happens once, when the host first accepts this candidate's
     // SessionOpen - not on the handshake proof.
     if (p.sessionUsedTemp) {
@@ -749,8 +747,8 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
             remoteflash::log::event("password", rotated.c_str());
         }
     }
-    uint8_t reply[16];
-    const size_t n = buildSessionOpen(reply, kHostCaps, hostAllow);
+    uint8_t reply[24];
+    const size_t n = buildSessionOpen(reply, kHostCaps, hostAllow, request.nonce);
     if (!n) {
         dropPath(p, "cannot build SessionOpen reply");
         return;
@@ -880,16 +878,11 @@ void HostNetwork::handlePointerMove(HostPath& p, const PointerMoveMsg& move) {
 }
 
 void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8_t* data, size_t n, size_t plainLen) {
+    (void)from;
     ByteReader r({plain, plainLen});
     if (!p.ch.acceptInner(r, Channel::Control))
         return;
-    if (from && p.udp != *from) {
-        p.udp = *from;
-        if (&p == activePath) {
-            std::lock_guard lk(state.m);
-            state.sink.udp = *from;
-        }
-    }
+    ++p.rxRecords;
     p.lastValidUs = nowUs();
     if (&p == activePath) {
         std::lock_guard lk(state.m);
@@ -909,7 +902,27 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         const Ping ping = readPing(r);
         if (!r.ok())
             break;
-        sendMessage(p, Pong{ping.clientTsUs, nowUs()});
+        // hostTxRecords counts this Pong as the next record, so the client can
+        // compare it against its own receive counter without an off-by-one.
+        sendMessage(p, Pong{ping.clientTsUs, nowUs(), ping.seq, p.txRecords + 1, p.rxRecords});
+        break;
+    }
+    case ControlType::SwitchPath: {
+        const SwitchPathMsg m = readSwitchPath(r);
+        if (!r.ok())
+            break;
+        const bool accepted = m.nonce != 0 && m.nonce == sessionNonce;
+        if (accepted && &p != activePath) {
+            HostPath* old = activePath;
+            // Keep the old path alive as a standby so the client can move back
+            // if the new one turns out worse. The app epoch restarts with the
+            // SessionOpen that follows.
+            endActiveSession("path switch", /*announce=*/false);
+            if (old)
+                old->ch.rtx.reset();
+            remoteflash::log::info("session handed over to path %llu\n", static_cast<unsigned long long>(p.id));
+        }
+        sendMessage(p, SwitchAckMsg{m.nonce, static_cast<uint8_t>(accepted ? kSwitchAccepted : kSwitchIgnored)});
         break;
     }
     case ControlType::Bye: dropPath(p, "client bye"); break;
@@ -1043,15 +1056,10 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
 // Relay registration, pairing and forwarding
 // ------------------------------------------------------------------
 void HostNetwork::handlePairOffer(const uint8_t* token, const Endpoint& fwd, bool tcp) {
-    if (activePath) {
-        PendingPairOffer pending;
-        std::memcpy(pending.token, token, remoteflash::relay::kTokenSize);
-        pending.forwarder = fwd;
-        pending.tcp = tcp;
-        pending.receivedUs = nowUs();
-        pendingPairOffer = pending;
-        return;
-    }
+    // An active session no longer defers a new pairing offer: a standby TCP
+    // path is exactly what lets the client compare transports and switch
+    // without a new rendezvous.
+    remoteflash::log::info("pair offer (%s) via %s\n", tcp ? "tcp" : "udp", fwd.toString().c_str());
     if (!tcp) {
         std::memcpy(pairToken, token, remoteflash::relay::kTokenSize);
         forwarderEp = fwd;
@@ -1131,9 +1139,13 @@ void HostNetwork::sendBind() {
     if (!forwarderEp)
         return;
     const uint64_t now = nowUs();
-    const bool sessionRelayed =
-        activePath && activePath->kind == HostPath::Kind::Udp && activePath->udp == *forwarderEp;
-    if (now - pairOfferUs >= 30'000'000 && !sessionRelayed)
+    // The relay slot must stay warm while any live path uses the forwarder,
+    // not just while the session runs on it: it is a measured standby.
+    bool relayPathAlive = false;
+    for (const auto& p : paths)
+        if (!p->drop && p->kind == HostPath::Kind::Udp && p->udp == *forwarderEp)
+            relayPathAlive = true;
+    if (now - pairOfferUs >= 30'000'000 && !relayPathAlive)
         return;
     if (now - lastBindUs < 2'000'000)
         return;
@@ -1318,18 +1330,75 @@ void HostNetwork::handleUdp(const Endpoint& from, const uint8_t* data, size_t n)
         return;
     if (n < kPacketHeaderSize + 1)
         return;
-    if (!udpPath || udpPath->drop) {
-        auto p = std::make_shared<HostPath>();
-        p->id = nextPathId++;
-        p->kind = HostPath::Kind::Udp;
-        p->udp = from;
-        p->peerIp = from.ip;
-        p->createdAtUs = nowUs();
-        p->lastValidUs = p->createdAtUs;
-        udpPath = p;
-        paths.push_back(p);
+    HostPath* p = pathForSource(from);
+    if (!p)
+        p = rebindPath(from, data, n);
+    if (!p)
+        p = createUdpPath(from);
+    if (!p)
+        return;
+    handleSessionRecord(*p, data, n, &from);
+}
+
+HostPath* HostNetwork::pathForSource(const Endpoint& from) {
+    for (auto& p : paths)
+        if (!p->drop && p->kind == HostPath::Kind::Udp && p->udp == from)
+            return p.get();
+    return nullptr;
+}
+
+// An authenticated record from an unknown source is a NAT rebinding or an
+// interface switch: the AEAD tag proves which existing path owns it, so move
+// that path instead of forcing a new handshake and a new session.
+HostPath* HostNetwork::rebindPath(const Endpoint& from, const uint8_t* data, size_t n) {
+    if (n < kPacketHeaderSize + kAeadTagSize + 1)
+        return nullptr;
+    for (auto& sp : paths) {
+        HostPath& p = *sp;
+        if (p.drop || p.kind != HostPath::Kind::Udp || !p.haveKeys || !p.udp.ip || p.udp == from)
+            continue;
+        if (!decryptDatagram(plain, {data, n}, p.ch.keys.rx))
+            continue;
+        remoteflash::log::info("path %llu moved to %s (nat rebinding)\n", static_cast<unsigned long long>(p.id),
+                               from.toString().c_str());
+        p.udp = from;
+        p.peerIp = from.ip;
+        if (&p == activePath) {
+            std::lock_guard lk(state.m);
+            state.sink.udp = from;
+        }
+        return &p;
     }
-    handleSessionRecord(*udpPath, data, n, &from);
+    return nullptr;
+}
+
+HostPath* HostNetwork::createUdpPath(const Endpoint& from) {
+    constexpr size_t kMaxUdpPaths = 4;
+    size_t udpPaths = 0;
+    HostPath* disposable = nullptr;
+    for (auto& sp : paths) {
+        if (sp->drop || sp->kind != HostPath::Kind::Udp)
+            continue;
+        ++udpPaths;
+        // Only an unauthenticated candidate may be evicted: replacing a live
+        // encrypted standby would let a spoofed source degrade the client.
+        if (!sp->active && !sp->ch.encrypted && (!disposable || sp->lastValidUs < disposable->lastValidUs))
+            disposable = sp.get();
+    }
+    if (udpPaths >= kMaxUdpPaths) {
+        if (!disposable)
+            return nullptr;
+        dropPath(*disposable, "handshake slot evicted");
+    }
+    auto p = std::make_shared<HostPath>();
+    p->id = nextPathId++;
+    p->kind = HostPath::Kind::Udp;
+    p->udp = from;
+    p->peerIp = from.ip;
+    p->createdAtUs = nowUs();
+    p->lastValidUs = p->createdAtUs;
+    paths.push_back(p);
+    return p.get();
 }
 
 void HostNetwork::pollCursor() {
@@ -1440,15 +1509,6 @@ void HostNetwork::housekeeping() {
     followInputDesktop();
     pollCursor();
 
-    if (pendingPairOffer) {
-        if (now - pendingPairOffer->receivedUs >= 30'000'000) {
-            pendingPairOffer.reset();
-        } else if (!activePath) {
-            handlePairOffer(pendingPairOffer->token, pendingPairOffer->forwarder, pendingPairOffer->tcp);
-            pendingPairOffer.reset();
-        }
-    }
-
     for (auto& p : paths) {
         if (p->drop)
             continue;
@@ -1457,7 +1517,7 @@ void HostNetwork::housekeeping() {
                 dropPath(*p, "client timed out");
                 continue;
             }
-        } else if (now - p->createdAtUs > (p->ch.encrypted ? 30'000'000 : 15'000'000)) {
+        } else if (p->ch.encrypted ? (now - p->lastValidUs > 45'000'000) : (now - p->createdAtUs > 15'000'000)) {
             dropPath(*p, "candidate expired");
             continue;
         }

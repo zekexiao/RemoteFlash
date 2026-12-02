@@ -17,6 +17,7 @@
 #include "remoteflash/mailbox.h"
 #include "remoteflash/nat_probe.h"
 #include "remoteflash/packetizer.h"
+#include "remoteflash/path_quality.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/reassembler.h"
 #include "remoteflash/record_framing.h"
@@ -1046,7 +1047,7 @@ static void testRecordFraming() {
 }
 
 // ---------------------------------------------------------------------------
-// v3: TFR3 infrastructure wire vectors (fixed bytes from PROTOCOL-v3.md)
+// TFR3 infrastructure wire vectors (fixed bytes)
 // ---------------------------------------------------------------------------
 
 static void testTfr3Wire() {
@@ -1094,9 +1095,10 @@ static void testTfr3Wire() {
 static void testV3AppMessages() {
     // Fixed byte vectors from the implementation doc.
     uint8_t msg[32];
-    size_t n = buildSessionOpen(msg, 1, 0);
-    const uint8_t expectOpen[] = {0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-    CHECK(n == 9);
+    size_t n = buildSessionOpen(msg, 1, 0, 0x1122334455667788ull);
+    const uint8_t expectOpen[] = {0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                  0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11};
+    CHECK(n == 1 + kSessionOpenBodySize);
     CHECK(std::memcmp(msg, expectOpen, n) == 0);
     n = buildAllowUpdate(msg, 2, 1);
     const uint8_t expectUpdate[] = {0x02, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00};
@@ -1108,8 +1110,8 @@ static void testV3AppMessages() {
     CHECK(std::memcmp(msg, expectUpdate, n) == 0);
     SessionOpenMsg open;
     CHECK(parseSessionOpen({expectOpen, sizeof(expectOpen)}, open));
-    CHECK(open.caps == 1 && open.allow == 0);
-    CHECK(!parseSessionOpen({expectOpen, 8}, open));   // wrong length rejected
+    CHECK(open.caps == 1 && open.allow == 0 && open.nonce == 0x1122334455667788ull);
+    CHECK(!parseSessionOpen({expectOpen, 8}, open));  // wrong length rejected
     CHECK(!parseAllowUpdate({expectUpdate, 12}, upd));
 
     // SessionConfig with revision.
@@ -1417,6 +1419,182 @@ static void testV3ClipClock() {
     CHECK(client.peerOrigin() == ClipOrigin::Host && host.peerOrigin() == ClipOrigin::Client);
 }
 
+static void testLargeFrameSerializeWindow() {
+    // A 100-fragment key frame at ~2 ms per paced fragment needs ~200 ms to
+    // serialize; the reassembler must not declare it lost after 20 ms.
+    const auto data = makeData(100 * kMaxVideoPayload, 31);
+    std::atomic<uint64_t> seq{1};
+    const auto dgrams = packetize(9, FrameType::Key, data, seq);
+    CHECK(dgrams.size() == 100);
+    Reassembler r;
+    std::vector<CompleteFrame> out;
+    for (size_t i = 0; i < 10; ++i) {
+        g_now += 2000;
+        feed(r, dgrams[i], out);
+    }
+    r.expire(g_now + 100'000, 20'000);
+    CHECK(r.lossEvents() == 0);
+    CHECK(out.empty());
+    r.expire(g_now + 3'000'000, 20'000);
+    CHECK(r.lossEvents() == 1);
+}
+
+static void testHeartbeatAndSwitchMessages() {
+    Ping pin{1234, 7, 11, 12};
+    uint8_t buf[64];
+    ByteWriter w(buf);
+    write(w, pin);
+    CHECK(w.ok());
+    ByteReader r({buf, w.size()});
+    CHECK(r.get<uint8_t>() == static_cast<uint8_t>(ControlType::Ping));
+    const Ping pout = readPing(r);
+    CHECK(r.ok() && r.rest().empty());
+    CHECK(pout.clientTsUs == 1234 && pout.seq == 7 && pout.txRecords == 11 && pout.rxRecords == 12);
+
+    Pong pong{1234, 5678, 7, 101, 99};
+    ByteWriter w2(buf);
+    write(w2, pong);
+    CHECK(w2.ok());
+    ByteReader r2({buf, w2.size()});
+    CHECK(r2.get<uint8_t>() == static_cast<uint8_t>(ControlType::Pong));
+    const Pong pout2 = readPong(r2);
+    CHECK(r2.ok() && r2.rest().empty());
+    CHECK(pout2.hostTsUs == 5678 && pout2.seq == 7 && pout2.hostTxRecords == 101 && pout2.hostRxRecords == 99);
+    // Truncated heartbeat falls back to zeroed fields and reports failure.
+    ByteReader shortPing({buf, 6});
+    shortPing.get<uint8_t>();
+    readPing(shortPing);
+    CHECK(!shortPing.ok());
+
+    SwitchPathMsg sw{0xAABBCCDDEEFF0011ull};
+    ByteWriter w3(buf);
+    write(w3, sw);
+    CHECK(w3.ok());
+    ByteReader r3({buf, w3.size()});
+    CHECK(r3.get<uint8_t>() == static_cast<uint8_t>(ControlType::SwitchPath));
+    CHECK(readSwitchPath(r3).nonce == sw.nonce);
+    SwitchAckMsg ack{sw.nonce, kSwitchAccepted};
+    ByteWriter w4(buf);
+    write(w4, ack);
+    CHECK(w4.ok());
+    ByteReader r4({buf, w4.size()});
+    CHECK(r4.get<uint8_t>() == static_cast<uint8_t>(ControlType::SwitchAck));
+    const SwitchAckMsg aout = readSwitchAck(r4);
+    CHECK(r4.ok() && aout.nonce == sw.nonce && aout.status == kSwitchAccepted);
+}
+
+static void testPathQuality() {
+    const uint64_t t0 = 10'000'000;
+    PathQuality q;
+    CHECK(!q.usable(t0));
+    q.notePingSent(1, t0);
+    CHECK(q.notePong(1, 20'000, t0 + 20'000));
+    CHECK(!q.notePong(1, 20'000, t0 + 40'000));  // duplicate answer
+    q.notePingSent(2, t0 + 1'000'000);
+    CHECK(q.notePong(2, 22'000, t0 + 1'022'000));
+    CHECK(q.usable(t0 + 1'022'000));
+    CHECK(q.srttUs() >= 20'000 && q.srttUs() < 23'000);
+    CHECK(q.jitterUs() < 2'000);
+    CHECK(q.score() > 900);
+
+    // Latency and jitter lower the score.
+    PathQuality slow;
+    for (uint32_t i = 1; i <= 4; ++i) {
+        slow.notePingSent(i, t0 + i * 1'000'000);
+        CHECK(slow.notePong(i, 400'000 + (i % 2) * 100'000, t0 + i * 1'000'000 + 400'000));
+    }
+    CHECK(slow.usable(t0 + 4'400'000));
+    CHECK(slow.score() < q.score() - 100);
+
+    // Expired heartbeats become loss and make the path unusable.
+    PathQuality lossy;
+    lossy.notePingSent(1, t0);
+    lossy.notePong(1, 20'000, t0 + 20'000);
+    lossy.notePingSent(2, t0 + 1'000'000);
+    lossy.notePong(2, 20'000, t0 + 1'020'000);
+    for (uint32_t i = 3; i <= 10; ++i) {
+        lossy.notePingSent(i, t0 + i * 1'000'000);
+        lossy.tick(t0 + i * 1'000'000 + 2'000'000);
+    }
+    CHECK(lossy.pingLossPermille() > 400);
+    CHECK(!lossy.usable(t0 + 12'000'000));
+
+    // Media loss moves the estimate even when the heartbeat is healthy.
+    PathQuality media;
+    media.notePingSent(1, t0);
+    media.notePong(1, 20'000, t0 + 20'000);
+    media.notePingSent(2, t0 + 1'000'000);
+    media.notePong(2, 20'000, t0 + 1'020'000);
+    const int healthy = media.score();
+    media.noteMediaLoss(100, 900);
+    CHECK(media.lossPermille() >= 100);
+    CHECK(media.score() < healthy - 100);
+
+    // Directional record counters catch client->host loss a heartbeat misses.
+    PathQuality oneWay;
+    oneWay.notePingSent(1, t0);
+    oneWay.notePong(1, 20'000, t0 + 20'000);
+    oneWay.notePingSent(2, t0 + 1'000'000);
+    oneWay.notePong(2, 20'000, t0 + 1'020'000);
+    oneWay.noteCounters(100, 80, 100, 99);
+    CHECK(oneWay.lossPermille() > 100);
+    CHECK(oneWay.lossPermille() < 300);
+
+    // Hysteresis: a small lead never switches, an unusable path is replaced.
+    CHECK(!PathChoice::challengerWins(1000, 970, true));
+    CHECK(PathChoice::challengerWins(1060, 1000, true));
+    CHECK(PathChoice::challengerWins(10, 900, false));
+    CHECK(rankedPathScore(900, true, false) > rankedPathScore(900, false, false));
+    CHECK(rankedPathScore(900, false, false) > rankedPathScore(900, false, true));
+}
+
+static void testFecRecovery() {
+    const auto data = makeData(4 * kMaxVideoPayload - 100, 21);  // exactly four fragments
+    std::atomic<uint64_t> seq{1};
+    std::vector<Datagram> dgrams;
+    const bool ok = packetizeFrame(
+        {77, FrameType::Key, Codec::Hevc, 1000}, data, 7, seq,
+        [&](std::span<const uint8_t> d) { dgrams.emplace_back(d.begin(), d.end()); },
+        /*fecGroupSize=*/4);
+    CHECK(ok);
+    CHECK(dgrams.size() == 5);  // four data fragments + one parity
+
+    {
+        Reassembler r;
+        std::vector<CompleteFrame> out;
+        g_now += 1000;
+        for (const size_t i : {0, 1, 3, 4})  // fragment 2 is lost, parity repairs it
+            feed(r, dgrams[i], out);
+        CHECK(out.size() == 1);
+        CHECK(out[0].frameId == 77);
+        CHECK(out[0].data == data);
+    }
+    {
+        // Two holes in one group exceed the parity's repair power.
+        Reassembler r;
+        std::vector<CompleteFrame> out;
+        g_now += 1000;
+        for (const size_t i : {0, 3, 4})
+            feed(r, dgrams[i], out);
+        CHECK(out.empty());
+    }
+    {
+        // Without parity the same single loss strands the frame.
+        std::atomic<uint64_t> seq2{1};
+        std::vector<Datagram> plain;
+        CHECK(packetizeFrame(
+            {78, FrameType::Key, Codec::Hevc, 1000}, data, 7, seq2,
+            [&](std::span<const uint8_t> d) { plain.emplace_back(d.begin(), d.end()); }, 0));
+        CHECK(plain.size() == 4);
+        Reassembler r;
+        std::vector<CompleteFrame> out;
+        g_now += 1000;
+        for (const size_t i : {0, 1, 3})
+            feed(r, plain[i], out);
+        CHECK(out.empty());
+    }
+}
+
 int main() {
     testHeaderRoundTrip();
     testPacketizeSizes();
@@ -1433,6 +1611,10 @@ int main() {
     testCryptoRoundTrip();
     testSecureChannel();
     testFeedbackRoundTrip();
+    testLargeFrameSerializeWindow();
+    testHeartbeatAndSwitchMessages();
+    testPathQuality();
+    testFecRecovery();
     testCursorRoundTrip();
     testAdaptiveController();
     testUdpLoopback();

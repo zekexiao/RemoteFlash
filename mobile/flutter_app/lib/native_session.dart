@@ -125,6 +125,9 @@ final _state = _lib.lookupFunction<_cState, _dState>('rf_state');
 final _requestKeyFrame = _lib.lookupFunction<_cKeyReq, _dKeyReq>(
   'rf_request_key_frame',
 );
+final _networkChanged = _lib.lookupFunction<_cKeyReq, _dKeyReq>(
+  'rf_network_changed',
+);
 
 // rf_start blocks on getaddrinfo, so it must not run on the UI isolate.
 // This is top-level on purpose: the isolate closure may capture only
@@ -190,11 +193,27 @@ class SessionStats {
   double mbps = 0;
   bool connected = false;
   int failReason = 0;
+  // -1 unknown, 0 relay UDP, 1 direct UDP (punched), 2 TCP; score 0..1000.
+  int pathKind = -1;
+  int qualityScore = 0;
+  int lossPermille = 0;
+  double jitterMs = 0;
 }
 
 // One native session plus the polling/texture glue the Flutter UI drives.
 class SessionController extends ChangeNotifier {
   static const _bridge = MethodChannel('remoteflash/bridge');
+
+  SessionController() {
+    // Android delivers default-network changes here; the session re-probes
+    // its relay/direct/TCP paths and switches to the best survivor.
+    _bridge.setMethodCallHandler((call) async {
+      if (call.method == 'networkChanged' && _h != ffi.nullptr) {
+        _networkChanged(_h);
+      }
+      return null;
+    });
+  }
 
   ffi.Pointer<ffi.Void> _h = ffi.nullptr;
   Timer? _poll;
@@ -257,11 +276,11 @@ class SessionController extends ChangeNotifier {
     } finally {
       if (address != null) await _closePlatformSession(address);
     }
-    _statsBuf = pkgffi.calloc<ffi.Int64>(18);
+    _statsBuf = pkgffi.calloc<ffi.Int64>(22);
     _poll = Timer.periodic(const Duration(seconds: 1), (_) {
       final buf = _statsBuf;
       if (buf == null || _fillStats(_h, buf) == 0) return;
-      final v = List<int>.generate(18, (i) => buf[i]);
+      final v = List<int>.generate(22, (i) => buf[i]);
       final decoded = v[0];
       final bytes = v[2];
       final decodeTimeSum = v[6];
@@ -273,6 +292,10 @@ class SessionController extends ChangeNotifier {
       stats.decodeMs = decoded > 0 ? decodeTimeSum / decoded / 1000.0 : 0;
       stats.connected = v[16] == 1;
       stats.failReason = v[17];
+      stats.pathKind = v[18];
+      stats.qualityScore = v[19];
+      stats.lossPermille = v[20];
+      stats.jitterMs = v[21] / 1000.0;
       notifyListeners();
     });
     return true;

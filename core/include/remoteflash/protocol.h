@@ -39,6 +39,7 @@ enum class ControlType : uint8_t {
     Hello = 1, Ping = 2, Pong = 3, Nack = 4, KeyReply = 6, Feedback = 7, CursorPos = 8,
     ReliableChunk = 9, ReliableAck = 10, Bye = 11, PointerMove = 12,
     ProbeRequest = 13, ProbeSent = 14, ProbeData = 15, ProbeAck = 16,
+    SwitchPath = 17, SwitchAck = 18,
 };
 
 // Application payloads carried inside ReliableChunk messages: the first byte
@@ -49,7 +50,7 @@ enum class ReliableApp : uint8_t {
 };
 // clang-format on
 
-// Caps and Allow share one bit definition (§3 of PROTOCOL-v3). Caps answer
+// Caps and Allow share one bit definition. Caps answer
 // "what can this adapter do at all", Allow answers "what is this session
 // allowed to do right now". Actual usability is
 // capsIntersection & localAllow & remoteAllow, with bit 5 gated by bit 3.
@@ -77,11 +78,15 @@ inline constexpr size_t kAllowAuthSize = 16;
 
 // Bidirectional, same layout both directions; the direction distinguishes
 // request from the host's reply. Implicit initial authorization revision 1.
+// `nonce` is chosen by the client and echoed by the host. A standby path
+// carries it in SwitchPath, which is how the host knows the path belongs to
+// the same session rather than to another client that shares the password.
 struct SessionOpenMsg {
     uint32_t caps = 0;
     uint32_t allow = 0;
+    uint64_t nonce = 0;
 };
-inline constexpr size_t kSessionOpenBodySize = 8;
+inline constexpr size_t kSessionOpenBodySize = 16;
 
 struct AllowUpdateMsg {
     uint64_t revision = 0;  // starts at 2 for the first update
@@ -251,6 +256,22 @@ struct VideoHeader {
     uint32_t frameSize = 0;
 };
 
+// VideoHeader.reserved: XOR parity fragments. A parity fragment sets the high
+// bit and stores the group size (data fragments covered) in the low 15 bits;
+// its fragIndex is the group index and fragCount the number of parity
+// fragments. Data fragments leave reserved at 0.
+inline constexpr uint16_t kVideoFecParity = 1u << 15;
+inline constexpr uint16_t kVideoFecGroupMask = kVideoFecParity - 1;
+inline constexpr uint16_t kFecGroupMin = 2;
+inline constexpr uint16_t kFecGroupMax = 32;
+
+inline bool isFecParity(const VideoHeader& h) {
+    return (h.reserved & kVideoFecParity) != 0;
+}
+inline uint16_t fecGroupSize(const VideoHeader& h) {
+    return static_cast<uint16_t>(h.reserved & kVideoFecGroupMask);
+}
+
 inline constexpr uint8_t kHelloRequestKeyFrame = 1 << 0;
 inline constexpr uint8_t kHelloHasLastFrame = 1 << 1;
 
@@ -295,14 +316,43 @@ inline void buildHandshakeTranscript(uint8_t out[kHandshakeTranscriptSize], cons
     out[2 * kHandshakeKeySize] = r.version;
 }
 
+// Ping carries the client's per-path heartbeat sequence and the control-record
+// counters it has sent/received on this path so far. Pong echoes the seq and
+// reports the host's counters: the pair gives both endpoints a loss estimate
+// per direction without any extra message.
 struct Ping {
     uint64_t clientTsUs = 0;
+    uint32_t seq = 0;
+    uint32_t txRecords = 0;
+    uint32_t rxRecords = 0;
 };
 
 struct Pong {
     uint64_t clientTsUs = 0;
     uint64_t hostTsUs = 0;
+    uint32_t seq = 0;
+    uint32_t hostTxRecords = 0;
+    uint32_t hostRxRecords = 0;
 };
+
+// Client -> host: move the live session onto this path. `nonce` is the value
+// the client put in its SessionOpen request; only that client knows it. Sent
+// on the target path, authenticated with that path's own keys.
+struct SwitchPathMsg {
+    uint64_t nonce = 0;
+};
+inline constexpr size_t kSwitchPathBodySize = 8;
+// 0 = the old session was released, `SessionOpen` may now claim the slot on
+// this path. 1 = the nonce did not match (or there is nothing to release):
+// the client falls back to sending SessionOpen and letting the slot decide.
+inline constexpr uint8_t kSwitchAccepted = 0;
+inline constexpr uint8_t kSwitchIgnored = 1;
+
+struct SwitchAckMsg {
+    uint64_t nonce = 0;
+    uint8_t status = kSwitchAccepted;
+};
+inline constexpr size_t kSwitchAckBodySize = 9;
 
 // Client -> host network quality report, sent over the encrypted control
 // channel on UDP. TCP paths keep the report but its loss counters are zero.
@@ -524,22 +574,60 @@ inline void write(ByteWriter& w, const Bye&) {
 inline void write(ByteWriter& w, const Ping& m) {
     w.put(static_cast<uint8_t>(ControlType::Ping));
     w.put(m.clientTsUs);
+    w.put(m.seq);
+    w.put(m.txRecords);
+    w.put(m.rxRecords);
 }
 
 inline void write(ByteWriter& w, const Pong& m) {
     w.put(static_cast<uint8_t>(ControlType::Pong));
     w.put(m.clientTsUs);
     w.put(m.hostTsUs);
+    w.put(m.seq);
+    w.put(m.hostTxRecords);
+    w.put(m.hostRxRecords);
 }
 
 inline Ping readPing(ByteReader& r) {
-    return {r.get<uint64_t>()};
+    Ping m;
+    m.clientTsUs = r.get<uint64_t>();
+    m.seq = r.get<uint32_t>();
+    m.txRecords = r.get<uint32_t>();
+    m.rxRecords = r.get<uint32_t>();
+    return m;
 }
 
 inline Pong readPong(ByteReader& r) {
     Pong m;
     m.clientTsUs = r.get<uint64_t>();
     m.hostTsUs = r.get<uint64_t>();
+    m.seq = r.get<uint32_t>();
+    m.hostTxRecords = r.get<uint32_t>();
+    m.hostRxRecords = r.get<uint32_t>();
+    return m;
+}
+
+inline void write(ByteWriter& w, const SwitchPathMsg& m) {
+    w.put(static_cast<uint8_t>(ControlType::SwitchPath));
+    w.put(m.nonce);
+}
+
+inline SwitchPathMsg readSwitchPath(ByteReader& r) {
+    SwitchPathMsg m;
+    m.nonce = r.get<uint64_t>();
+    return m;
+}
+
+inline void write(ByteWriter& w, const SwitchAckMsg& m) {
+    w.put(static_cast<uint8_t>(ControlType::SwitchAck));
+    w.put(m.nonce);
+    w.put(m.status);
+}
+
+inline SwitchAckMsg readSwitchAck(ByteReader& r) {
+    SwitchAckMsg m;
+    m.nonce = r.get<uint64_t>();
+    m.status = r.get<uint8_t>();
     return m;
 }
 
@@ -688,11 +776,12 @@ inline bool read(ByteReader& r, AllowAuth& a) {
     return r.ok();
 }
 
-inline size_t buildSessionOpen(std::span<uint8_t> out, uint32_t caps, uint32_t allow) {
+inline size_t buildSessionOpen(std::span<uint8_t> out, uint32_t caps, uint32_t allow, uint64_t nonce) {
     ByteWriter w(out);
     w.put(static_cast<uint8_t>(ReliableApp::SessionOpen));
     w.put(caps);
     w.put(allow);
+    w.put(nonce);
     return w.ok() ? w.size() : 0;
 }
 
@@ -719,7 +808,8 @@ inline bool parseSessionOpen(std::span<const uint8_t> msg, SessionOpenMsg& out) 
     ByteReader r(msg.subspan(1));
     out.caps = r.get<uint32_t>();
     out.allow = r.get<uint32_t>();
-    return r.ok();
+    out.nonce = r.get<uint64_t>();
+    return r.ok() && out.nonce != 0;
 }
 
 inline size_t buildSessionConfig(std::span<uint8_t> out, const SessionConfigMsg& m) {

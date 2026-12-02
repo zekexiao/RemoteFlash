@@ -259,6 +259,7 @@ VideoItem::VideoItem(QQuickItem* parent)
 }
 
 VideoItem::~VideoItem() {
+    networkMonitor_.reset();  // stop the interface callbacks before the client goes
     keyboardHook_.stop();
     decoder_->stop();
     client_->stop();
@@ -307,6 +308,10 @@ void VideoItem::setRemoteId(const QString& id) {
 void VideoItem::componentComplete() {
     QQuickRhiItem::componentComplete();
     complete_ = true;
+    if (!networkMonitor_) {
+        const auto client = client_;
+        networkMonitor_ = std::make_unique<NetworkMonitor>([client] { client->notifyNetworkChanged(); });
+    }
     restart();
     if (!keyboardHook_.start(client_))
         remoteflash::log::warn("client: keyboard capture thread failed\n");
@@ -572,10 +577,20 @@ void VideoItem::updateStats() {
         emit streamStatsChanged();
     }
 
+    const QString pathName = [&s] {
+        switch (s.pathKind.load()) {
+        case 0: return QStringLiteral("relay udp");
+        case 1: return QStringLiteral("direct udp");
+        case 2: return QStringLiteral("tcp");
+        default: return QStringLiteral("-");
+        }
+    }();
+    const QString stall = s.udpMediaStalled.load() ? QStringLiteral(" (udp stalled)") : QString();
     statsText_ = QStringLiteral(
                      "decoded %1 fps | rendered %2 fps | %3 Mbps | decode %4 ms\n"
                      "capture->decoded %5 ms | capture->render %6 ms | rtt %7 ms | lost packets %8 | lost frames %9 | "
-                     "nacks %10 | backlog drops %11")
+                     "nacks %10 | backlog drops %11\n"
+                     "path %12 | quality %13/1000 | loss %14 | jitter %15 ms%16")
                      .arg(decoded)
                      .arg(rendered)
                      .arg(mbps, 0, 'f', 1)
@@ -586,7 +601,12 @@ void VideoItem::updateStats() {
                      .arg(s.packetsLost.load())
                      .arg(s.lossEvents.load())
                      .arg(s.nacksSent.load())
-                     .arg(s.backlogDrops.load());
+                     .arg(s.backlogDrops.load())
+                     .arg(pathName)
+                     .arg(s.qualityScore.load())
+                     .arg(QStringLiteral("%1%%").arg(double(s.pathLossPermille.load()) / 10.0, 0, 'f', 1))
+                     .arg(double(s.jitterUs.load()) / 1000.0, 0, 'f', 1)
+                     .arg(stall);
     emit statsTextChanged();
     while (auto paste = client_->fetchPasteResult()) {
         if (paste->status != remoteflash::PasteStatus::Committed)

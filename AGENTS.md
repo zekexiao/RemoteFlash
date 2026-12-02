@@ -3,8 +3,6 @@
 remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android 控制端使用 Flutter，两者共用 C++ 会话层。中继由 master 和 forwarder 组成，支持 UDP 和 TCP。
 
 - [README.md](README.md) 说明用户如何安装、构建、部署中继和连接设备。
-- [PROTOCOL-v3.md](PROTOCOL-v3.md) 定义 v3 的线格式和协议行为。
-- [PROTOCOL-v3-implementation.md](PROTOCOL-v3-implementation.md) 记录代码入口、当前实现差异和验收覆盖。
 - [TODO.md](TODO.md) 跟踪待实现和待验证的工作。[Android README](mobile/flutter_app/README.md) 提供移动端构建和运行步骤。
 
 ## 代码入口和进程边界
@@ -28,8 +26,8 @@ remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android �
 
 ## 协议和网络约定
 
-- 协议变更同时核对 Windows 主机、共享控制端会话层及 Android FFI、master 和 forwarder。保持单套编解码与会话逻辑。v3 基础设施魔数是 `TFR3`，Hello 固定 53 字节，TCP 使用长度分帧。字段、序列号和授权语义以 [v3 协议](PROTOCOL-v3.md) 为准。
-- 设备 ID 连接通过 master 查找，可使用 UDP 转发和 TCP 中继。按 IP 连接使用 UDP 直连。UDP 打洞、活跃会话的 TCP 切换及平台适配的当前限制见 [实施与验收](PROTOCOL-v3-implementation.md)。
+- 协议变更同时核对 Windows 主机、共享控制端会话层及 Android FFI、master 和 forwarder。保持单套编解码与会话逻辑。v3 基础设施魔数是 `TFR3`，Hello 固定 53 字节，TCP 使用长度分帧。字段、序列号、固定字节样例和授权语义以 `core/include/remoteflash/protocol.h`、`relay_protocol.h` 和 `tests/core_tests.cpp` 为准。
+- 设备 ID 连接通过 master 查找，可使用 UDP 转发和 TCP 中继。按 IP 连接使用 UDP 直连。中继/直连/TCP 候选的测量、切换和平台网络变化处理见 `session/stream_net.cpp` 与 `host/host_network.cpp`。
 - `UvSocket` 承载 UDP 及网络线程的任务，TCP 端点使用 `TcpConn`。保持网络回调与共享会话状态的线程归属，客户端 DNS 和建连留在网络线程。中继的 libuv 事件循环独立于端点。Windows 上的 `UdpSocket` 等待使用 `WSAPoll`，避免对接收设置 `SO_RCVTIMEO`。
 - 激活和授权变化应保留会话边界。离散输入、IME 编辑和指定版本粘贴使用有序 `InputOp`，实时指针移动走 `PointerMove`。新增业务操作时核对授权复核、重复消息、断线清理和平台回执。文件进度以 `FileResult` 的写入结果计算，可靠分片 ACK 只确认重组。
 - master 和 forwarder 发布各自的 UDP/TCP 端口，NAT 探测使用 master 的 UDP 端口加 2。中继 Docker 镜像依赖 libuv 和 libsodium。维护 [Compose](docker-compose.yml) 时同时检查对外映射和 forwarder 宣告的端口。
@@ -47,14 +45,14 @@ remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android �
 - 服务本身可以随 Windows 启动。共享主机在控制中心发起共享并经过提权授权后启动，以复制的 SYSTEM 令牌运行在当前控制台会话。控制中心保持普通权限，服务通过 `shared/service_protocol.h` 定义的本地命名管道代理命令和状态。管道限制交互客户端的会话归属。控制台会话变化时服务会断开旧会话客户端，最后一个客户端断开会停止共享。锁屏、UAC 和用户切换的真机验收见 [TODO](TODO.md)。
 - Windows 采集重建前在采集线程调用 `followInputDesktopNow()`。网络线程通过节流的 `followInputDesktop()` 跟随输入桌面，再处理光标和输入工作。维护时保持调用与各自的线程一致。
 - 安装仅在目标文件缺失时迁移 `device.id`、`identity.key` 和 `password.dat`。服务状态默认放在 `C:\ProgramData\remoteflash`，运行中的服务把收到的永久密码以机器范围 DPAPI 保存到 `permanent.dat`。便携模式使用用户目录和用户范围 DPAPI。在 SYSTEM 主机中，文件接收器以控制台用户身份解析 Downloads 并创建上传文件，后续写入沿用已打开的句柄。
-- 桌面会话密码经 `--password-stdin` 交给子进程，永久密码经本地控制通道传入共享主机。临时密码默认在首次接受使用该密码的 `SessionOpen` 后轮换，也可选择按日轮换。身份固定和密码处理语义见 [v3 协议](PROTOCOL-v3.md)。测试使用专用凭据，避免把密码和配对令牌写进日志或验收材料。
+- 桌面会话密码经 `--password-stdin` 交给子进程，永久密码经本地控制通道传入共享主机。临时密码默认在首次接受使用该密码的 `SessionOpen` 后轮换，也可选择按日轮换。身份固定和密码处理语义见 `host/passwords.cpp` 与 `core/include/remoteflash/crypto.h`。测试使用专用凭据，避免把密码和配对令牌写进日志或验收材料。
 - Qt 警告进入应用的 spdlog 处理器。便携应用的默认日志目录是 `%APPDATA%\remoteflash\logs`，服务及其共享主机默认使用 `%ProgramData%\remoteflash\logs`。控制中心设置页的打开和清理操作使用前者。`@event` 供父进程解析，临时密码通过 stdout 专用事件和 `consoleOnly` 输出，跳过文件日志。
 
 ## Android 接线
 
 - Android 的 `rf_state` 使用 `activated` 表示连接就绪。Flutter 等待就绪再进入会话页面。`rf_start` 在 Dart isolate 执行，停止工作经平台通道交给 Kotlin 工作线程，原生解码线程独立持有 `ANativeWindow` 引用并按代次更新。
 - MediaCodec 需要在输入队列等待超时后继续排空输出，静止画面的最后一帧也应显示。退到后台时客户端降低媒体配置，前台恢复预设并请求关键帧。
-- Flutter 计算文本差异，FFI 将退格、回车和 Tab 转为 `Edit`，把文本片段转为 `CommitText`。组成中的文本仍会产生差异。Android 剪贴板通过用户触发的动作进行读写，当前回执语义差异见 [实施与验收](PROTOCOL-v3-implementation.md)。
+- Flutter 计算文本差异，FFI 将退格、回车和 Tab 转为 `Edit`，把文本片段转为 `CommitText`。组成中的文本仍会产生差异。Android 剪贴板通过用户触发的动作进行读写，回执语义以 `mobile/flutter_app/lib/native_session.dart` 和 `rf_ffi.cpp` 的实现为准。
 - 持久化最近连接密码使用 Android Keystore 管理的 AES-GCM 密钥。原生诊断使用 Android logcat，避免依赖 `stderr`。模拟器访问同机 Windows 主机可用 `10.0.2.2`。设备端 IME、剪贴板和硬件解码需要在相应系统上核实。
 
 ## 构建和验证
@@ -71,4 +69,4 @@ C++ 代码风格由 [.clang-format](.clang-format) 定义。提交前运行 `pyt
 | UDP 视频丢包、TCP 启动、上传 | 在独立测试进程中使用 `REMOTEFLASH_DROP_PERCENT=5` 模拟客户端 UDP 视频丢包，使用 `REMOTEFLASH_TCP_ONLY=1` 验证客户端通过 TCP 中继建连，或设置 `REMOTEFLASH_TEST_SEND_FILE` 为专用测试文件的路径。 |
 | Android UI 或 FFI | 在 `mobile/flutter_app` 运行 `flutter test`。涉及原生跨端行为时按 [Android 构建说明](mobile/flutter_app/README.md) 构建 APK 并做设备联调。 |
 
-源码和文档的文本行尾由 [.gitattributes](.gitattributes) 管理。更新文档时把当前使用方式写在 README，协议要求写在协议规范，实现差异与验证证据写在实施文档，后续工作写在 TODO。
+源码和文档的文本行尾由 [.gitattributes](.gitattributes) 管理。更新文档时把当前使用方式写在 README，协议细节写在 `core/include/remoteflash/protocol.h`、`relay_protocol.h` 和对应固定字节测试，后续工作写在 TODO。

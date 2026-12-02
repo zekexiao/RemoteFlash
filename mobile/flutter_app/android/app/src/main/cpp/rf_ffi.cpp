@@ -203,7 +203,19 @@ __attribute__((visibility("default"))) int rf_fill_stats(void* h, int64_t* out) 
     out[15] = st.cursorShape.load();
     out[16] = st.activated.load() ? 1 : 0;
     out[17] = st.failReason.load();
+    out[18] = st.pathKind.load();
+    out[19] = st.qualityScore.load();
+    out[20] = st.pathLossPermille.load();
+    out[21] = static_cast<int64_t>(st.jitterUs.load());
     return 1;
+}
+
+// The platform reports an interface/route change (Wi-Fi to cellular, VPN up,
+// network lost). The session re-probes its paths and switches to the best
+// surviving one instead of waiting out the heartbeat window.
+__attribute__((visibility("default"))) void rf_network_changed(void* h) {
+    if (auto s = acquireSession(h))
+        s->client.notifyNetworkChanged();
 }
 
 // Packed session state for cheap polling: low bit = connected, high byte =

@@ -327,6 +327,7 @@ void dropTcpStream(Server& srv, TcpStream& stream) {
         return;
     TcpPair& pair = pairIt->second;
     TcpStream* peer = pair.a == &stream ? pair.b : pair.a;
+    std::printf("tcp stream dropped (token %s...)\n", token.substr(0, 8).c_str());
     srv.tcpPairs.erase(pairIt);
     if (peer && !peer->closing) {
         srv.tcpToken.erase(peer);
