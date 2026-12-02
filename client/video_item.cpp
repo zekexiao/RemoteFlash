@@ -633,8 +633,10 @@ void VideoItem::restart() {
     client_->stats.cursorVisible = false;
     client_->stats.videoWidth = 0;
     client_->stats.videoHeight = 0;
-    const bool hadStreamStats = connected_ || decodedFps_ != 0 || bitrateMbps_ != 0.0 || rttMs_ != -1.0;
+    const bool hadStreamStats =
+        connected_ || failReason_ != 0 || decodedFps_ != 0 || bitrateMbps_ != 0.0 || rttMs_ != -1.0;
     connected_ = false;
+    failReason_ = 0;
     updateKeyboardHook();
     decodedFps_ = 0;
     bitrateMbps_ = 0.0;
@@ -672,15 +674,18 @@ void VideoItem::updateStats() {
     const double renderLatMs = rendered ? double(s.renderLatencyUs.exchange(0)) / 1000.0 / double(rendered) : 0;
     const qint64 rtt = s.rttUs.load();
     const bool connected = s.activated.load();
+    const int failReason = s.failReason.load();
     const int decodedFps = static_cast<int>(std::min<uint64_t>(decoded, 100000));
     const double rttMs = rtt < 0 ? -1.0 : double(rtt) / 1000.0;
     if (!connectedEventEmitted_ && connected && !connected_) {
         connectedEventEmitted_ = true;
         remoteflash::log::event("connected");
     }
-    if (connected != connected_ || decodedFps != decodedFps_ || mbps != bitrateMbps_ || rttMs != rttMs_) {
+    if (connected != connected_ || failReason != failReason_ || decodedFps != decodedFps_ || mbps != bitrateMbps_ ||
+        rttMs != rttMs_) {
         const bool connectionChanged = connected != connected_;
         connected_ = connected;
+        failReason_ = failReason;
         decodedFps_ = decodedFps;
         bitrateMbps_ = mbps;
         rttMs_ = rttMs;

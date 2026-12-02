@@ -90,6 +90,22 @@ Item {
 
     Component.onCompleted: loadSessionConfig()
 
+    // SessionFail (session/stream_client.h): 0 none, 1 host key changed,
+    // 2 version mismatch, 3 bad signature, 4 socket, 5 auth. It is cleared
+    // again by valid traffic, so it is shown only while the session is down.
+    function failMessage(reason) {
+        switch (reason) {
+        case 1: return "主机身份密钥已变更，已拒绝连接"
+        case 2: return "协议版本不匹配，请同时升级两端"
+        case 3: return "主机签名校验失败"
+        case 4: return "无法打开网络套接字"
+        case 5: return "密码错误或主机拒绝了连接"
+        default: return "连接失败"
+        }
+    }
+
+    readonly property bool connectFailed: !video.connected && video.failReason !== 0
+
     function closeSession() {
         releaseKeys();
         disconnectRequested();
@@ -215,8 +231,8 @@ Item {
 
             BusyIndicator {
                 Layout.alignment: Qt.AlignHCenter
-                running: connectOverlay.visible
-                visible: !video.connected
+                running: connectOverlay.visible && !root.connectFailed
+                visible: !video.connected && !root.connectFailed
             }
 
             Label {
@@ -225,7 +241,9 @@ Item {
                 wrapMode: Text.WordWrap
                 font.pixelSize: 17
                 font.weight: Font.DemiBold
-                text: !video.connected ? "正在连接远程主机..." : "已连接，等待视频画面..."
+                text: root.connectFailed
+                      ? root.failMessage(video.failReason)
+                      : (!video.connected ? "正在连接远程主机..." : "已连接，等待视频画面...")
             }
 
             Label {
@@ -233,9 +251,11 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 color: "#6e6e73"
-                text: root.connectHelpVisible
-                      ? "仍未连接。请检查主机地址、密码、host 是否正在运行，以及 Windows 防火墙是否允许 UDP " + root.port + "。"
-                      : "首次连接需要完成加密握手并等待关键帧。"
+                text: root.connectFailed
+                      ? "请关闭此窗口，在控制中心使用正确的密码重新连接。"
+                      : (root.connectHelpVisible
+                         ? "仍未连接。请检查主机地址、密码、host 是否正在运行，以及 Windows 防火墙是否允许 UDP " + root.port + "。"
+                         : "首次连接需要完成加密握手并等待关键帧。")
             }
         }
     }
@@ -327,7 +347,11 @@ Item {
 
                 StatusDot {
                     anchors.verticalCenter: parent.verticalCenter
-                    dotColor: video.connected ? Geist.success : (root.sessionActive ? Geist.warning : Geist.inkTertiary)
+                    dotColor: video.connected
+                              ? Geist.success
+                              : (root.connectFailed
+                                 ? Geist.danger
+                                 : (root.sessionActive ? Geist.warning : Geist.inkTertiary))
                 }
 
                 Text {

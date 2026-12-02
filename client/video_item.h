@@ -29,6 +29,7 @@ class VideoItem : public QQuickRhiItem {
     Q_PROPERTY(bool forceRelay READ forceRelay WRITE setForceRelay NOTIFY forceRelayChanged)
     Q_PROPERTY(QString statsText READ statsText NOTIFY statsTextChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY streamStatsChanged)
+    Q_PROPERTY(int failReason READ failReason NOTIFY streamStatsChanged)
     Q_PROPERTY(int decodedFps READ decodedFps NOTIFY streamStatsChanged)
     Q_PROPERTY(double bitrateMbps READ bitrateMbps NOTIFY streamStatsChanged)
     Q_PROPERTY(double rttMs READ rttMs NOTIFY streamStatsChanged)
@@ -64,6 +65,9 @@ public:
     void setRemoteId(const QString& id);
     QString statsText() const { return statsText_; }
     bool connected() const { return connected_; }
+    // SessionFail (session/stream_client.h): why the session is not up; 0 while
+    // it is fine or connecting normally.
+    int failReason() const { return failReason_; }
     int decodedFps() const { return decodedFps_; }
     double bitrateMbps() const { return bitrateMbps_; }
     double rttMs() const { return rttMs_; }
@@ -158,6 +162,7 @@ private:
     bool forceRelay_ = false;
     QString statsText_;
     bool connected_ = false;
+    int failReason_ = 0;
     bool connectedEventEmitted_ = false;
     int decodedFps_ = 0;
     double bitrateMbps_ = 0.0;

@@ -254,6 +254,9 @@ private:
     uint64_t probeCooldownUs = 0;
     bool firstFrameSeen = false;
     uint64_t activatedAtUs = 0;
+    // Consecutive handshakes that completed the key exchange but never carried
+    // one authenticated record: the host is rejecting this credential.
+    int unauthenticatedHandshakes = 0;
     // ------------------------------------------------------------------
     // Marshalling: TCP callbacks hop onto the single session thread.
     // ------------------------------------------------------------------
@@ -284,6 +287,7 @@ private:
     bool anyUdpProofed();
     void deactivateSession(const char* why);
     void activateSession(Candidate& c);
+    void noteUnauthenticatedHandshake();
     void dispatchReliable(Candidate& c, std::vector<uint8_t>& msg);
     void dispatchControlRecord(Candidate& c, const uint8_t* buf, size_t n);
     void handleVideoRecord(Candidate& c, const uint8_t* buf, size_t n);
@@ -431,6 +435,24 @@ bool StreamClient::NetSession::anyUdpProofed() {
     return false;
 }
 
+void StreamClient::NetSession::noteUnauthenticatedHandshake() {
+    // The KeyReply is plaintext and signed, so the host is reachable and speaks
+    // our protocol version; only the encrypted records go unanswered. Both
+    // sides derive the session keys from the password, so this can only mean
+    // the host holds a different one (a typo, or a temporary password that
+    // rotated). Give one more handshake the benefit of the doubt for a one-way
+    // loss burst, then stop instead of retrying forever: the same password
+    // cannot start working, and every attempt spends the host's per-IP auth
+    // budget (auth_limiter.h), which also locks out other clients behind the
+    // same NAT. The platform layer reports failReason and stops the session.
+    if (++unauthenticatedHandshakes < 2 || client.stats.failReason.load() != kSessionFailNone)
+        return;
+    remoteflash::log::error(
+        "client: key exchange completes but the host authenticates nothing; wrong or rotated password\n");
+    client.stats.failReason = kSessionFailAuth;
+    client.run_ = false;
+}
+
 void StreamClient::NetSession::deactivateSession(const char* why) {
     remoteflash::log::info("client: session down (%s)\n", why);
     if (active) {
@@ -517,6 +539,7 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
     client.stats.activated = true;
     client.stats.overTcp = c.xport == Xport::Tcp;
     client.stats.failReason = kSessionFailNone;
+    unauthenticatedHandshakes = 0;
     activatedAtUs = nowUs();
     firstFrameSeen = false;
     nextInputSeq = 1;
@@ -817,6 +840,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
     ++c.rxRecords;
     c.lastValidUs = nowUs();
     c.validSinceKeys = true;
+    unauthenticatedHandshakes = 0;
     if (&c == active && client.stats.failReason.load() != 0)
         client.stats.failReason = kSessionFailNone;
 
@@ -940,6 +964,7 @@ void StreamClient::NetSession::handleVideoRecord(Candidate& c, const uint8_t* bu
     const PacketHeader& inner = *accepted;
     c.lastValidUs = nowUs();
     c.validSinceKeys = true;
+    unauthenticatedHandshakes = 0;
     if (client.stats.failReason.load() != 0)
         client.stats.failReason = kSessionFailNone;
     const VideoHeader vh = readVideoHeader(pr);
@@ -1500,6 +1525,11 @@ void StreamClient::NetSession::housekeeping() {
         // releases its slot.
         if (c.ch.encrypted && now - c.lastValidUs > 4'000'000) {
             if (&c != active) {
+                // Keys up, never authenticated. With a session already live on
+                // another path this is just a broken standby; with nothing
+                // live it means the credential was rejected (see above).
+                if (!c.validSinceKeys && !active)
+                    noteUnauthenticatedHandshake();
                 killCandidate(c);
                 continue;
             }
