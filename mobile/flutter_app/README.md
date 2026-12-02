@@ -29,6 +29,6 @@ flutter build apk --debug --target-platform $target
 
 ## 持续集成
 
-[Android 工作流](../../.github/workflows/build-android.yml)在 `main` 推送、拉取请求或手动触发时运行 Flutter 测试，构建 ARM64 release APK，并上传 APK 和 SHA-256 校验文件。当前 CI 产物使用调试签名，供测试使用。正式发布构建通过本地 `android/key.properties` 配置发布签名。x86-64 APK 构建和模拟器运行需在本地验收。
+[Android 工作流](../../.github/workflows/build-android.yml)在 `main` 推送、拉取请求或手动触发时运行 Flutter 测试，构建 ARM64 release APK，上传 APK 和 SHA-256 校验文件，并在 `main` 推送时把这两个文件挂到与 Windows 安装包共用的 `alpha` 预发行版。当前 CI 产物使用调试签名，供测试使用。正式发布构建通过本地 `android/key.properties` 配置发布签名。x86-64 APK 构建和模拟器运行需在本地验收。
 
 [开发指南](../../AGENTS.md) · [协议](../../PROTOCOL-v3.md) · [已知限制和验收](../../PROTOCOL-v3-implementation.md) · [待办](../../TODO.md) · [AGPL-3.0-only](../../LICENSE)

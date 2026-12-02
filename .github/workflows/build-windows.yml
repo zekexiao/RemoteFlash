@@ -134,17 +134,15 @@ jobs:
             ${{ env.SETUP }}.sha256
           retention-days: 30
 
-      # Only main-branch builds replace the rolling alpha prerelease. A tag push
-      # reaches this workflow through release.yml and publishes a real release.
+      # Only main-branch builds replace the rolling alpha prerelease, which is
+      # shared with the Android APK build. A tag push reaches this workflow
+      # through release.yml and publishes a real release.
       - name: Update rolling alpha prerelease
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release delete alpha --yes --cleanup-tag 2>$null
-          $setup = $env:SETUP
-          gh release create alpha --prerelease `
-            --title "alpha ($($env:HASH))" `
-            --notes "Continuous alpha build of commit $($env:HASH). Not a stable release." `
-            $setup "$setup.sha256"
+        run: |-
+          python tools/alpha_release.py --hash $env:HASH `
+            --prune 'remoteflash-alpha-*-setup.exe*' `
+            $env:SETUP "$($env:SETUP).sha256"

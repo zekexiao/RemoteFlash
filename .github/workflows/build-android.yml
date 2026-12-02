@@ -14,7 +14,7 @@ on:
         default: ''
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-${{ github.ref }}
@@ -166,6 +166,7 @@ jobs:
           test -f "$apk"
           cp "$apk" "$out"
           sha256sum "$out" > "$out.sha256"
+          echo "APK=$PWD/$out" >> "$GITHUB_ENV"
           echo "ARTIFACT=$artifact" >> "$GITHUB_ENV"
 
       - name: Upload APK artifact
@@ -177,3 +178,17 @@ jobs:
             mobile/flutter_app/remoteflash-*.apk.sha256
           retention-days: 30
 
+      # Only main-branch builds replace the rolling alpha prerelease, which is
+      # shared with the Windows installer build. A tag push reaches this
+      # workflow through release.yml and publishes a real release instead.
+      - name: Update rolling alpha prerelease
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 tools/alpha_release.py \
+            --hash "$(git rev-parse --short HEAD)" \
+            --prune 'remoteflash-alpha-*.apk*' \
+            "$APK" "$APK.sha256"

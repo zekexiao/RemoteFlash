@@ -72,7 +72,7 @@ ctest --preset win-release
 
 [构建预设](CMakePresets.json)默认查找 `C:/Qt/6.10.3/msvc2022_64`。Qt 安装在其他位置时，在配置命令末尾加上 `"-DCMAKE_PREFIX_PATH=实际的 Qt 安装路径"`。vcpkg 依赖见[清单](vcpkg.json)。使用默认 Visual Studio Community 安装路径时，首次配置完成后也可运行 [dobuild.bat](dobuild.bat) 构建和测试，日志写入 `build_log.txt`。
 
-从 `build/win-release/bin/` 启动 `remoteflash.exe`。便携分发时保留整个目录及其 Qt 运行时，目标机器需安装 x64 Microsoft Visual C++ Redistributable。[Windows CI 工作流](.github/workflows/build-windows.yml)构建并测试 Windows 版本，打包安装程序，并在 `main` 推送时更新 `alpha` 预发行版。
+从 `build/win-release/bin/` 启动 `remoteflash.exe`。便携分发时保留整个目录及其 Qt 运行时，目标机器需安装 x64 Microsoft Visual C++ Redistributable。[Windows CI 工作流](.github/workflows/build-windows.yml)构建并测试 Windows 版本，打包安装程序，并在 `main` 推送时更新 `alpha` 预发行版；[Android 工作流](.github/workflows/build-android.yml)把 arm64 APK 挂到同一个预发行版。
 
 ## 共享和连接
 

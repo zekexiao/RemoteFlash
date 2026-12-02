@@ -59,7 +59,7 @@ remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android �
 
 ## 构建和验证
 
-Windows 首次配置和部署步骤维护在 [README.md](README.md)。[dobuild.bat](dobuild.bat) 构建已有的 `win-release` 目录并运行 CTest，日志写到 `build_log.txt`。所有 Windows 可执行文件默认输出到 `build/win-release/bin/`，PDB 输出到 `build/win-release/symbols/`。[安装脚本](packaging/windows/build_installer.ps1) 使用 Inno Setup。Windows CI 维护滚动 alpha 预发布，Android CI 发布 arm64 APK 工作流产物，中继 CI 在 `v*` 标签推送时发布 GHCR 镜像。[relay-image 工作流](.github/workflows/relay-image.yml) 同时为 PR 构建镜像并冒烟运行 master 与 forwarder。版本号以根 `CMakeLists.txt` 为准，用 `python tools/version.py bump patch` 同步 `pubspec.yaml` 和安装器脚本；推送 `vX.Y.Z` 后 [release 工作流](.github/workflows/release.yml) 先校验三处版本一致，再构建安装包和 APK 并创建 GitHub Release。
+Windows 首次配置和部署步骤维护在 [README.md](README.md)。[dobuild.bat](dobuild.bat) 构建已有的 `win-release` 目录并运行 CTest，日志写到 `build_log.txt`。所有 Windows 可执行文件默认输出到 `build/win-release/bin/`，PDB 输出到 `build/win-release/symbols/`。[安装脚本](packaging/windows/build_installer.ps1) 使用 Inno Setup。Windows CI 维护滚动 alpha 预发布，Android CI 构建 arm64 APK 并把产物挂到同一个 alpha 预发布，中继 CI 在 `v*` 标签推送时发布 GHCR 镜像。[relay-image 工作流](.github/workflows/relay-image.yml) 同时为 PR 构建镜像并冒烟运行 master 与 forwarder。版本号以根 `CMakeLists.txt` 为准，用 `python tools/version.py bump patch` 同步 `pubspec.yaml` 和安装器脚本；推送 `vX.Y.Z` 后 [release 工作流](.github/workflows/release.yml) 先校验三处版本一致，再构建安装包和 APK 并创建 GitHub Release。
 
 C++ 代码风格由 [.clang-format](.clang-format) 定义。提交前运行 `python tools/format.py` 格式化，`python tools/format.py --check` 只做检查；格式 CI 在推送和 PR 时执行同一检查。脚本要求 clang-format 21，用 `pip install clang-format==21.1.6` 安装，或用 `CLANG_FORMAT` 指向同主版本的可执行文件。手工排版的表格和枚举用 `// clang-format off` 和 `// clang-format on` 包住。
 
