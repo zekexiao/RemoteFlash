@@ -78,8 +78,8 @@ public:
         const uint32_t total = lost + received;
         if (total < 10)
             return;
-        const uint32_t sample = static_cast<uint32_t>(std::min<uint64_t>(
-            1000, static_cast<uint64_t>(lost) * 1000 / total));
+        const uint32_t sample =
+            static_cast<uint32_t>(std::min<uint64_t>(1000, static_cast<uint64_t>(lost) * 1000 / total));
         mediaLoss_ = mediaValid_ ? (mediaLoss_ * 3 + sample) / 4 : sample;
         mediaValid_ = true;
         updateScore();

@@ -87,14 +87,15 @@ int main(int argc, char** argv) {
         }
     }
     const uint64_t frames = consumed.load();
-    std::printf("steady path=%s frames=%llu lossEvents=%llu lostPackets=%llu nacks=%llu backlogDrops=%llu rttMs=%.2f "
-                "quality=%d\n",
-                pathName(lastKind), static_cast<unsigned long long>(frames),
-                static_cast<unsigned long long>(client.stats.lossEvents.load()),
-                static_cast<unsigned long long>(client.stats.packetsLost.load()),
-                static_cast<unsigned long long>(client.stats.nacksSent.load()),
-                static_cast<unsigned long long>(client.stats.backlogDrops.load()), client.stats.rttUs.load() / 1000.0,
-                client.stats.qualityScore.load());
+    std::printf(
+        "steady path=%s frames=%llu lossEvents=%llu lostPackets=%llu nacks=%llu backlogDrops=%llu rttMs=%.2f "
+        "quality=%d\n",
+        pathName(lastKind), static_cast<unsigned long long>(frames),
+        static_cast<unsigned long long>(client.stats.lossEvents.load()),
+        static_cast<unsigned long long>(client.stats.packetsLost.load()),
+        static_cast<unsigned long long>(client.stats.nacksSent.load()),
+        static_cast<unsigned long long>(client.stats.backlogDrops.load()), client.stats.rttUs.load() / 1000.0,
+        client.stats.qualityScore.load());
 
     if (!std::getenv("PROBE_NO_CHANGE"))
         client.notifyNetworkChanged();
@@ -110,9 +111,8 @@ int main(int argc, char** argv) {
         }
     }
     const bool stillActive = client.stats.activated.load();
-    std::printf("after-change activated=%d path=%s quality=%d frames=%llu\n", stillActive ? 1 : 0,
-                pathName(afterKind), client.stats.qualityScore.load(),
-                static_cast<unsigned long long>(client.stats.framesDecoded.load()));
+    std::printf("after-change activated=%d path=%s quality=%d frames=%llu\n", stillActive ? 1 : 0, pathName(afterKind),
+                client.stats.qualityScore.load(), static_cast<unsigned long long>(client.stats.framesDecoded.load()));
 
     running = false;
     std::printf("stopping consumer\n");
