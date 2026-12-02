@@ -135,8 +135,8 @@ Item {
     }
 
     function navigateTo(target) {
-        if (page === "settings" && target !== "settings")
-            settingsView.applyValues();
+        // Settings are committed explicitly from the page footer. Reopening the
+        // page reloads the persisted values, so leaving discards unsaved edits.
         if (target === "settings")
             settingsView.loadValues();
         page = target;

@@ -4,8 +4,8 @@ import QtQuick.Layouts
 
 // Settings page: single-column grouped row forms (share / connect) following
 // the design mockup. Values load from the persisted Settings object when the
-// page opens and are written back by applyValues(), which the shell calls
-// when navigating away.
+// page opens; edits stay local until the footer saves them with applyValues().
+// Cancel reloads the persisted values, and leaving the page discards edits.
 Item {
     id: view
 
@@ -18,9 +18,48 @@ Item {
         id: logManager
     }
 
+    Timer {
+        id: saveTimer
+        interval: 3000
+        onTriggered: view.savedMessage = ""
+    }
+
     function intFrom(text, fallback) {
         const n = parseInt(text, 10);
         return isNaN(n) ? fallback : n;
+    }
+
+    // Fields are dirty when any of them differs from the persisted values.
+    // Reading the fields here also makes the binding re-evaluate as they
+    // change, so the footer buttons track edits without per-control handlers.
+    readonly property bool dirty:
+        intFrom(hostPortField.text, -1) !== settings.savedHostPort
+        || intFrom(clientPortField.text, -1) !== settings.savedClientPort
+        || intFrom(fpsField.text, -1) !== settings.savedFps
+        || intFrom(bitrateField.text, -1) !== settings.savedBitrate
+        || intFrom(monitorField.text, -1) !== settings.savedMonitor
+        || codecBox.currentIndex !== settings.savedCodecIndex
+        || chromaBox.currentIndex !== settings.savedChromaIndex
+        || adaptiveBox.checked !== settings.savedAdaptive
+        || relayField.text.trim() !== settings.savedRelay
+        || forceRelayBox.checked !== settings.savedForceRelay
+        || permPasswordField.text !== settings.permanentPassword()
+        || tempModeBox.currentIndex !== Math.max(0, Math.min(1, settings.savedTempPasswordMode))
+
+    property string savedMessage: ""
+
+    function save() {
+        applyValues();
+        permPasswordHidden = true;
+        loadValues();  // normalize fields to the values that were persisted
+        savedMessage = "设置已保存";
+        saveTimer.restart();
+    }
+
+    function cancel() {
+        permPasswordHidden = true;
+        loadValues();
+        savedMessage = "";
     }
 
     function loadValues() {
@@ -65,7 +104,10 @@ Item {
     }
 
     Flickable {
-        anchors.fill: parent
+        anchors.top: parent.top
+        anchors.bottom: actionBar.top
+        anchors.left: parent.left
+        anchors.right: parent.right
         anchors.leftMargin: 190
         contentWidth: width
         contentHeight: column.implicitHeight + 44
@@ -434,7 +476,7 @@ Item {
 
                                 GeistButton {
                                     text: "打开目录"
-                                    implicitHeight: 32
+                                    implicitHeight: 34
                                     implicitWidth: 96
                                     onClicked: logManager.openLogDir()
                                 }
@@ -442,7 +484,7 @@ Item {
                                 GeistButton {
                                     id: clearButton
                                     text: "清除日志"
-                                    implicitHeight: 32
+                                    implicitHeight: 34
                                     implicitWidth: 96
                                     onClicked: {
                                         const locked = logManager.clearLogs();
@@ -472,6 +514,72 @@ Item {
             }
 
             Item { height: 4 }
+        }
+    }
+
+    // ---- action bar ---- pinned to the bottom so save/cancel stay visible
+    // while the form scrolls.
+    Rectangle {
+        id: actionBar
+
+        anchors.left: parent.left
+        anchors.leftMargin: 190
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 58
+        color: "#ffffff"
+
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: Geist.line
+        }
+
+        Item {
+            x: 22
+            width: Math.min(actionBar.width - 44, 560)
+            height: 34
+            anchors.verticalCenter: parent.verticalCenter
+
+            Text {
+                anchors.left: parent.left
+                anchors.right: buttonRow.left
+                anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                text: view.dirty ? "有未保存的更改" : view.savedMessage
+                color: view.dirty ? Geist.inkTertiary : Geist.successText
+                font.pixelSize: 11
+                elide: Text.ElideRight
+                visible: text.length > 0
+            }
+
+            Row {
+                id: buttonRow
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+
+                GeistButton {
+                    text: "取消"
+                    implicitWidth: 76
+                    implicitHeight: 34
+                    font.pixelSize: 13
+                    enabled: view.dirty
+                    onClicked: view.cancel()
+                }
+
+                GeistButton {
+                    text: "保存"
+                    primary: true
+                    implicitWidth: 76
+                    implicitHeight: 34
+                    font.pixelSize: 13
+                    enabled: view.dirty
+                    onClicked: view.save()
+                }
+            }
         }
     }
 }

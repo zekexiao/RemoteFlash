@@ -412,7 +412,8 @@ Item {
                 GeistButton {
                     text: "取消"
                     implicitWidth: 86
-                    implicitHeight: 40
+                    implicitHeight: 34
+                    font.pixelSize: 13
                     onClicked: nameDialog.close()
                 }
 
@@ -420,7 +421,8 @@ Item {
                     text: "保存"
                     primary: true
                     implicitWidth: 86
-                    implicitHeight: 40
+                    implicitHeight: 34
+                    font.pixelSize: 13
                     enabled: groupNameField.text.trim().length > 0
                     onClicked: {
                         if (nameDialog.mode === "add")
@@ -550,7 +552,8 @@ Item {
                 GeistButton {
                     text: "取消"
                     implicitWidth: 86
-                    implicitHeight: 40
+                    implicitHeight: 34
+                    font.pixelSize: 13
                     onClicked: editDialog.close()
                 }
 
@@ -558,7 +561,8 @@ Item {
                     text: "保存"
                     primary: true
                     implicitWidth: 86
-                    implicitHeight: 40
+                    implicitHeight: 34
+                    font.pixelSize: 13
                     enabled: dlgTarget.text.trim().length > 0
                     onClicked: {
                         const rawTarget = dlgTarget.text.trim();

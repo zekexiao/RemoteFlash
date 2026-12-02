@@ -262,7 +262,7 @@ Rectangle {
 
             GeistButton {
                 text: "编辑"
-                implicitHeight: 32
+                implicitHeight: 34
                 implicitWidth: 70
                 font.pixelSize: 13
                 onClicked: row.editRequested()
@@ -270,7 +270,7 @@ Rectangle {
 
             GeistButton {
                 text: "复制 ID"
-                implicitHeight: 32
+                implicitHeight: 34
                 implicitWidth: 82
                 font.pixelSize: 13
                 onClicked: row.copyRequested(row.target)
@@ -281,7 +281,7 @@ Rectangle {
             GeistButton {
                 id: deleteButton
                 text: "删除设备"
-                implicitHeight: 32
+                implicitHeight: 34
                 implicitWidth: 88
                 font.pixelSize: 13
                 onClicked: row.deleteRequested(deleteButton.x + deleteButton.width / 2,

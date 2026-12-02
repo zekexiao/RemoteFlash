@@ -294,7 +294,7 @@ Item {
 
                 GeistButton {
                     Layout.fillWidth: true
-                    implicitHeight: 44
+                    implicitHeight: 42
                     text: "连接"
                     primary: true
                     font.pixelSize: 15
@@ -403,9 +403,9 @@ Item {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
                                     implicitWidth: 52
-                                    implicitHeight: 22
+                                    implicitHeight: 26
                                     text: "添加"
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     visible: rowHover.hovered && !managed
                                     onClicked: view.manageRequested(target, isId)
                                 }
