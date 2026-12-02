@@ -6,6 +6,7 @@ function(remoteflash_shared_qml out_var)
     GeistButton.qml
     GeistField.qml
     GeistComboBox.qml
+    GeistSwitch.qml
     NavItem.qml
     FieldLabel.qml
     StatusDot.qml

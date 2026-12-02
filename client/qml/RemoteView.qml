@@ -49,6 +49,11 @@ Item {
         video.cfgFps = Number(sessCfg.value(key + "/fps", 144));
         video.cfgClipboardSync = Number(sessCfg.value(key + "/clipboard", 0)) !== 0;
         root.mouseMode = Number(sessCfg.value(key + "/mouseMode", 0)) === 1 ? 1 : 0;
+        root.showStats = Number(sessCfg.value(key + "/stats", 1)) !== 0;
+        // Until the grip has been dragged the bar stays docked top-right.
+        toolBar.customPos = Number(sessCfg.value(key + "/toolbarDocked", 0)) !== 0;
+        toolBar.dragX = Number(sessCfg.value(key + "/toolbarX", 0));
+        toolBar.dragY = Number(sessCfg.value(key + "/toolbarY", 0));
     }
 
     function saveSessionConfig() {
@@ -57,6 +62,10 @@ Item {
         sessCfg.setValue(key + "/fps", video.cfgFps);
         sessCfg.setValue(key + "/clipboard", video.cfgClipboardSync ? 1 : 0);
         sessCfg.setValue(key + "/mouseMode", root.mouseMode);
+        sessCfg.setValue(key + "/stats", root.showStats ? 1 : 0);
+        sessCfg.setValue(key + "/toolbarDocked", toolBar.customPos ? 1 : 0);
+        sessCfg.setValue(key + "/toolbarX", toolBar.x);
+        sessCfg.setValue(key + "/toolbarY", toolBar.y);
     }
 
     // Host CursorShape numbers (protocol.h) to the local system cursor.
@@ -231,21 +240,165 @@ Item {
         }
     }
 
+    // Floating session toolbar. It idles as a small status pill in the
+    // corner; hovering or clicking it expands the tools, which fold back once
+    // the pointer leaves. The grip drags it anywhere in the window (the
+    // position is stored per device, double-click re-docks it). The settings
+    // panel keeps it open while visible so the button that opened the panel
+    // does not slide away.
     Rectangle {
+        id: toolBar
         z: 20
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.margins: 10
-        radius: 8
+
+        property bool expanded: false
+        property bool dragging: false
+        readonly property bool pinned: cfgPanel.visible
+
+        // Docked to the top-right corner until the grip is dragged, after
+        // which the stored position wins (and is clamped to the window).
+        property bool customPos: false
+        property real dragX: 0
+        property real dragY: 0
+        property real dragStartX: 0
+        property real dragStartY: 0
+
+        readonly property int expandedWidth: barRow.implicitWidth + 14
+        readonly property int expandedHeight: barRow.implicitHeight + 10
+        readonly property int collapsedWidth: 58
+        readonly property int collapsedHeight: 28
+
+        width: expanded || pinned ? expandedWidth : collapsedWidth
+        height: expanded || pinned ? expandedHeight : collapsedHeight
+        x: customPos ? Math.max(0, Math.min(dragX, root.width - width)) : Math.max(10, root.width - width - 10)
+        y: customPos ? Math.max(0, Math.min(dragY, root.height - height)) : 10
+        radius: expanded || pinned ? 8 : collapsedHeight / 2
+        clip: true
         color: "#c0ffffff"
         border.color: "#d1d1d6"
-        width: barRow.implicitWidth + 14
-        height: barRow.implicitHeight + 10
+
+        Behavior on width { NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
+        Behavior on height { NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
+
+        function open() {
+            collapseTimer.stop();
+            expanded = true;
+        }
+
+        function scheduleCollapse() {
+            if (!pinned && !dragging && !barHover.hovered)
+                collapseTimer.restart();
+        }
+
+        function beginDrag() {
+            // Seed the stored position before switching to it, otherwise the
+            // bar jumps to the stored (stale) coordinates on press.
+            dragStartX = x;
+            dragStartY = y;
+            dragX = dragStartX;
+            dragY = dragStartY;
+            customPos = true;
+        }
+
+        function dragBy(dx, dy) {
+            dragX = Math.max(0, Math.min(dragStartX + dx, Math.max(0, root.width - width)));
+            dragY = Math.max(0, Math.min(dragStartY + dy, Math.max(0, root.height - height)));
+        }
+
+        HoverHandler {
+            id: barHover
+            onHoveredChanged: {
+                if (hovered)
+                    toolBar.open();
+                else if (!toolBar.pinned && !toolBar.dragging)
+                    collapseTimer.restart();
+            }
+        }
+
+        // Collapsed state: connection dot plus a menu glyph.
+        Item {
+            anchors.fill: parent
+            opacity: toolBar.expanded ? 0 : 1
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 120 } }
+
+            Row {
+                anchors.centerIn: parent
+                spacing: 7
+
+                StatusDot {
+                    anchors.verticalCenter: parent.verticalCenter
+                    dotColor: video.connected ? Geist.success : (root.sessionActive ? Geist.warning : Geist.inkTertiary)
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "☰"
+                    color: Geist.inkSecondary
+                    font.pixelSize: 14
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                enabled: !toolBar.expanded
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    toolBar.open();
+                    video.forceActiveFocus();
+                }
+            }
+        }
 
         Row {
             id: barRow
-            anchors.centerIn: parent
+            anchors.right: parent.right
+            anchors.rightMargin: 7
+            anchors.verticalCenter: parent.verticalCenter
             spacing: 8
+            opacity: toolBar.expanded ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+
+            // Drag grip: drag to reposition the bar; double-click re-docks it
+            // to the top-right corner.
+            Item {
+                width: 18
+                height: 24
+                anchors.verticalCenter: parent.verticalCenter
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "⠿"
+                    color: gripHover.hovered ? Geist.ink : Geist.inkTertiary
+                    font.pixelSize: 14
+                }
+
+                HoverHandler {
+                    id: gripHover
+                    cursorShape: Qt.SizeAllCursor
+                }
+
+                DragHandler {
+                    target: null
+                    onActiveChanged: {
+                        toolBar.dragging = active;
+                        if (active) {
+                            toolBar.beginDrag();
+                        } else {
+                            root.saveSessionConfig();
+                            toolBar.scheduleCollapse();
+                        }
+                    }
+                    onActiveTranslationChanged: toolBar.dragBy(activeTranslation.x, activeTranslation.y)
+                }
+
+                TapHandler {
+                    onDoubleTapped: {
+                        toolBar.customPos = false;
+                        root.saveSessionConfig();
+                    }
+                }
+            }
 
             GeistButton {
                 text: "全屏"
@@ -274,21 +427,75 @@ Item {
                 }
             }
 
-            GeistButton {
-                text: root.showStats ? "隐藏统计" : "显示统计"
-                focusPolicy: Qt.NoFocus
-                onClicked: {
-                    root.showStats = !root.showStats;
-                    video.forceActiveFocus();
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "状态"
+                    color: Geist.inkSecondary
+                    font.pixelSize: 12
                 }
+
+                GeistSwitch {
+                    id: statsSwitch
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: root.showStats
+                    onToggled: {
+                        root.showStats = !root.showStats;
+                        root.saveSessionConfig();
+                        video.forceActiveFocus();
+                    }
+                }
+            }
+
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 18
+                color: Geist.line
             }
 
             GeistButton {
                 text: "断开连接"
-                highlighted: true
+                primary: true
                 focusPolicy: Qt.NoFocus
                 onClicked: root.closeSession()
             }
+
+            Item {
+                width: 22
+                height: 24
+                anchors.verticalCenter: parent.verticalCenter
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "»"
+                    color: foldArea.containsMouse ? Geist.ink : Geist.inkTertiary
+                    font.pixelSize: 16
+                }
+
+                MouseArea {
+                    id: foldArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        toolBar.expanded = false;
+                        video.forceActiveFocus();
+                    }
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: collapseTimer
+        interval: 2200
+        onTriggered: {
+            if (!barHover.hovered && !toolBar.pinned && !toolBar.dragging)
+                toolBar.expanded = false;
         }
     }
 
@@ -409,6 +616,10 @@ Item {
         color: "#f5ffffff"
         border.color: "#d1d1d6"
         visible: false
+
+        // Unpin the toolbar when the panel closes; if the pointer is still
+        // over the bar it stays open until it leaves.
+        onVisibleChanged: if (!visible) toolBar.scheduleCollapse()
 
         Column {
             id: cfgColumn
