@@ -409,6 +409,22 @@ void VideoItem::setRelay(const QString& relay) {
     restart();
 }
 
+void VideoItem::setRelayKey(const QString& key) {
+    if (relayKey_ == key)
+        return;
+    relayKey_ = key;
+    emit relayKeyChanged();
+    restart();
+}
+
+void VideoItem::setAccountTicketPath(const QString& path) {
+    if (accountTicketPath_ == path)
+        return;
+    accountTicketPath_ = path;
+    emit accountTicketPathChanged();
+    restart();
+}
+
 void VideoItem::setRemoteId(const QString& id) {
     if (remoteId_ == id)
         return;
@@ -654,6 +670,18 @@ void VideoItem::restart() {
     }
     if ((host_.isEmpty() && remoteId_.isEmpty()) || port_ <= 0 || port_ > 65535 || password_.isEmpty())
         return;
+    std::vector<uint8_t> accountTicket;
+    if (!accountTicketPath_.isEmpty()) {
+        QFile ticketFile(accountTicketPath_);
+        if (!ticketFile.open(QIODevice::ReadOnly)) {
+            remoteflash::log::error("client: cannot read account ticket %s\n",
+                                    accountTicketPath_.toStdString().c_str());
+            return;
+        }
+        const QByteArray bytes = ticketFile.readAll();
+        accountTicket.assign(bytes.begin(), bytes.end());
+    }
+    client_->setRelayCredential(relayKey_.toStdString(), std::move(accountTicket));
     // Runs on the decode thread; update() must be called on the GUI thread.
     const auto onFrame = [this] { QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection); };
     if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), password_.toStdString(), relay_.toStdString(),

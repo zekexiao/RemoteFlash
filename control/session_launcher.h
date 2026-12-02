@@ -73,7 +73,8 @@ public:
     // Spawns the session process, or raises the existing window if this target
     // is already connected. Returns true when a new process was started.
     Q_INVOKABLE bool launch(const QString& target, const QString& host, int port, const QString& password,
-                            const QString& relay, const QString& deviceId, bool forceRelay) {
+                            const QString& relay, const QString& relayKey, const QString& accountTicket,
+                            const QString& deviceId, bool forceRelay) {
         const QString skey = (!deviceId.isEmpty() ? QStringLiteral("id:") : QStringLiteral("ip:")) + target;
         for (int i = 0; i < sessions_.size(); ++i) {
             if (sessions_[i].skey == skey) {
@@ -89,6 +90,10 @@ public:
             args << QStringLiteral("--host") << host;
         if (!relay.isEmpty())
             args << QStringLiteral("--relay") << relay;
+        if (!relayKey.isEmpty())
+            args << QStringLiteral("--relay-key") << relayKey;
+        if (!accountTicket.isEmpty())
+            args << QStringLiteral("--account-ticket") << accountTicket;
         if (forceRelay)
             args << QStringLiteral("--force-relay");
 

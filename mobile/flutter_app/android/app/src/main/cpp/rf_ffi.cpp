@@ -8,13 +8,14 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "session_holder.h"
 #include "remoteflash/hid_keyboard.h"
 #include "remoteflash/protocol.h"
-#include <memory>
-#include <string>
-#include <unordered_map>
 
 namespace {
 std::mutex sessionsMutex;
@@ -51,12 +52,19 @@ __attribute__((visibility("default"))) void rf_set_state_dir(void* h, const char
 }
 
 __attribute__((visibility("default"))) int rf_start(void* h, const char* host, int port, const char* password,
-                                                    const char* relay, const char* id, int forceRelay, int codecCaps) {
+                                                    const char* relay, const char* relay_key, const char* id,
+                                                    const void* account_ticket, int account_ticket_len, int forceRelay,
+                                                    int codecCaps) {
     auto s = acquireSession(h);
     if (!s)
         return 0;
     if (codecCaps != 0)
         s->client.setCodecCaps(static_cast<uint8_t>(codecCaps));
+    std::vector<uint8_t> ticket;
+    if (account_ticket && account_ticket_len > 0)
+        ticket.assign(static_cast<const uint8_t*>(account_ticket),
+                      static_cast<const uint8_t*>(account_ticket) + account_ticket_len);
+    s->client.setRelayCredential(relay_key ? relay_key : "", std::move(ticket));
     const bool ok = s->client.start(host ? host : "", static_cast<uint16_t>(port), password ? password : "",
                                     relay ? relay : "", id ? id : "", forceRelay != 0);
     if (ok)

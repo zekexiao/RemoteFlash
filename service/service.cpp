@@ -851,6 +851,8 @@ bool ServiceRuntime::launchHost(std::string& error) {
         cmdline += L" --no-adaptive";
     if (!cfg_.relay.empty())
         cmdline += L" --relay \"" + widen(cfg_.relay) + L"\"";
+    if (!cfg_.relayKey.empty())
+        cmdline += L" --relay-key \"" + widen(cfg_.relayKey) + L"\"";
     if (cfg_.forceRelay)
         cmdline += L" --force-relay";
     cmdline += L" --temp-password-mode ";

@@ -18,6 +18,7 @@
 // across all live ones, per transport.
 
 #include <remoteflash/relay_protocol.h>
+#include <remoteflash/relay_auth.h>
 
 #include <uv.h>
 
@@ -224,8 +225,17 @@ void heartbeat(uv_timer_t* timer) {
 }
 
 void onBind(Server& srv, const uint8_t* data, size_t size, const sockaddr* from, const std::string& fromKey) {
+    const bool macRequired = !srv.masterSecret.empty();
     if (size < remoteflash::relay::kBindSize)
         return;
+    if (macRequired) {
+        if (size < remoteflash::relay::kBindMacSize ||
+            !remoteflash::relay::verifyTokenMac(data + 5, data + 5 + remoteflash::relay::kTokenSize,
+                                                srv.masterSecret)) {
+            std::printf("rejected bind without a valid relay token mac from %s\n", endpointText(from).c_str());
+            return;
+        }
+    }
     const std::string token = tokenHex(data + 5);
     const auto t = now();
     auto it = srv.bindings.find(token);
@@ -368,6 +378,13 @@ void onTcpRecord(TcpStream& conn, const uint8_t* rec, size_t n) {
             static_cast<remoteflash::relay::Type>(rec[4]) != remoteflash::relay::Type::Bind) {
             std::printf("tcp first record rejected (n=%zu magic=%.4s type=%u)\n", n,
                         n >= 4 ? reinterpret_cast<const char*>(rec) : "????", n >= 5 ? rec[4] : 0);
+            relayd::tcpClose(conn);
+            return;
+        }
+        if (!srv.masterSecret.empty() && (n < remoteflash::relay::kBindMacSize ||
+                                          !remoteflash::relay::verifyTokenMac(
+                                              rec + 5, rec + 5 + remoteflash::relay::kTokenSize, srv.masterSecret))) {
+            std::printf("tcp first record rejected: invalid relay token mac\n");
             relayd::tcpClose(conn);
             return;
         }

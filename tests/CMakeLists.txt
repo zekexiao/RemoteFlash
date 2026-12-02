@@ -17,6 +17,24 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND AND TARGET remoteflash_master AND TARGET remoteflash_forwarder)
   add_test(NAME relay_tcp_e2e
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/relay_tcp_e2e.py
-            $<TARGET_FILE_DIR:remoteflash_master>)
+            $<TARGET_FILE_DIR:remoteflash_forwarder>)
   set_tests_properties(relay_tcp_e2e PROPERTIES RESOURCE_LOCK relay_ports TIMEOUT 60)
+  add_test(NAME account_e2e
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/account_e2e.py
+            $<TARGET_FILE_DIR:remoteflash_forwarder>)
+  set_tests_properties(account_e2e PROPERTIES RESOURCE_LOCK relay_ports_account TIMEOUT 90)
+  add_test(NAME relay_access_key_e2e
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/relay_access_key_e2e.py
+            $<TARGET_FILE_DIR:remoteflash_forwarder>)
+  set_tests_properties(relay_access_key_e2e PROPERTIES RESOURCE_LOCK relay_ports_access TIMEOUT 60)
+  add_test(NAME admin_e2e
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/admin_e2e.py
+            $<TARGET_FILE_DIR:remoteflash_forwarder>)
+  set_tests_properties(admin_e2e PROPERTIES RESOURCE_LOCK relay_ports_admin TIMEOUT 90)
+endif()
+
+if(GO_EXECUTABLE)
+  add_test(NAME relay_go_unit
+    COMMAND ${GO_EXECUTABLE} test ./...)
+  set_tests_properties(relay_go_unit PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/relay-go TIMEOUT 120)
 endif()

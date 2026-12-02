@@ -1,0 +1,86 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QObject>
+#include <QVariantList>
+#include <QtQml/qqmlregistration.h>
+
+// Small synchronous client for the account control plane. Requests are short
+// (login, enroll, ticket) and run on the GUI thread with a timeout; the relay
+// data plane never depends on this object.
+class AccountClient : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QString server READ server WRITE setServer NOTIFY serverChanged)
+    Q_PROPERTY(QString email READ email WRITE setEmail NOTIFY emailChanged)
+    Q_PROPERTY(bool signedIn READ signedIn NOTIFY signedInChanged)
+    Q_PROPERTY(QString plan READ plan NOTIFY planChanged)
+    Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList devices READ devices NOTIFY devicesChanged)
+    Q_PROPERTY(QString accountDeviceId READ accountDeviceId NOTIFY accountDeviceIdChanged)
+    Q_PROPERTY(QString certPath READ certPath NOTIFY certPathChanged)
+
+public:
+    explicit AccountClient(QObject* parent = nullptr);
+
+    QString server() const { return server_; }
+    void setServer(const QString& server);
+    QString email() const { return email_; }
+    void setEmail(const QString& email);
+    bool signedIn() const { return signedIn_; }
+    QString plan() const { return plan_; }
+    QString status() const { return status_; }
+    QVariantList devices() const { return devices_; }
+    QString accountDeviceId() const { return accountDeviceId_; }
+    QString certPath() const { return certPath_; }
+
+    Q_INVOKABLE void login(const QString& server, const QString& email, const QString& password);
+    Q_INVOKABLE void logout();
+    // Enrolls the local host identity and writes account.cert/account.id into
+    // the host state directory. Returns the assigned device id, or empty.
+    Q_INVOKABLE QString enrollHost(const QString& name);
+    // Returns a path to a short-lived ticket file, or empty on failure.
+    Q_INVOKABLE QString ticketFor(const QString& deviceId);
+    Q_INVOKABLE bool hasDevice(const QString& deviceId) const;
+    Q_INVOKABLE void refreshDevices();
+    Q_INVOKABLE void refreshHostCert();
+
+signals:
+    void serverChanged();
+    void emailChanged();
+    void signedInChanged();
+    void planChanged();
+    void statusChanged();
+    void devicesChanged();
+    void accountDeviceIdChanged();
+    void certPathChanged();
+
+private:
+    struct Response {
+        int status = 0;
+        QJsonObject json;
+    };
+
+    Response request(const QByteArray& method, const QString& path, const QJsonObject& body = {},
+                     const QString& token = {});
+    void applyUser(const QJsonObject& user);
+    void setStatus(const QString& text);
+    void setSignedIn(bool value);
+    void setPlan(const QString& plan);
+    void setAccountDeviceId(const QString& id);
+    void setCertPath(const QString& path);
+    void persist();
+    void load();
+    bool readHostIdentity(QString* hostKeyB64);
+    QString hostStateFile(const char* name) const;
+
+    QString server_;
+    QString email_;
+    QString token_;
+    bool signedIn_ = false;
+    QString plan_;
+    QString status_;
+    QVariantList devices_;
+    QString accountDeviceId_;
+    QString certPath_;
+};

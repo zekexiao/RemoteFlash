@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -60,6 +61,8 @@ struct Options {
     std::string permanentPassword;
     std::string tempPasswordMode;
     std::string relay;
+    std::string relayKey;
+    std::string accountCert;
     std::string id;
     std::string stateDir;
     bool forceRelay = false;
@@ -96,6 +99,10 @@ bool parseArgs(int argc, char** argv, Options& o) {
             o.tempPasswordMode = argv[++i];
         else if (a == "--relay" && v)
             o.relay = argv[++i];
+        else if (a == "--relay-key" && v)
+            o.relayKey = argv[++i];
+        else if (a == "--account-cert" && v)
+            o.accountCert = argv[++i];
         else if (a == "--id" && v)
             o.id = argv[++i];
         else if (a == "--state-dir" && v)
@@ -121,6 +128,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
     if (!o.tempPasswordMode.empty() && o.tempPasswordMode != "after-use" && o.tempPasswordMode != "daily")
         return false;
     if (o.forceRelay && o.relay.empty())
+        return false;
+    if ((!o.relayKey.empty() || !o.accountCert.empty()) && o.relay.empty())
         return false;
     return o.fps > 0 && o.fps <= 1000 && o.bitrateMbps > 0 && o.port != 0;
 }
@@ -595,7 +604,8 @@ int main(int argc, char** argv) {
         remoteflash::log::error(
             "usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] "
             "[--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] "
-            "[--relay host[:port]] [--state-dir dir] [--force-relay] [--no-adaptive]\n");
+            "[--relay host[:port]] [--relay-key key] [--account-cert file] [--state-dir dir] [--force-relay] "
+            "[--no-adaptive]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -687,6 +697,18 @@ int main(int argc, char** argv) {
     });
 
     std::string deviceId = opt.id;
+    if (deviceId.empty()) {
+        // An account-enrolled device carries the control-plane assigned id in
+        // account.id; it must win over a locally generated id.
+        std::ifstream idFile(remoteflash::state::file("account.id"));
+        std::string accountId;
+        if (idFile && std::getline(idFile, accountId)) {
+            while (!accountId.empty() && (accountId.back() == '\r' || accountId.back() == '\n'))
+                accountId.pop_back();
+            if (accountId.size() == remoteflash::relay::kIdSize && remoteflash::relay::validId(accountId.c_str()))
+                deviceId = accountId;
+        }
+    }
     if (deviceId.empty())
         deviceId = loadOrCreateDeviceId();
     remoteflash::log::info("device id: %s\n", deviceId.c_str());
@@ -700,6 +722,32 @@ int main(int argc, char** argv) {
             return 1;
         }
         remoteflash::log::warn("no host identity key - direct-mode handshake signatures disabled\n");
+    }
+
+    std::vector<uint8_t> accountCert;
+    std::string certPath = opt.accountCert.empty() ? remoteflash::state::file("account.cert") : opt.accountCert;
+    if (!certPath.empty()) {
+        std::ifstream in(certPath, std::ios::binary);
+        accountCert.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        if (accountCert.empty() && !std::filesystem::exists(certPath)) {
+            accountCert.clear();  // no enrollment yet
+        } else {
+            remoteflash::relay::DeviceCertFields cert;
+            if (accountCert.size() != remoteflash::relay::kDeviceCertSize ||
+                !remoteflash::relay::decodeDeviceCert(accountCert.data(), accountCert.size(), cert)) {
+                remoteflash::log::error("account certificate %s is malformed\n", certPath.c_str());
+                return 1;
+            }
+            if (std::memcmp(cert.deviceId, deviceId.data(), remoteflash::relay::kIdSize) != 0) {
+                remoteflash::log::error("account certificate is for device %.*s, not %s\n",
+                                        static_cast<int>(remoteflash::relay::kIdSize), cert.deviceId, deviceId.c_str());
+                return 1;
+            }
+            if (!identity.valid || std::memcmp(cert.hostKey, identity.pk, sizeof(cert.hostKey)) != 0) {
+                remoteflash::log::error("account certificate is bound to a different host identity\n");
+                return 1;
+            }
+        }
     }
 
     auto media = windows::createMediaBackend();
@@ -738,7 +786,7 @@ int main(int argc, char** argv) {
     const RECT monitorRect{bounds.left, bounds.top, bounds.right, bounds.bottom};
     std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session,
                     std::ref(videoSeq), monitorRect, std::ref(passwords), relayEp, deviceId, opt.forceRelay,
-                    std::ref(clipState), std::cref(identity));
+                    std::ref(clipState), std::cref(identity), opt.relayKey, std::move(accountCert));
 
     HostPipeline pipeline(opt, std::move(media.capture), std::move(media.converter), std::move(media.encoder), sock,
                           state, store, session, videoSeq);

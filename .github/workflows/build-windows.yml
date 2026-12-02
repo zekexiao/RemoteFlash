@@ -45,6 +45,12 @@ jobs:
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: relay-go/go.mod
+
       - name: Setup vcpkg
         shell: pwsh
         run: |
@@ -96,7 +102,7 @@ jobs:
       - name: Build
         run: cmake --build --preset win-release
 
-      # Core unit tests plus the relay TCP end-to-end (tests/relay_tcp_e2e.py).
+      # Core unit tests plus the relay/account end-to-end scripts.
       - name: Test
         run: ctest --preset win-release --output-on-failure
 

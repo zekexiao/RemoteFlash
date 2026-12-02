@@ -19,6 +19,8 @@ Window {
     required property int initialPort
     required property string initialPassword
     required property string initialRelay
+    required property string initialRelayKey
+    required property string initialAccountTicket
     required property string initialId
     required property bool initialForceRelay
     required property bool autoConnect
@@ -41,9 +43,9 @@ Window {
 
     // Used both for the initial command line and for connection arguments
     // forwarded by a later launch of the single-instance control center.
-    function connectFromCli(host, port, password, relay, id, forceRelay) {
+    function connectFromCli(host, port, password, relay, relayKey, accountTicket, id, forceRelay) {
         homePage.navigateTo("home");
-        homePage.connectFromCli(host, port, password, relay, id, forceRelay);
+        homePage.connectFromCli(host, port, password, relay, relayKey, accountTicket, id, forceRelay);
     }
 
     Component.onCompleted: {
@@ -52,7 +54,8 @@ Window {
         y = Math.max(0, Screen.height / 2 - height / 2);
         visible = true;
         if (autoConnect)
-            root.connectFromCli(initialHost, initialPort, initialPassword, initialRelay, initialId, initialForceRelay);
+            root.connectFromCli(initialHost, initialPort, initialPassword, initialRelay, initialRelayKey,
+                                initialAccountTicket, initialId, initialForceRelay);
     }
 
     // ---- custom titlebar ----

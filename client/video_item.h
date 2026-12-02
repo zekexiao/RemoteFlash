@@ -25,6 +25,9 @@ class VideoItem : public QQuickRhiItem {
     Q_PROPERTY(int port READ port WRITE setPort NOTIFY portChanged)
     Q_PROPERTY(QString password READ password WRITE setPassword NOTIFY passwordChanged)
     Q_PROPERTY(QString relay READ relay WRITE setRelay NOTIFY relayChanged)
+    Q_PROPERTY(QString relayKey READ relayKey WRITE setRelayKey NOTIFY relayKeyChanged)
+    Q_PROPERTY(
+        QString accountTicketPath READ accountTicketPath WRITE setAccountTicketPath NOTIFY accountTicketPathChanged)
     Q_PROPERTY(QString remoteId READ remoteId WRITE setRemoteId NOTIFY remoteIdChanged)
     Q_PROPERTY(bool forceRelay READ forceRelay WRITE setForceRelay NOTIFY forceRelayChanged)
     Q_PROPERTY(QString statsText READ statsText NOTIFY statsTextChanged)
@@ -59,6 +62,10 @@ public:
     void setPassword(const QString& password);
     QString relay() const { return relay_; }
     void setRelay(const QString& relay);
+    QString relayKey() const { return relayKey_; }
+    void setRelayKey(const QString& key);
+    QString accountTicketPath() const { return accountTicketPath_; }
+    void setAccountTicketPath(const QString& path);
     QString remoteId() const { return remoteId_; }
     bool forceRelay() const { return forceRelay_; }
     void setForceRelay(bool force);
@@ -107,6 +114,8 @@ signals:
     void portChanged();
     void passwordChanged();
     void relayChanged();
+    void relayKeyChanged();
+    void accountTicketPathChanged();
     void remoteIdChanged();
     void forceRelayChanged();
     void statsTextChanged();
@@ -158,6 +167,8 @@ private:
     int port_ = 0;
     QString password_;
     QString relay_;
+    QString relayKey_;
+    QString accountTicketPath_;
     QString remoteId_;
     bool forceRelay_ = false;
     QString statsText_;

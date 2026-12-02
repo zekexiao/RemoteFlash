@@ -31,6 +31,9 @@ typedef _cStart = ffi.Int32 Function(
   ffi.Pointer<pkgffi.Utf8>,
   ffi.Pointer<pkgffi.Utf8>,
   ffi.Pointer<pkgffi.Utf8>,
+  ffi.Pointer<pkgffi.Utf8>,
+  ffi.Pointer<ffi.Void>,
+  ffi.Int32,
   ffi.Int32,
   ffi.Int32,
 );
@@ -41,6 +44,9 @@ typedef _dStart = int Function(
   ffi.Pointer<pkgffi.Utf8>,
   ffi.Pointer<pkgffi.Utf8>,
   ffi.Pointer<pkgffi.Utf8>,
+  ffi.Pointer<pkgffi.Utf8>,
+  ffi.Pointer<ffi.Void>,
+  int,
   int,
   int,
 );
@@ -138,7 +144,9 @@ Future<bool> _startOffThread(
   int port,
   String password,
   String relay,
+  String relayKey,
   String id,
+  Uint8List? accountTicket,
   bool forceRelay,
   int caps,
   String? stateDir,
@@ -148,19 +156,39 @@ Future<bool> _startOffThread(
     final hostP = host.toNativeUtf8();
     final passP = password.toNativeUtf8();
     final relayP = relay.toNativeUtf8();
+    final relayKeyP = relayKey.toNativeUtf8();
     final idP = id.toNativeUtf8();
+    ffi.Pointer<ffi.Uint8>? ticketP;
+    if (accountTicket != null && accountTicket.isNotEmpty) {
+      ticketP = pkgffi.malloc.allocate<ffi.Uint8>(accountTicket.length);
+      ticketP.asTypedList(accountTicket.length).setAll(0, accountTicket);
+    }
     ffi.Pointer<pkgffi.Utf8>? stateDirP;
     if (stateDir != null) {
       stateDirP = stateDir.toNativeUtf8();
       _setStateDir(h, stateDirP);
     }
     final ok =
-        _start(h, hostP, port, passP, relayP, idP, forceRelay ? 1 : 0, caps) !=
+        _start(
+          h,
+          hostP,
+          port,
+          passP,
+          relayP,
+          relayKeyP,
+          idP,
+          ticketP?.cast<ffi.Void>() ?? ffi.nullptr,
+          accountTicket?.length ?? 0,
+          forceRelay ? 1 : 0,
+          caps,
+        ) !=
         0;
     if (stateDirP != null) pkgffi.malloc.free(stateDirP);
+    if (ticketP != null) pkgffi.malloc.free(ticketP);
     pkgffi.malloc.free(hostP);
     pkgffi.malloc.free(passP);
     pkgffi.malloc.free(relayP);
+    pkgffi.malloc.free(relayKeyP);
     pkgffi.malloc.free(idP);
     return ok;
   });
@@ -233,6 +261,8 @@ class SessionController extends ChangeNotifier {
     int port,
     String password,
     String relay,
+    String relayKey,
+    Uint8List? accountTicket,
     String id,
     bool forceRelay,
   ) async {
@@ -260,7 +290,9 @@ class SessionController extends ChangeNotifier {
         port,
         password,
         relay,
+        relayKey,
         id,
+        accountTicket,
         forceRelay,
         caps,
         dir,

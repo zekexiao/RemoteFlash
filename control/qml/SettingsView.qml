@@ -10,8 +10,8 @@ Item {
     id: view
 
     required property var settings  // persisted Settings object
-
     required property var backend   // HostProcess (disables port while running)
+    required property var account   // AccountClient
     property bool permPasswordHidden: true
 
     LogManager {
@@ -42,6 +42,7 @@ Item {
         || chromaBox.currentIndex !== settings.savedChromaIndex
         || adaptiveBox.checked !== settings.savedAdaptive
         || relayField.text.trim() !== settings.savedRelay
+        || relayKeyField.text !== settings.relayKey()
         || forceRelayBox.checked !== settings.savedForceRelay
         || permPasswordField.text !== settings.permanentPassword()
         || tempModeBox.currentIndex !== Math.max(0, Math.min(1, settings.savedTempPasswordMode))
@@ -72,7 +73,10 @@ Item {
         adaptiveBox.checked = settings.savedAdaptive;
         clientPortField.text = String(settings.savedClientPort);
         relayField.text = settings.savedRelay;
+        relayKeyField.text = settings.relayKey()
         forceRelayBox.checked = settings.savedForceRelay;
+        accountServerField.text = account.server;
+        accountEmailField.text = account.email;
         permPasswordField.text = settings.permanentPassword();
         tempModeBox.currentIndex = Math.max(0, Math.min(1, settings.savedTempPasswordMode));
     }
@@ -87,6 +91,7 @@ Item {
         settings.savedChromaIndex = chromaBox.currentIndex;
         settings.savedAdaptive = adaptiveBox.checked;
         settings.savedRelay = relayField.text.trim();
+        settings.setRelayKey(relayKeyField.text);
         settings.savedForceRelay = forceRelayBox.checked;
         const perm = permPasswordField.text;
         if ((perm.length === 0 || perm.length >= 4) && perm !== settings.permanentPassword()) {
@@ -100,7 +105,7 @@ Item {
         backend.applyConfig(settings.savedHostPort, settings.savedFps, settings.savedBitrate,
                             settings.savedCodecIndex === 0 ? "hevc" : "h264", settings.chromaName(),
                             settings.savedMonitor, settings.savedAdaptive, settings.permanentPassword(),
-                            settings.savedRelay, settings.savedForceRelay, settings.savedTempPasswordMode);
+                            settings.savedRelay, settings.relayKey(), settings.savedForceRelay, settings.savedTempPasswordMode);
     }
 
     Flickable {
@@ -394,6 +399,20 @@ Item {
                     }
 
                     FormRow {
+                        label: "中继密钥"
+                        labelSub: "中继启用访问密钥时填写"
+                        GeistField {
+                            id: relayKeyField
+                            Layout.fillWidth: true
+                            hint: "留空表示中继不校验密钥"
+                            echoMode: TextInput.Password
+                            font.family: "Consolas"
+                            selectByMouse: true
+                            implicitHeight: 34
+                        }
+                    }
+
+                    FormRow {
                         label: ""
                         last: true
 
@@ -412,6 +431,156 @@ Item {
                                 color: Geist.inkTertiary
                                 font.pixelSize: 10
                                 leftPadding: 26
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- account section ----
+            Rectangle {
+                Layout.fillWidth: true
+                radius: 10
+                color: "#ffffff"
+                border.color: Geist.line
+                implicitHeight: accountColumn.implicitHeight + 1
+
+                ColumnLayout {
+                    id: accountColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.margins: 18
+                        Layout.topMargin: 13
+                        Layout.bottomMargin: 10
+                        spacing: 2
+
+                        Text {
+                            text: "账号（可选）"
+                            color: Geist.ink
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+
+                        Text {
+                            text: "登录后由账号服务器签发设备证书和会话票据；不登录仍可用中继密钥连接"
+                            color: Geist.inkTertiary
+                            font.pixelSize: 11
+                        }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; height: 1; color: Geist.line }
+
+                    FormRow {
+                        label: "账号服务器"
+                        GeistField {
+                            id: accountServerField
+                            Layout.fillWidth: true
+                            hint: "https://account.example.com"
+                            font.family: "Consolas"
+                            selectByMouse: true
+                            implicitHeight: 34
+                        }
+                    }
+
+                    FormRow {
+                        label: "邮箱"
+                        GeistField {
+                            id: accountEmailField
+                            Layout.fillWidth: true
+                            hint: "you@example.com"
+                            selectByMouse: true
+                            implicitHeight: 34
+                        }
+                    }
+
+                    FormRow {
+                        label: "密码"
+                        GeistField {
+                            id: accountPasswordField
+                            Layout.fillWidth: true
+                            echoMode: TextInput.Password
+                            implicitHeight: 34
+                        }
+                    }
+
+                    FormRow {
+                        label: ""
+                        last: true
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            RowLayout {
+                                spacing: 8
+
+                                GeistButton {
+                                    text: account.signedIn ? "重新登录" : "登录"
+                                    implicitHeight: 34
+                                    implicitWidth: 96
+                                    onClicked: account.login(accountServerField.text, accountEmailField.text,
+                                                             accountPasswordField.text)
+                                }
+
+                                GeistButton {
+                                    text: "退出登录"
+                                    visible: account.signedIn
+                                    implicitHeight: 34
+                                    implicitWidth: 96
+                                    onClicked: account.logout()
+                                }
+
+                                GeistButton {
+                                    text: "注册本机共享"
+                                    visible: account.signedIn
+                                    implicitHeight: 34
+                                    implicitWidth: 120
+                                    onClicked: {
+                                        const id = account.enrollHost("我的电脑");
+                                        if (id.length > 0 && backend.running)
+                                            accountStatus.text = "设备已注册，请关闭再开启共享以加载证书";
+                                    }
+                                }
+
+                                Item { Layout.fillWidth: true }
+                            }
+
+                            Text {
+                                id: accountStatus
+                                text: account.status
+                                color: Geist.inkTertiary
+                                font.pixelSize: 11
+                            }
+
+                            Text {
+                                visible: account.signedIn
+                                text: "套餐：" + (account.plan.length > 0 ? account.plan : "free")
+                                      + (account.accountDeviceId.length > 0 ? "  ·  本机设备 " + account.accountDeviceId : "")
+                                color: Geist.inkTertiary
+                                font.pixelSize: 11
+                            }
+
+                            Repeater {
+                                model: account.devices
+                                delegate: Text {
+                                    required property var modelData
+                                    text: modelData["deviceId"] + "  " + modelData["name"]
+                                    color: Geist.ink
+                                    font.pixelSize: 12
+                                    font.family: "Consolas"
+                                }
+                            }
+
+                            GeistButton {
+                                text: "刷新设备列表"
+                                visible: account.signedIn
+                                implicitHeight: 30
+                                implicitWidth: 120
+                                onClicked: account.refreshDevices()
                             }
                         }
                     }

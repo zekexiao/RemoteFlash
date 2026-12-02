@@ -4,6 +4,19 @@
 
 ## 实现缺口
 
+### 中继访问控制与账号
+
+- [x] 自建中继访问密钥。master 的 `--access-key` 校验 `Register`/`LookupId` 的 HMAC，主机和控制端通过 `--relay-key` 发送；未配置时保持开放。master 持久化设备 ID 与主机身份公钥的绑定，换钥匙会返回 `IdMismatch`。
+- [x] relay token MAC。master 的 `--token-secret`（与 forwarder 的 `--master-secret` 相同）给配对 token 加 HMAC，forwarder 拒绝无 MAC 的 `Bind`，降低随机 token 刷表。
+- [x] 账号控制面 MVP。`relay-go/account.go` 随 master 提供注册/登录、设备注册码、设备证书、设备列表、共享和会话票据；`--account-dir` 同时启用账号管理和账号认证，也可用 `--account-pubkey` 或 `--account-pubkey-file` 只验证外部签发的票据。Windows 控制中心可登录和注册本机共享，Android 可登录并按设备 ID 申请票据。
+- [x] master 改为 Go。`relay-go/` 兼容 TFR3、UDP/TCP、访问密钥、账号证书/票据、token MAC 和状态文件；CMake 用 `go build` 输出到统一 bin 目录，Docker 镜像拆分 Go master 与 C++ forwarder 构建阶段。
+- [x] master 管理控制台。`--admin-addr`/`--admin-key` 提供内嵌页面，显示主机/转发服务/配对和 ID 绑定，支持解除绑定；账号页直接调用内置账号控制面的 `/v1/admin/*`，可改套餐、停用账号和删除设备。
+- [ ] 控制台审计和告警。当前没有管理员操作审计、失败登录告警、在线主机/带宽指标和 WebSocket 实时刷新；只有 5 秒轮询的只读状态。
+- [ ] 账号票据刷新与撤销。当前票据默认 1 小时且由控制端在连接前申请；需在长会话中自动刷新、账号退出/停用后主动断连，并给 master 增加撤销列表或更短的票据 TTL。
+- [ ] 服务模式下的账号注册。便携模式会把 `account.cert`/`account.id` 写入用户状态目录；服务模式的 `C:\\ProgramData\\remoteflash` 需要由提权助手完成注册和证书写入。
+- [ ] 订阅计费与配额。当前只有 free/pro 两档内存权益，尚未接支付 webhook、设备数/并发的服务端计量和 forwarder 按租户限速。
+- [ ] 账号数据迁移与并发存储。内置账号面用 `account.json` 原子覆盖保存，未导入旧的 `account.db`；多实例 master 或高并发账号操作需要换成共享数据库。
+
 ### v3 连接与输入
 
 - [x] 分离 UDP 直连与中继候选。两者各自握手和计分，`Bind` 固定发往 forwarder，直连激活后中继槽保持。仍需在不同 NAT 后的两台设备上验证直连、打洞失败自动使用中继，以及强制中继模式。

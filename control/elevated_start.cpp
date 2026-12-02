@@ -35,6 +35,7 @@ int runElevatedStart() {
     config.monitor = setting("savedMonitor", 0).toInt();
     config.adaptive = setting("savedAdaptive", true).toBool();
     config.relay = setting("savedRelay", QString()).toString().toStdString();
+    config.relayKey = remoteflash::secret::unprotect(setting("savedRelayKey", QString()).toString()).toStdString();
     config.forceRelay = setting("savedForceRelay", false).toBool();
     config.tempPasswordMode = setting("savedTempPasswordMode", 0).toInt();
     if (!remoteflash::service::validHostConfig(config)) {

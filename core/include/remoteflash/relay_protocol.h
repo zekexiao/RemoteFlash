@@ -38,10 +38,27 @@
 //
 // The token is a fresh 128-bit random value per lookup; presenting it is what
 // authorizes an endpoint into the pairing. Passwords never reach either
-// server: they are only keying material for the end-to-end handshake, and
-// rendezvous happens by device id alone. In v3 the host identity key is
-// mandatory in Register and in a successful LookupReply: an unverifiable
-// rendezvous no longer exists.
+// server: they are only keying material for the end-to-end handshake. In v3
+// the host identity key is mandatory in Register and in a successful
+// LookupReply: an unverifiable rendezvous no longer exists.
+//
+// Deployment credentials (optional, all-or-nothing per master):
+//   --access-key   A Register/LookupId may carry an HMAC-SHA256 trailer keyed
+//                  with the deployment's shared access key. This is the
+//                  self-hosted gate that keeps a public master from being used
+//                  as a free relay.
+//   --account-pubkey  A Register may carry a signed device certificate and a
+//                  LookupId a signed session ticket. The account control
+//                  plane issues both; the master verifies them offline with
+//                  this ed25519 public key. This is the SaaS path.
+// Masters configured with neither credential remain open (the historical
+// behaviour, and what development deployments use).
+//
+// Optional relay-token MAC: when the master has a token secret (the same
+// value forwarders receive as --master-secret), LookupReply/PairOffer carry a
+// 32-byte HMAC of the token and Bind must present it. A forwarder with a
+// secret therefore rejects random-token binding table fills. Sizes without
+// the MAC stay valid for deployments that keep the secret empty.
 namespace remoteflash::relay {
 
 inline constexpr uint16_t kDefaultPort = 47810;           // remoteflash_master (UDP and TCP)
@@ -74,21 +91,124 @@ enum class Status : uint8_t {
     NotFound = 1,
     IdCollision = 2,
     NoForwarder = 3,  // host exists but no live forwarder on this transport
+    Unauthorized = 4, // missing or invalid access key / account credential
+    IdMismatch = 5,   // device id is bound to a different host identity key
 };
+
+// Auth trailer appended to Register/LookupId. AccessKey mode carries an
+// HMAC-SHA256 over the base message plus the trailer header; Account mode
+// carries an account-signed device certificate or session ticket whose own
+// trailing signature covers the payload. Open deployments omit the trailer.
+enum class AuthMode : uint8_t {
+    None = 0,
+    AccessKey = 1,
+    Account = 2,
+};
+
+inline constexpr size_t kAuthModeSize = 1;
+inline constexpr size_t kAuthTimestampSize = 8;
+inline constexpr size_t kAuthPayloadLenSize = 2;
+inline constexpr size_t kAuthHeaderSize = kAuthModeSize + kAuthTimestampSize + kAuthPayloadLenSize;
+inline constexpr size_t kAccessKeyMacSize = 32;
+inline constexpr size_t kAccountSignatureSize = 64;
+inline constexpr size_t kRelayTokenMacSize = 32;
+
+// Account payloads are fixed-size and start with a type byte so a session
+// ticket can never be replayed as a device certificate.
+inline constexpr uint8_t kDeviceCertType = 1;
+inline constexpr size_t kDeviceCertSignedSize = 1 + kIdSize + kIdentityKeySize + 16 + 8 + 8 + 2;  // 76
+inline constexpr size_t kDeviceCertSize = kDeviceCertSignedSize + kAccountSignatureSize;          // 140
+inline constexpr uint8_t kSessionTicketType = 2;
+inline constexpr size_t kSessionTicketSignedSize = 1 + kIdSize + 16 + 16 + 8 + 8 + 2 + 4 + 16;  // 80
+inline constexpr size_t kSessionTicketSize = kSessionTicketSignedSize + kAccountSignatureSize;   // 144
+
+inline constexpr size_t kAccessKeyAuthSize = kAuthHeaderSize + kAccessKeyMacSize;  // 43
+inline constexpr size_t kAuthTimestampSkewSec = 300;
 
 inline constexpr size_t kHeaderSize = 5;  // magic + type
 // Register is fixed-size in v3: the identity key is mandatory.
 inline constexpr size_t kRegisterSize = kHeaderSize + kIdSize + kIdentityKeySize;
+inline constexpr size_t kRegisterAccountSize = kRegisterSize + kAuthHeaderSize + kDeviceCertSize;
 inline constexpr size_t kRegisterAckSize = kHeaderSize + 1;
 inline constexpr size_t kLookupIdSize = kHeaderSize + kIdSize;
+inline constexpr size_t kLookupAccountSize = kLookupIdSize + kAuthHeaderSize + kSessionTicketSize;
 inline constexpr size_t kLookupReplySize = kHeaderSize + 1;  // failure form
 // Successful lookup: status + token + forwarder endpoint (IPv4 address + port,
 // network order) + the host identity key. Fixed size; the key is mandatory.
+// The *MacSize variants append a 32-byte token HMAC between token and endpoint.
 inline constexpr size_t kLookupReplyOkSize = kHeaderSize + 1 + kTokenSize + 6 + kIdentityKeySize;
+inline constexpr size_t kLookupReplyOkMacSize = kLookupReplyOkSize + kRelayTokenMacSize;
 inline constexpr size_t kPairOfferSize = kHeaderSize + kTokenSize + 6;
+inline constexpr size_t kPairOfferMacSize = kPairOfferSize + kRelayTokenMacSize;
 inline constexpr size_t kBindSize = kHeaderSize + kTokenSize;
+inline constexpr size_t kBindMacSize = kBindSize + kRelayTokenMacSize;
 inline constexpr size_t kPeerInfoSize = kHeaderSize + 6;
 inline constexpr size_t kPunchSize = kHeaderSize;
+
+// Decoded account payloads. Signature verification lives in relay_auth.h;
+// these only reject wrong sizes/types.
+struct DeviceCertFields {
+    char deviceId[kIdSize] = {};
+    uint8_t hostKey[kIdentityKeySize] = {};
+    uint8_t tenantId[16] = {};
+    uint64_t issuedAt = 0;
+    uint64_t notAfter = 0;
+    uint16_t maxBitrateMbps = 0;
+};
+
+struct SessionTicketFields {
+    char deviceId[kIdSize] = {};
+    uint8_t userId[16] = {};
+    uint8_t tenantId[16] = {};
+    uint64_t issuedAt = 0;
+    uint64_t notAfter = 0;
+    uint16_t maxBitrateMbps = 0;
+    uint32_t flags = 0;
+    uint8_t jti[16] = {};
+};
+
+inline uint64_t readLe64(const uint8_t* p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; ++i)
+        v |= static_cast<uint64_t>(p[i]) << (8 * i);
+    return v;
+}
+
+inline uint32_t readLe32(const uint8_t* p) {
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+
+inline uint16_t readLe16(const uint8_t* p) {
+    return static_cast<uint16_t>(p[0] | (p[1] << 8));
+}
+
+inline size_t decodeDeviceCert(const uint8_t* p, size_t n, DeviceCertFields& out) {
+    if (n != kDeviceCertSize || p[0] != kDeviceCertType)
+        return 0;
+    std::memcpy(out.deviceId, p + 1, kIdSize);
+    std::memcpy(out.hostKey, p + 1 + kIdSize, kIdentityKeySize);
+    std::memcpy(out.tenantId, p + 1 + kIdSize + kIdentityKeySize, 16);
+    out.issuedAt = readLe64(p + 1 + kIdSize + kIdentityKeySize + 16);
+    out.notAfter = readLe64(p + 1 + kIdSize + kIdentityKeySize + 16 + 8);
+    out.maxBitrateMbps = readLe16(p + 1 + kIdSize + kIdentityKeySize + 16 + 16);
+    return kDeviceCertSize;
+}
+
+inline size_t decodeSessionTicket(const uint8_t* p, size_t n, SessionTicketFields& out) {
+    if (n != kSessionTicketSize || p[0] != kSessionTicketType)
+        return 0;
+    std::memcpy(out.deviceId, p + 1, kIdSize);
+    std::memcpy(out.userId, p + 1 + kIdSize, 16);
+    std::memcpy(out.tenantId, p + 1 + kIdSize + 16, 16);
+    out.issuedAt = readLe64(p + 1 + kIdSize + 32);
+    out.notAfter = readLe64(p + 1 + kIdSize + 40);
+    out.maxBitrateMbps = readLe16(p + 1 + kIdSize + 48);
+    out.flags = readLe32(p + 1 + kIdSize + 50);
+    std::memcpy(out.jti, p + 1 + kIdSize + 54, 16);
+    return kSessionTicketSize;
+}
+
 // Authenticated registration: port + advertise-ip + unix timestamp (8 LE) +
 // HMAC-SHA256 over everything after the type byte, keyed with the shared
 // forwarder secret. Masters configured without a secret accept any hello.
@@ -152,31 +272,49 @@ inline size_t writeLookupReply(uint8_t* out, Status status) {
 }
 
 inline size_t writeLookupReplyOk(uint8_t* out, const uint8_t token[kTokenSize], const uint8_t fwdIpNbo[4],
-                                 const uint8_t fwdPortNbo[2], const uint8_t hostKey[kIdentityKeySize]) {
+                                 const uint8_t fwdPortNbo[2], const uint8_t hostKey[kIdentityKeySize],
+                                 const uint8_t* tokenMac = nullptr) {
     std::memcpy(out, kMagic, 4);
     out[4] = static_cast<uint8_t>(Type::LookupReply);
     out[5] = static_cast<uint8_t>(Status::Ok);
-    std::memcpy(out + 6, token, kTokenSize);
-    std::memcpy(out + 6 + kTokenSize, fwdIpNbo, 4);
-    std::memcpy(out + 6 + kTokenSize + 4, fwdPortNbo, 2);
-    std::memcpy(out + 6 + kTokenSize + 6, hostKey, kIdentityKeySize);
-    return kLookupReplyOkSize;
+    size_t off = 6;
+    std::memcpy(out + off, token, kTokenSize);
+    off += kTokenSize;
+    if (tokenMac) {
+        std::memcpy(out + off, tokenMac, kRelayTokenMacSize);
+        off += kRelayTokenMacSize;
+    }
+    std::memcpy(out + off, fwdIpNbo, 4);
+    std::memcpy(out + off + 4, fwdPortNbo, 2);
+    off += 6;
+    std::memcpy(out + off, hostKey, kIdentityKeySize);
+    return off + kIdentityKeySize;
 }
 
 inline size_t writePairOffer(uint8_t* out, const uint8_t token[kTokenSize], const uint8_t fwdIpNbo[4],
-                             const uint8_t fwdPortNbo[2]) {
+                             const uint8_t fwdPortNbo[2], const uint8_t* tokenMac = nullptr) {
     std::memcpy(out, kMagic, 4);
     out[4] = static_cast<uint8_t>(Type::PairOffer);
-    std::memcpy(out + 5, token, kTokenSize);
-    std::memcpy(out + 5 + kTokenSize, fwdIpNbo, 4);
-    std::memcpy(out + 5 + kTokenSize + 4, fwdPortNbo, 2);
-    return kPairOfferSize;
+    size_t off = 5;
+    std::memcpy(out + off, token, kTokenSize);
+    off += kTokenSize;
+    if (tokenMac) {
+        std::memcpy(out + off, tokenMac, kRelayTokenMacSize);
+        off += kRelayTokenMacSize;
+    }
+    std::memcpy(out + off, fwdIpNbo, 4);
+    std::memcpy(out + off + 4, fwdPortNbo, 2);
+    return off + 6;
 }
 
-inline size_t writeBind(uint8_t* out, const uint8_t token[kTokenSize]) {
+inline size_t writeBind(uint8_t* out, const uint8_t token[kTokenSize], const uint8_t* tokenMac = nullptr) {
     std::memcpy(out, kMagic, 4);
     out[4] = static_cast<uint8_t>(Type::Bind);
     std::memcpy(out + 5, token, kTokenSize);
+    if (tokenMac) {
+        std::memcpy(out + 5 + kTokenSize, tokenMac, kRelayTokenMacSize);
+        return kBindMacSize;
+    }
     return kBindSize;
 }
 

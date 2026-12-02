@@ -134,7 +134,8 @@ Item {
                                                    view.settings.savedCodecIndex === 0 ? "hevc" : "h264",
                                                    view.settings.chromaName(),
                                                    view.settings.savedMonitor, view.settings.savedAdaptive, view.settings.permanentPassword(),
-                                                   view.settings.savedRelay, view.settings.savedForceRelay, view.settings.savedTempPasswordMode);
+                                                   view.settings.savedRelay, view.settings.relayKey(), view.settings.savedForceRelay,
+                                                   view.settings.savedTempPasswordMode);
                             } else {
                                 view.settings.savedAllowRemote = false;
                                 view.backend.stop();

@@ -34,6 +34,7 @@ Item {
         property int savedChromaIndex: 0  // 0 4:2:0, 1 4:4:4, 2 grayscale
         property bool savedAdaptive: true
         property string savedRelay: ""
+        property string savedRelayKey: ""
         property bool savedForceRelay: false
         property string savedPermanentPassword: ""
         property int savedTempPasswordMode: 0  // 0 after-use, 1 daily
@@ -47,6 +48,8 @@ Item {
 
         function permanentPassword() { return secrets.unprotect(savedPermanentPassword); }
         function setPermanentPassword(p) { savedPermanentPassword = secrets.protect(p); }
+        function relayKey() { return secrets.unprotect(savedRelayKey); }
+        function setRelayKey(k) { savedRelayKey = secrets.protect(k); }
         function tempPassword() { return secrets.unprotect(savedTempPassword); }
         function setTempPassword(p) { savedTempPassword = secrets.protect(p); }
         function chromaName() {
@@ -67,6 +70,10 @@ Item {
         }
     }
 
+    AccountClient {
+        id: account
+    }
+
     DeviceModel {
         id: deviceModel
     }
@@ -74,6 +81,7 @@ Item {
     RelayProbe {
         id: relayProbe
         server: persisted.savedRelay
+        relayKey: persisted.relayKey()
     }
 
     SessionLauncher {
@@ -121,17 +129,27 @@ Item {
         persisted.savedHost = target;
         const skey = (isId ? "id:" : "ip:") + target;
         pendingConnects[skey] = { target: target, password: password, isId: isId };
+        let ticket = "";
+        if (isId && account.signedIn && account.hasDevice(target)) {
+            ticket = account.ticketFor(target);
+            if (ticket === "") {
+                homeView.showConnectError("无法获取账号票据：" + account.status);
+                page = "home";
+                return;
+            }
+        }
         sessions.launch(target, isId ? "" : target, persisted.savedClientPort, password,
-                        persisted.savedRelay, isId ? target : "", persisted.savedForceRelay);
+                        persisted.savedRelay, persisted.relayKey(), ticket, isId ? target : "",
+                        persisted.savedForceRelay);
     }
 
     // CLI autoconnect path: same launch, but with the values given on the
     // command line rather than the persisted settings.
-    function connectFromCli(host, port, password, relay, id, forceRelay) {
+    function connectFromCli(host, port, password, relay, relayKey, accountTicket, id, forceRelay) {
         const target = id.length > 0 ? id : host;
         const skey = (id.length > 0 ? "id:" : "ip:") + target;
         pendingConnects[skey] = { target: target, password: password, isId: id.length > 0 };
-        sessions.launch(target, host, port, password, relay, id, forceRelay);
+        sessions.launch(target, host, port, password, relay, relayKey, accountTicket, id, forceRelay);
     }
 
     function navigateTo(target) {
@@ -175,6 +193,7 @@ Item {
         visible: home.page === "settings"
         settings: persisted
         backend: hostBackend
+        account: account
     }
 
     Sidebar {
@@ -196,7 +215,8 @@ Item {
             hostBackend.start(persisted.savedHostPort, persisted.savedFps, persisted.savedBitrate,
                               persisted.savedCodecIndex === 0 ? "hevc" : "h264", persisted.chromaName(),
                               persisted.savedMonitor, persisted.savedAdaptive, persisted.permanentPassword(),
-                              persisted.savedRelay, persisted.savedForceRelay, persisted.savedTempPasswordMode);
+                              persisted.savedRelay, persisted.relayKey(), persisted.savedForceRelay,
+                              persisted.savedTempPasswordMode);
         }
     }
 }

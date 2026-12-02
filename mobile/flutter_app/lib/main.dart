@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'account_client.dart';
 import 'geist.dart';
 import 'native_session.dart';
 import 'session_page.dart';
@@ -217,11 +218,30 @@ class _HomeTabState extends State<HomeTab> {
     final target = _target.text.trim();
     final isId = RegExp(r'^\d{9}$').hasMatch(target);
     final s = widget.settings;
+    Uint8List? accountTicket;
+    if (isId && s.accountServer.isNotEmpty && s.accountToken.isNotEmpty) {
+      try {
+        accountTicket = await AccountApi.ticket(
+          s.accountServer,
+          s.accountToken,
+          target,
+        );
+      } on AccountException catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _connecting = false;
+          _error = '账号票据：${e.message}';
+        });
+        return;
+      }
+    }
     final ok = await widget.controller.start(
       isId ? '' : target,
       s.hostPort,
       _password.text,
       s.relayServer,
+      s.relayKey,
+      accountTicket,
       isId ? target : '',
       s.forceRelay,
     );
@@ -550,20 +570,89 @@ class SettingsTab extends StatefulWidget {
 
 class _SettingsTabState extends State<SettingsTab> {
   late final TextEditingController _relay;
+  late final TextEditingController _relayKey;
   late final TextEditingController _port;
+  late final TextEditingController _accountServer;
+  late final TextEditingController _accountEmail;
+  late final TextEditingController _accountPassword;
+  bool _accountBusy = false;
+  String _accountStatus = '';
+  List<Map<String, dynamic>> _accountDevices = const [];
 
   @override
   void initState() {
     super.initState();
     _relay = TextEditingController(text: widget.settings.relayServer);
+    _relayKey = TextEditingController(text: widget.settings.relayKey);
     _port = TextEditingController(text: widget.settings.hostPort.toString());
+    _accountServer = TextEditingController(text: widget.settings.accountServer);
+    _accountEmail = TextEditingController(text: widget.settings.accountEmail);
+    _accountPassword = TextEditingController();
   }
 
   @override
   void dispose() {
     _relay.dispose();
+    _relayKey.dispose();
     _port.dispose();
+    _accountServer.dispose();
+    _accountEmail.dispose();
+    _accountPassword.dispose();
     super.dispose();
+  }
+
+  Future<void> _login() async {
+    setState(() {
+      _accountBusy = true;
+      _accountStatus = '正在登录...';
+    });
+    try {
+      final result = await AccountApi.login(
+        _accountServer.text,
+        _accountEmail.text,
+        _accountPassword.text,
+      );
+      await widget.settings.setAccountLogin(
+        _accountServer.text,
+        result.email,
+        result.token,
+        result.plan,
+      );
+      _accountPassword.clear();
+      await _refreshDevices();
+      if (!mounted) return;
+      setState(() => _accountStatus = '已登录（${result.plan}）');
+    } on AccountException catch (e) {
+      if (!mounted) return;
+      setState(() => _accountStatus = e.message);
+    } finally {
+      if (mounted) setState(() => _accountBusy = false);
+    }
+  }
+
+  Future<void> _refreshDevices() async {
+    final s = widget.settings;
+    if (s.accountToken.isEmpty) return;
+    try {
+      final list = await AccountApi.devices(s.accountServer, s.accountToken);
+      if (!mounted) return;
+      setState(() {
+        _accountDevices = list;
+        _accountStatus = '设备列表已更新';
+      });
+    } on AccountException catch (e) {
+      if (!mounted) return;
+      setState(() => _accountStatus = e.message);
+    }
+  }
+
+  Future<void> _logout() async {
+    await widget.settings.clearAccount();
+    if (!mounted) return;
+    setState(() {
+      _accountDevices = const [];
+      _accountStatus = '已退出登录';
+    });
   }
 
   @override
@@ -603,6 +692,15 @@ class _SettingsTabState extends State<SettingsTab> {
                         hint: 'host:port，留空表示未配置',
                         monospace: true,
                         onChanged: (v) => s.setRelayServer(v),
+                      ),
+                      const SizedBox(height: 14),
+                      const GeistFieldLabel('中继访问密钥'),
+                      GeistTextField(
+                        controller: _relayKey,
+                        hint: '中继启用访问密钥时填写',
+                        monospace: true,
+                        obscureText: true,
+                        onChanged: (v) => s.setRelayKey(v),
                       ),
                       const SizedBox(height: 14),
                       Row(
@@ -653,6 +751,98 @@ class _SettingsTabState extends State<SettingsTab> {
                           },
                         ),
                       ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                GeistCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const GeistSectionHeader(
+                        '账号（可选）',
+                        subtitle: '登录后由账号服务器签发设备证书和会话票据',
+                      ),
+                      const SizedBox(height: 16),
+                      const GeistFieldLabel('账号服务器'),
+                      GeistTextField(
+                        controller: _accountServer,
+                        hint: 'https://account.example.com',
+                        monospace: true,
+                        onChanged: (v) => s.setAccountServer(v),
+                      ),
+                      const SizedBox(height: 14),
+                      const GeistFieldLabel('邮箱'),
+                      GeistTextField(
+                        controller: _accountEmail,
+                        hint: 'you@example.com',
+                        onChanged: (v) => s.setAccountEmail(v),
+                      ),
+                      const SizedBox(height: 14),
+                      const GeistFieldLabel('密码'),
+                      GeistTextField(
+                        controller: _accountPassword,
+                        obscureText: true,
+                        onSubmitted: (_) => _accountBusy ? null : _login(),
+                      ),
+                      const SizedBox(height: 14),
+                      GeistPrimaryButton(
+                        text: _accountBusy
+                            ? '请稍候...'
+                            : (s.accountToken.isEmpty ? '登录' : '重新登录'),
+                        onPressed: _accountBusy ? null : _login,
+                      ),
+                      if (s.accountToken.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '已登录 ${s.accountEmail} · ${s.accountPlan.isEmpty ? "free" : s.accountPlan}',
+                                style: const TextStyle(
+                                  color: GeistColors.inkTertiary,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _logout,
+                              child: const Text('退出'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            TextButton(
+                              onPressed: _refreshDevices,
+                              child: const Text('刷新设备'),
+                            ),
+                          ],
+                        ),
+                        for (final device in _accountDevices)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              '${device["device_id"]}  ${device["name"] ?? ""}',
+                              style: const TextStyle(
+                                color: GeistColors.ink,
+                                fontSize: 12,
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                          ),
+                      ],
+                      if (_accountStatus.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _accountStatus,
+                          style: const TextStyle(
+                            color: GeistColors.inkTertiary,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

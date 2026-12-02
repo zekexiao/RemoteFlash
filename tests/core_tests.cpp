@@ -22,6 +22,7 @@
 #include "remoteflash/reassembler.h"
 #include "remoteflash/record_framing.h"
 #include "remoteflash/relay_protocol.h"
+#include "remoteflash/relay_auth.h"
 #include "remoteflash/reliable.h"
 #include "remoteflash/replay_window.h"
 #include "remoteflash/secure_channel.h"
@@ -1050,6 +1051,52 @@ static void testRecordFraming() {
 // TFR3 infrastructure wire vectors (fixed bytes)
 // ---------------------------------------------------------------------------
 
+static void writeLe64(uint8_t* p, uint64_t v) {
+    for (int i = 0; i < 8; ++i)
+        p[i] = static_cast<uint8_t>(v >> (8 * i));
+}
+
+static void writeLe16(uint8_t* p, uint16_t v) {
+    p[0] = static_cast<uint8_t>(v);
+    p[1] = static_cast<uint8_t>(v >> 8);
+}
+
+static size_t buildCert(uint8_t* out, const char* id, const uint8_t hostKey[32], const uint8_t tenant[16],
+                        const uint8_t sk[64], uint64_t issued, uint64_t expires, uint16_t bitrate) {
+    out[0] = remoteflash::relay::kDeviceCertType;
+    std::memcpy(out + 1, id, remoteflash::relay::kIdSize);
+    std::memcpy(out + 1 + 9, hostKey, 32);
+    std::memcpy(out + 1 + 9 + 32, tenant, 16);
+    writeLe64(out + 1 + 9 + 32 + 16, issued);
+    writeLe64(out + 1 + 9 + 32 + 16 + 8, expires);
+    writeLe16(out + 1 + 9 + 32 + 16 + 16, bitrate);
+    unsigned long long sigLen = 0;
+    crypto_sign_detached(out + remoteflash::relay::kDeviceCertSignedSize, &sigLen, out,
+                         remoteflash::relay::kDeviceCertSignedSize, sk);
+    return remoteflash::relay::kDeviceCertSize;
+}
+
+static size_t buildTicket(uint8_t* out, const char* id, const uint8_t user[16], const uint8_t tenant[16],
+                          const uint8_t sk[64], uint64_t issued, uint64_t expires, uint16_t bitrate,
+                          const uint8_t jti[16]) {
+    out[0] = remoteflash::relay::kSessionTicketType;
+    std::memcpy(out + 1, id, remoteflash::relay::kIdSize);
+    std::memcpy(out + 1 + 9, user, 16);
+    std::memcpy(out + 1 + 9 + 16, tenant, 16);
+    writeLe64(out + 1 + 9 + 32, issued);
+    writeLe64(out + 1 + 9 + 32 + 8, expires);
+    writeLe16(out + 1 + 9 + 32 + 16, bitrate);
+    out[1 + 9 + 32 + 18] = 0;  // flags
+    out[1 + 9 + 32 + 19] = 0;
+    out[1 + 9 + 32 + 20] = 0;
+    out[1 + 9 + 32 + 21] = 0;
+    std::memcpy(out + 1 + 9 + 32 + 22, jti, 16);
+    unsigned long long sigLen = 0;
+    crypto_sign_detached(out + remoteflash::relay::kSessionTicketSignedSize, &sigLen, out,
+                         remoteflash::relay::kSessionTicketSignedSize, sk);
+    return remoteflash::relay::kSessionTicketSize;
+}
+
 static void testTfr3Wire() {
     // Query device 123456789 framed for TCP:
     // 0e 00 | 'TFR3' | 03 | "123456789"
@@ -1065,20 +1112,27 @@ static void testTfr3Wire() {
     // Fixed-size v3 control shapes.
     CHECK(remoteflash::relay::kRegisterSize == 46);   // header + id + mandatory identity key
     CHECK(remoteflash::relay::kLookupReplyOkSize == 60);
+    CHECK(remoteflash::relay::kLookupReplyOkMacSize == 92);
     CHECK(remoteflash::relay::kPairOfferSize == 27);
+    CHECK(remoteflash::relay::kPairOfferMacSize == 59);
     CHECK(remoteflash::relay::kBindSize == 21);
+    CHECK(remoteflash::relay::kBindMacSize == 53);
+    CHECK(remoteflash::relay::kDeviceCertSize == 140);
+    CHECK(remoteflash::relay::kSessionTicketSize == 144);
     CHECK(remoteflash::relay::kMagic[3] == '3');
 
-    uint8_t reg[64];
+    uint8_t reg[256];
     std::array<uint8_t, 32> key{};
     key[31] = 0xAB;
     CHECK(remoteflash::relay::writeRegister(reg, "123456789", key.data()) == 46);
     CHECK(std::memcmp(reg, "TFR3", 4) == 0 && reg[4] == 1);
     CHECK(reg[5 + 9 + 31] == 0xAB);
 
-    uint8_t reply[96];
+    uint8_t reply[160];
     std::array<uint8_t, 16> token{};
     token[0] = 0x11;
+    std::array<uint8_t, 32> mac{};
+    mac[0] = 0x22;
     const uint8_t fwdIp[4] = {203, 0, 113, 7};
     const uint8_t fwdPort[2] = {0xB8, 0x23};
     CHECK(remoteflash::relay::writeLookupReplyOk(reply, token.data(), fwdIp, fwdPort, key.data()) == 60);
@@ -1086,6 +1140,73 @@ static void testTfr3Wire() {
     CHECK(std::memcmp(reply + 6, token.data(), 16) == 0);
     CHECK(reply[6 + 16 + 4] == 0xB8);
     CHECK(reply[6 + 16 + 6 + 31] == 0xAB);
+    CHECK(remoteflash::relay::writeLookupReplyOk(reply, token.data(), fwdIp, fwdPort, key.data(), mac.data()) == 92);
+    CHECK(std::memcmp(reply + 6 + 16, mac.data(), 32) == 0);
+    CHECK(reply[6 + 16 + 32 + 4] == 0xB8);
+    CHECK(remoteflash::relay::writePairOffer(reply, token.data(), fwdIp, fwdPort, mac.data()) == 59);
+    CHECK(remoteflash::relay::writeBind(reply, token.data(), mac.data()) == 53);
+
+    // Access-key trailer: HMAC over the message and trailer header.
+    const std::string secret = "deployment-secret";
+    size_t rn = remoteflash::relay::appendAccessKeyAuth(reg, 46, secret);
+    CHECK(rn == 46 + 43);
+    remoteflash::relay::AuthInfo auth;
+    CHECK(remoteflash::relay::verifyAuth(reg, rn, 46, secret, nullptr, auth));
+    CHECK(auth.mode == remoteflash::relay::AuthMode::AccessKey);
+    CHECK(!remoteflash::relay::verifyAuth(reg, rn, 46, "wrong", nullptr, auth));
+    reg[20] ^= 1;
+    CHECK(!remoteflash::relay::verifyAuth(reg, rn, 46, secret, nullptr, auth));
+    CHECK(remoteflash::relay::verifyAuth(reg, 46, 46, secret, nullptr, auth));  // open form still accepted
+
+    // Account trailer: the payload carries its own ed25519 signature.
+    uint8_t accountPk[32];
+    uint8_t accountSk[64];
+    CHECK(crypto_sign_keypair(accountPk, accountSk) == 0);
+    uint8_t tenant[16];
+    for (int i = 0; i < 16; ++i)
+        tenant[i] = static_cast<uint8_t>(i);
+    uint8_t cert[remoteflash::relay::kDeviceCertSize];
+    const uint64_t now = remoteflash::relay::authNowSec();
+    CHECK(buildCert(cert, "123456789", key.data(), tenant, accountSk, now, now + 3600, 30) ==
+          remoteflash::relay::kDeviceCertSize);
+    rn = remoteflash::relay::writeRegister(reg, "123456789", key.data());
+    rn = remoteflash::relay::appendAccountAuth(reg, rn, cert, sizeof(cert));
+    CHECK(remoteflash::relay::verifyAuth(reg, rn, 46, "", accountPk, auth));
+    CHECK(auth.mode == remoteflash::relay::AuthMode::Account);
+    remoteflash::relay::DeviceCertFields certFields;
+    CHECK(remoteflash::relay::decodeDeviceCert(auth.payload, auth.payloadLen, certFields) == sizeof(cert));
+    CHECK(std::memcmp(certFields.deviceId, "123456789", 9) == 0);
+    CHECK(certFields.maxBitrateMbps == 30);
+    CHECK(certFields.notAfter == now + 3600);
+    cert[10] ^= 1;
+    reg[46 + remoteflash::relay::kAuthHeaderSize + 10] ^= 1;
+    CHECK(!remoteflash::relay::verifyAuth(reg, rn, 46, "", accountPk, auth));
+
+    uint8_t user[16] = {};
+    user[0] = 7;
+    uint8_t jti[16] = {};
+    jti[0] = 9;
+    uint8_t ticket[remoteflash::relay::kSessionTicketSize];
+    CHECK(buildTicket(ticket, "123456789", user, tenant, accountSk, now, now + 600, 30, jti) ==
+          remoteflash::relay::kSessionTicketSize);
+    rn = remoteflash::relay::writeLookupId(reg, "123456789");
+    rn = remoteflash::relay::appendAccountAuth(reg, rn, ticket, sizeof(ticket));
+    CHECK(remoteflash::relay::verifyAuth(reg, rn, 14, "", accountPk, auth));
+    remoteflash::relay::SessionTicketFields ticketFields;
+    CHECK(remoteflash::relay::decodeSessionTicket(auth.payload, auth.payloadLen, ticketFields) == sizeof(ticket));
+    CHECK(std::memcmp(ticketFields.deviceId, "123456789", 9) == 0);
+    CHECK(ticketFields.maxBitrateMbps == 30);
+
+    // A ticket is not a certificate (type byte mismatch), and vice versa.
+    CHECK(remoteflash::relay::decodeDeviceCert(ticket, sizeof(ticket), certFields) == 0);
+    CHECK(remoteflash::relay::decodeSessionTicket(cert, sizeof(cert), ticketFields) == 0);
+
+    // Relay token MAC.
+    uint8_t tokenMac[32];
+    remoteflash::relay::buildTokenMac(tokenMac, token.data(), secret);
+    CHECK(remoteflash::relay::verifyTokenMac(token.data(), tokenMac, secret));
+    tokenMac[0] ^= 1;
+    CHECK(!remoteflash::relay::verifyTokenMac(token.data(), tokenMac, secret));
 }
 
 // ---------------------------------------------------------------------------

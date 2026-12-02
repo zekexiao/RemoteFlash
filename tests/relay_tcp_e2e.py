@@ -1,4 +1,4 @@
-import socket, struct, subprocess, time, sys, os
+import socket, struct, subprocess, time, sys, os, tempfile
 
 def frame(rec: bytes) -> bytes:
     return struct.pack('<H', len(rec)) + rec
@@ -31,7 +31,14 @@ def bind(tok): return frame(MAGIC + bytes([BIND]) + tok)
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 bin_ = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, 'build', 'win-release', 'bin')
 exe = '.exe' if os.name == 'nt' else ''
-master = subprocess.Popen([os.path.join(bin_, 'remoteflash_master' + exe)], stdout=subprocess.DEVNULL)
+state_file = os.path.join(tempfile.gettempdir(), 'rf-relay-tcp-e2e.state')
+try:
+    os.remove(state_file)
+except OSError:
+    pass
+master = subprocess.Popen([os.path.join(bin_, 'remoteflash_master' + exe),
+                           '--state-file', state_file, '--admin-addr', ''],
+                          stdout=subprocess.DEVNULL)
 fwd = subprocess.Popen([os.path.join(bin_, 'remoteflash_forwarder' + exe), '--master', '127.0.0.1',
                         '--advertise-ip', '127.0.0.1'], stdout=subprocess.DEVNULL)
 try:

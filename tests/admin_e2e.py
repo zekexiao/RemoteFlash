@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Admin console API test: status, forget-id and the built-in account panel."""
+
+import base64
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+MAGIC = b"TFR3"
+REGISTER, REGISTER_ACK = 1, 2
+ID = b"123456789"
+
+
+def frame(record: bytes) -> bytes:
+    return struct.pack("<H", len(record)) + record
+
+
+def read_record(sock: socket.socket) -> bytes:
+    header = b""
+    while len(header) < 2:
+        chunk = sock.recv(2 - len(header))
+        if not chunk:
+            raise EOFError("eof")
+        header += chunk
+    (size,) = struct.unpack("<H", header)
+    data = b""
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise EOFError("eof")
+        data += chunk
+    return data
+
+
+def account_auth(payload: bytes) -> bytes:
+    return bytes([2]) + struct.pack("<Q", 0) + struct.pack("<H", len(payload)) + payload
+
+
+def wait_port(port: int, timeout: float = 10.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return
+        except OSError:
+            time.sleep(0.1)
+    raise SystemExit(f"port {port} did not open")
+
+
+def request(url: str, method: str = "GET", body=None, header=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    for key, value in (header or {}).items():
+        req.add_header(key, value)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as error:
+        raw = error.read()
+        try:
+            return error.code, json.loads(raw or b"{}")
+        except json.JSONDecodeError:
+            return error.code, {}
+
+
+def main() -> int:
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    bin_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "build", "win-release", "bin")
+    exe = ".exe" if os.name == "nt" else ""
+    temp = tempfile.mkdtemp(prefix="rf-admin-")
+    master_port = 47950
+    admin_port = 18086
+    procs = []
+    try:
+        master = subprocess.Popen(
+            [
+                os.path.join(bin_dir, "remoteflash_master" + exe),
+                "--port",
+                str(master_port),
+                "--account-dir",
+                os.path.join(temp, "account"),
+                "--state-file",
+                os.path.join(temp, "master.state"),
+                "--admin-addr",
+                f"127.0.0.1:{admin_port}",
+                "--admin-key",
+                "admin-test",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        procs.append(master)
+        wait_port(master_port)
+        wait_port(admin_port)
+        time.sleep(0.5)
+
+        admin = f"http://127.0.0.1:{admin_port}"
+        auth = {"Authorization": "Bearer admin-test"}
+        with urllib.request.urlopen(admin + "/", timeout=10) as response:
+            page = response.read().decode("utf-8")
+        assert "remoteflash 控制台" in page and "/api/status" in page
+        status, body = request(admin + "/api/status", header=auth)
+        assert status == 200 and "uptimeSeconds" in body, (status, body)
+        assert body["hostsUdp"] == [] and body["hostsTcp"] == [], body
+        assert body["forwardersUdp"] == [] and body["forwardersTcp"] == [], body
+        assert body["accountConfigured"] is True, body
+        status, _ = request(admin + "/api/status")
+        assert status == 401, status
+
+        # Create an account and register a host with its device certificate.
+        email = "admin-e2e@example.com"
+        host_key = os.urandom(32)
+        status, body = request(admin + "/v1/signup", "POST",
+                               {"email": email, "password": "password123"})
+        assert status == 201, (status, body)
+        token = body["token"]
+        status, body = request(admin + "/v1/enrollments", "POST", {"name": "pc"},
+                               {"Authorization": "Bearer " + token})
+        assert status == 201, (status, body)
+        status, body = request(admin + "/v1/claim", "POST", {
+            "code": body["code"], "host_key": base64.b64encode(host_key).decode(), "device_id": ID.decode()
+        })
+        assert status == 201, (status, body)
+        user_id = body["user_id"]
+        cert = base64.b64decode(body["cert"])
+        assert len(cert) == 140, len(cert)
+
+        base = MAGIC + bytes([REGISTER]) + ID + host_key
+        host = socket.create_connection(("127.0.0.1", master_port), timeout=5)
+        host.sendall(frame(base + account_auth(cert)))
+        ack = read_record(host)
+        assert ack[:5] == MAGIC + bytes([REGISTER_ACK]) and ack[5] == 0, ack.hex()
+        host.close()
+        time.sleep(0.2)
+
+        status, body = request(admin + "/api/status", header=auth)
+        assert status == 200 and body["bindings"] == 1, body
+        status, _ = request(admin + "/api/forget-id", "POST", {"id": ID.decode()}, auth)
+        assert status == 200, status
+        status, body = request(admin + "/api/status", header=auth)
+        assert body["bindings"] == 0, body
+
+        # The same certificate re-establishes the binding.
+        host = socket.create_connection(("127.0.0.1", master_port), timeout=5)
+        host.sendall(frame(base + account_auth(cert)))
+        ack = read_record(host)
+        assert ack[5] == 0, ack.hex()
+        host.close()
+        status, body = request(admin + "/api/status", header=auth)
+        assert body["bindings"] == 1, body
+
+        # Account admin endpoints are served by the master itself.
+        status, body = request(admin + "/v1/admin/users", header=auth)
+        assert status == 200 and any(u["email"] == email for u in body["users"]), (status, body)
+        assert any(d["device_id"] == ID.decode() for d in body["devices"]), body
+        status, _ = request(admin + f"/v1/admin/users/{user_id}/plan", "POST", {"plan": "pro"}, auth)
+        assert status == 200, status
+        status, body = request(admin + "/v1/admin/users", header=auth)
+        assert next(u for u in body["users"] if u["id"] == user_id)["plan"] == "pro", body
+        status, _ = request(admin + f"/v1/admin/users/{user_id}/status", "POST",
+                            {"status": "disabled"}, auth)
+        assert status == 200, status
+        status, body = request(admin + "/v1/admin/users", header=auth)
+        assert next(u for u in body["users"] if u["id"] == user_id)["status"] == "disabled", body
+        status, _ = request(admin + f"/v1/admin/devices/{ID.decode()}", "DELETE", header=auth)
+        assert status == 200, status
+        status, body = request(admin + "/v1/admin/users", header=auth)
+        assert not any(d["device_id"] == ID.decode() for d in body["devices"]), body
+        print("ADMIN E2E PASS")
+        return 0
+    finally:
+        for process in reversed(procs):
+            process.terminate()
+        for process in reversed(procs):
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        shutil.rmtree(temp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

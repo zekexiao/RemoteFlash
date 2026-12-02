@@ -152,6 +152,7 @@ void processActivationPayload(const QByteArray& payload, QQuickWindow* window) {
 
     QMetaObject::invokeMethod(window, "connectFromCli", Qt::QueuedConnection, Q_ARG(QVariant, args.host),
                               Q_ARG(QVariant, args.port), Q_ARG(QVariant, args.password), Q_ARG(QVariant, args.relay),
+                              Q_ARG(QVariant, args.relayKey), Q_ARG(QVariant, args.accountTicket),
                               Q_ARG(QVariant, args.id), Q_ARG(QVariant, args.forceRelay));
 }
 } // namespace
@@ -236,6 +237,8 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("initialPort"), args.port},
         {QStringLiteral("initialPassword"), args.password},
         {QStringLiteral("initialRelay"), args.relay},
+        {QStringLiteral("initialRelayKey"), args.relayKey},
+        {QStringLiteral("initialAccountTicket"), args.accountTicket},
         {QStringLiteral("initialId"), args.id},
         {QStringLiteral("initialForceRelay"), args.forceRelay},
         {QStringLiteral("autoConnect"), args.passwordProvided},

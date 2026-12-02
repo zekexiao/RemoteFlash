@@ -1,13 +1,13 @@
 #pragma once
 
-// Shared kernel for remoteflash_master and remoteflash_forwarder: libuv UDP
-// socket glue, a record-framed TCP stream helper, endpoint utilities and
-// fire-and-forget sending. Both servers are single event-loop programs; the
-// differences are only in what they do with the records.
+// Shared kernel for remoteflash_forwarder: libuv socket glue, a record-framed
+// TCP stream helper, endpoint utilities and fire-and-forget sending. The
+// discovery master is the Go program in relay-go/. The forwarder is a single
+// event-loop program.
 //
-// v3: every daemon listens on UDP AND TCP at its default port. TCP traffic is
+// v3: the forwarder listens on UDP AND TCP at its default port. TCP traffic is
 // record-framed (u16 length, remoteflash/record_framing.h) for both the TFR3
-// control messages and the session records a forwarder passes through.
+// control messages and the session records it passes through.
 
 #include <uv.h>
 

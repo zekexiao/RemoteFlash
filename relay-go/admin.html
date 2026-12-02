@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>remoteflash 控制台</title>
+<style>
+  :root {
+    --page: #fafafa; --card: #fff; --ink: #171717; --muted: #737373;
+    --line: #e5e5e5; --accent: #0070f3; --danger: #d92d20; --ok: #067647;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 18px 26px;
+           background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+  header .spacer { flex: 1; }
+  header input { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px;
+                 font-family: ui-monospace, Consolas, monospace; width: 220px; }
+  header button, .btn { height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px;
+                 background: #fff; color: var(--ink); cursor: pointer; }
+  header button:hover, .btn:hover { background: #f5f5f5; }
+  header button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  main { max-width: 1180px; margin: 0 auto; padding: 22px 26px 60px; }
+  nav { display: flex; gap: 6px; margin-bottom: 16px; }
+  nav button { border: 0; background: transparent; padding: 8px 12px; border-radius: 7px; cursor: pointer;
+               color: var(--muted); font-size: 14px; }
+  nav button.active { background: #ececec; color: var(--ink); font-weight: 600; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card .label { color: var(--muted); font-size: 12px; }
+  .card .value { font-size: 26px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+            padding: 16px; margin-bottom: 14px; }
+  section h2 { font-size: 14px; margin: 0 0 12px; font-weight: 650; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid #f0f0f0; vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  tr:last-child td { border-bottom: 0; }
+  code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .muted { color: var(--muted); }
+  .ok { color: var(--ok); }
+  .bad { color: var(--danger); }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 999px; background: #f2f2f2;
+          font-size: 11px; color: #555; }
+  .pill.account { background: #e8f1ff; color: #0059c9; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .actions button { height: 28px; padding: 0 9px; font-size: 12px; }
+  .toast { position: fixed; right: 20px; bottom: 20px; background: var(--ink); color: #fff;
+           padding: 10px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .empty { color: var(--muted); padding: 10px 0; }
+  @media (max-width: 700px) { header input { width: 130px; } main { padding: 16px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>remoteflash 控制台</h1>
+  <span class="spacer"></span>
+  <input id="adminKey" type="password" placeholder="管理密钥" autocomplete="current-password">
+  <button class="primary" onclick="saveKey()">连接</button>
+</header>
+<main>
+  <nav>
+    <button id="tab-overview" class="active" onclick="showTab('overview')">概览</button>
+    <button id="tab-relay" onclick="showTab('relay')">中继</button>
+    <button id="tab-accounts" onclick="showTab('accounts')">账号</button>
+  </nav>
+
+  <div id="view-overview">
+    <div class="cards">
+      <div class="card"><div class="label">运行时间</div><div class="value" id="uptime">—</div></div>
+      <div class="card"><div class="label">在线主机</div><div class="value" id="hostCount">—</div></div>
+      <div class="card"><div class="label">可用转发服务</div><div class="value" id="fwdCount">—</div></div>
+      <div class="card"><div class="label">累计配对</div><div class="value" id="pairs">—</div></div>
+      <div class="card"><div class="label">ID 绑定</div><div class="value" id="bindings">—</div></div>
+    </div>
+    <section>
+      <h2>说明</h2>
+      <p class="muted" style="margin:0">
+        中继数据面只做发现和配对，不接触视频内容。account 标签页由 master 内置的账号控制面提供；
+        管理密钥只保存在本机浏览器 localStorage，不会写入日志。
+      </p>
+    </section>
+  </div>
+
+  <div id="view-relay" style="display:none">
+    <section>
+      <h2>UDP 主机</h2>
+      <table><thead><tr><th>设备 ID</th><th>来源</th><th>最近心跳</th><th>身份</th><th>权益</th><th></th></tr></thead>
+        <tbody id="hostsUdp"></tbody></table>
+    </section>
+    <section>
+      <h2>TCP 主机</h2>
+      <table><thead><tr><th>设备 ID</th><th>来源</th><th>最近心跳</th><th>身份</th><th>权益</th><th></th></tr></thead>
+        <tbody id="hostsTcp"></tbody></table>
+    </section>
+    <section>
+      <h2>UDP 转发服务</h2>
+      <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="fwdUdp"></tbody></table>
+    </section>
+    <section>
+      <h2>TCP 转发服务</h2>
+      <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="fwdTcp"></tbody></table>
+    </section>
+  </div>
+
+  <div id="view-accounts" style="display:none">
+    <section>
+      <h2>账号与设备</h2>
+      <div id="accountUnavailable" class="empty" style="display:none">未启用内置账号控制面（--account-dir）。</div>
+      <table id="accountTable" style="display:none">
+        <thead><tr><th>邮箱</th><th>套餐</th><th>状态</th><th>设备</th><th>操作</th></tr></thead>
+        <tbody id="accountRows"></tbody>
+      </table>
+    </section>
+  </div>
+</main>
+<div id="toast" class="toast"></div>
+
+<script>
+let adminKey = localStorage.getItem('rfAdminKey') || '';
+let statusData = null;
+let accountData = null;
+let currentTab = 'overview';
+
+document.getElementById('adminKey').value = adminKey;
+
+function headers(extra) {
+  const h = Object.assign({'Content-Type': 'application/json'}, extra || {});
+  if (adminKey) h['Authorization'] = 'Bearer ' + adminKey;
+  return h;
+}
+function saveKey() {
+  adminKey = document.getElementById('adminKey').value.trim();
+  localStorage.setItem('rfAdminKey', adminKey);
+  loadAll(true);
+}
+function showTab(name) {
+  currentTab = name;
+  for (const t of ['overview', 'relay', 'accounts']) {
+    document.getElementById('tab-' + t).classList.toggle('active', t === name);
+    document.getElementById('view-' + t).style.display = t === name ? '' : 'none';
+  }
+  if (name === 'accounts') loadAccounts();
+}
+function toast(text) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+function esc(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+function ago(seconds) {
+  if (seconds < 0) return '—';
+  if (seconds < 60) return seconds + ' 秒前';
+  if (seconds < 3600) return Math.floor(seconds / 60) + ' 分钟前';
+  return Math.floor(seconds / 3600) + ' 小时前';
+}
+function duration(seconds) {
+  const d = Math.floor(seconds / 86400), h = Math.floor(seconds % 86400 / 3600), m = Math.floor(seconds % 3600 / 60);
+  if (d) return d + ' 天 ' + h + ' 小时';
+  if (h) return h + ' 小时 ' + m + ' 分';
+  return m + ' 分';
+}
+
+async function api(path, opts) {
+  const response = await fetch(path, Object.assign({headers: headers()}, opts || {}));
+  if (!response.ok) {
+    let text = '';
+    try { text = (await response.json()).message || ''; } catch (_) {}
+    throw new Error(text || ('HTTP ' + response.status));
+  }
+  return response.status === 204 ? {} : response.json();
+}
+
+async function loadStatus() {
+  try {
+    statusData = await api('/api/status');
+    const hosts = statusData.hostsUdp.length + statusData.hostsTcp.length;
+    const fwds = statusData.forwardersUdp.length + statusData.forwardersTcp.length;
+    document.getElementById('uptime').textContent = duration(statusData.uptimeSeconds);
+    document.getElementById('hostCount').textContent = hosts;
+    document.getElementById('fwdCount').textContent = fwds;
+    document.getElementById('pairs').textContent = statusData.pairs;
+    document.getElementById('bindings').textContent = statusData.bindings;
+    renderRelay();
+  } catch (error) {
+    if (String(error.message).includes('401')) toast('管理密钥无效');
+  }
+}
+
+function hostRow(host, transport) {
+  return `<tr>
+    <td class="mono">${esc(host.id)}</td>
+    <td class="mono">${esc(host.endpoint)}</td>
+    <td>${ago(host.lastSeenSeconds)}</td>
+    <td><span class="pill ${host.account ? 'account' : ''}">${host.account ? '账号' : '密钥'}</span>
+        <span class="mono muted">${esc(host.key)}</span></td>
+    <td class="muted">${host.maxBitrateMbps ? host.maxBitrateMbps + ' Mb/s' : '—'}</td>
+    <td class="actions"><button onclick="forgetId('${esc(host.id)}')">解除绑定</button></td>
+  </tr>`;
+}
+function forwarderRow(fwd) {
+  return `<tr><td class="mono">${esc(fwd.endpoint)}</td><td>${ago(fwd.lastSeenSeconds)}</td></tr>`;
+}
+function renderRelay() {
+  if (!statusData) return;
+  const empty = (cols) => `<tr><td colspan="${cols}" class="empty">暂无</td></tr>`;
+  document.getElementById('hostsUdp').innerHTML = statusData.hostsUdp.length ? statusData.hostsUdp.map(h => hostRow(h, 'udp')).join('') : empty(6);
+  document.getElementById('hostsTcp').innerHTML = statusData.hostsTcp.length ? statusData.hostsTcp.map(h => hostRow(h, 'tcp')).join('') : empty(6);
+  document.getElementById('fwdUdp').innerHTML = statusData.forwardersUdp.length ? statusData.forwardersUdp.map(forwarderRow).join('') : empty(2);
+  document.getElementById('fwdTcp').innerHTML = statusData.forwardersTcp.length ? statusData.forwardersTcp.map(forwarderRow).join('') : empty(2);
+}
+
+async function forgetId(id) {
+  if (!confirm('解除设备 ' + id + ' 的身份绑定？主机下次注册时会重新绑定当前公钥。')) return;
+  try {
+    await api('/api/forget-id', {method: 'POST', body: JSON.stringify({id})});
+    toast('已解除 ' + id);
+    loadStatus();
+  } catch (error) { toast(error.message); }
+}
+
+async function loadAccounts() {
+  const table = document.getElementById('accountTable');
+  const unavailable = document.getElementById('accountUnavailable');
+  if (statusData && !statusData.accountConfigured) {
+    table.style.display = 'none';
+    unavailable.style.display = '';
+    return;
+  }
+  unavailable.style.display = 'none';
+  table.style.display = '';
+  try {
+    accountData = await api('/v1/admin/users');
+    renderAccounts();
+  } catch (error) {
+    document.getElementById('accountRows').innerHTML = `<tr><td colspan="5" class="bad">${esc(error.message)}</td></tr>`;
+  }
+}
+
+function renderAccounts() {
+  const users = (accountData && accountData.users) || [];
+  const devices = (accountData && accountData.devices) || [];
+  const rows = users.map(user => {
+    const owned = devices.filter(d => d.user_id === user.id);
+    const deviceText = owned.length
+      ? owned.map(d => `<div class="mono">${esc(d.device_id)} <span class="muted">${esc(d.name || '')}</span>
+          <button class="btn" style="height:22px;padding:0 6px;font-size:11px"
+            onclick="deleteDevice('${esc(d.device_id)}')">删除</button></div>`).join('')
+      : '<span class="muted">无</span>';
+    const active = user.status !== 'disabled';
+    return `<tr>
+      <td>${esc(user.email)}</td>
+      <td class="mono">${esc(user.plan)}</td>
+      <td class="${active ? 'ok' : 'bad'}">${active ? '正常' : '停用'}</td>
+      <td>${deviceText}</td>
+      <td class="actions">
+        <button onclick="setPlan('${esc(user.id)}','free')">free</button>
+        <button onclick="setPlan('${esc(user.id)}','pro')">pro</button>
+        <button onclick="setStatus('${esc(user.id)}','${active ? 'disabled' : 'active'}')">${active ? '停用' : '启用'}</button>
+      </td>
+    </tr>`;
+  }).join('');
+  document.getElementById('accountRows').innerHTML = rows || '<tr><td colspan="5" class="empty">暂无账号</td></tr>';
+}
+
+async function setPlan(id, plan) {
+  try {
+    await api('/v1/admin/users/' + id + '/plan', {method: 'POST', body: JSON.stringify({plan})});
+    toast('套餐已更新');
+    loadAccounts();
+  } catch (error) { toast(error.message); }
+}
+async function setStatus(id, status) {
+  try {
+    await api('/v1/admin/users/' + id + '/status', {method: 'POST', body: JSON.stringify({status})});
+    toast('账号状态已更新');
+    loadAccounts();
+  } catch (error) { toast(error.message); }
+}
+async function deleteDevice(id) {
+  if (!confirm('删除设备 ' + id + '？')) return;
+  try {
+    await api('/v1/admin/devices/' + id, {method: 'DELETE'});
+    toast('设备已删除');
+    loadAccounts();
+  } catch (error) { toast(error.message); }
+}
+
+function loadAll(showToast) {
+  loadStatus().then(() => {
+    if (currentTab === 'accounts') loadAccounts();
+    if (showToast) toast('已连接');
+  });
+}
+
+loadStatus();
+setInterval(() => {
+  if (!document.hidden) loadStatus();
+}, 5000);
+</script>
+</body>
+</html>

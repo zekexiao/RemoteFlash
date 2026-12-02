@@ -48,13 +48,14 @@ struct HostConfig {
     int monitor = 0;
     bool adaptive = true;
     std::string relay;
+    std::string relayKey;
     bool forceRelay = false;
     int tempPasswordMode = 0;  // 0 after-use, 1 daily
 
     bool sameHostArgs(const HostConfig& o) const {
         return port == o.port && fps == o.fps && bitrateMbps == o.bitrateMbps && codec == o.codec &&
                chroma == o.chroma && monitor == o.monitor && adaptive == o.adaptive && relay == o.relay &&
-               forceRelay == o.forceRelay && tempPasswordMode == o.tempPasswordMode;
+               relayKey == o.relayKey && forceRelay == o.forceRelay && tempPasswordMode == o.tempPasswordMode;
     }
 };
 
@@ -68,7 +69,8 @@ inline std::string serializeStart(const HostConfig& c) {
     std::ostringstream out;
     out << "start port=" << c.port << " fps=" << c.fps << " bitrate=" << c.bitrateMbps << " codec=" << c.codec
         << " chroma=" << c.chroma << " monitor=" << c.monitor << " adaptive=" << (c.adaptive ? 1 : 0)
-        << " relay=" << c.relay << " forceRelay=" << (c.forceRelay ? 1 : 0) << " tempmode=" << c.tempPasswordMode;
+        << " relay=" << c.relay << " relayKey=" << c.relayKey << " forceRelay=" << (c.forceRelay ? 1 : 0)
+        << " tempmode=" << c.tempPasswordMode;
     return out.str();
 }
 
@@ -119,6 +121,8 @@ inline bool parseStart(const std::string& line, HostConfig& out) {
             c.adaptive = value != "0";
         else if (key == "relay")
             c.relay = value;
+        else if (key == "relayKey")
+            c.relayKey = value;
         else if (key == "forceRelay")
             c.forceRelay = value != "0";
         else if (key == "tempmode")

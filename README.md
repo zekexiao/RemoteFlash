@@ -6,7 +6,8 @@ RemoteFlash 可从 Windows 或 Android 控制 Windows 电脑。局域网可通�
 
 - **Windows 控制中心**（`control/`）的 `remoteflash.exe` 管理设备、设置、历史和共享。每个连接由 `remoteflash_client.exe`（`client/`）在独立进程和窗口中运行。可同时控制多台设备，单个解码进程崩溃只会结束对应会话。
 - **Windows 共享主机**（`remoteflash_host.exe`，位于 `host/`）使用 DXGI 采集，使用 AMF 或 NVENC 编码 HEVC/H.264。Windows 控制端使用 D3D11VA 解码，Android 控制端使用 MediaCodec 解码。[Android 构建说明](mobile/flutter_app/README.md)
-- **中继**（`relay/`）由 `remoteflash_master` 负责发现、注册和配对，`remoteflash_forwarder` 转发会话流量。可以部署多个转发服务，发现服务在可用转发服务之间轮询分配新配对。Windows 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
+- **中继**（`relay/`）由 `remoteflash_master`（Go，`relay-go/`）负责发现、注册、配对和管理控制台，`remoteflash_forwarder`（C++）转发会话流量。可以部署多个转发服务，发现服务在可用转发服务之间轮询分配新配对。master 自带管理控制台和可选的账号控制面。Windows 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
+- **账号控制面**（`relay-go/account.go`，可选）随 master 一起运行，提供账号、设备证书、设备列表、共享和会话票据。master 在转发路径上只离线验证 ed25519 签名；只想要账号认证、不需要账号管理的部署仍可用 `--account-pubkey` 验证外部签发的票据。自建单用户部署也可以只用中继访问密钥。
 
 ## 部署中继
 
@@ -16,17 +17,63 @@ RemoteFlash 可从 Windows 或 Android 控制 Windows 电脑。局域网可通�
 export REMOTEFLASH_PUBLIC_IP='203.0.113.10'
 read -rsp '请输入中继注册密钥 ' REMOTEFLASH_FORWARDER_SECRET
 printf '\n'
+read -rsp '请输入中继访问密钥（留空表示不限制） ' REMOTEFLASH_ACCESS_KEY
+printf '\n'
+read -rsp '请输入控制台管理密钥 ' REMOTEFLASH_ADMIN_KEY
+printf '\n'
 REMOTEFLASH_FORWARDER_SECRET="${REMOTEFLASH_FORWARDER_SECRET:?请提供部署专用密钥}" \
+REMOTEFLASH_ACCESS_KEY="$REMOTEFLASH_ACCESS_KEY" \
+REMOTEFLASH_ADMIN_KEY="${REMOTEFLASH_ADMIN_KEY:?请提供控制台管理密钥}" \
   docker compose up -d
 ```
+
+Compose 默认用 `--account-dir /data/account` 启用内置账号控制面，此时账号证书优先于访问密钥，`REMOTEFLASH_ACCESS_KEY` 只对关闭账号模式的部署有意义；只用访问密钥时从 [Compose](docker-compose.yml) 的 master 命令里删除该参数。
 
 | 用途 | 公网端口 |
 |---|---|
 | 发现、注册和配对 | `47810/udp`、`47810/tcp` |
 | NAT 探测 | `47812/udp` |
 | 两个转发服务 | `47811/udp`、`47811/tcp`、`47813/udp`、`47813/tcp` |
+| 管理控制台和账号接口 | `127.0.0.1:8081/tcp`，Compose 默认只发布到服务器回环；账号接口建议由本机 HTTPS 反向代理转发 |
 
-Compose 内置的固定密钥只用于开发。手动部署时，给 master 的 `--forwarder-secret` 和每个 forwarder 的 `--master-secret` 设置相同密钥。该密钥用于转发服务注册，设备连接仍使用共享主机的访问密码。[Compose 配置](docker-compose.yml)
+Compose 内置的固定密钥只用于开发。手动部署时，给 master 的 `--forwarder-secret` 和每个 forwarder 的 `--master-secret` 设置相同密钥。`REMOTEFLASH_FORWARDER_SECRET` 同时用于转发服务注册和 relay token 的 HMAC；设置了它以后，forwarder 会拒绝没有 master 签名 token 的 `Bind`。
+
+`REMOTEFLASH_ACCESS_KEY` 是自建中继的访问密钥：master 通过 `--access-key` 校验 `Register`/`LookupId` 的 HMAC，主机和控制端通过 `--relay-key` 发送。留空时保持开放，适合开发或公共中继。设备连接仍然使用共享主机的访问密码，端到端加密不变。启用密钥或账号模式后，master、主机、Windows 控制端和 Android 需要一起升级；旧客户端不会携带认证尾部，会被拒绝。master 会把设备 ID 绑定到主机的长期身份公钥；重装主机导致公钥变化时，在 master 上运行 `--forget-id <9位ID>` 或让主机换一个 ID。[Compose 配置](docker-compose.yml)
+
+### 管理控制台
+
+master 是 Go 程序（`relay-go/`），启动后自带一个管理控制台：
+
+```bash
+# 本地直接运行
+(cd relay-go && go run . --admin-addr 127.0.0.1:8081 --admin-key 'your-admin-key')
+
+# Compose 部署时浏览器访问（或通过 SSH 隧道）
+http://127.0.0.1:8081/
+```
+
+控制台包含：
+
+- **概览**：运行时间、在线主机、可用转发服务、累计配对、ID 绑定数量。
+- **中继**：UDP/TCP 主机和转发服务列表、最近心跳、身份指纹、解除 ID 绑定。
+- **账号**：master 内置账号控制面的 `/v1/admin/*`，查看用户和设备、切换 free/pro、停用账号、删除设备。
+
+管理密钥只保存在浏览器 localStorage，接口使用 `Authorization: Bearer`。`--admin-addr` 不是回环地址时必须提供 `--admin-key`。生产环境建议把控制台继续绑在 `127.0.0.1`，通过 SSH 隧道或带认证的反向代理访问。
+
+### 账号控制面
+
+账号控制面已经合并进 `remoteflash_master`，不再需要单独的 Python 服务。用 `--account-dir` 指定数据目录即可启用；HTTP 接口和后台控制台共用 `--admin-addr` 端口，master 在转发路径上只离线验证 ed25519 签名。
+
+```bash
+# 首次启动会在 /data/account 生成 account.ed25519、account.pub 和 account.json
+REMOTEFLASH_ADMIN_KEY='change-me' docker compose up -d master
+```
+
+启用后，`Register`/`LookupId` 必须携带账号签发的设备证书或会话票据，访问密钥模式不再生效；不需要账号时去掉 `--account-dir`。主机和控制端填写对外的 HTTPS 账号地址，由服务器上的 Nginx/Caddy 反向代理到 `127.0.0.1:8081`，并对注册和登录限速。
+
+数据目录中的 `account.ed25519` 是签名私钥（权限 0600），`account.pub` 是对应的 base64 公钥，`account.json` 保存用户、设备、共享和会话。密钥格式与旧 `account/server.py` 相同，复用同一目录即可继续接受此前签发的证书和票据；旧的 SQLite `account.db` 不会自动导入，用户需要重新注册，设备随后按新的注册码领取证书。
+
+Windows 控制中心在“设置 → 账号”登录后，可以给本机共享主机注册设备；随后按设备 ID 连接时会自动向账号接口申请短期票据。Android 设置页提供同样的账号登录入口。票据默认 1 小时有效，可用 `--ticket-ttl` 调整；长时间会话中若需要重新选路，重新连接一次即可刷新。未启用账号时仍可用中继密钥模式。
 
 ### 预编译镜像
 
@@ -48,11 +95,15 @@ git push origin v1.2.3
 ```bash
 export REMOTEFLASH_PUBLIC_IP='203.0.113.10'
 read -rsp '请输入中继注册密钥 ' REMOTEFLASH_FORWARDER_SECRET
+printf '\n'
+read -rsp '请输入控制台管理密钥 ' REMOTEFLASH_ADMIN_KEY
+printf '\n'
 REMOTEFLASH_FORWARDER_SECRET="$REMOTEFLASH_FORWARDER_SECRET" \
+REMOTEFLASH_ADMIN_KEY="$REMOTEFLASH_ADMIN_KEY" \
   docker compose -f docker-compose.release.yml up -d
 ```
 
-首次发布后把 GHCR 包设为 public，或在服务器上执行 `docker login ghcr.io`。缺少 `REMOTEFLASH_PUBLIC_IP` 或注册密钥时 Compose 会直接报错退出。端口与 `docker-compose.yml` 相同。跟踪 `latest` 时需要先拉取新镜像：
+首次发布后把 GHCR 包设为 public，或在服务器上执行 `docker login ghcr.io`。缺少 `REMOTEFLASH_PUBLIC_IP`、注册密钥或控制台管理密钥时 Compose 会直接报错退出。端口与 `docker-compose.yml` 相同，控制台默认只发布到服务器回环 `127.0.0.1:8081`。跟踪 `latest` 时需要先拉取新镜像：
 
 ```bash
 docker compose -f docker-compose.release.yml pull
@@ -61,7 +112,7 @@ docker compose -f docker-compose.release.yml up -d
 
 ## 构建 Windows 端
 
-准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.25 或更新版本、Ninja、Git、已初始化的 vcpkg，以及带 `qtshadertools` 模块的 Qt 6.10.3 `msvc2022_64`。从仓库根目录执行，将示例 vcpkg 路径换成实际路径。
+准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.25 或更新版本、Ninja、Git、已初始化的 vcpkg、Go 1.22 或更新版本，以及带 `qtshadertools` 模块的 Qt 6.10.3 `msvc2022_64`。从仓库根目录执行，将示例 vcpkg 路径换成实际路径。
 
 ```bat
 set "VCPKG_ROOT=C:\vcpkg"
@@ -76,7 +127,7 @@ ctest --preset win-release
 
 ## 共享和连接
 
-1. 在被控的 Windows 电脑启动 `remoteflash.exe`。使用设备 ID 连接时，先在主机和控制端的设置中填写相同的中继主机名或 IP，默认端口为 `47810`。然后在主机的主页开启共享。
+1. 在被控的 Windows 电脑启动 `remoteflash.exe`。使用设备 ID 连接时，先在主机和控制端的设置中填写相同的中继主机名或 IP，默认端口为 `47810`。中继启用访问密钥时，两边还要填写相同的「中继密钥」。然后在主机的主页开启共享。
 2. 用 Windows 或 Android 控制端输入主机的 9 位设备 ID 和访问密码。局域网也可以直接输入主机的 IP 地址。
 3. Windows 会话在独立窗口打开，工具栏的「全屏」按钮切换全屏。远程画面有焦点时所有可捕获的按键都发给主机（包括 Win、Alt+Tab 和其他软件的全局快捷键），`Ctrl+Alt+Del` 仍由本机处理；本机的「粘贴本机」按钮可把控制端剪贴板粘贴到主机。控制中心会记录已建立的连接，可从历史记录重连。
 
@@ -87,8 +138,14 @@ ctest --preset win-release
 也可在 `build/win-release/bin/` 中从 PowerShell 7.2 或更新版本启动。在主机和控制端分别执行对应命令，用实际的中继地址和主机设备 ID 替换示例值。
 
 ```powershell
-.\remoteflash_host.exe --relay relay.example.com
-Read-Host -Prompt '访问密码' -MaskInput | .\remoteflash_client.exe --id 123456789 --relay relay.example.com --password-stdin
+.\remoteflash_host.exe --relay relay.example.com --relay-key 'your-access-key'
+Read-Host -Prompt '访问密码' -MaskInput | .\remoteflash_client.exe --id 123456789 --relay relay.example.com --relay-key 'your-access-key' --password-stdin
+```
+
+使用账号模式时，控制中心登录账号并给本机共享注册设备后，会写入 `account.cert` 和 `account.id`，主机启动时自动加载；控制端按设备 ID 连接时会自动申请票据。也可以手工把账号服务返回的票据文件传给会话进程：
+
+```powershell
+.\remoteflash_client.exe --id 123456789 --relay relay.example.com --account-ticket .\ticket.bin --password-stdin
 ```
 
 ### 连接路径与隐私

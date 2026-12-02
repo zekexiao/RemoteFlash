@@ -22,6 +22,7 @@
 #include "remoteflash/path_quality.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/relay_protocol.h"
+#include "remoteflash/relay_auth.h"
 #include "remoteflash/reliable.h"
 #include "remoteflash/secure_channel.h"
 #include "remoteflash/session_state.h"
@@ -120,6 +121,8 @@ private:
         Endpoint udp{};  // UDP destination; TCP: the forwarder endpoint (display)
         std::shared_ptr<TcpConn> tcp;
         uint8_t bindToken[remoteflash::relay::kTokenSize] = {};
+        uint8_t bindMac[remoteflash::relay::kRelayTokenMacSize] = {};
+        bool hasBindMac = false;
         bool hasToken = false;
         bool tcpBound = false;  // Bind has been queued on the TCP stream
         KeyPair kp;
@@ -292,8 +295,9 @@ private:
     void dispatchControlRecord(Candidate& c, const uint8_t* buf, size_t n);
     void handleVideoRecord(Candidate& c, const uint8_t* buf, size_t n);
     void handleSessionRecord(Candidate& c, const uint8_t* buf, size_t n);
-    void startTcpCandidate(const uint8_t* token, const Endpoint& fwd);
-    bool decodeLookupReply(const uint8_t* buf, size_t n, Endpoint& fwd, std::optional<std::array<uint8_t, 32>>& keyOpt);
+    void startTcpCandidate(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd);
+    bool decodeLookupReply(const uint8_t* buf, size_t n, Endpoint& fwd, std::optional<std::array<uint8_t, 32>>& keyOpt,
+                           const uint8_t*& mac);
     void handleMasterTcpRecord(const uint8_t* rec, size_t n);
     void startTcpLookup();
     void beginSwitch(Candidate& target, const char* why);
@@ -1022,13 +1026,16 @@ void StreamClient::NetSession::handleSessionRecord(Candidate& c, const uint8_t* 
         dispatchControlRecord(c, buf, n);
 }
 
-void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const Endpoint& fwd) {
+void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd) {
     if (tcpCandidateLive())
         return;  // one TCP standby is enough to compare against UDP
     auto sp = makeCandidate(Xport::Tcp);
     Candidate* raw = sp.get();
     std::memcpy(raw->bindToken, token, remoteflash::relay::kTokenSize);
     raw->hasToken = true;
+    raw->hasBindMac = mac != nullptr;
+    if (raw->hasBindMac)
+        std::memcpy(raw->bindMac, mac, remoteflash::relay::kRelayTokenMacSize);
     raw->udp = fwd;
     auto tcp = std::make_shared<TcpConn>();
     raw->tcp = tcp;
@@ -1040,8 +1047,8 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const End
             auto s = weak.lock();
             if (!s || s->drop || !s->tcp || !s->hasToken)
                 return;
-            uint8_t b[32];
-            const size_t bn = remoteflash::relay::writeBind(b, s->bindToken);
+            uint8_t b[64];
+            const size_t bn = remoteflash::relay::writeBind(b, s->bindToken, s->hasBindMac ? s->bindMac : nullptr);
             if (s->tcp->sendRecord({b, bn}, /*priority=*/true) == TcpConn::SendResult::Accepted) {
                 s->tcpBound = true;  // Bind must be the stream's first record
                 remoteflash::log::info("client: bound tcp candidate %llu to forwarder %s\n",
@@ -1081,15 +1088,30 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const End
 // Shared LookupReply validation. Keeping the zero-key rejection and the
 // TOFU pin decision in one place prevents UDP/TCP policy drift.
 bool StreamClient::NetSession::decodeLookupReply(const uint8_t* buf, size_t n, Endpoint& fwd,
-                                                 std::optional<std::array<uint8_t, 32>>& keyOpt) {
+                                                 std::optional<std::array<uint8_t, 32>>& keyOpt, const uint8_t*& mac) {
+    mac = nullptr;
     const auto status = static_cast<remoteflash::relay::Status>(buf[5]);
+    if (status == remoteflash::relay::Status::Unauthorized) {
+        remoteflash::log::error(
+            "client: master rejected the relay credential for id %s; check the relay key or sign in again\n",
+            client.deviceId_.c_str());
+        client.stats.failReason = kSessionFailAuth;
+        client.run_ = false;
+        return false;
+    }
     if (status != remoteflash::relay::Status::Ok || n < remoteflash::relay::kLookupReplyOkSize)
         return false;  // NotFound / NoForwarder / malformed: retried on the lookup tick
-    std::memcpy(&fwd.ip, buf + 6 + remoteflash::relay::kTokenSize, 4);
-    fwd.port = static_cast<uint16_t>((buf[6 + remoteflash::relay::kTokenSize + 4] << 8) |
-                                     buf[6 + remoteflash::relay::kTokenSize + 5]);
+    const bool hasMac = n >= remoteflash::relay::kLookupReplyOkMacSize;
+    size_t off = 6 + remoteflash::relay::kTokenSize;
+    if (hasMac) {
+        mac = buf + off;
+        off += remoteflash::relay::kRelayTokenMacSize;
+    }
+    std::memcpy(&fwd.ip, buf + off, 4);
+    fwd.port = static_cast<uint16_t>((buf[off + 4] << 8) | buf[off + 5]);
+    off += 6;
     std::array<uint8_t, 32> suppliedKey{};
-    std::memcpy(suppliedKey.data(), buf + 6 + remoteflash::relay::kTokenSize + 6, suppliedKey.size());
+    std::memcpy(suppliedKey.data(), buf + off, suppliedKey.size());
     static const std::array<uint8_t, 32> zero{};
     if (suppliedKey == zero) {
         remoteflash::log::error(
@@ -1120,9 +1142,10 @@ void StreamClient::NetSession::handleMasterTcpRecord(const uint8_t* rec, size_t 
         return;
     Endpoint fwd;
     std::optional<std::array<uint8_t, 32>> keyOpt;
-    if (!decodeLookupReply(rec, n, fwd, keyOpt))
+    const uint8_t* mac = nullptr;
+    if (!decodeLookupReply(rec, n, fwd, keyOpt, mac))
         return;
-    startTcpCandidate(rec + 6, fwd);
+    startTcpCandidate(rec + 6, mac, fwd);
 }
 
 void StreamClient::NetSession::startTcpLookup() {
@@ -1135,14 +1158,20 @@ void StreamClient::NetSession::startTcpLookup() {
     std::weak_ptr<MasterJob> jobWeak(job);
     std::shared_ptr<TcpConn> conn = job->conn;
     const std::string id = client.deviceId_;
+    const std::string relayKey = client.relayKey_;
+    const std::vector<uint8_t> accountTicket = client.accountTicket_;
     const bool ok = job->conn->start(
         masterTcp,
-        [jobWeak, conn, id] {
+        [jobWeak, conn, id, relayKey, accountTicket] {
             auto job = jobWeak.lock();
             if (!job || job->conn != conn || !conn->connected())
                 return;
-            uint8_t rec[32];
-            const size_t n = remoteflash::relay::writeLookupId(rec, id.c_str());
+            uint8_t rec[256];
+            size_t n = remoteflash::relay::writeLookupId(rec, id.c_str());
+            if (!accountTicket.empty())
+                n = remoteflash::relay::appendAccountAuth(rec, n, accountTicket.data(), accountTicket.size());
+            else if (!relayKey.empty())
+                n = remoteflash::relay::appendAccessKeyAuth(rec, n, relayKey);
             conn->sendRecord({rec, n});
         },
         [&, jobWeak, conn](const uint8_t* rec, size_t n) {
@@ -1288,7 +1317,8 @@ void StreamClient::NetSession::publishPathStats() {
 void StreamClient::NetSession::handleUdpLookupReply(const uint8_t* buf, size_t n) {
     Endpoint fwd;
     std::optional<std::array<uint8_t, 32>> keyOpt;
-    if (!decodeLookupReply(buf, n, fwd, keyOpt))
+    const uint8_t* mac = nullptr;
+    if (!decodeLookupReply(buf, n, fwd, keyOpt, mac))
         return;
     if (active)
         return;  // a late offer must not disturb the live session
@@ -1305,6 +1335,9 @@ void StreamClient::NetSession::handleUdpLookupReply(const uint8_t* buf, size_t n
         !udpCand->hasToken || std::memcmp(udpCand->bindToken, buf + 6, remoteflash::relay::kTokenSize) != 0;
     const bool moved = udpCand->udp != fwd;
     std::memcpy(udpCand->bindToken, buf + 6, remoteflash::relay::kTokenSize);
+    udpCand->hasBindMac = mac != nullptr;
+    if (udpCand->hasBindMac)
+        std::memcpy(udpCand->bindMac, mac, remoteflash::relay::kRelayTokenMacSize);
     udpCand->hasToken = true;
     udpCand->udp = fwd;
     udpCand->bindEp = fwd;
@@ -1444,8 +1477,13 @@ void StreamClient::NetSession::housekeeping() {
         const bool expired = udpLookupSentUs == 0 || now - udpLookupSentUs >= 2'000'000;
         const bool stalePair = udpPairedAtUs != 0 && now - udpPairedAtUs >= 5'000'000 && !anyUdpProofed();
         if (expired || stalePair) {
-            uint8_t msg[32];
-            const size_t sz = remoteflash::relay::writeLookupId(msg, client.deviceId_.c_str());
+            uint8_t msg[256];
+            size_t sz = remoteflash::relay::writeLookupId(msg, client.deviceId_.c_str());
+            if (!client.accountTicket_.empty())
+                sz = remoteflash::relay::appendAccountAuth(msg, sz, client.accountTicket_.data(),
+                                                           client.accountTicket_.size());
+            else if (!client.relayKey_.empty())
+                sz = remoteflash::relay::appendAccessKeyAuth(msg, sz, client.relayKey_);
             client.sock_.send(masterUdp, {msg, sz});
             udpLookupSentUs = now;
             if (firstLookupUs == 0)
@@ -1560,8 +1598,8 @@ void StreamClient::NetSession::housekeeping() {
             }
             sendMessage(c, h);
             if (c.xport == Xport::Udp && c.relay && c.hasToken && c.bindEp && now - c.lastBindUs >= 2'000'000) {
-                uint8_t bind[32];
-                const size_t bn = remoteflash::relay::writeBind(bind, c.bindToken);
+                uint8_t bind[64];
+                const size_t bn = remoteflash::relay::writeBind(bind, c.bindToken, c.hasBindMac ? c.bindMac : nullptr);
                 client.sock_.send(*c.bindEp, {bind, bn});  // keep the relay slot warm across path changes
                 c.lastBindUs = now;
             }

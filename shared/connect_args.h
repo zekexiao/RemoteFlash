@@ -16,6 +16,8 @@ struct ConnectArgs {
     int port = remoteflash::kDefaultPort;
     QString password;
     QString relay;
+    QString relayKey;
+    QString accountTicket;
     QString id;
     bool forceRelay = false;
     bool passwordProvided = false;
@@ -34,6 +36,11 @@ inline void addConnectOptions(QCommandLineParser& parser) {
         {QStringLiteral("relay"),
          QStringLiteral("Relay rendezvous server, host[:port]; direct connections fall back to it."),
          QStringLiteral("relay")},
+        {QStringLiteral("relay-key"), QStringLiteral("Deployment access key required by the relay."),
+         QStringLiteral("key")},
+        {QStringLiteral("account-ticket"),
+         QStringLiteral("File containing a control-plane session ticket for device-id connections."),
+         QStringLiteral("file")},
         {QStringLiteral("id"), QStringLiteral("9-digit device id registered at the relay."), QStringLiteral("id")},
         {QStringLiteral("force-relay"),
          QStringLiteral("Never use the direct path; all traffic goes through the relay.")},
@@ -46,6 +53,8 @@ inline ConnectArgs connectArgsFrom(const QCommandLineParser& parser) {
     args.port = parser.value(QStringLiteral("port")).toInt();
     args.password = parser.value(QStringLiteral("password"));
     args.relay = parser.value(QStringLiteral("relay"));
+    args.relayKey = parser.value(QStringLiteral("relay-key"));
+    args.accountTicket = parser.value(QStringLiteral("account-ticket"));
     args.id = parser.value(QStringLiteral("id"));
     args.forceRelay = parser.isSet(QStringLiteral("force-relay"));
     args.passwordProvided = parser.isSet(QStringLiteral("password")) || parser.isSet(QStringLiteral("password-stdin"));

@@ -20,8 +20,21 @@ services:
     # machine that can reach the master may join the forwarding pool. The
     # default below is a development convenience - set a real secret in
     # production.
-    command: ["remoteflash_master", "--forwarder-secret", "${REMOTEFLASH_FORWARDER_SECRET:-remoteflash-dev-secret}"]
+    # --account-dir enables the built-in account control plane and account
+    # authentication. Remove it to use --access-key or an open relay instead.
+    command: ["remoteflash_master", "--forwarder-secret", "${REMOTEFLASH_FORWARDER_SECRET:-remoteflash-dev-secret}",
+              "--access-key", "${REMOTEFLASH_ACCESS_KEY:-}",
+              "--token-secret", "${REMOTEFLASH_FORWARDER_SECRET:-remoteflash-dev-secret}",
+              "--state-file", "/data/master.state",
+              "--account-dir", "/data/account",
+              "--admin-addr", "0.0.0.0:8081",
+              "--admin-key", "${REMOTEFLASH_ADMIN_KEY:-remoteflash-dev-admin}"]
+    volumes:
+      - ./relay-data:/data
     ports:
+      # Admin console and account API are published on the server's loopback;
+      # put an HTTPS reverse proxy in front of the account endpoints.
+      - "127.0.0.1:8081:8081"
       - "47810:47810/udp"
       # TCP plane: discovery/registration for UDP-blocked endpoints
       - "47810:47810/tcp"

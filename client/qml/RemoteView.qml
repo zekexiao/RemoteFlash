@@ -11,6 +11,8 @@ Item {
     property int port: 47800
     property string password: ""
     property string relay: ""
+    property string relayKey: ""
+    property string accountTicketPath: ""
     property string remoteId: ""
     property bool forceRelay: false
     property bool sessionActive: false
@@ -159,6 +161,8 @@ Item {
         port: root.port
         password: root.password
         relay: root.sessionActive ? root.relay : ""
+        relayKey: root.sessionActive ? root.relayKey : ""
+        accountTicketPath: root.sessionActive ? root.accountTicketPath : ""
         remoteId: root.sessionActive ? root.remoteId : ""
         forceRelay: root.forceRelay
         focus: true

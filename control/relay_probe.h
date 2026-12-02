@@ -10,6 +10,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include "remoteflash/relay_protocol.h"
+#include "remoteflash/relay_auth.h"
 
 // Probes relay reachability from the client side, independent of whether the
 // share backend is running: the relay serves both roles, so the sidebar status
@@ -20,6 +21,7 @@ class RelayProbe : public QObject {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString server READ server WRITE setServer NOTIFY serverChanged)
+    Q_PROPERTY(QString relayKey READ relayKey WRITE setRelayKey NOTIFY relayKeyChanged)
     Q_PROPERTY(int state READ state NOTIFY stateChanged)  // 0 unconfigured, 1 probing, 2 connected, 3 unreachable
 
 public:
@@ -42,6 +44,14 @@ public:
     }
 
     QString server() const { return server_; }
+    QString relayKey() const { return relayKey_; }
+
+    void setRelayKey(const QString& key) {
+        if (relayKey_ == key)
+            return;
+        relayKey_ = key;
+        emit relayKeyChanged();
+    }
 
     void setServer(const QString& server) {
         if (server_ == server)
@@ -66,6 +76,7 @@ public:
 
 signals:
     void serverChanged();
+    void relayKeyChanged();
     void stateChanged();
 
 private:
@@ -125,12 +136,14 @@ private:
                 setState(3);
         }
 
-        uint8_t msg[16];
-        const size_t n = remoteflash::relay::writeLookupId(msg, "000000000");
+        uint8_t msg[96];
+        size_t n = remoteflash::relay::writeLookupId(msg, "000000000");
+        n = remoteflash::relay::appendAccessKeyAuth(msg, n, relayKey_.toStdString());
         socket_.writeDatagram(reinterpret_cast<const char*>(msg), static_cast<qint64>(n), address_, port_);
     }
 
     QString server_;
+    QString relayKey_;
     QUdpSocket socket_;
     QTimer timer_;
     QHostAddress address_;

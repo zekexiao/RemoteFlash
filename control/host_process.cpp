@@ -210,8 +210,8 @@ bool validCodecAndChroma(const QString& codec, const QString& chroma) {
 
 HostProcess::Config HostProcess::makeConfig(int port, int fps, int bitrateMbps, const QString& codec,
                                             const QString& chroma, int monitor, bool adaptive,
-                                            const QString& permanentPassword, const QString& relay, bool forceRelay,
-                                            int tempPasswordMode) const {
+                                            const QString& permanentPassword, const QString& relay,
+                                            const QString& relayKey, bool forceRelay, int tempPasswordMode) const {
     Config c;
     c.port = port;
     c.fps = fps;
@@ -222,6 +222,7 @@ HostProcess::Config HostProcess::makeConfig(int port, int fps, int bitrateMbps, 
     c.adaptive = adaptive;
     c.permanentPassword = permanentPassword;
     c.relay = relay;
+    c.relayKey = relayKey;
     c.forceRelay = forceRelay;
     c.tempPasswordMode = tempPasswordMode;
     return c;
@@ -257,6 +258,8 @@ bool HostProcess::launch(const Config& c) {
     permanentPassword_ = c.permanentPassword;
     if (!c.relay.isEmpty())
         args << QStringLiteral("--relay") << c.relay;
+    if (!c.relayKey.isEmpty())
+        args << QStringLiteral("--relay-key") << c.relayKey;
     if (c.forceRelay)
         args << QStringLiteral("--force-relay");
 
@@ -266,21 +269,26 @@ bool HostProcess::launch(const Config& c) {
     process_.setArguments(args);
     process_.setProcessChannelMode(QProcess::MergedChannels);
     setStatusText(QStringLiteral("正在启动后台..."));
-    appendLog(QStringLiteral("[界面] 启动后台：%1 %2").arg(exe, args.join(QLatin1Char(' '))));
+    QStringList logArgs = args;
+    for (int i = 0; i + 1 < logArgs.size(); ++i) {
+        if (logArgs[i] == QStringLiteral("--relay-key"))
+            logArgs[i + 1] = QStringLiteral("***");
+    }
+    appendLog(QStringLiteral("[界面] 启动后台：%1 %2").arg(exe, logArgs.join(QLatin1Char(' '))));
     setRelayState(0);
     process_.start();
     return true;
 }
 
 bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec, const QString& chroma, int monitor,
-                        bool adaptive, const QString& permanentPassword, const QString& relay, bool forceRelay,
-                        int tempPasswordMode) {
+                        bool adaptive, const QString& permanentPassword, const QString& relay, const QString& relayKey,
+                        bool forceRelay, int tempPasswordMode) {
     if (running_ || process_.state() != QProcess::NotRunning)
         return true;
     restartTimer_.stop();
     restartingForConfig_ = false;
-    config_ = makeConfig(port, fps, bitrateMbps, codec, chroma, monitor, adaptive, permanentPassword, relay, forceRelay,
-                         tempPasswordMode);
+    config_ = makeConfig(port, fps, bitrateMbps, codec, chroma, monitor, adaptive, permanentPassword, relay, relayKey,
+                         forceRelay, tempPasswordMode);
     wanted_ = true;
     attachService();
     if (serviceMode_ && service_->connected())
@@ -317,6 +325,7 @@ bool HostProcess::startServiceMode(const Config& c) {
     sc.monitor = c.monitor;
     sc.adaptive = c.adaptive;
     sc.relay = c.relay.toStdString();
+    sc.relayKey = c.relayKey.toStdString();
     sc.forceRelay = c.forceRelay;
     sc.tempPasswordMode = c.tempPasswordMode;
 
@@ -423,11 +432,11 @@ void HostProcess::stop() {
 
 void HostProcess::applyConfig(int port, int fps, int bitrateMbps, const QString& codec, const QString& chroma,
                               int monitor, bool adaptive, const QString& permanentPassword, const QString& relay,
-                              bool forceRelay, int tempPasswordMode) {
+                              const QString& relayKey, bool forceRelay, int tempPasswordMode) {
     if (!wanted_)
         return;
     Config next = makeConfig(port, fps, bitrateMbps, codec, chroma, monitor, adaptive, permanentPassword, relay,
-                             forceRelay, tempPasswordMode);
+                             relayKey, forceRelay, tempPasswordMode);
     if (serviceMode_ && service_->connected()) {
         if (next.sameIgnoringPermanent(config_))
             return;
@@ -514,6 +523,10 @@ void HostProcess::handleOutputLine(const QString& line) {
             setRelayState(1);
         else if (name == QStringLiteral("relay") && value == QStringLiteral("registered"))
             setRelayState(2);
+        else if (name == QStringLiteral("relay") && value == QStringLiteral("unauthorized"))
+            setStatusText(QStringLiteral("中继拒绝了凭据：检查中继密钥或账号登录"));
+        else if (name == QStringLiteral("relay") && value == QStringLiteral("id-mismatch"))
+            setStatusText(QStringLiteral("设备 ID 已绑定到其他主机身份"));
         else if (name == QStringLiteral("state") && value == QStringLiteral("capturing"))
             setStatusText(QStringLiteral("正在初始化采集"));
         else if (name == QStringLiteral("state") && value == QStringLiteral("listening"))

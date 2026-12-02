@@ -42,6 +42,8 @@ void main() {
     await store.load();
 
     expect(store.relayServer, '');
+    expect(store.relayKey, '');
+    expect(store.accountToken, '');
     expect(store.forceRelay, isFalse);
     expect(store.hostPort, 47800);
     expect(store.defaultQuality, 1);

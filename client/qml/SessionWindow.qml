@@ -17,6 +17,8 @@ ApplicationWindow {
     property int port: 47800
     property string password: ""
     property string relay: ""
+    property string relayKey: ""
+    property string accountTicketPath: ""
     property string remoteId: ""
     property bool forceRelay: false
 
@@ -50,6 +52,8 @@ ApplicationWindow {
         port: win.port
         password: win.password
         relay: win.relay
+        relayKey: win.relayKey
+        accountTicketPath: win.accountTicketPath
         remoteId: win.remoteId
         forceRelay: win.forceRelay
         onDisconnectRequested: win.close()

@@ -26,7 +26,22 @@ services:
       - remoteflash_master
       - --forwarder-secret
       - ${REMOTEFLASH_FORWARDER_SECRET:?REMOTEFLASH_FORWARDER_SECRET_required}
+      - --access-key
+      - ${REMOTEFLASH_ACCESS_KEY:-}
+      - --token-secret
+      - ${REMOTEFLASH_FORWARDER_SECRET:?REMOTEFLASH_FORWARDER_SECRET_required}
+      - --state-file
+      - /data/master.state
+      - --account-dir
+      - /data/account
+      - --admin-addr
+      - 0.0.0.0:8081
+      - --admin-key
+      - ${REMOTEFLASH_ADMIN_KEY:?REMOTEFLASH_ADMIN_KEY_required}
+    volumes:
+      - ./relay-data:/data
     ports:
+      - "127.0.0.1:8081:8081"
       - "47810:47810/udp"
       # TCP plane: discovery/registration for UDP-blocked endpoints
       - "47810:47810/tcp"

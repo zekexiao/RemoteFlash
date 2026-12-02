@@ -61,6 +61,8 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("port"), args.port},
         {QStringLiteral("password"), args.password},
         {QStringLiteral("relay"), args.relay},
+        {QStringLiteral("relayKey"), args.relayKey},
+        {QStringLiteral("accountTicketPath"), args.accountTicket},
         {QStringLiteral("remoteId"), args.id},
         {QStringLiteral("forceRelay"), args.forceRelay},
     });

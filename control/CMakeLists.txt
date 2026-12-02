@@ -72,6 +72,7 @@ qt_add_qml_module(remoteflash
     qml/icons/nav-devices.svg
   SOURCES
     host_process.h host_process.cpp
+    account_client.h account_client.cpp
     service_link.h service_link.cpp
     elevation.h elevation.cpp
     elevated_start.h elevated_start.cpp

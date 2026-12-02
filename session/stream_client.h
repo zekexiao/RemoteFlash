@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "remoteflash/hid_keyboard.h"
 #include "remoteflash/protocol.h"
@@ -119,6 +120,14 @@ public:
     // master/forwarder ports; IP mode stays UDP-direct only.
     bool start(const std::string& host, uint16_t port, std::string password, const std::string& relay = "",
                const std::string& id = "", bool forceRelay = false);
+    // Optional relay credential. `relayKey` is the deployment access key used
+    // when the master has --access-key; `accountTicket` is a control-plane
+    // signed session ticket used when the master has --account-pubkey. Call
+    // before start; an account ticket takes precedence.
+    void setRelayCredential(std::string relayKey, std::vector<uint8_t> accountTicket) {
+        relayKey_ = std::move(relayKey);
+        accountTicket_ = std::move(accountTicket);
+    }
     void stop();
 
     // The platform reports an interface/route change (Wi-Fi to cellular, a
@@ -229,6 +238,8 @@ private:
     uint16_t hostPort_ = 0;
     std::string relaySpec_;
     std::string password_;
+    std::string relayKey_;
+    std::vector<uint8_t> accountTicket_;
     std::string stateDir_;
     std::thread net_;
     std::atomic<bool> run_{false};
