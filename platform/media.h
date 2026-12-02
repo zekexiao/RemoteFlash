@@ -5,10 +5,46 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include "remoteflash/protocol.h"
 
 namespace remoteflash::media {
+
+// Chroma layout of the encoded stream.
+//   Yuv420: 2x2 subsampled chroma, the hardware default.
+//   Yuv444: full resolution chroma, so text edges and 1px UI lines survive.
+//   Gray:   desaturated on the host, so the chroma plane is constant and the
+//           encoder spends almost nothing on it. Clients decode it as 4:2:0.
+enum class ChromaMode : uint8_t { Yuv420 = 0, Yuv444 = 1, Gray = 2 };
+
+inline const char* chromaModeName(ChromaMode mode) {
+    switch (mode) {
+    case ChromaMode::Yuv444: return "444";
+    case ChromaMode::Gray: return "gray";
+    case ChromaMode::Yuv420: break;
+    }
+    return "420";
+}
+
+inline bool parseChromaMode(std::string_view name, ChromaMode& out) {
+    if (name == "420" || name == "yuv420") {
+        out = ChromaMode::Yuv420;
+    } else if (name == "444" || name == "yuv444") {
+        out = ChromaMode::Yuv444;
+    } else if (name == "gray" || name == "grey" || name == "mono") {
+        out = ChromaMode::Gray;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// One CPU-visible plane of a frame that lives in system memory.
+struct PlaneView {
+    void* data = nullptr;
+    int linesize = 0;
+};
 
 // Opaque frame storage. Native handles are accessed only by a matching backend
 // (for example D3D11 textures on Windows), never by the shared host pipeline.
@@ -18,6 +54,13 @@ public:
     // Backend-defined handle used only to exchange frames between backend
     // components (for example, the D3D11 texture on Windows).
     virtual void* nativeHandle() noexcept = 0;
+    // Fills up to `count` CPU plane views. Returns false for GPU-backed frames,
+    // whose pixels are only reachable through nativeHandle().
+    virtual bool cpuPlanes(PlaneView* planes, int count) noexcept {
+        (void)planes;
+        (void)count;
+        return false;
+    }
 };
 
 using FramePtr = std::unique_ptr<Frame>;
@@ -64,7 +107,7 @@ class PixelConverter {
 public:
     virtual ~PixelConverter() = default;
 
-    virtual bool initialize(const FrameSource& source, int width, int height, int fps) = 0;
+    virtual bool initialize(const FrameSource& source, int width, int height, int fps, ChromaMode chroma) = 0;
     virtual bool convert(Frame& source, Frame& destination) = 0;
     virtual void reset() = 0;
 };
@@ -75,6 +118,7 @@ struct EncoderConfig {
     int fps = 144;
     int64_t bitrate = 30'000'000;
     Codec codec = Codec::Hevc;
+    ChromaMode chroma = ChromaMode::Yuv420;
     unsigned vendorId = 0;  // PCI vendor of the capture adapter, picks the encoder
 };
 

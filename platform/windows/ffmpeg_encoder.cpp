@@ -32,15 +32,39 @@ void logAvError(const char* what, int err) {
     remoteflash::log::error("encoder: %s: %s\n", what, buf);
 }
 
+// Encoders with a NULL list do not declare a restriction; let avcodec_open2
+// have the final word.
+bool acceptsPixelFormat(const AVCodec* codec, AVPixelFormat format) {
+    if (!codec->pix_fmts)
+        return true;
+    for (const AVPixelFormat* p = codec->pix_fmts; *p != AV_PIX_FMT_NONE; ++p)
+        if (*p == format)
+            return true;
+    return false;
+}
+
 }  // namespace
 
 FfmpegFrame::FfmpegFrame() : frame_(av_frame_alloc()) {}
 FfmpegFrame::~FfmpegFrame() {
     av_frame_free(&frame_);
 }
-// The D3D11 converter needs the texture, not the owning AVFrame wrapper.
+// The D3D11 converter needs the texture, not the owning AVFrame wrapper. Frames
+// in system memory have no texture; the converter then reads cpuPlanes().
 void* FfmpegFrame::nativeHandle() noexcept {
-    return frame_ ? frame_->data[0] : nullptr;
+    if (!frame_ || !frame_->hw_frames_ctx)
+        return nullptr;
+    return frame_->data[0];
+}
+
+bool FfmpegFrame::cpuPlanes(PlaneView* planes, int count) noexcept {
+    if (!frame_ || frame_->hw_frames_ctx)
+        return false;
+    for (int i = 0; i < count && i < AV_NUM_DATA_POINTERS; ++i) {
+        planes[i].data = frame_->data[i];
+        planes[i].linesize = frame_->linesize[i];
+    }
+    return true;
 }
 
 FfmpegEncoder::~FfmpegEncoder() {
@@ -54,6 +78,8 @@ void FfmpegEncoder::close() {
     av_buffer_unref(&hwDevice_);
     pts_ = 0;
     received_ = 0;
+    cpuFrames_ = false;
+    width_ = height_ = 0;
 }
 
 bool FfmpegEncoder::initialize(const FrameSource& source, const EncoderConfig& config) {
@@ -62,6 +88,33 @@ bool FfmpegEncoder::initialize(const FrameSource& source, const EncoderConfig& c
     ID3D11Device* device = capture ? capture->device() : nullptr;
     if (!device)
         return false;
+    width_ = config.width;
+    height_ = config.height;
+
+    const bool hevc = config.codec == Codec::Hevc;
+    std::vector<const char*> candidates;
+    if (config.vendorId == kVendorAmd)
+        candidates = {hevc ? "hevc_amf" : "h264_amf"};
+    else if (config.vendorId == kVendorNvidia)
+        candidates = {hevc ? "hevc_nvenc" : "h264_nvenc"};
+    else
+        candidates = {hevc ? "hevc_amf" : "h264_amf", hevc ? "hevc_nvenc" : "h264_nvenc"};
+
+    if (config.chroma == ChromaMode::Yuv444) {
+        // FFmpeg 8 has no 4:4:4 D3D11 texture path (neither the AMF format map
+        // nor nvenc_map_buffer_format accepts it), so the frames stay in
+        // system memory and the GPU result is read back before encoding.
+        cpuFrames_ = true;
+        for (const char* n : candidates) {
+            if (open(n, config)) {
+                name_ = n;
+                pkt_ = av_packet_alloc();
+                return true;
+            }
+        }
+        cpuFrames_ = false;
+        return false;
+    }
 
     hwDevice_ = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
     if (!hwDevice_)
@@ -89,15 +142,6 @@ bool FfmpegEncoder::initialize(const FrameSource& source, const EncoderConfig& c
         return false;
     }
 
-    const bool hevc = config.codec == Codec::Hevc;
-    std::vector<const char*> candidates;
-    if (config.vendorId == kVendorAmd)
-        candidates = {hevc ? "hevc_amf" : "h264_amf"};
-    else if (config.vendorId == kVendorNvidia)
-        candidates = {hevc ? "hevc_nvenc" : "h264_nvenc"};
-    else
-        candidates = {hevc ? "hevc_amf" : "h264_amf", hevc ? "hevc_nvenc" : "h264_nvenc"};
-
     for (const char* n : candidates) {
         if (open(n, config)) {
             name_ = n;
@@ -112,6 +156,9 @@ bool FfmpegEncoder::open(const char* encoderName, const EncoderConfig& config) {
     const AVCodec* codec = avcodec_find_encoder_by_name(encoderName);
     if (!codec)
         return false;
+    const AVPixelFormat pixFormat = cpuFrames_ ? AV_PIX_FMT_YUV444P : AV_PIX_FMT_D3D11;
+    if (!acceptsPixelFormat(codec, pixFormat))
+        return false;
     avcodec_free_context(&ctx_);
     ctx_ = avcodec_alloc_context3(codec);
     const bool amf = std::string_view(encoderName).ends_with("_amf");
@@ -120,10 +167,12 @@ bool FfmpegEncoder::open(const char* encoderName, const EncoderConfig& config) {
     ctx_->height = config.height;
     ctx_->time_base = {1, config.fps};
     ctx_->framerate = {config.fps, 1};
-    ctx_->pix_fmt = AV_PIX_FMT_D3D11;
-    ctx_->sw_pix_fmt = AV_PIX_FMT_NV12;
-    ctx_->hw_device_ctx = av_buffer_ref(hwDevice_);
-    ctx_->hw_frames_ctx = av_buffer_ref(hwFrames_);
+    ctx_->pix_fmt = pixFormat;
+    if (!cpuFrames_) {
+        ctx_->sw_pix_fmt = AV_PIX_FMT_NV12;
+        ctx_->hw_device_ctx = av_buffer_ref(hwDevice_);
+        ctx_->hw_frames_ctx = av_buffer_ref(hwFrames_);
+    }
     ctx_->bit_rate = config.bitrate;
     ctx_->rc_max_rate = config.bitrate;
     // About two frames of VBV: tight enough to keep frame sizes even.
@@ -139,6 +188,10 @@ bool FfmpegEncoder::open(const char* encoderName, const EncoderConfig& config) {
     ctx_->color_trc = AVCOL_TRC_BT709;
 
     void* p = ctx_->priv_data;
+    if (cpuFrames_) {
+        // 4:4:4 needs a profile that signals full chroma resolution.
+        av_opt_set(p, "profile", config.codec == Codec::Hevc ? "rext" : "high444p", 0);
+    }
     if (amf) {
         av_opt_set(p, "usage", "ultralowlatency", 0);
         av_opt_set(p, "quality", "speed", 0);
@@ -168,7 +221,18 @@ bool FfmpegEncoder::open(const char* encoderName, const EncoderConfig& config) {
 
 FramePtr FfmpegEncoder::acquireFrame() {
     auto frame = std::make_unique<FfmpegFrame>();
-    if (!frame->valid() || av_hwframe_get_buffer(hwFrames_, frame->get(), 0) < 0)
+    if (!frame->valid())
+        return {};
+    AVFrame* native = frame->get();
+    if (cpuFrames_) {
+        native->format = AV_PIX_FMT_YUV444P;
+        native->width = width_;
+        native->height = height_;
+        if (av_frame_get_buffer(native, 0) < 0)
+            return {};
+        return frame;
+    }
+    if (av_hwframe_get_buffer(hwFrames_, native, 0) < 0)
         return {};
     return frame;
 }

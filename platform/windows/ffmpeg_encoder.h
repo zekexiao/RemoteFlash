@@ -24,13 +24,15 @@ public:
     bool valid() const { return frame_ != nullptr; }
     AVFrame* get() { return frame_; }
     void* nativeHandle() noexcept override;
+    bool cpuPlanes(PlaneView* planes, int count) noexcept override;
 
 private:
     AVFrame* frame_ = nullptr;
 };
 
-// Low-latency hardware encoder (AMF / NVENC through FFmpeg) fed with NV12
-// D3D11 textures that live on the capture device.
+// Low-latency hardware encoder (AMF / NVENC through FFmpeg). 4:2:0 and gray
+// frames are NV12 D3D11 textures on the capture device; 4:4:4 has no texture
+// path in FFmpeg 8 and uses planar YUV444P system memory instead.
 class FfmpegEncoder final : public VideoEncoder {
 public:
     FfmpegEncoder() = default;
@@ -50,6 +52,7 @@ public:
 
 private:
     bool open(const char* encoderName, const EncoderConfig& config);
+    bool openCpu(const char* encoderName, const EncoderConfig& config);
 
     AVBufferRef* hwDevice_ = nullptr;
     AVBufferRef* hwFrames_ = nullptr;
@@ -59,6 +62,9 @@ private:
     int64_t received_ = 0;
     std::array<uint64_t, 64> captureTs_{};
     std::string name_;
+    bool cpuFrames_ = false;
+    int width_ = 0;
+    int height_ = 0;
 };
 
 }  // namespace remoteflash::media::windows

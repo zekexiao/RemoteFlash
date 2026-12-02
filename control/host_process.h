@@ -43,13 +43,13 @@ public:
     QString logText() const { return logText_; }
     QString localAddresses() const { return localAddresses_; }
 
-    Q_INVOKABLE bool start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                           const QString& permanentPassword, const QString& relay, bool forceRelay = false,
-                           int tempPasswordMode = 0);
+    Q_INVOKABLE bool start(int port, int fps, int bitrateMbps, const QString& codec, const QString& chroma, int monitor,
+                           bool adaptive, const QString& permanentPassword, const QString& relay,
+                           bool forceRelay = false, int tempPasswordMode = 0);
     Q_INVOKABLE void stop();
-    Q_INVOKABLE void applyConfig(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                                 const QString& permanentPassword, const QString& relay, bool forceRelay = false,
-                                 int tempPasswordMode = 0);
+    Q_INVOKABLE void applyConfig(int port, int fps, int bitrateMbps, const QString& codec, const QString& chroma,
+                                 int monitor, bool adaptive, const QString& permanentPassword, const QString& relay,
+                                 bool forceRelay = false, int tempPasswordMode = 0);
     Q_INVOKABLE void clearLog();
     // Host command channel: the host's stdin in portable mode, the service
     // pipe in service mode. rotate hands out a fresh temporary password
@@ -77,6 +77,7 @@ private:
         int fps = 0;
         int bitrateMbps = 0;
         QString codec;
+        QString chroma;
         int monitor = 0;
         bool adaptive = true;
         QString permanentPassword;
@@ -86,13 +87,13 @@ private:
 
         bool sameIgnoringPermanent(const Config& o) const {
             return port == o.port && fps == o.fps && bitrateMbps == o.bitrateMbps && codec == o.codec &&
-                   monitor == o.monitor && adaptive == o.adaptive && relay == o.relay && forceRelay == o.forceRelay &&
-                   tempPasswordMode == o.tempPasswordMode;
+                   chroma == o.chroma && monitor == o.monitor && adaptive == o.adaptive && relay == o.relay &&
+                   forceRelay == o.forceRelay && tempPasswordMode == o.tempPasswordMode;
         }
     };
 
-    Config makeConfig(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                      const QString& permanentPassword, const QString& relay, bool forceRelay,
+    Config makeConfig(int port, int fps, int bitrateMbps, const QString& codec, const QString& chroma, int monitor,
+                      bool adaptive, const QString& permanentPassword, const QString& relay, bool forceRelay,
                       int tempPasswordMode) const;
     bool launch(const Config& config);
     // Service mode: the host belongs to remoteflash-service.exe, which owns the

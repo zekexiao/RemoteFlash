@@ -36,10 +36,13 @@ public:
     VideoDecoder& operator=(const VideoDecoder&) = delete;
 
     // `d3d11Device` is an ID3D11Device* with multithread protection enabled.
-    bool init(Codec codec, void* d3d11Device);
+    // `allowHardware` false forces software decoding, which is how a stream
+    // without a usable D3D11VA path (4:4:4) still gets pictures.
+    bool init(Codec codec, void* d3d11Device, bool allowHardware = true);
     void close();
     bool ready() const { return ctx_ != nullptr; }
     Codec codec() const { return codec_; }
+    bool allowHardware() const { return allowHardware_; }
 
     // Returns false when the decoder cannot continue without a key frame.
     // `out` stays empty if the decoder produced no picture for this input.
@@ -50,6 +53,7 @@ private:
     AVCodecContext* ctx_ = nullptr;
     AVPacket* pkt_ = nullptr;
     Codec codec_ = Codec::Hevc;
+    bool allowHardware_ = true;
     std::array<uint64_t, 64> captureTs_{};
 };
 

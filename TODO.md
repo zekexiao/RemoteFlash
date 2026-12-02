@@ -19,6 +19,8 @@
 ### 媒体与输入
 
 - [ ] 修正非自适应模式的码率恢复。`--no-adaptive` 下客户端下发低 `cap` 后 `targetBitrate` 只降不升；cap 移除或客户端断开后应恢复到静态基线，而不是停在低位。
+- [ ] 验收 4:4:4 与灰度色彩模式。Windows 客户端对 4:4:4 走软件解码，需在 NVIDIA/AMD/Intel 上核对 D3D11 视频处理器能否输出 AYUV、不支持时回退 4:2:0 的日志、灰度模式色度恒定的画面，以及 1440p/4K 高帧率下的 CPU 占用与延迟。AMF 的像素格式表没有 4:4:4，AMD 主机应稳定回退。
+- [ ] 让 Android 支持 4:4:4 与灰度。`kCodecCapChroma444` 目前只有 Windows 客户端置位，Android 收到 4:2:0；MediaCodec 支持 4:4:4 的机型少，需先探测解码器能力再开放。
 - [ ] 加固输入注入边界。`moveAbsolute` 用 `(vw - 1)`/`(vh - 1)` 作除数，虚拟屏为 1 像素时会除零；`injectPasteShortcut` 无条件发 Ctrl-up 且不更新 `g_heldKeys`，用户按住 Ctrl 时会卡键或重复抬起。
 
 ### 核心解析与内存

@@ -199,14 +199,25 @@ QString HostProcess::resolveExecutable() const {
     return {};
 }
 
-HostProcess::Config HostProcess::makeConfig(int port, int fps, int bitrateMbps, const QString& codec, int monitor,
-                                            bool adaptive, const QString& permanentPassword, const QString& relay,
-                                            bool forceRelay, int tempPasswordMode) const {
+namespace {
+
+bool validCodecAndChroma(const QString& codec, const QString& chroma) {
+    return (codec == QStringLiteral("hevc") || codec == QStringLiteral("h264")) &&
+           (chroma == QStringLiteral("420") || chroma == QStringLiteral("444") || chroma == QStringLiteral("gray"));
+}
+
+}  // namespace
+
+HostProcess::Config HostProcess::makeConfig(int port, int fps, int bitrateMbps, const QString& codec,
+                                            const QString& chroma, int monitor, bool adaptive,
+                                            const QString& permanentPassword, const QString& relay, bool forceRelay,
+                                            int tempPasswordMode) const {
     Config c;
     c.port = port;
     c.fps = fps;
     c.bitrateMbps = bitrateMbps;
     c.codec = codec;
+    c.chroma = chroma;
     c.monitor = monitor;
     c.adaptive = adaptive;
     c.permanentPassword = permanentPassword;
@@ -220,8 +231,7 @@ bool HostProcess::launch(const Config& c) {
     const bool passwordValid =
         c.permanentPassword.isEmpty() || (c.permanentPassword.size() >= 4 && c.permanentPassword.size() <= 32);
     if (c.port <= 0 || c.port > 65535 || c.fps <= 0 || c.fps > 1000 || c.bitrateMbps <= 0 || c.monitor < 0 ||
-        !passwordValid || (c.codec != QStringLiteral("hevc") && c.codec != QStringLiteral("h264")) ||
-        c.tempPasswordMode < 0 || c.tempPasswordMode > 1) {
+        !passwordValid || !validCodecAndChroma(c.codec, c.chroma) || c.tempPasswordMode < 0 || c.tempPasswordMode > 1) {
         appendLog(QStringLiteral("[界面] 参数无效，未启动后台"));
         setStatusText(QStringLiteral("参数无效"));
         return false;
@@ -234,10 +244,12 @@ bool HostProcess::launch(const Config& c) {
         return false;
     }
 
-    QStringList args{
-        QStringLiteral("--port"),    QString::number(c.port),        QStringLiteral("--fps"),   QString::number(c.fps),
-        QStringLiteral("--bitrate"), QString::number(c.bitrateMbps), QStringLiteral("--codec"), c.codec,
-        QStringLiteral("--monitor"), QString::number(c.monitor)};
+    QStringList args{QStringLiteral("--port"),    QString::number(c.port),
+                     QStringLiteral("--fps"),     QString::number(c.fps),
+                     QStringLiteral("--bitrate"), QString::number(c.bitrateMbps),
+                     QStringLiteral("--codec"),   c.codec,
+                     QStringLiteral("--chroma"),  c.chroma,
+                     QStringLiteral("--monitor"), QString::number(c.monitor)};
     if (!c.adaptive)
         args << QStringLiteral("--no-adaptive");
     args << QStringLiteral("--temp-password-mode")
@@ -260,13 +272,14 @@ bool HostProcess::launch(const Config& c) {
     return true;
 }
 
-bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                        const QString& permanentPassword, const QString& relay, bool forceRelay, int tempPasswordMode) {
+bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec, const QString& chroma, int monitor,
+                        bool adaptive, const QString& permanentPassword, const QString& relay, bool forceRelay,
+                        int tempPasswordMode) {
     if (running_ || process_.state() != QProcess::NotRunning)
         return true;
     restartTimer_.stop();
     restartingForConfig_ = false;
-    config_ = makeConfig(port, fps, bitrateMbps, codec, monitor, adaptive, permanentPassword, relay, forceRelay,
+    config_ = makeConfig(port, fps, bitrateMbps, codec, chroma, monitor, adaptive, permanentPassword, relay, forceRelay,
                          tempPasswordMode);
     wanted_ = true;
     attachService();
@@ -289,8 +302,7 @@ bool HostProcess::startServiceMode(const Config& c) {
     const bool passwordValid =
         c.permanentPassword.isEmpty() || (c.permanentPassword.size() >= 4 && c.permanentPassword.size() <= 32);
     if (c.port <= 0 || c.port > 65535 || c.fps <= 0 || c.fps > 1000 || c.bitrateMbps <= 0 || c.monitor < 0 ||
-        !passwordValid || (c.codec != QStringLiteral("hevc") && c.codec != QStringLiteral("h264")) ||
-        c.tempPasswordMode < 0 || c.tempPasswordMode > 1) {
+        !passwordValid || !validCodecAndChroma(c.codec, c.chroma) || c.tempPasswordMode < 0 || c.tempPasswordMode > 1) {
         appendLog(QStringLiteral("[界面] 参数无效，未启动后台"));
         setStatusText(QStringLiteral("参数无效"));
         return false;
@@ -301,6 +313,7 @@ bool HostProcess::startServiceMode(const Config& c) {
     sc.fps = c.fps;
     sc.bitrateMbps = c.bitrateMbps;
     sc.codec = c.codec.toStdString();
+    sc.chroma = c.chroma.toStdString();
     sc.monitor = c.monitor;
     sc.adaptive = c.adaptive;
     sc.relay = c.relay.toStdString();
@@ -408,13 +421,13 @@ void HostProcess::stop() {
     gracefulStop();
 }
 
-void HostProcess::applyConfig(int port, int fps, int bitrateMbps, const QString& codec, int monitor, bool adaptive,
-                              const QString& permanentPassword, const QString& relay, bool forceRelay,
-                              int tempPasswordMode) {
+void HostProcess::applyConfig(int port, int fps, int bitrateMbps, const QString& codec, const QString& chroma,
+                              int monitor, bool adaptive, const QString& permanentPassword, const QString& relay,
+                              bool forceRelay, int tempPasswordMode) {
     if (!wanted_)
         return;
-    Config next = makeConfig(port, fps, bitrateMbps, codec, monitor, adaptive, permanentPassword, relay, forceRelay,
-                             tempPasswordMode);
+    Config next = makeConfig(port, fps, bitrateMbps, codec, chroma, monitor, adaptive, permanentPassword, relay,
+                             forceRelay, tempPasswordMode);
     if (serviceMode_ && service_->connected()) {
         if (next.sameIgnoringPermanent(config_))
             return;

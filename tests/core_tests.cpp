@@ -866,7 +866,7 @@ static void testHelloRoundTrip() {
     in.lastFrameId = 123456;
     for (size_t i = 0; i < in.publicKey.size(); ++i)
         in.publicKey[i] = static_cast<uint8_t>(i + 1);
-    in.codecCaps = kCodecCapH264 | kCodecCapHevc;
+    in.codecCaps = kCodecCapH264 | kCodecCapHevc | kCodecCapChroma444;
     in.natType = 3;
     in.version = kProtocolVersion;
     uint8_t msg[64];

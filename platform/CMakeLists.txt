@@ -6,7 +6,7 @@ target_compile_features(remoteflash_desktop_media INTERFACE cxx_std_20)
 if(WIN32)
   add_library(remoteflash_windows_media STATIC
     windows/dxgi_frame_source.cpp
-    windows/d3d11_nv12_converter.cpp
+    windows/d3d11_video_converter.cpp
     windows/ffmpeg_encoder.cpp
     windows/windows_media.cpp
   )

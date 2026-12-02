@@ -641,6 +641,8 @@ void ServiceRuntime::loadConfig() {
             cfg_.bitrateMbps = std::atoi(value.c_str());
         else if (key == "codec")
             cfg_.codec = value;
+        else if (key == "chroma")
+            cfg_.chroma = value;
         else if (key == "monitor")
             cfg_.monitor = std::atoi(value.c_str());
         else if (key == "adaptive")
@@ -668,6 +670,7 @@ void ServiceRuntime::saveConfig() const {
             << "fps=" << cfg_.fps << '\n'
             << "bitrate=" << cfg_.bitrateMbps << '\n'
             << "codec=" << cfg_.codec << '\n'
+            << "chroma=" << cfg_.chroma << '\n'
             << "monitor=" << cfg_.monitor << '\n'
             << "adaptive=" << (cfg_.adaptive ? 1 : 0) << '\n'
             << "relay=" << cfg_.relay << '\n'
@@ -842,6 +845,7 @@ bool ServiceRuntime::launchHost(std::string& error) {
     cmdline += L" --fps " + std::to_wstring(cfg_.fps);
     cmdline += L" --bitrate " + std::to_wstring(cfg_.bitrateMbps);
     cmdline += L" --codec " + widen(cfg_.codec);
+    cmdline += L" --chroma " + widen(cfg_.chroma);
     cmdline += L" --monitor " + std::to_wstring(cfg_.monitor);
     if (!cfg_.adaptive)
         cmdline += L" --no-adaptive";

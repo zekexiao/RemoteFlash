@@ -48,6 +48,7 @@ qt6_add_shaders(remoteflash_client "remoteflash_client_shaders"
   FILES
     shaders/nv12.vert
     shaders/nv12.frag
+    shaders/planar.frag
 )
 
 target_include_directories(remoteflash_client PRIVATE ${CMAKE_SOURCE_DIR}/shared)

@@ -29,6 +29,7 @@ Item {
         bitrateField.text = String(settings.savedBitrate);
         monitorField.text = String(settings.savedMonitor);
         codecBox.currentIndex = settings.savedCodecIndex;
+        chromaBox.currentIndex = settings.savedChromaIndex;
         adaptiveBox.checked = settings.savedAdaptive;
         clientPortField.text = String(settings.savedClientPort);
         relayField.text = settings.savedRelay;
@@ -44,6 +45,7 @@ Item {
         settings.savedBitrate = intFrom(bitrateField.text, 30);
         settings.savedMonitor = intFrom(monitorField.text, 0);
         settings.savedCodecIndex = codecBox.currentIndex;
+        settings.savedChromaIndex = chromaBox.currentIndex;
         settings.savedAdaptive = adaptiveBox.checked;
         settings.savedRelay = relayField.text.trim();
         settings.savedForceRelay = forceRelayBox.checked;
@@ -57,7 +59,7 @@ Item {
             backend.setTempPasswordModeLive(tempModeBox.currentIndex);
         }
         backend.applyConfig(settings.savedHostPort, settings.savedFps, settings.savedBitrate,
-                            settings.savedCodecIndex === 0 ? "hevc" : "h264",
+                            settings.savedCodecIndex === 0 ? "hevc" : "h264", settings.chromaName(),
                             settings.savedMonitor, settings.savedAdaptive, settings.permanentPassword(),
                             settings.savedRelay, settings.savedForceRelay, settings.savedTempPasswordMode);
     }
@@ -224,6 +226,29 @@ Item {
                             implicitHeight: 34
                             font.pixelSize: 13
                             model: ["HEVC（推荐）", "H.264"]
+                        }
+                    }
+
+                    FormRow {
+                        label: "色彩"
+                        ColumnLayout {
+                            spacing: 2
+
+                            GeistComboBox {
+                                id: chromaBox
+                                Layout.fillWidth: true
+                                implicitHeight: 34
+                                font.pixelSize: 13
+                                model: ["4:2:0（推荐）", "4:4:4（彩色细节）", "灰度（省码率）"]
+                            }
+
+                            Text {
+                                text: "4:4:4 保留彩色文字和细线，客户端走软件解码；灰度在主机去色，码率更低"
+                                color: Geist.inkTertiary
+                                font.pixelSize: 10
+                                wrapMode: Text.Wrap
+                                Layout.fillWidth: true
+                            }
                         }
                     }
 

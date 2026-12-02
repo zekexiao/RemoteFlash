@@ -53,6 +53,7 @@ struct Options {
     int fps = 144;
     int bitrateMbps = 30;
     Codec codec = Codec::Hevc;
+    ChromaMode chroma = ChromaMode::Yuv420;
     int monitor = 0;
     bool adaptive = true;
     std::string password;
@@ -83,6 +84,9 @@ bool parseArgs(int argc, char** argv, Options& o) {
             else if (c == "hevc")
                 o.codec = Codec::Hevc;
             else
+                return false;
+        } else if (a == "--chroma" && v) {
+            if (!parseChromaMode(argv[++i], o.chroma))
                 return false;
         } else if (a == "--password" && v)
             o.password = argv[++i];
@@ -315,7 +319,8 @@ struct HostPipeline {
         EncoderConfig cfg = encoderCfg;
         cfg.bitrate = static_cast<int64_t>(targetBitrate);
         cfg.fps = targetFps;
-        if (!converter->initialize(*capture, cfg.width, cfg.height, cfg.fps) || !encoder->initialize(*capture, cfg))
+        if (!converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) ||
+            !encoder->initialize(*capture, cfg))
             return false;
         encoderCfg = cfg;
         encoderBitrate = targetBitrate;
@@ -373,6 +378,13 @@ struct HostPipeline {
                     pipelineReady = false;
                     return false;
                 }
+                // A client that reconnected may not handle the chroma mode the
+                // previous one negotiated.
+                if (encoderCfg.chroma == ChromaMode::Yuv444 && !(caps & kCodecCapChroma444)) {
+                    remoteflash::log::warn("client cannot decode 4:4:4, renegotiating chroma\n");
+                    pipelineReady = false;
+                    return false;
+                }
             }
         }
 
@@ -394,6 +406,7 @@ struct HostPipeline {
             // Unknown caps (older clients, or no client yet) keep the
             // configured choice.
             Codec negotiated = opt.codec;
+            ChromaMode chroma = opt.chroma;
             {
                 uint8_t caps = 0;
                 {
@@ -408,6 +421,12 @@ struct HostPipeline {
                         else if (caps & kCodecCapH264)
                             negotiated = Codec::H264;
                     }
+                    // 4:4:4 costs the client a software decode, so only send it
+                    // to clients that say they can handle it.
+                    if (chroma == ChromaMode::Yuv444 && !(caps & kCodecCapChroma444)) {
+                        remoteflash::log::warn("client cannot decode 4:4:4, falling back to 4:2:0\n");
+                        chroma = ChromaMode::Yuv420;
+                    }
                 }
             }
             EncoderConfig cfg;
@@ -417,9 +436,19 @@ struct HostPipeline {
             cfg.fps = targetFps;
             cfg.bitrate = static_cast<int64_t>(targetBitrate);
             cfg.codec = negotiated;
+            cfg.chroma = chroma;
             cfg.vendorId = captureFormat.vendorId;
-            if (!converter->initialize(*capture, cfg.width, cfg.height, cfg.fps) ||
-                !encoder->initialize(*capture, cfg)) {
+            bool ok = converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) &&
+                      encoder->initialize(*capture, cfg);
+            if (!ok && cfg.chroma == ChromaMode::Yuv444) {
+                // Either the GPU cannot produce AYUV or the installed encoder
+                // has no 4:4:4 profile. Keep sharing instead of failing.
+                remoteflash::log::warn("4:4:4 is not available on this GPU, falling back to 4:2:0\n");
+                cfg.chroma = ChromaMode::Yuv420;
+                ok = converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) &&
+                     encoder->initialize(*capture, cfg);
+            }
+            if (!ok) {
                 remoteflash::log::error("failed to set up the encode pipeline, retrying\n");
                 Sleep(1000);
                 return false;
@@ -429,9 +458,9 @@ struct HostPipeline {
             encoderFps = targetFps;
             lastEncoderReinitUs = nowUs();
             remoteflash::log::event("state", "streaming");
-            remoteflash::log::info("streaming %dx%d @ %d fps, %.1f Mbps (cap %d Mbps), %s\n", cfg.width, cfg.height,
+            remoteflash::log::info("streaming %dx%d @ %d fps, %.1f Mbps (cap %d Mbps), %s %s\n", cfg.width, cfg.height,
                                    cfg.fps, static_cast<double>(targetBitrate) / 1e6, opt.bitrateMbps,
-                                   encoder->name().c_str());
+                                   encoder->name().c_str(), chromaModeName(cfg.chroma));
             pipelineReady = true;
             pendingKey = true;
         }

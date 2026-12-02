@@ -31,6 +31,7 @@ Item {
         property int savedBitrate: 30
         property int savedMonitor: 0
         property int savedCodecIndex: 0
+        property int savedChromaIndex: 0  // 0 4:2:0, 1 4:4:4, 2 grayscale
         property bool savedAdaptive: true
         property string savedRelay: ""
         property bool savedForceRelay: false
@@ -48,6 +49,9 @@ Item {
         function setPermanentPassword(p) { savedPermanentPassword = secrets.protect(p); }
         function tempPassword() { return secrets.unprotect(savedTempPassword); }
         function setTempPassword(p) { savedTempPassword = secrets.protect(p); }
+        function chromaName() {
+            return savedChromaIndex === 1 ? "444" : (savedChromaIndex === 2 ? "gray" : "420");
+        }
     }
 
     HostProcess {
@@ -184,7 +188,7 @@ Item {
         // startup so the machine stays shareable across app restarts.
         if (persisted.savedAllowRemote && hostBackend.available && !hostBackend.running) {
             hostBackend.start(persisted.savedHostPort, persisted.savedFps, persisted.savedBitrate,
-                              persisted.savedCodecIndex === 0 ? "hevc" : "h264",
+                              persisted.savedCodecIndex === 0 ? "hevc" : "h264", persisted.chromaName(),
                               persisted.savedMonitor, persisted.savedAdaptive, persisted.permanentPassword(),
                               persisted.savedRelay, persisted.savedForceRelay, persisted.savedTempPasswordMode);
         }

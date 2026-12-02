@@ -129,6 +129,7 @@ Item {
                                 view.settings.savedAllowRemote = true;
                                 view.backend.start(view.settings.savedHostPort, view.settings.savedFps, view.settings.savedBitrate,
                                                    view.settings.savedCodecIndex === 0 ? "hevc" : "h264",
+                                                   view.settings.chromaName(),
                                                    view.settings.savedMonitor, view.settings.savedAdaptive, view.settings.permanentPassword(),
                                                    view.settings.savedRelay, view.settings.savedForceRelay, view.settings.savedTempPasswordMode);
                             } else {

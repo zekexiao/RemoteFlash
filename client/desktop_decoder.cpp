@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 
 #include <unknwn.h>
 
@@ -41,6 +42,15 @@ void DesktopDecoder::setDevice(void* d3d11Device) {
 void DesktopDecoder::loop() {
     VideoDecoder decoder;
     void* decoderDevice = nullptr;
+    // Streams without a usable D3D11VA path (4:4:4) decode in software. A
+    // short failure streak also switches over, so a hardware decoder that
+    // opens but cannot decode the stream does not spin on key frames.
+    // REMOTEFLASH_FORCE_SOFTWARE_DECODE=1 exercises the planar upload path on
+    // hardware that does have a decoder.
+    bool softwareOnly = false;
+    if (const char* force = std::getenv("REMOTEFLASH_FORCE_SOFTWARE_DECODE"))
+        softwareOnly = force[0] != '\0' && force[0] != '0';
+    int failures = 0;
     auto& stats = client_.stats;
 
     while (run_) {
@@ -52,11 +62,17 @@ void DesktopDecoder::loop() {
         if (!device)
             continue;  // renderer not up yet; the stream restarts on a key frame
         if (!decoder.ready() || decoder.codec() != in.codec || decoderDevice != device) {
-            if (in.type != FrameType::Key || !decoder.init(in.codec, device)) {
+            bool ok = in.type == FrameType::Key && decoder.init(in.codec, device, !softwareOnly);
+            if (!ok && in.type == FrameType::Key && !softwareOnly) {
+                softwareOnly = true;
+                ok = decoder.init(in.codec, device, false);
+            }
+            if (!ok) {
                 client_.requestKeyFrame();
                 continue;
             }
             decoderDevice = device;
+            failures = 0;
         }
 
         const uint64_t t0 = nowUs();
@@ -64,8 +80,11 @@ void DesktopDecoder::loop() {
         if (!decoder.decode(in, out)) {
             decoder.close();
             client_.requestKeyFrame();
+            if (!softwareOnly && ++failures >= 3)
+                softwareOnly = true;
             continue;
         }
+        failures = 0;
         if (!out)
             continue;
         const uint64_t t1 = nowUs();

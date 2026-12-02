@@ -292,6 +292,10 @@ struct Hello {
 // platform makes the distinction.
 inline constexpr uint8_t kCodecCapH264 = 1 << 0;
 inline constexpr uint8_t kCodecCapHevc = 1 << 1;
+// The client can decode 4:4:4 chroma. Desktop GPUs have no 4:4:4 hardware
+// decoder, so this bit means the client can fall back to software decoding.
+// Hosts keep 4:2:0 for clients that leave it clear.
+inline constexpr uint8_t kCodecCapChroma444 = 1 << 2;
 
 inline constexpr size_t kHandshakeKeySize = 32;
 inline constexpr size_t kHelloBodySize = 1 + 1 + 4 + kHandshakeKeySize + 1 + 1 + 1;

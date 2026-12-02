@@ -20,6 +20,7 @@
 
 extern "C" {
 #include <libavutil/frame.h>
+#include <libavutil/pixdesc.h>
 }
 
 #include "desktop_decoder.h"
@@ -40,9 +41,8 @@ QShader loadShader(const QString& path) {
 
 struct UniformBlock {
     float mvp[16];
-    float uvScale[2];
-    float layer;
-    float pad;
+    float uvScale[4];  // xy: luma texture, zw: chroma texture
+    float misc[4];     // x: array layer
 };
 
 class VideoRenderer : public QQuickRhiItemRenderer {
@@ -62,6 +62,13 @@ protected:
             ubuf_.reset();
             sampler_.reset();
             frame_.reset();
+            swY_.reset();
+            swU_.reset();
+            swV_.reset();
+            swSrb_.reset();
+            swLuma_ = swChroma_ = QSize();
+            swPipeline_.reset();
+            pipeline_ = nullptr;
             if (rhi_->backend() != QRhi::D3D11)
                 qFatal("only the Direct3D 11 backend is supported for now");
             const auto* h = static_cast<const QRhiD3D11NativeHandles*>(rhi_->nativeHandles());
@@ -72,7 +79,9 @@ protected:
             decoder_->setDevice(h->dev);
         }
         // The render target (and possibly its render pass) changed.
-        pipeline_.reset();
+        hwPipeline_.reset();
+        swPipeline_.reset();
+        pipeline_ = nullptr;
     }
 
     void synchronize(QQuickRhiItem*) override {
@@ -92,7 +101,7 @@ protected:
 
         cb->beginPass(renderTarget(), Qt::black, {1.0f, 0}, updates);
         if (draw) {
-            cb->setGraphicsPipeline(pipeline_.get());
+            cb->setGraphicsPipeline(pipeline_);
             cb->setViewport(QRhiViewport(0, 0, float(outSize.width()), float(outSize.height())));
             cb->setShaderResources(srb_);
             const QRhiCommandBuffer::VertexInput vin(vbuf_.get(), 0);
@@ -103,25 +112,55 @@ protected:
     }
 
 private:
+    // Fullscreen quad, uniform buffer and sampler, shared by both paths.
+    void ensureCommon(QRhiResourceUpdateBatch* updates) {
+        if (vbuf_)
+            return;
+        // Triangle strip; position (y up) + texcoord (v down).
+        static const float quad[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
+        vbuf_.reset(rhi_->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, sizeof(quad)));
+        vbuf_->create();
+        updates->uploadStaticBuffer(vbuf_.get(), quad);
+        ubuf_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(UniformBlock)));
+        ubuf_->create();
+        sampler_.reset(rhi_->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
+                                        QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+        sampler_->create();
+    }
+
     bool prepare(QRhiResourceUpdateBatch* updates, const QSize& outSize) {
         const AVFrame* av = frame_->frame;
+        ensureCommon(updates);
+        if (!vbuf_ || !ubuf_ || !sampler_)
+            return false;
+        const bool hardware = av->format == AV_PIX_FMT_D3D11;
+        if (!(hardware ? prepareHardware(av, updates) : preparePlanar(av, updates)))
+            return false;
+
+        // Letterbox: keep the picture's aspect ratio inside the item.
+        const double pictureAspect = double(av->width) / double(av->height);
+        const double targetAspect = double(outSize.width()) / double(std::max(outSize.height(), 1));
+        QMatrix4x4 mvp = rhi_->clipSpaceCorrMatrix();
+        if (targetAspect > pictureAspect)
+            mvp.scale(float(pictureAspect / targetAspect), 1.0f);
+        else
+            mvp.scale(1.0f, float(targetAspect / pictureAspect));
+
+        UniformBlock ub{};
+        std::copy_n(mvp.constData(), 16, ub.mvp);
+        std::copy_n(uvScale_, 4, ub.uvScale);
+        ub.misc[0] = 0.0f;  // each view covers exactly one slice
+        updates->updateDynamicBuffer(ubuf_.get(), 0, sizeof(ub), &ub);
+        return true;
+    }
+
+    // D3D11 decoder output: wrap the NV12 texture array slice as two planes.
+    bool prepareHardware(const AVFrame* av, QRhiResourceUpdateBatch* updates) {
+        (void)updates;
         auto* tex = reinterpret_cast<ID3D11Texture2D*>(av->data[0]);
         const int slice = static_cast<int>(reinterpret_cast<intptr_t>(av->data[1]));
         D3D11_TEXTURE2D_DESC desc{};
         tex->GetDesc(&desc);
-
-        if (!vbuf_) {
-            // Triangle strip; position (y up) + texcoord (v down).
-            static const float quad[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
-            vbuf_.reset(rhi_->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, sizeof(quad)));
-            vbuf_->create();
-            updates->uploadStaticBuffer(vbuf_.get(), quad);
-            ubuf_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(UniformBlock)));
-            ubuf_->create();
-            sampler_.reset(rhi_->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
-                                            QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
-            sampler_->create();
-        }
 
         if (nativeTex_.Get() != tex) {
             // A new decoder pool. Holding a reference keeps the pointer
@@ -164,47 +203,112 @@ private:
         }
         srb_ = s.srb.get();
 
-        if (!pipeline_) {
-            pipeline_.reset(rhi_->newGraphicsPipeline());
-            pipeline_->setTopology(QRhiGraphicsPipeline::TriangleStrip);
-            pipeline_->setShaderStages({
-                {QRhiShaderStage::Vertex, loadShader(QStringLiteral(":/shaders/nv12.vert.qsb"))},
-                {QRhiShaderStage::Fragment, loadShader(QStringLiteral(":/shaders/nv12.frag.qsb"))},
-            });
-            QRhiVertexInputLayout layout;
-            layout.setBindings({{4 * sizeof(float)}});
-            layout.setAttributes({
-                {0, 0, QRhiVertexInputAttribute::Float2, 0},
-                {0, 1, QRhiVertexInputAttribute::Float2, 2 * sizeof(float)},
-            });
-            pipeline_->setVertexInputLayout(layout);
-            pipeline_->setShaderResourceBindings(srb_);
-            pipeline_->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
-            pipeline_->setSampleCount(renderTarget()->sampleCount());
-            if (!pipeline_->create()) {
-                qWarning("failed to create the video pipeline");
-                pipeline_.reset();
+        if (!hwPipeline_) {
+            hwPipeline_.reset(createPipeline(QStringLiteral(":/shaders/nv12.frag.qsb"), srb_));
+            if (!hwPipeline_)
                 return false;
-            }
         }
+        pipeline_ = hwPipeline_.get();
 
-        // Letterbox: keep the picture's aspect ratio inside the item.
-        const double pictureAspect = double(av->width) / double(av->height);
-        const double targetAspect = double(outSize.width()) / double(std::max(outSize.height(), 1));
-        QMatrix4x4 mvp = rhi_->clipSpaceCorrMatrix();
-        if (targetAspect > pictureAspect)
-            mvp.scale(float(pictureAspect / targetAspect), 1.0f);
-        else
-            mvp.scale(1.0f, float(targetAspect / pictureAspect));
-
-        UniformBlock ub{};
-        std::copy_n(mvp.constData(), 16, ub.mvp);
         // The texture is padded up to the coded size; sample only the visible part.
-        ub.uvScale[0] = float(av->width) / float(desc.Width);
-        ub.uvScale[1] = float(av->height) / float(desc.Height);
-        ub.layer = 0.0f;  // each view covers exactly one slice
-        updates->updateDynamicBuffer(ubuf_.get(), 0, sizeof(ub), &ub);
+        uvScale_[0] = float(av->width) / float(desc.Width);
+        uvScale_[1] = float(av->height) / float(desc.Height);
+        uvScale_[2] = uvScale_[0];
+        uvScale_[3] = uvScale_[1];
         return true;
+    }
+
+    // Software decoder output: upload each plane into its own R8 texture. YUV
+    // 4:2:0 and 4:4:4 share one shader; only the chroma texture size differs.
+    bool preparePlanar(const AVFrame* av, QRhiResourceUpdateBatch* updates) {
+        const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(av->format));
+        if (!desc)
+            return false;
+        const int chromaWidth = (av->width + (1 << desc->log2_chroma_w) - 1) >> desc->log2_chroma_w;
+        const int chromaHeight = (av->height + (1 << desc->log2_chroma_h) - 1) >> desc->log2_chroma_h;
+        // The texture is as wide as the row pitch, so the upload is one copy
+        // per plane; uvScale discards the padding when sampling.
+        const QSize lumaSize(av->linesize[0], av->height);
+        const QSize chromaSize(av->linesize[1], chromaHeight);
+        if (lumaSize != swLuma_ || chromaSize != swChroma_) {
+            swLuma_ = lumaSize;
+            swChroma_ = chromaSize;
+            auto create = [this](std::unique_ptr<QRhiTexture>& tex, const QSize& size) {
+                tex.reset(rhi_->newTexture(QRhiTexture::R8, size));
+                return tex->create();
+            };
+            if (!create(swY_, lumaSize) || !create(swU_, chromaSize) || !create(swV_, chromaSize))
+                return false;
+            swSrb_.reset();
+            swPipeline_.reset();
+            pipeline_ = nullptr;
+        }
+        if (!swY_ || !swU_ || !swV_)
+            return false;
+        auto upload = [updates](QRhiTexture* tex, const uint8_t* data, int pitch, int rows) {
+            if (!data)
+                return false;
+            const auto size = static_cast<quint32>(pitch) * static_cast<quint32>(rows);
+            updates->uploadTexture(tex, QRhiTextureUploadDescription(QRhiTextureUploadEntry(
+                                            0, 0, QRhiTextureSubresourceUploadDescription(data, size))));
+            return true;
+        };
+        if (!upload(swY_.get(), av->data[0], av->linesize[0], av->height) ||
+            !upload(swU_.get(), av->data[1], av->linesize[1], chromaHeight) ||
+            !upload(swV_.get(), av->data[2], av->linesize[2], chromaHeight))
+            return false;
+
+        if (!swSrb_) {
+            swSrb_.reset(rhi_->newShaderResourceBindings());
+            swSrb_->setBindings({
+                QRhiShaderResourceBinding::uniformBuffer(
+                    0, QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage, ubuf_.get()),
+                QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, swY_.get(),
+                                                          sampler_.get()),
+                QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage, swU_.get(),
+                                                          sampler_.get()),
+                QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage, swV_.get(),
+                                                          sampler_.get()),
+            });
+            swSrb_->create();
+        }
+        srb_ = swSrb_.get();
+        if (!swPipeline_) {
+            swPipeline_.reset(createPipeline(QStringLiteral(":/shaders/planar.frag.qsb"), srb_));
+            if (!swPipeline_)
+                return false;
+        }
+        pipeline_ = swPipeline_.get();
+
+        uvScale_[0] = float(av->width) / float(lumaSize.width());
+        uvScale_[1] = float(av->height) / float(lumaSize.height());
+        uvScale_[2] = float(chromaWidth) / float(chromaSize.width());
+        uvScale_[3] = float(chromaHeight) / float(chromaSize.height());
+        return true;
+    }
+
+    QRhiGraphicsPipeline* createPipeline(const QString& fragmentShader, QRhiShaderResourceBindings* srb) {
+        std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi_->newGraphicsPipeline());
+        pipeline->setTopology(QRhiGraphicsPipeline::TriangleStrip);
+        pipeline->setShaderStages({
+            {QRhiShaderStage::Vertex, loadShader(QStringLiteral(":/shaders/nv12.vert.qsb"))},
+            {QRhiShaderStage::Fragment, loadShader(fragmentShader)},
+        });
+        QRhiVertexInputLayout layout;
+        layout.setBindings({{4 * sizeof(float)}});
+        layout.setAttributes({
+            {0, 0, QRhiVertexInputAttribute::Float2, 0},
+            {0, 1, QRhiVertexInputAttribute::Float2, 2 * sizeof(float)},
+        });
+        pipeline->setVertexInputLayout(layout);
+        pipeline->setShaderResourceBindings(srb);
+        pipeline->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
+        pipeline->setSampleCount(renderTarget()->sampleCount());
+        if (!pipeline->create()) {
+            qWarning("failed to create the video pipeline");
+            return nullptr;
+        }
+        return pipeline.release();
     }
 
     std::shared_ptr<remoteflash::StreamClient> client_;
@@ -219,9 +323,16 @@ private:
         std::unique_ptr<QRhiShaderResourceBindings> srb;
     };
     std::vector<Slice> slices_;  // indexed by array slice of nativeTex_
+    // Software (planar) path.
+    std::unique_ptr<QRhiTexture> swY_, swU_, swV_;
+    std::unique_ptr<QRhiShaderResourceBindings> swSrb_;
+    QSize swLuma_, swChroma_;
+    float uvScale_[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     QRhiShaderResourceBindings* srb_ = nullptr;
+    QRhiGraphicsPipeline* pipeline_ = nullptr;
     bool warned_ = false;
-    std::unique_ptr<QRhiGraphicsPipeline> pipeline_;
+    std::unique_ptr<QRhiGraphicsPipeline> hwPipeline_;
+    std::unique_ptr<QRhiGraphicsPipeline> swPipeline_;
 };
 
 }  // namespace
@@ -230,7 +341,8 @@ VideoItem::VideoItem(QQuickItem* parent)
     : QQuickRhiItem(parent),
       client_(std::make_shared<remoteflash::StreamClient>()),
       decoder_(std::make_shared<remoteflash::DesktopDecoder>(*client_)) {
-    client_->setCodecCaps(remoteflash::kCodecCapH264 | remoteflash::kCodecCapHevc);
+    client_->setCodecCaps(static_cast<uint8_t>(remoteflash::kCodecCapH264 | remoteflash::kCodecCapHevc |
+                                               remoteflash::kCodecCapChroma444));
     client_->setSessionConfig(static_cast<uint32_t>(cfgBitrateMbps_), cfgFps_);
     client_->setClipboardSyncEnabled(cfgClipboardSync_);
     statsTimer_.setInterval(1000);

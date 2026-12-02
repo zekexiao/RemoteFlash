@@ -13,7 +13,7 @@
 // Both directions are line based UTF-8 ending in '\n'.
 //
 // client -> service:
-//   start port=47800 fps=144 bitrate=30 codec=hevc monitor=0 adaptive=1
+//   start port=47800 fps=144 bitrate=30 codec=hevc chroma=420 monitor=0 adaptive=1
 //         relay=host:port forceRelay=0 tempmode=0
 //   stop
 //   rotate
@@ -44,6 +44,7 @@ struct HostConfig {
     int fps = 144;
     int bitrateMbps = 30;
     std::string codec = "hevc";
+    std::string chroma = "420";  // 420, 444 or gray
     int monitor = 0;
     bool adaptive = true;
     std::string relay;
@@ -52,22 +53,22 @@ struct HostConfig {
 
     bool sameHostArgs(const HostConfig& o) const {
         return port == o.port && fps == o.fps && bitrateMbps == o.bitrateMbps && codec == o.codec &&
-               monitor == o.monitor && adaptive == o.adaptive && relay == o.relay && forceRelay == o.forceRelay &&
-               tempPasswordMode == o.tempPasswordMode;
+               chroma == o.chroma && monitor == o.monitor && adaptive == o.adaptive && relay == o.relay &&
+               forceRelay == o.forceRelay && tempPasswordMode == o.tempPasswordMode;
     }
 };
 
 inline bool validHostConfig(const HostConfig& c) {
     return c.port > 0 && c.port <= 65535 && c.fps > 0 && c.fps <= 1000 && c.bitrateMbps > 0 && c.monitor >= 0 &&
-           (c.codec == "hevc" || c.codec == "h264") && c.tempPasswordMode >= 0 && c.tempPasswordMode <= 1 &&
-           (!c.forceRelay || !c.relay.empty());
+           (c.codec == "hevc" || c.codec == "h264") && (c.chroma == "420" || c.chroma == "444" || c.chroma == "gray") &&
+           c.tempPasswordMode >= 0 && c.tempPasswordMode <= 1 && (!c.forceRelay || !c.relay.empty());
 }
 
 inline std::string serializeStart(const HostConfig& c) {
     std::ostringstream out;
     out << "start port=" << c.port << " fps=" << c.fps << " bitrate=" << c.bitrateMbps << " codec=" << c.codec
-        << " monitor=" << c.monitor << " adaptive=" << (c.adaptive ? 1 : 0) << " relay=" << c.relay
-        << " forceRelay=" << (c.forceRelay ? 1 : 0) << " tempmode=" << c.tempPasswordMode;
+        << " chroma=" << c.chroma << " monitor=" << c.monitor << " adaptive=" << (c.adaptive ? 1 : 0)
+        << " relay=" << c.relay << " forceRelay=" << (c.forceRelay ? 1 : 0) << " tempmode=" << c.tempPasswordMode;
     return out.str();
 }
 
@@ -110,6 +111,8 @@ inline bool parseStart(const std::string& line, HostConfig& out) {
             c.bitrateMbps = std::atoi(value.c_str());
         else if (key == "codec")
             c.codec = value;
+        else if (key == "chroma")
+            c.chroma = value;
         else if (key == "monitor")
             c.monitor = std::atoi(value.c_str());
         else if (key == "adaptive")

@@ -30,6 +30,8 @@ int runElevatedStart() {
     config.fps = setting("savedFps", 144).toInt();
     config.bitrateMbps = setting("savedBitrate", 30).toInt();
     config.codec = setting("savedCodecIndex", 0).toInt() == 0 ? "hevc" : "h264";
+    const int chromaIndex = setting("savedChromaIndex", 0).toInt();
+    config.chroma = chromaIndex == 1 ? "444" : (chromaIndex == 2 ? "gray" : "420");
     config.monitor = setting("savedMonitor", 0).toInt();
     config.adaptive = setting("savedAdaptive", true).toBool();
     config.relay = setting("savedRelay", QString()).toString().toStdString();
