@@ -15,7 +15,9 @@ Item {
     property bool forceRelay: false
     property bool sessionActive: false
     property bool showStats: true
-    property bool connectHelpVisible: false
+    // Set after the connect grace period: the overlay stops explaining and only
+    // reports that the attempt timed out and is still retrying.
+    property bool connectTimedOut: false
     // 0: one-way (client -> host). The local system cursor stays visible and
     //    takes the shape the host reports; the host position is not drawn.
     // 1: two-way (game mode). The local cursor is hidden and the cursor is
@@ -98,9 +100,9 @@ Item {
         case 1: return "主机身份密钥已变更，已拒绝连接"
         case 2: return "协议版本不匹配，请同时升级两端"
         case 3: return "主机签名校验失败"
-        case 4: return "无法打开网络套接字"
-        case 5: return "密码错误或主机拒绝了连接"
-        default: return "连接失败"
+        case 4: return "网络不可用"
+        case 5: return "密码错误"
+        default: return "连接超时"
         }
     }
 
@@ -135,7 +137,7 @@ Item {
     }
 
     onSessionActiveChanged: {
-        connectHelpVisible = false;
+        connectTimedOut = false;
         if (sessionActive)
             video.forceActiveFocus();
         else
@@ -243,19 +245,24 @@ Item {
                 font.weight: Font.DemiBold
                 text: root.connectFailed
                       ? root.failMessage(video.failReason)
-                      : (!video.connected ? "正在连接远程主机..." : "已连接，等待视频画面...")
+                      : (!video.connected
+                         ? (root.connectTimedOut ? "连接超时，正在重试…" : "正在连接远程主机...")
+                         : "已连接，等待视频画面...")
             }
 
+            // Only a wrong or rotated password has something the user can act
+            // on; every other failure just times out and retries by itself.
             Label {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 color: "#6e6e73"
-                text: root.connectFailed
+                visible: text.length > 0
+                text: root.connectFailed && video.failReason === 5
                       ? "请关闭此窗口，在控制中心使用正确的密码重新连接。"
-                      : (root.connectHelpVisible
-                         ? "仍未连接。请检查主机地址、密码、host 是否正在运行，以及 Windows 防火墙是否允许 UDP " + root.port + "。"
-                         : "首次连接需要完成加密握手并等待关键帧。")
+                      : (!video.connected && !root.connectTimedOut && !root.connectFailed
+                         ? "首次连接可能需要几秒钟。"
+                         : "")
             }
         }
     }
@@ -728,7 +735,7 @@ Item {
 
     Timer {
         interval: 8000
-        running: root.sessionActive && !video.connected && !root.connectHelpVisible
-        onTriggered: root.connectHelpVisible = true
+        running: root.sessionActive && !video.connected && !root.connectTimedOut
+        onTriggered: root.connectTimedOut = true
     }
 }
