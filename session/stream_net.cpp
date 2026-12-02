@@ -516,6 +516,13 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
         c.host.applyUpdate(c.stagedAllow->revision, c.stagedAllow->allow, reset);
         c.stagedAllow.reset();
     }
+    // The host snapshot is installed now, so this is the first moment the
+    // effective permission set is knowable. The host never publishes an
+    // AllowUpdate of its own (its allow is fixed), so without this call
+    // effectiveAllow_ stays at zero for the whole session: pointer moves,
+    // host->client clipboard and the FFI clipboard writes would all be
+    // silently denied.
+    updateEffective();
     {
         uint8_t m[24];
         const size_t n = buildAllowUpdate(m, localAllowRev, localAllow);

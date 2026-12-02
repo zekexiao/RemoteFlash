@@ -39,7 +39,7 @@ inline bool sendVideoDatagram(const VideoSink& sink, UvSocket& sock, std::span<c
     if (sink.tcp)
         return sink.tcp->sendRecord(datagram) == TcpConn::SendResult::Accepted;
     if (sink.udp.ip) {
-        sock.send(sink.udp, datagram);
+        sock.sendVideo(sink.udp, datagram);
         return true;
     }
     return false;

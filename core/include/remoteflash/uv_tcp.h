@@ -78,7 +78,14 @@ public:
     std::atomic<bool> stopping_{false};
     std::atomic<bool> connected_{false};
     std::atomic<bool> closed_{true};
+    // Guards async_ so a concurrent uv_close (loop thread) and uv_async_send
+    // (any thread) can never overlap, and start() can publish the handle
+    // before returning without racing close().
+    std::mutex asyncMutex_;
     void* async_ = nullptr;  // uv_async_t*, valid while the loop runs
+
+    // Wakes the loop thread, if it is still accepting wakeups. Thread-safe.
+    void wakeLoop();
 
     std::mutex queueMutex_;
     std::deque<QueuedWrite> writeQueue_;       // video / bulk

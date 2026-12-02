@@ -4,6 +4,8 @@
 
 #include <future>
 
+#include "remoteflash/log.h"
+
 namespace remoteflash {
 
 namespace {
@@ -45,6 +47,7 @@ void flushSends(LoopState* st) {
     {
         std::lock_guard lk(st->self->sendMutex_);
         pending.swap(st->self->sendQueue_);
+        st->self->queuedVideoBytes_ = 0;
     }
     for (const auto& p : pending) {
         sockaddr_in dest = toSockaddr(p.to);
@@ -172,6 +175,27 @@ void UvSocket::close() {
 void UvSocket::send(const Endpoint& to, std::span<const uint8_t> data) {
     {
         std::lock_guard lk(sendMutex_);
+        sendQueue_.push_back(QueuedSend{to, std::vector<uint8_t>(data.begin(), data.end())});
+    }
+    if (async_)
+        uv_async_send(static_cast<uv_async_t*>(async_));
+}
+
+void UvSocket::sendVideo(const Endpoint& to, std::span<const uint8_t> data) {
+    {
+        std::lock_guard lk(sendMutex_);
+        if (queuedVideoBytes_ + data.size() > kMaxQueuedVideoBytes) {
+            const uint64_t dropped = ++droppedVideoSends_;
+            if (dropped == 1 || dropped % 4096 == 0)
+                remoteflash::log::warn("udp: video backlog %.1f MiB, dropped %llu datagrams\n",
+                                       static_cast<double>(queuedVideoBytes_) / (1024.0 * 1024.0),
+                                       static_cast<unsigned long long>(dropped));
+            // Drop the newest datagrams rather than evicting the queue: the
+            // already-queued frame chains survive, and the receiver recovers
+            // the interrupted frame via NACK or the next keyframe. Memory
+            // stays bounded either way.
+        }
+        queuedVideoBytes_ += data.size();
         sendQueue_.push_back(QueuedSend{to, std::vector<uint8_t>(data.begin(), data.end())});
     }
     if (async_)

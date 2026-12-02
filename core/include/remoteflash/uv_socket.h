@@ -49,6 +49,18 @@ public:
     // Thread-safe fire-and-forget send. May drop under congestion.
     void send(const Endpoint& to, std::span<const uint8_t> data);
 
+    // Video/bulk datagrams: same as send(), but refused once the queued video
+    // backlog exceeds kMaxQueuedVideoBytes. Only the media thread produces
+    // from outside the loop, so video is the one stream that can outrun the
+    // flush; control records are produced on the loop thread itself and
+    // therefore cannot grow the queue without bound.
+    void sendVideo(const Endpoint& to, std::span<const uint8_t> data);
+
+    // ~640 ms of 50 Mbps video: far beyond what a healthy session keeps
+    // queued, yet small enough that a stalled loop cannot grow memory without
+    // limit (the old queue had no cap at all).
+    inline static constexpr size_t kMaxQueuedVideoBytes = 4 * 1024 * 1024;
+
     // Repeating callback on the loop thread; replaces the manual poll loop's
     // housekeeping pass. Must be set before open(). intervalMs of 2-5 keeps
     // input flush latency low.
@@ -78,6 +90,8 @@ public:
     std::mutex sendMutex_;
     std::deque<QueuedSend> sendQueue_;         // written by any thread, drained by the loop
     std::deque<std::function<void()>> tasks_;   // posted work, drained on the loop
+    size_t queuedVideoBytes_ = 0;              // guarded by sendMutex_, video part only
+    std::atomic<uint64_t> droppedVideoSends_{0};
 };
 
 }  // namespace remoteflash

@@ -162,7 +162,13 @@ void beginClose(LoopState* st) {
         return;
     st->closing = true;
     st->self->connected_.store(false);
-    st->self->async_ = nullptr;  // stop accepting new wakeups on the closing handle
+    {
+        // Stop accepting new wakeups before the handle is closed. Every other
+        // thread takes the same lock around its uv_async_send, so no send can
+        // start once async_ is cleared.
+        std::lock_guard lk(st->self->asyncMutex_);
+        st->self->async_ = nullptr;
+    }
     uv_read_stop(reinterpret_cast<uv_stream_t*>(st->tcp));
     uv_timer_stop(st->timer);
     st->closesRemaining = 3;
@@ -212,10 +218,17 @@ bool TcpConn::start(const Endpoint& dest, std::function<void()> onConnected, Rec
 
         sockaddr_in addr = toSockaddr(dest);
         const int rc = uv_tcp_connect(&st.connect, &tcp, reinterpret_cast<const sockaddr*>(&addr), onConnect);
-        started.set_value(rc == 0);
         if (rc == 0) {
             uv_timer_start(&timer, onConnectTimeout, connectTimeoutMs, 0);
+            // Publish the wakeup handle *before* start() can return. If close()
+            // ran first it would see async_ == nullptr, skip the wakeup and
+            // then block in join() for as long as the peer keeps the
+            // connection open (uv_run never returns while the socket is live).
+            std::lock_guard lk(asyncMutex_);
             async_ = &async;
+        }
+        started.set_value(rc == 0);
+        if (rc == 0) {
             uv_run(&loop, UV_RUN_DEFAULT);
         } else {
             uv_close(reinterpret_cast<uv_handle_t*>(&tcp), nullptr);
@@ -234,14 +247,22 @@ bool TcpConn::start(const Endpoint& dest, std::function<void()> onConnected, Rec
     return true;
 }
 
+void TcpConn::wakeLoop() {
+    std::lock_guard lk(asyncMutex_);
+    if (async_)
+        uv_async_send(static_cast<uv_async_t*>(async_));
+}
+
 void TcpConn::close() {
     if (!thread_.joinable())
         return;
     stopping_.store(true);
-    if (async_)
-        uv_async_send(static_cast<uv_async_t*>(async_));
+    wakeLoop();
     thread_.join();
-    async_ = nullptr;
+    {
+        std::lock_guard lk(asyncMutex_);
+        async_ = nullptr;
+    }
     closed_.store(true);
     {
         std::lock_guard lk(queueMutex_);
@@ -257,28 +278,29 @@ TcpConn::SendResult TcpConn::sendRecord(std::span<const uint8_t> record, bool pr
         return SendResult::Closed;
     if (record.empty() || record.size() > kMaxRecordSize)
         return SendResult::Backpressure;  // caller bug or oversized: refuse, never fragment
-    std::lock_guard lk(queueMutex_);
-    const size_t framedSize = record.size() + kRecordLenSize;
-    // Video and control have independent budgets. A full video queue can
-    // therefore never reject a reliable ack or authorization record, and the
-    // priority queue cannot starve video accounting forever.
-    const size_t bulkBytes = queuedBytes_ - queuedControlBytes_;
-    if (priority) {
-        if (queuedControlBytes_ + framedSize > kMaxQueuedBytes)
+    {
+        std::lock_guard lk(queueMutex_);
+        const size_t framedSize = record.size() + kRecordLenSize;
+        // Video and control have independent budgets. A full video queue can
+        // therefore never reject a reliable ack or authorization record, and
+        // the priority queue cannot starve video accounting forever.
+        const size_t bulkBytes = queuedBytes_ - queuedControlBytes_;
+        if (priority) {
+            if (queuedControlBytes_ + framedSize > kMaxQueuedBytes)
+                return SendResult::Backpressure;
+        } else if (bulkBytes + framedSize > kMaxQueuedBytes) {
             return SendResult::Backpressure;
-    } else if (bulkBytes + framedSize > kMaxQueuedBytes) {
-        return SendResult::Backpressure;
+        }
+        auto& slot = (priority ? controlQueue_ : writeQueue_).emplace_back();
+        slot.framed.resize(framedSize);
+        slot.framed[0] = static_cast<uint8_t>(record.size() & 0xff);
+        slot.framed[1] = static_cast<uint8_t>(record.size() >> 8);
+        std::memcpy(slot.framed.data() + kRecordLenSize, record.data(), record.size());
+        queuedBytes_ += framedSize;
+        if (priority)
+            queuedControlBytes_ += framedSize;
     }
-    auto& slot = (priority ? controlQueue_ : writeQueue_).emplace_back();
-    slot.framed.resize(framedSize);
-    slot.framed[0] = static_cast<uint8_t>(record.size() & 0xff);
-    slot.framed[1] = static_cast<uint8_t>(record.size() >> 8);
-    std::memcpy(slot.framed.data() + kRecordLenSize, record.data(), record.size());
-    queuedBytes_ += framedSize;
-    if (priority)
-        queuedControlBytes_ += framedSize;
-    if (async_)
-        uv_async_send(static_cast<uv_async_t*>(async_));
+    wakeLoop();
     return SendResult::Accepted;
 }
 

@@ -423,14 +423,24 @@ void HostNetwork::updateHelloMeta(HostPath& p, const Hello& h) {
 
 void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h) {
     const uint64_t now = nowUs();
+    // A Hello is plaintext, so its source address is unauthenticated. Only let
+    // it move the path's *reply* endpoint while it belongs to the handshake
+    // this path already committed to (or before any keys exist). A different
+    // principal must never be able to redirect our replies to an address of
+    // its choice: otherwise one forged datagram could take over the control
+    // channel of a path that is still handshaking, and a live session that
+    // went quiet for two seconds could be steered away from its real client.
+    // Rate limiting and logging still follow the true source below, so a
+    // forged Hello keeps spending its own budget instead of the real peer's.
+    const bool sameHandshake = !p.haveKeys || p.clientPublic == h.publicKey;
     if (from) {
-        if (p.udp != *from) {
+        p.peerIp = from->ip;
+        if (sameHandshake && p.udp != *from) {
             const bool fromRelay = forwarderEp && *from == *forwarderEp;
             const bool haveDirect = p.udp.ip && !(forwarderEp && p.udp == *forwarderEp);
             if (!(fromRelay && haveDirect))
                 p.udp = *from;
         }
-        p.peerIp = from->ip;
     }
     if (h.version != kProtocolVersion) {
         if (now - lastVersionWarnUs >= 5'000'000) {
@@ -504,6 +514,9 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         p.handshakeEstablished = false;
         p.trialsLeft = 3;
         p.ch.resetStreams();
+        // The endpoint is not adopted here when the key changed: this Hello's
+        // source may be whoever forced the reset. The real peer's next Hello
+        // carries the same key and then updates the address (one round trip).
     }
     KeyReply reply{p.handshakeKeys.publicKey, p.clientPublic};
     if (identity.valid) {
