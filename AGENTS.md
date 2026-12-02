@@ -20,7 +20,7 @@ remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android �
 
 控制中心按用户单实例运行，使用 `QLockFile` 和同用户 `QLocalServer` 转交激活与连接参数。`SessionLauncher` 为每个连接启动独立会话进程，会话窗口的生命周期由该进程管理。保持采集、输入注入和视频解码的进程隔离。便携模式下，控制中心的 kill-on-close Job 管理会话进程和共享主机。服务模式下，共享主机由服务管理。
 
-`control/qml/HomePage.qml` 负责侧栏页面和数据接线，主页提供共享与连接，永久密码编辑器位于设置。`DeviceModel` 将历史存入 `QStandardPaths::AppDataLocation` 下的 `devices.json`。控制中心在收到会话进程的 `@event connected` 后写入连接历史。此事件以 `ClientStats::activated` 为准，RTT 是独立指标。
+`control/qml/HomePage.qml` 负责侧栏页面和数据接线，主页提供共享与连接，永久密码编辑器位于设置。`DeviceModel` 将历史存入 `QStandardPaths::AppDataLocation` 下的 `devices.json`。控制中心在收到会话进程的 `@event connected` 后写入连接历史。此事件以 `ClientStats::activated` 为准，RTT 是独立指标。连接只记入主页的最近连接；设备页仅列出显式添加的 `managed` 设备，最近连接行提供“添加”动作。
 
 两个 Qt 目标使用独立 QML URI（`remoteflashmain` 和 `remoteflash`）。共享 Geist 组件维护在 `shared/qml/`，由 `cmake/RemoteflashQt.cmake` 在配置阶段复制到各模块构建目录。Geist 是 QML 单例，模块使用 `NO_CACHEGEN`。控制中心和会话进程的命令行契约在 `shared/connect_args.h`。
 

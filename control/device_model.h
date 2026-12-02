@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
 #include "secret_store.h"
@@ -19,13 +20,17 @@
 // connect appends a timestamp to the device's connection list; session end
 // fills in the matching duration when the session process reports it.
 //
-// Connecting to a target auto-registers it (keyed by target+isId), so the
-// archive builds itself; the devices page only adds management dimensions.
+// Connecting to a target records that connection (keyed by target+isId) but
+// does not make it a managed device: only an explicit "add device" or the
+// recent list's add action sets the managed flag. The devices page lists
+// managed devices only, so ad-hoc connections do not pile up as ungrouped
+// entries; the archive still keeps their history for the recent list.
 // Everything persists as one JSON document under %APPDATA%/remoteflash.
 class DeviceModel : public QAbstractListModel {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(int managedCount READ managedCount NOTIFY countChanged)
     Q_PROPERTY(QStringList groups READ groups NOTIFY groupsChanged)
     Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
 
@@ -38,6 +43,7 @@ public:
         QString password;
         QString group;
         QString note;
+        bool managed = false;       // explicitly added to device management
         QList<qint64> connections;  // most recent first
         QList<int> durations;       // seconds, aligned with connections; 0 unknown
     };
@@ -54,6 +60,7 @@ public:
         TimeRole,          // formatted last-connect time, HistoryModel-compatible
         ConnectCountRole,
         TimesRole,         // formatted timestamps, most recent first
+        ManagedRole,       // listed on the devices page
     };
 
     explicit DeviceModel(QObject* parent = nullptr) : QAbstractListModel(parent) { load(); }
@@ -90,6 +97,7 @@ public:
             }
             return out;
         }
+        case ManagedRole: return d.managed;
         }
         return {};
     }
@@ -100,10 +108,38 @@ public:
                 {IsIdRole, "isId"},       {PasswordRole, "password"},
                 {GroupRole, "group"},     {NoteRole, "note"},
                 {TimeRole, "time"},       {ConnectCountRole, "connectCount"},
-                {TimesRole, "times"}};
+                {TimesRole, "times"},     {ManagedRole, "managed"}};
     }
 
     int count() const { return static_cast<int>(devices_.size()); }
+
+    int managedCount() const {
+        int n = 0;
+        for (const auto& d : devices_) {
+            if (d.managed)
+                ++n;
+        }
+        return n;
+    }
+
+    // Role snapshot for QML filter helpers (the devices page needs to test
+    // rows other than the delegate's own when deciding where dividers go).
+    Q_INVOKABLE QVariantMap device(int row) const {
+        QVariantMap out;
+        if (row < 0 || row >= devices_.size())
+            return out;
+        const auto& d = devices_.at(row);
+        out[QStringLiteral("key")] = d.key;
+        out[QStringLiteral("name")] = displayName(d);
+        out[QStringLiteral("rawName")] = d.name;
+        out[QStringLiteral("target")] = d.target;
+        out[QStringLiteral("isId")] = d.isId;
+        out[QStringLiteral("password")] = d.password;
+        out[QStringLiteral("group")] = d.group;
+        out[QStringLiteral("note")] = d.note;
+        out[QStringLiteral("managed")] = d.managed;
+        return out;
+    }
 
     // Display rule agreed in the design review: a user-named device shows its
     // name; unnamed shows the device ID (grouped 3-3-3) if it has one,
@@ -150,8 +186,6 @@ public:
                 }
                 save();
                 bump();
-                emit countChanged();
-                bump();
                 return;
             }
         }
@@ -175,7 +209,17 @@ public:
         const QString key = makeKey(target, isId);
         for (int i = 0; i < devices_.size(); ++i) {
             if (devices_[i].key == key) {
-                updateDevice(key, name, password, group, note);
+                // Re-adding a target that only exists as connection history
+                // promotes it, keeping its timestamps and durations.
+                devices_[i].name = name;
+                devices_[i].password = password;
+                devices_[i].group = group;
+                devices_[i].note = note;
+                devices_[i].managed = true;
+                emit dataChanged(index(i), index(i));
+                save();
+                bump();
+                emit countChanged();
                 return;
             }
         }
@@ -187,12 +231,31 @@ public:
         d.password = password;
         d.group = group;
         d.note = note;
+        d.managed = true;
         beginInsertRows({}, 0, 0);
         devices_.prepend(d);
         endInsertRows();
         save();
         bump();
         emit countChanged();
+    }
+
+    // Promote a recent connection to device management without touching the
+    // name/group/note the user may already have set.
+    Q_INVOKABLE void manage(const QString& target, bool isId) {
+        const QString key = makeKey(target, isId);
+        for (int i = 0; i < devices_.size(); ++i) {
+            if (devices_[i].key != key)
+                continue;
+            if (devices_[i].managed)
+                return;
+            devices_[i].managed = true;
+            emit dataChanged(index(i), index(i));
+            save();
+            bump();
+            emit countChanged();
+            return;
+        }
     }
 
     Q_INVOKABLE void updateDevice(const QString& key, const QString& name, const QString& password,
@@ -203,6 +266,7 @@ public:
                 devices_[i].password = password;
                 devices_[i].group = group;
                 devices_[i].note = note;
+                devices_[i].managed = true;
                 emit dataChanged(index(i), index(i));
                 save();
                 bump();
@@ -292,7 +356,7 @@ public:
     Q_INVOKABLE int groupCount(const QString& group) const {
         int n = 0;
         for (const auto& d : devices_) {
-            if (d.group == group)
+            if (d.managed && d.group == group)
                 ++n;
         }
         return n;
@@ -301,7 +365,7 @@ public:
     Q_INVOKABLE int ungroupedCount() const {
         int n = 0;
         for (const auto& d : devices_) {
-            if (d.group.isEmpty() || !groups_.contains(d.group))
+            if (d.managed && (d.group.isEmpty() || !groups_.contains(d.group)))
                 ++n;
         }
         return n;
@@ -340,6 +404,7 @@ private:
             o[QStringLiteral("password")] = remoteflash::secret::protect(d.password);
             o[QStringLiteral("group")] = d.group;
             o[QStringLiteral("note")] = d.note;
+            o[QStringLiteral("managed")] = d.managed;
             QJsonArray times;
             for (qint64 ts : d.connections)
                 times.append(static_cast<double>(ts));
@@ -378,6 +443,12 @@ private:
             d.password = remoteflash::secret::unprotect(o[QStringLiteral("password")].toString());
             d.group = o[QStringLiteral("group")].toString();
             d.note = o[QStringLiteral("note")].toString();
+            // Older files auto-registered every connection. Entries carrying
+            // any management data stay managed; bare connection records are
+            // demoted to history and must be added explicitly.
+            d.managed = o.contains(QStringLiteral("managed"))
+                            ? o[QStringLiteral("managed")].toBool()
+                            : !(d.name.isEmpty() && d.group.isEmpty() && d.note.isEmpty());
             for (const auto& tv : o[QStringLiteral("connections")].toArray())
                 d.connections.append(static_cast<qint64>(tv.toDouble()));
             for (const auto& dv : o[QStringLiteral("durations")].toArray())

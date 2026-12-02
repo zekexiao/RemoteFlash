@@ -107,7 +107,12 @@ Item {
     }
 
     function connectToTarget(target, password) {
-        const isId = /^\d{9}$/.test(target);
+        // Accept the 3-3-3 presentation shown in the UI; the device ID is
+        // stored compact so it keys the same device record everywhere.
+        const compact = target.replace(/\s+/g, "");
+        const isId = /^\d{9}$/.test(compact);
+        if (isId)
+            target = compact;
         if (isId && persisted.savedRelay.length === 0) {
             homeView.showConnectError("通过设备 ID 连接需要先在设置中配置中继服务器。");
             page = "home";
@@ -153,6 +158,7 @@ Item {
         initialPassword: home.initialPassword
         onConnectRequested: function(target, password) { home.connectToTarget(target, password); }
         onCopyRequested: function(text) { home.copyToClipboard(text); }
+        onManageRequested: function(target, isId) { deviceModel.manage(target, isId); }
     }
 
     DevicesView {

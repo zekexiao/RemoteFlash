@@ -2,12 +2,14 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Devices page: the device-centric replacement for the flat history view.
-// Every remote machine is an archive entry with an editable name, one group,
-// a saved password, a note and the list of connection timestamps. Rows expand
-// inline to the detail; the hover connect button is the quick path. Groups
-// are filtered through the chip row; user groups carry a right-click menu
-// (rename/delete), deletion falls devices back to ungrouped.
+// Devices page: managed devices only. A device becomes managed when the user
+// adds it (dialog or the recent list's add action); ad-hoc connections stay
+// in the recent list and never appear here as ungrouped entries. Each managed
+// device has an editable name, one group, a saved password, a note and the
+// list of connection timestamps. Rows expand inline to the detail; the hover
+// connect button is the quick path. Groups are filtered through the chip row;
+// user groups carry a right-click menu (rename/delete), deletion falls
+// devices back to ungrouped.
 Item {
     id: view
 
@@ -25,6 +27,39 @@ Item {
         if (view.activeGroup === "\u0000ungrouped")
             return group.length === 0 || view.model.groups.indexOf(group) < 0;
         return group === view.activeGroup;
+    }
+
+    // Rows are filtered in place (hidden rows collapse to zero height), so the
+    // divider between rows and the list container need the visible count
+    // rather than the model's raw count.
+    function rowMatches(d) {
+        if (!d || !d.managed)
+            return false;
+        if (!view.matchesGroup(d.group || ""))
+            return false;
+        if (view.searchText.length === 0)
+            return true;
+        return (d.name || "").toLowerCase().includes(view.searchText)
+                || (d.target || "").toLowerCase().includes(view.searchText);
+    }
+
+    readonly property int shownCount: {
+        view.model.revision;
+        let n = 0;
+        for (let i = 0; i < view.model.count; ++i) {
+            if (view.rowMatches(view.model.device(i)))
+                ++n;
+        }
+        return n;
+    }
+
+    function shownAfter(index) {
+        view.model.revision;
+        for (let i = index + 1; i < view.model.count; ++i) {
+            if (view.rowMatches(view.model.device(i)))
+                return true;
+        }
+        return false;
     }
 
     Flickable {
@@ -54,7 +89,7 @@ Item {
                 }
 
                 Text {
-                    text: view.model.count + " 台"
+                    text: view.model.managedCount + " 台"
                     color: Geist.inkTertiary
                     font.pixelSize: 12
                 }
@@ -86,7 +121,7 @@ Item {
 
                 GroupChip {
                     label: "全部"
-                    count: view.model.count
+                    count: view.model.managedCount
                     active: view.activeGroup === ""
                     onClicked: view.activeGroup = ""
                 }
@@ -138,7 +173,7 @@ Item {
                 radius: 10
                 color: "#ffffff"
                 border.color: Geist.line
-                visible: view.model.count > 0
+                visible: view.shownCount > 0
 
                 Column {
                     id: listColumn
@@ -151,14 +186,14 @@ Item {
 
                         delegate: DeviceRow {
                             width: listColumn.width
-                            visible: view.matchesGroup(group)
+                            visible: managed && view.matchesGroup(group)
                                      && (view.searchText.length === 0
                                          || name.toLowerCase().includes(view.searchText)
                                          || target.toLowerCase().includes(view.searchText))
                             height: visible ? implicitHeight : 0
                             expanded: view.expandedKey === key
                             clip: true
-                            showDivider: index < view.model.count - 1
+                            showDivider: view.shownAfter(index)
 
                             onToggleExpand: view.expandedKey = expanded ? "" : key
                             onConnectRequested: function(target, password) { view.connectRequested(target, password); }
@@ -177,23 +212,44 @@ Item {
                 }
             }
 
-            // empty state
+            // empty states: no managed devices at all vs. filter matched nothing
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.topMargin: 40
-                visible: view.model.count === 0
+                visible: view.model.managedCount === 0
                 spacing: 4
 
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: "还没有设备"
+                    text: "还没有添加设备"
                     color: Geist.inkSecondary
                     font.pixelSize: 13
                 }
 
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: "从主页连接一台机器后会自动出现在这里"
+                    text: "在主页的「最近连接」里点「添加」，或用右上角的「添加设备」"
+                    color: Geist.inkTertiary
+                    font.pixelSize: 11
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 40
+                visible: view.model.managedCount > 0 && view.shownCount === 0
+                spacing: 4
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "没有匹配的设备"
+                    color: Geist.inkSecondary
+                    font.pixelSize: 13
+                }
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "换个关键词或分组试试"
                     color: Geist.inkTertiary
                     font.pixelSize: 11
                 }
@@ -505,8 +561,10 @@ Item {
                     implicitHeight: 40
                     enabled: dlgTarget.text.trim().length > 0
                     onClicked: {
-                        const target = dlgTarget.text.trim();
-                        const isId = /^\d{9}$/.test(target.replace(/ /g, ""));
+                        const rawTarget = dlgTarget.text.trim();
+                        const compact = rawTarget.replace(/\s+/g, "");
+                        const isId = /^\d{9}$/.test(compact);
+                        const target = isId ? compact : rawTarget;
                         const group = dlgGroup.currentIndex <= 0 ? "" : view.model.groups[dlgGroup.currentIndex - 1];
                         if (editDialog.mode === "add") {
                             view.model.addDevice(dlgName.text.trim(), target, isId,
