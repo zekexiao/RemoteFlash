@@ -4,7 +4,7 @@
 
 ## 本地构建与测试
 
-准备 Flutter 3.47.5、JDK 17 和 Android SDK，并安装 Android SDK Platform 36、NDK `28.2.13676358` 和 CMake `3.22.1`。将 `JAVA_HOME` 指向 JDK，将 `ANDROID_HOME` 指向 SDK，将 `ANDROID_NDK_HOME` 指向上述 NDK。将 `VCPKG_ROOT` 指向已初始化的 vcpkg 目录。
+准备 Flutter 3.47.5、JDK 17 和 Android SDK，并安装 Android SDK Platform 36、NDK `28.2.13676358` 和 CMake `3.22.1`。将 `JAVA_HOME` 指向 JDK，将 `ANDROID_HOME` 指向 SDK，将 `ANDROID_NDK_HOME` 指向上述 NDK。将 `VCPKG_ROOT` 指向已初始化的 vcpkg 目录。在 Linux 上安装这两个库还需要系统提供 `autoconf`、`autoconf-archive`、`automake` 和 `libtool`，因为 libsodium 端口会执行 `autoreconf`。
 
 根据设备选择构建目标。Gradle 和原生代码会按目标选择 ABI 及对应的 vcpkg 静态库。[Gradle 配置](android/app/build.gradle.kts) · [原生库配置](android/app/src/main/cpp/CMakeLists.txt)
 

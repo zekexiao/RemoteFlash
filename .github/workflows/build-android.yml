@@ -73,6 +73,17 @@ jobs:
           path: mobile/vcpkg_installed
           key: vcpkg-${{ hashFiles('vcpkg.json') }}-arm64-android-${{ env.ANDROID_NDK_VERSION }}
 
+      # libsodium's Android port builds through vcpkg-make and runs autoreconf,
+      # so the host needs autotools. The runner image does not ship
+      # autoconf-archive, and vcpkg_make.cmake fails the port without it.
+      - name: Install autotools for vcpkg ports
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf autoconf-archive automake libtool
+
       - name: Setup vcpkg
         shell: bash
         run: |
