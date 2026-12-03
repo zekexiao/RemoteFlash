@@ -18,8 +18,10 @@
 namespace remoteflash::service {
 
 // One named-pipe client (a control center instance). The runtime owns the
-// object; reader/writer threads only hold a raw pointer, so destruction always
-// happens on the runtime thread after both threads have exited.
+// object; the reader/writer threads and the accept thread only hold a raw
+// pointer. Destruction therefore always happens on the runtime thread: the
+// accept thread is joined first, and a retired client is only released after
+// both of its threads have exited.
 struct PipeClient {
     ~PipeClient();
 
@@ -74,7 +76,7 @@ private:
     void clientWriter(PipeClient* client);
     void enqueueLocked(PipeClient* client, const std::string& line);
     void broadcast(const std::string& line);
-    void sendSnapshot(PipeClient* client);
+    void sendSnapshotLocked(PipeClient* client);
     void dropClient(PipeClient* client);
     void reapClients();
     void closeAllClients();

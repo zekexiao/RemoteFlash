@@ -203,8 +203,12 @@ void ServiceRuntime::requestStop() {
         SetEvent(wake_);
     {
         std::lock_guard lk(acceptMutex_);
-        if (acceptPipe_)
+        if (acceptPipe_) {
+            // CancelIoEx aborts a ConnectNamedPipe that is still waiting for a
+            // client; DisconnectNamedPipe covers one that already connected.
+            CancelIoEx(acceptPipe_, nullptr);
             DisconnectNamedPipe(acceptPipe_);
+        }
     }
 }
 
@@ -233,14 +237,13 @@ void ServiceRuntime::run() {
     }
 
     stopHost(true);
-    closeAllClients();
-    {
-        std::lock_guard lk(acceptMutex_);
-        if (acceptPipe_)
-            DisconnectNamedPipe(acceptPipe_);
-    }
+    // The accept thread keeps a raw PipeClient pointer while it starts the
+    // client's threads, so it must be gone before the clients are destroyed.
+    // requestStop() also unblocks a ConnectNamedPipe that is still pending.
+    requestStop();
     if (acceptThread_.joinable())
         acceptThread_.join();
+    closeAllClients();
     remoteflash::log::info("service: stopped\n");
 }
 
@@ -262,14 +265,24 @@ void ServiceRuntime::acceptLoop() {
             Sleep(500);
             continue;
         }
+        OVERLAPPED connectOv{};
+        DWORD error = ERROR_SUCCESS;
         {
+            // Publish the instance and issue the connect under the same lock
+            // requestStop() takes: either the stop sees the handle and cancels
+            // the pending connect, or it happens before we get here and the
+            // stop check below bails out without blocking.
             std::lock_guard lk(acceptMutex_);
             acceptPipe_ = pipe;
+            if (stop_) {
+                acceptPipe_ = nullptr;
+                CloseHandle(pipe);
+                return;
+            }
+            const BOOL connected = ConnectNamedPipe(pipe, &connectOv);
+            error = connected ? ERROR_SUCCESS : GetLastError();
         }
-        OVERLAPPED connectOv{};
-        BOOL connected = ConnectNamedPipe(pipe, &connectOv);
-        DWORD error = connected ? ERROR_SUCCESS : GetLastError();
-        if (!connected && error == ERROR_IO_PENDING) {
+        if (error == ERROR_IO_PENDING) {
             DWORD ignored = 0;
             error = GetOverlappedResult(pipe, &connectOv, &ignored, TRUE) ? ERROR_SUCCESS : GetLastError();
         }
@@ -324,17 +337,23 @@ void ServiceRuntime::acceptLoop() {
         client->id = nextClientId_++;
         client->pipe = pipe;
         PipeClient* raw = client.get();
+        remoteflash::log::info("service: control center connected (pipe client %llu)\n",
+                               static_cast<unsigned long long>(raw->id));
+        // Publish the client, queue its snapshot and start its threads in one
+        // critical section. The reader calls dropClient() as soon as it fails,
+        // so the runtime must not be able to reap - and destroy - the object
+        // between the insertion and the thread members being assigned. After
+        // this block the accept thread never touches the pointer again.
         {
+            std::lock_guard out(outputMutex_);
             std::lock_guard lk(clientsMutex_);
             clients_.push_back(std::move(client));
+            sendSnapshotLocked(raw);
+            raw->writer = std::thread(&ServiceRuntime::clientWriter, this, raw);
+            raw->reader = std::thread(&ServiceRuntime::clientReader, this, raw);
         }
         DWORD session = 0;
         ProcessIdToSessionId(GetCurrentProcessId(), &session);
-        remoteflash::log::info("service: control center connected (pipe client %llu)\n",
-                               static_cast<unsigned long long>(raw->id));
-        raw->writer = std::thread(&ServiceRuntime::clientWriter, this, raw);
-        raw->reader = std::thread(&ServiceRuntime::clientReader, this, raw);
-        sendSnapshot(raw);
     }
 }
 
@@ -421,9 +440,9 @@ void ServiceRuntime::broadcast(const std::string& line) {
         enqueueLocked(client.get(), line);
 }
 
-void ServiceRuntime::sendSnapshot(PipeClient* client) {
-    std::lock_guard out(outputMutex_);
-    std::lock_guard clients(clientsMutex_);
+// Caller holds outputMutex_ and clientsMutex_: the snapshot must reach the
+// client before any broadcast that follows its registration.
+void ServiceRuntime::sendSnapshotLocked(PipeClient* client) {
     for (const auto& line : logRing_)
         enqueueLocked(client, line);
     for (const auto& [name, value] : lastEvents_)
