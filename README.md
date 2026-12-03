@@ -36,7 +36,7 @@ Compose 默认用 `--account-dir /data/account` 启用内置账号控制面，�
 | 两个转发服务 | `47811/udp`、`47811/tcp`、`47813/udp`、`47813/tcp` |
 | 管理控制台和账号接口 | `127.0.0.1:8081/tcp`，Compose 默认只发布到服务器回环；账号接口建议由本机 HTTPS 反向代理转发 |
 
-Compose 内置的固定密钥只用于开发。手动部署时，给 master 的 `--forwarder-secret` 和每个 forwarder 的 `--master-secret` 设置相同密钥。`REMOTEFLASH_FORWARDER_SECRET` 同时用于转发服务注册和 relay token 的 HMAC；设置了它以后，forwarder 会拒绝没有 master 签名 token 的 `Bind`。
+Compose 要求显式设置 `REMOTEFLASH_FORWARDER_SECRET` 和 `REMOTEFLASH_ADMIN_KEY`。手动部署时，给 master 的 `--forwarder-secret` 和每个 forwarder 的 `--master-secret` 设置相同密钥。`REMOTEFLASH_FORWARDER_SECRET` 同时用于转发服务注册和 relay token 的 HMAC；设置了它以后，forwarder 会拒绝没有 master 签名 token 的 `Bind`。
 
 `REMOTEFLASH_ACCESS_KEY` 是自建中继的访问密钥：master 通过 `--access-key` 校验 `Register`/`LookupId` 的 HMAC，主机和控制端通过 `--relay-key` 发送。留空时保持开放，适合开发或公共中继。设备连接仍然使用共享主机的访问密码，端到端加密不变。启用密钥或账号模式后，master、主机、Windows 控制端和 Android 需要一起升级；旧客户端不会携带认证尾部，会被拒绝。master 会把设备 ID 绑定到主机的长期身份公钥；重装主机导致公钥变化时，在 master 上运行 `--forget-id <9位ID>` 或让主机换一个 ID。[Compose 配置](docker-compose.yml)
 
@@ -65,11 +65,13 @@ http://127.0.0.1:8081/
 账号控制面已经合并进 `remoteflash_master`，不再需要单独的 Python 服务。用 `--account-dir` 指定数据目录即可启用；HTTP 接口和后台控制台共用 `--admin-addr` 端口，master 在转发路径上只离线验证 ed25519 签名。
 
 ```bash
-# 首次启动会在 /data/account 生成 account.ed25519、account.pub 和 account.json
-REMOTEFLASH_ADMIN_KEY='change-me' docker compose up -d master
+# 设置本节上方的部署环境变量后启动。首次启动会在 /data/account 生成账号数据。
+docker compose up -d master
 ```
 
 启用后，`Register`/`LookupId` 必须携带账号签发的设备证书或会话票据，访问密钥模式不再生效；不需要账号时去掉 `--account-dir`。主机和控制端填写对外的 HTTPS 账号地址，由服务器上的 Nginx/Caddy 反向代理到 `127.0.0.1:8081`，并对注册和登录限速。
+
+新版 master 要求账号模式的主机用身份私钥签署注册请求，AccessKey 模式则要求随机数。启用这些模式的部署需要同步升级 master 和相关端点。已有设备证书可继续使用，主机和 master 的时钟应保持同步。账号 HTTPS 接口与 UDP/TCP 中继端口使用独立传输。
 
 数据目录中的 `account.ed25519` 是签名私钥（权限 0600），`account.pub` 是对应的 base64 公钥，`account.json` 保存用户、设备、共享和会话。密钥格式与旧 `account/server.py` 相同，复用同一目录即可继续接受此前签发的证书和票据；旧的 SQLite `account.db` 不会自动导入，用户需要重新注册，设备随后按新的注册码领取证书。
 

@@ -18,7 +18,6 @@
 #include "clipboard_sync.h"
 #include "cursor_shape.h"
 #include "desktop.h"
-#include "device_id.h"
 #include "file_receiver.h"
 #include "input_inject.h"
 #include "passwords.h"
@@ -139,7 +138,6 @@ private:
     const HostIdentity& identity;
     std::string relayKey;              // deployment access key (empty: none)
     std::vector<uint8_t> accountCert;  // account-signed device certificate (empty: none)
-    bool relayAuthFailed = false;
 
     uint32_t effective();
     bool sendTo(HostPath& p, std::span<const uint8_t> payload, bool encrypt);
@@ -174,8 +172,8 @@ private:
     void sendBind();
     void sendPunch();
     void sendRegistration();
-    void handleIdCollision();
     void handleRegisterAck(remoteflash::relay::Status status);
+    size_t writeRegistration(std::span<uint8_t> out);
     void handleRelayControl(const uint8_t* data, size_t n);
     void handleMasterTcpRecord(const uint8_t* rec, size_t n);
     void ensureMasterTcp();
@@ -230,8 +228,7 @@ private:
     uint64_t pairOfferUs = 0;
     uint64_t lastBindUs = 0;
     uint64_t lastRegisterUs = 0;
-    int consecutiveCollisions = 0;
-    bool relayRegisteredEventSent = false;
+    std::optional<remoteflash::relay::Status> lastRegisterStatus;
     uint64_t lastDailyCheckUs = 0;
     std::optional<Endpoint> punchEp;
     uint64_t punchUntilUs = 0, lastPunchUs = 0;
@@ -890,10 +887,25 @@ void HostNetwork::handlePointerMove(HostPath& p, const PointerMoveMsg& move) {
 }
 
 void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8_t* data, size_t n, size_t plainLen) {
-    (void)from;
+    const bool moved = from && p.udp != *from;
+    if (moved) {
+        ByteReader header({plain, plainLen});
+        if (!p.ch.ctrlReplay.wouldAdvance(readPacketHeader(header).seq))
+            return;
+    }
     ByteReader r({plain, plainLen});
     if (!p.ch.acceptInner(r, Channel::Control))
         return;
+    if (moved) {
+        p.udp = *from;
+        p.peerIp = from->ip;
+        if (&p == activePath) {
+            std::lock_guard lk(state.m);
+            state.sink.udp = *from;
+        }
+        remoteflash::log::info("path %llu moved to %s (nat rebinding)\n", static_cast<unsigned long long>(p.id),
+                               from->toString().c_str());
+    }
     ++p.rxRecords;
     p.lastValidUs = nowUs();
     if (&p == activePath) {
@@ -1189,6 +1201,25 @@ void HostNetwork::sendPunch() {
     sock.send(*punchEp, {msg, n});
 }
 
+size_t HostNetwork::writeRegistration(std::span<uint8_t> out) {
+    namespace relay = remoteflash::relay;
+    size_t n = relay::writeRegister(out.data(), deviceId.c_str(), identity.pk);
+    if (!accountCert.empty()) {
+        if (accountCert.size() != relay::kDeviceCertSize ||
+            out.size() < relay::kRegisterAccountSize + relay::kRegisterProofSize)
+            return 0;
+        n = relay::appendAccountAuth(out.data(), n, accountCert.data(), accountCert.size());
+        randombytes_buf(out.data() + n, relay::kRegisterProofNonceSize);
+        n += relay::kRegisterProofNonceSize;
+        if (!identitySign(out.data() + n, out.first(n), identity.sk))
+            return 0;
+        return n + kIdentitySignatureSize;
+    }
+    if (!relayKey.empty())
+        n = relay::appendAccessKeyAuth(out.data(), n, relayKey);
+    return n;
+}
+
 void HostNetwork::sendRegistration() {
     const uint64_t now = nowUs();
     if (now - lastDailyCheckUs >= 60'000'000) {
@@ -1198,70 +1229,43 @@ void HostNetwork::sendRegistration() {
             remoteflash::log::event("password", rotated.c_str());
         }
     }
-    if (!relayEp || !identity.valid || relayAuthFailed)
+    if (!relayEp || !identity.valid)
         return;
     if (now - lastRegisterUs >= 10'000'000) {
         lastRegisterUs = now;
-        uint8_t msg[256];
-        size_t n = remoteflash::relay::writeRegister(msg, deviceId.c_str(), identity.pk);
-        if (!accountCert.empty())
-            n = remoteflash::relay::appendAccountAuth(msg, n, accountCert.data(), accountCert.size());
-        else if (!relayKey.empty())
-            n = remoteflash::relay::appendAccessKeyAuth(msg, n, relayKey);
-        sock.send(*relayEp, {msg, n});
+        uint8_t msg[remoteflash::relay::kRegisterAccountSize + remoteflash::relay::kRegisterProofSize];
+        if (const size_t n = writeRegistration(msg))
+            sock.send(*relayEp, {msg, n});
     }
     if (masterReady && masterTcp && now - lastTcpRegisterUs >= 10'000'000) {
         lastTcpRegisterUs = now;
-        uint8_t msg[256];
-        size_t n = remoteflash::relay::writeRegister(msg, deviceId.c_str(), identity.pk);
-        if (!accountCert.empty())
-            n = remoteflash::relay::appendAccountAuth(msg, n, accountCert.data(), accountCert.size());
-        else if (!relayKey.empty())
-            n = remoteflash::relay::appendAccessKeyAuth(msg, n, relayKey);
-        masterTcp->sendRecord({msg, n});
-    }
-}
-
-void HostNetwork::handleIdCollision() {
-    if (++consecutiveCollisions >= 5) {
-        deviceId = generateDeviceId();
-        persistDeviceId(deviceId);
-        consecutiveCollisions = 0;
-        lastRegisterUs = 0;
-        lastTcpRegisterUs = 0;
-        remoteflash::log::info("device id: %s (regenerated after collision)\n", deviceId.c_str());
-        remoteflash::log::event("device-id", deviceId.c_str());
+        uint8_t msg[remoteflash::relay::kRegisterAccountSize + remoteflash::relay::kRegisterProofSize];
+        if (const size_t n = writeRegistration(msg))
+            masterTcp->sendRecord({msg, n});
     }
 }
 
 void HostNetwork::handleRegisterAck(remoteflash::relay::Status status) {
-    if (status == remoteflash::relay::Status::IdCollision) {
-        handleIdCollision();
+    // Registration replies are advisory until the master transport authenticates them.
+    using Status = remoteflash::relay::Status;
+    if (lastRegisterStatus == status)
         return;
-    }
-    if (status == remoteflash::relay::Status::Unauthorized) {
-        if (!relayAuthFailed)
-            remoteflash::log::error(
-                "master rejected the relay credential; set the same relay key on host and master "
-                "or enroll this device again\n");
-        relayAuthFailed = true;
+    switch (status) {
+    case Status::IdCollision:
+        remoteflash::log::warn("master reported a device ID collision; retrying registration\n");
+        break;
+    case Status::Unauthorized:
+        remoteflash::log::error("master rejected the relay credential; verify the relay key or device enrollment\n");
         remoteflash::log::event("relay", "unauthorized");
-        return;
-    }
-    if (status == remoteflash::relay::Status::IdMismatch) {
-        if (!relayAuthFailed)
-            remoteflash::log::error(
-                "device id is bound to another host identity; choose another id or forget the binding "
-                "on the master (--forget-id)\n");
-        relayAuthFailed = true;
+        break;
+    case Status::IdMismatch:
+        remoteflash::log::error("device id is bound to another host identity on the master\n");
         remoteflash::log::event("relay", "id-mismatch");
-        return;
+        break;
+    case Status::Ok: remoteflash::log::event("relay", "registered"); break;
+    default: return;
     }
-    consecutiveCollisions = 0;
-    if (!relayRegisteredEventSent) {
-        relayRegisteredEventSent = true;
-        remoteflash::log::event("relay", "registered");
-    }
+    lastRegisterStatus = status;
 }
 
 void HostNetwork::handleRelayControl(const uint8_t* data, size_t n) {
@@ -1293,7 +1297,7 @@ void HostNetwork::handleRelayControl(const uint8_t* data, size_t n) {
         remoteflash::log::info("hole punching towards %s\n", ep.toString().c_str());
         return;
     }
-    if (n < remoteflash::relay::kRegisterAckSize ||
+    if (n != remoteflash::relay::kRegisterAckSize ||
         static_cast<remoteflash::relay::Type>(data[4]) != remoteflash::relay::Type::RegisterAck)
         return;
     handleRegisterAck(static_cast<remoteflash::relay::Status>(data[5]));
@@ -1315,13 +1319,13 @@ void HostNetwork::handleMasterTcpRecord(const uint8_t* rec, size_t n) {
         std::memcpy(&fwd.ip, rec + off, 4);
         fwd.port = static_cast<uint16_t>((rec[off + 4] << 8) | rec[off + 5]);
         handlePairOffer(rec + 5, mac, fwd, true);
-    } else if (type == remoteflash::relay::Type::RegisterAck && n >= remoteflash::relay::kRegisterAckSize) {
+    } else if (type == remoteflash::relay::Type::RegisterAck && n == remoteflash::relay::kRegisterAckSize) {
         handleRegisterAck(static_cast<remoteflash::relay::Status>(rec[5]));
     }
 }
 
 void HostNetwork::ensureMasterTcp() {
-    if (!relayEp || !identity.valid || masterTcp || relayAuthFailed)
+    if (!relayEp || !identity.valid || masterTcp)
         return;
     const uint64_t now = nowUs();
     if (now < masterRetryUs)
@@ -1402,8 +1406,8 @@ HostPath* HostNetwork::pathForSource(const Endpoint& from) {
 }
 
 // An authenticated record from an unknown source is a NAT rebinding or an
-// interface switch: the AEAD tag proves which existing path owns it, so move
-// that path instead of forcing a new handshake and a new session.
+// interface switch. Find the existing path by its AEAD tag. The receive path
+// moves the address only after accepting a new sequence number.
 HostPath* HostNetwork::rebindPath(const Endpoint& from, const uint8_t* data, size_t n) {
     if (n < kPacketHeaderSize + kAeadTagSize + 1)
         return nullptr;
@@ -1413,14 +1417,6 @@ HostPath* HostNetwork::rebindPath(const Endpoint& from, const uint8_t* data, siz
             continue;
         if (!decryptDatagram(plain, {data, n}, p.ch.keys.rx))
             continue;
-        remoteflash::log::info("path %llu moved to %s (nat rebinding)\n", static_cast<unsigned long long>(p.id),
-                               from.toString().c_str());
-        p.udp = from;
-        p.peerIp = from.ip;
-        if (&p == activePath) {
-            std::lock_guard lk(state.m);
-            state.sink.udp = from;
-        }
         return &p;
     }
     return nullptr;

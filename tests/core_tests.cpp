@@ -305,9 +305,13 @@ static void testMailbox() {
 
 static void testReplayWindow() {
     ReplayWindow w;
+    CHECK(w.wouldAdvance(10));
     CHECK(w.accept(10));
+    CHECK(!w.wouldAdvance(10));
     CHECK(!w.accept(10));
     CHECK(w.accept(12));
+    CHECK(!w.wouldAdvance(11));
+    CHECK(w.wouldAdvance(13));
     CHECK(w.accept(11));   // ordinary reordering inside the window
     CHECK(!w.accept(11));  // but not twice
     CHECK(w.accept(9));    // never seen, and still inside the window
@@ -316,6 +320,7 @@ static void testReplayWindow() {
     CHECK(!w.accept(10));  // outside the window
     CHECK(w.accept(99));
     w.reset();
+    CHECK(w.wouldAdvance(3));
     CHECK(w.accept(3));
 }
 
@@ -1146,10 +1151,10 @@ static void testTfr3Wire() {
     CHECK(remoteflash::relay::writePairOffer(reply, token.data(), fwdIp, fwdPort, mac.data()) == 59);
     CHECK(remoteflash::relay::writeBind(reply, token.data(), mac.data()) == 53);
 
-    // Access-key trailer: HMAC over the message and trailer header.
+    // Access-key trailer: HMAC over the message, trailer header and nonce.
     const std::string secret = "deployment-secret";
     size_t rn = remoteflash::relay::appendAccessKeyAuth(reg, 46, secret);
-    CHECK(rn == 46 + 43);
+    CHECK(rn == 46 + 59);
     remoteflash::relay::AuthInfo auth;
     CHECK(remoteflash::relay::verifyAuth(reg, rn, 46, secret, nullptr, auth));
     CHECK(auth.mode == remoteflash::relay::AuthMode::AccessKey);

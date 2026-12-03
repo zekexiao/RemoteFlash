@@ -114,23 +114,32 @@ void AccountClient::load() {
     QSettings settings;
     server_ = settings.value(QStringLiteral("remoteflash/accountServer")).toString();
     email_ = settings.value(QStringLiteral("remoteflash/accountEmail")).toString();
-    token_ = remoteflash::secret::unprotect(
-        settings.value(QStringLiteral("remoteflash/accountToken")).toString());
+    token_ = remoteflash::secret::unprotect(settings.value(QStringLiteral("remoteflash/accountToken")).toString());
     plan_ = settings.value(QStringLiteral("remoteflash/accountPlan")).toString();
     accountDeviceId_ = settings.value(QStringLiteral("remoteflash/accountDeviceId")).toString();
     setCertPath(hostStateFile("account.cert"));
     signedIn_ = !token_.isEmpty();
 }
 
-AccountClient::Response AccountClient::request(const QByteArray& method, const QString& path,
-                                               const QJsonObject& body, const QString& token) {
+AccountClient::Response AccountClient::request(const QByteArray& method, const QString& path, const QJsonObject& body,
+                                               const QString& token) {
     Response out;
     if (server_.isEmpty()) {
         out.json = {{QStringLiteral("message"), QStringLiteral("请先填写账号服务器")}};
         return out;
     }
+    const QUrl server(server_, QUrl::StrictMode);
+    const QString host = server.host();
+    const bool loopback = host == QStringLiteral("127.0.0.1") || host == QStringLiteral("::1");
+    if (!server.isValid() || host.isEmpty() || server.authority().contains(QLatin1Char('@')) || server.hasQuery() ||
+        server.hasFragment() ||
+        (server.scheme() != QStringLiteral("https") && !(loopback && server.scheme() == QStringLiteral("http")))) {
+        out.json = {{QStringLiteral("message"), QStringLiteral("账号服务器必须使用 HTTPS")}};
+        return out;
+    }
     QNetworkAccessManager manager;
     QNetworkRequest req(QUrl(server_ + path));
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     if (!token.isEmpty())
         req.setRawHeader("Authorization", "Bearer " + token.toUtf8());
@@ -160,6 +169,11 @@ AccountClient::Response AccountClient::request(const QByteArray& method, const Q
         return out;
     }
     out.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (reply->attribute(QNetworkRequest::RedirectionTargetAttribute).isValid()) {
+        out.json = {{QStringLiteral("message"), QStringLiteral("账号服务器返回了重定向")}};
+        reply->deleteLater();
+        return out;
+    }
     const QByteArray data = reply->readAll();
     reply->deleteLater();
     QJsonParseError parseError{};
@@ -181,9 +195,8 @@ void AccountClient::login(const QString& server, const QString& email, const QSt
     setServer(server);
     setEmail(email);
     setStatus(QStringLiteral("正在登录..."));
-    const Response r = request(
-        "POST", QStringLiteral("/v1/login"),
-        {{QStringLiteral("email"), email.trimmed()}, {QStringLiteral("password"), password}});
+    const Response r = request("POST", QStringLiteral("/v1/login"),
+                               {{QStringLiteral("email"), email.trimmed()}, {QStringLiteral("password"), password}});
     if (r.status != 200 || !r.json.contains(QStringLiteral("token"))) {
         setStatus(errorText(r.json, r.status));
         setSignedIn(false);
@@ -245,19 +258,17 @@ QString AccountClient::enrollHost(const QString& name) {
         if (wanted.size() != static_cast<int>(remoteflash::relay::kIdSize))
             wanted.clear();
     }
-    const Response claim =
-        request("POST", QStringLiteral("/v1/claim"),
-                {{QStringLiteral("code"), enrollment.json.value(QStringLiteral("code")).toString()},
-                 {QStringLiteral("host_key"), hostKey},
-                 {QStringLiteral("device_id"), wanted}},
-                token_);
+    const Response claim = request("POST", QStringLiteral("/v1/claim"),
+                                   {{QStringLiteral("code"), enrollment.json.value(QStringLiteral("code")).toString()},
+                                    {QStringLiteral("host_key"), hostKey},
+                                    {QStringLiteral("device_id"), wanted}},
+                                   token_);
     if (claim.status != 201 || !claim.json.contains(QStringLiteral("cert"))) {
         setStatus(errorText(claim.json, claim.status));
         return {};
     }
     const QString deviceId = claim.json.value(QStringLiteral("device_id")).toString();
-    const QByteArray cert =
-        QByteArray::fromBase64(claim.json.value(QStringLiteral("cert")).toString().toLatin1());
+    const QByteArray cert = QByteArray::fromBase64(claim.json.value(QStringLiteral("cert")).toString().toLatin1());
     if (cert.size() != static_cast<int>(remoteflash::relay::kDeviceCertSize)) {
         setStatus(QStringLiteral("账号服务器返回的设备证书无效"));
         return {};
@@ -274,9 +285,8 @@ QString AccountClient::enrollHost(const QString& name) {
         idOut.write(deviceId.toLatin1());
     QFile refreshOut(hostStateFile("account.refresh"));
     if (refreshOut.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        refreshOut.write(remoteflash::secret::protect(
-                             claim.json.value(QStringLiteral("refresh_token")).toString())
-                             .toUtf8());
+        refreshOut.write(
+            remoteflash::secret::protect(claim.json.value(QStringLiteral("refresh_token")).toString()).toUtf8());
     setAccountDeviceId(deviceId);
     setCertPath(hostStateFile("account.cert"));
     setStatus(QStringLiteral("设备已注册，ID %1").arg(deviceId));
@@ -292,17 +302,15 @@ void AccountClient::refreshHostCert() {
     if (!idFile.open(QIODevice::ReadOnly) || !refreshFile.open(QIODevice::ReadOnly))
         return;
     const QString deviceId = QString::fromLatin1(idFile.read(32)).trimmed();
-    const QString refresh =
-        remoteflash::secret::unprotect(QString::fromUtf8(refreshFile.readAll()).trimmed());
+    const QString refresh = remoteflash::secret::unprotect(QString::fromUtf8(refreshFile.readAll()).trimmed());
     QString hostKey;
     if (deviceId.isEmpty() || refresh.isEmpty() || !readHostIdentity(&hostKey))
         return;
-    const Response r =
-        request("POST", QStringLiteral("/v1/devices/refresh"),
-                {{QStringLiteral("device_id"), deviceId},
-                 {QStringLiteral("refresh_token"), refresh},
-                 {QStringLiteral("host_key"), hostKey}},
-                token_);
+    const Response r = request("POST", QStringLiteral("/v1/devices/refresh"),
+                               {{QStringLiteral("device_id"), deviceId},
+                                {QStringLiteral("refresh_token"), refresh},
+                                {QStringLiteral("host_key"), hostKey}},
+                               token_);
     if (r.status != 200 || !r.json.contains(QStringLiteral("cert"))) {
         setStatus(errorText(r.json, r.status));
         return;
@@ -324,11 +332,11 @@ bool AccountClient::hasDevice(const QString& deviceId) const {
     return false;
 }
 
-QString AccountClient::ticketFor(const QString& deviceId) {    if (!signedIn_ || token_.isEmpty() || deviceId.size() != static_cast<int>(remoteflash::relay::kIdSize)) {
+QString AccountClient::ticketFor(const QString& deviceId) {
+    if (!signedIn_ || token_.isEmpty() || deviceId.size() != static_cast<int>(remoteflash::relay::kIdSize)) {
         return {};
     }
-    const Response r =
-        request("POST", QStringLiteral("/v1/devices/%1/ticket").arg(deviceId), {}, token_);
+    const Response r = request("POST", QStringLiteral("/v1/devices/%1/ticket").arg(deviceId), {}, token_);
     if (r.status != 200 || !r.json.contains(QStringLiteral("ticket"))) {
         setStatus(errorText(r.json, r.status));
         if (r.status == 401) {

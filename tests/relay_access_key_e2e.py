@@ -41,7 +41,8 @@ def read_record(sock: socket.socket) -> bytes:
 
 
 def auth(base: bytes) -> bytes:
-    header = bytes([1]) + struct.pack("<Q", int(time.time())) + struct.pack("<H", 0)
+    nonce = os.urandom(16)
+    header = bytes([1]) + struct.pack("<Q", int(time.time())) + struct.pack("<H", len(nonce)) + nonce
     key = hashlib.sha256(SECRET).digest()
     return header + hmac.new(key, base + header, hashlib.sha256).digest()
 
@@ -112,9 +113,19 @@ def main() -> int:
         anonymous.close()
 
         host = socket.create_connection(("127.0.0.1", master_port), timeout=5)
-        host.sendall(frame(base + auth(base)))
+        registration = base + auth(base)
+        host.sendall(frame(registration))
         ack = read_record(host)
         assert ack[:5] == MAGIC + bytes([REGISTER_ACK]) and ack[5] == 0, ack.hex()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as duplicate:
+            duplicate.settimeout(0.3)
+            duplicate.sendto(registration, ("127.0.0.1", master_port))
+            try:
+                duplicate.recv(1024)
+            except socket.timeout:
+                pass
+            else:
+                raise AssertionError("master responded to a replay across transports")
 
         # The id is now bound to host_key: another key is rejected.
         other_key = bytearray(host_key)

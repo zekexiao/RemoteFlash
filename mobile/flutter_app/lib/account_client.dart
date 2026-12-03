@@ -14,15 +14,30 @@ class AccountApi {
   }) async {
     final base = server.trim().replaceFirst(RegExp(r'/+$'), '');
     if (base.isEmpty) throw const AccountException('请先填写账号服务器');
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    final uri = Uri.tryParse(base);
+    final loopback = uri?.host == '127.0.0.1' || uri?.host == '::1';
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.authority.contains('@') ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.scheme != 'https' && !(loopback && uri.scheme == 'http'))) {
+      throw const AccountException('账号服务器必须使用 HTTPS');
+    }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
     try {
       final req = await client.openUrl(method, Uri.parse('$base$path'));
+      req.followRedirects = false;
       req.headers.contentType = ContentType.json;
       if (token != null && token.isNotEmpty) {
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       }
       if (body != null) req.write(jsonEncode(body));
       final res = await req.close().timeout(const Duration(seconds: 12));
+      if (res.isRedirect) {
+        throw AccountException('账号服务器返回了重定向', status: res.statusCode);
+      }
       final text = await res.transform(utf8.decoder).join();
       Map<String, dynamic> json = const {};
       if (text.isNotEmpty) {

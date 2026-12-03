@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
@@ -19,7 +20,8 @@ const (
 	tokenSize       = 16
 	identityKeySize = 32
 
-	registerSize         = headerSize + idSize + identityKeySize            // 46
+	registerSize         = headerSize + idSize + identityKeySize // 46
+	registerProofSize    = 16 + ed25519.SignatureSize
 	registerAckSize      = headerSize + 1                                   // 6
 	lookupIDSize         = headerSize + idSize                              // 14
 	lookupReplySize      = headerSize + 1                                   // 6
@@ -34,6 +36,7 @@ const (
 
 	authHeaderSize       = 1 + 8 + 2 // 11
 	accessKeyMACSize     = 32
+	accessKeyNonceSize   = 16
 	accountSignatureSize = ed25519.SignatureSize // 64
 	relayTokenMACSize    = 32
 
@@ -191,12 +194,15 @@ func appendAccessKeyAuth(out []byte, baseLen int, key string, ts uint64) []byte 
 		return out[:baseLen]
 	}
 	start := len(out)
-	out = append(out, make([]byte, authHeaderSize+accessKeyMACSize)...)
+	out = append(out, make([]byte, authHeaderSize+accessKeyNonceSize+accessKeyMACSize)...)
 	out[start] = byte(authAccessKey)
 	putLe64(out[start+1:], ts)
-	putLe16(out[start+9:], 0)
-	signed := out[:start+authHeaderSize]
-	copy(out[start+authHeaderSize:], hmacSha256(key, signed))
+	putLe16(out[start+9:], accessKeyNonceSize)
+	signedLen := start + authHeaderSize + accessKeyNonceSize
+	if _, err := rand.Read(out[start+authHeaderSize : signedLen]); err != nil {
+		return nil
+	}
+	copy(out[signedLen:], hmacSha256(key, out[:signedLen]))
 	return out
 }
 
@@ -235,10 +241,10 @@ func verifyAuth(msg []byte, baseLen int, accessKey string, accountPub ed25519.Pu
 	info := authInfo{mode: mode, timestamp: ts}
 	switch mode {
 	case authAccessKey:
-		if accessKey == "" || payloadLen != 0 || !timestampFresh(ts) {
+		if accessKey == "" || payloadLen != accessKeyNonceSize || !timestampFresh(ts) {
 			return authInfo{}, false
 		}
-		signedLen := baseLen + authHeaderSize
+		signedLen := baseLen + authHeaderSize + payloadLen
 		expect := hmacSha256(accessKey, msg[:signedLen])
 		if subtle.ConstantTimeCompare(expect, msg[signedLen:signedLen+accessKeyMACSize]) != 1 {
 			return authInfo{}, false

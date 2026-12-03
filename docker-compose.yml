@@ -17,18 +17,16 @@ services:
       context: .
       dockerfile: relay/Dockerfile
     # REMOTEFLASH_FORWARDER_SECRET authenticates forwarder registration: without it any
-    # machine that can reach the master may join the forwarding pool. The
-    # default below is a development convenience - set a real secret in
-    # production.
+    # machine that can reach the master may join the forwarding pool.
     # --account-dir enables the built-in account control plane and account
     # authentication. Remove it to use --access-key or an open relay instead.
-    command: ["remoteflash_master", "--forwarder-secret", "${REMOTEFLASH_FORWARDER_SECRET:-remoteflash-dev-secret}",
+    command: ["remoteflash_master", "--forwarder-secret", "${REMOTEFLASH_FORWARDER_SECRET:?REMOTEFLASH_FORWARDER_SECRET_required}",
               "--access-key", "${REMOTEFLASH_ACCESS_KEY:-}",
-              "--token-secret", "${REMOTEFLASH_FORWARDER_SECRET:-remoteflash-dev-secret}",
+              "--token-secret", "${REMOTEFLASH_FORWARDER_SECRET:?REMOTEFLASH_FORWARDER_SECRET_required}",
               "--state-file", "/data/master.state",
               "--account-dir", "/data/account",
               "--admin-addr", "0.0.0.0:8081",
-              "--admin-key", "${REMOTEFLASH_ADMIN_KEY:-remoteflash-dev-admin}"]
+              "--admin-key", "${REMOTEFLASH_ADMIN_KEY:?REMOTEFLASH_ADMIN_KEY_required}"]
     volumes:
       - ./relay-data:/data
     ports:
@@ -51,7 +49,7 @@ services:
       - --master
       - master
       - --master-secret
-      - ${REMOTEFLASH_FORWARDER_SECRET:-remoteflash-dev-secret}
+      - ${REMOTEFLASH_FORWARDER_SECRET:?REMOTEFLASH_FORWARDER_SECRET_required}
       - --advertise-ip
       - ${REMOTEFLASH_PUBLIC_IP:-127.0.0.1}
       - --advertise-port
@@ -72,7 +70,7 @@ services:
       - --master
       - master
       - --master-secret
-      - ${REMOTEFLASH_FORWARDER_SECRET:-remoteflash-dev-secret}
+      - ${REMOTEFLASH_FORWARDER_SECRET:?REMOTEFLASH_FORWARDER_SECRET_required}
       - --advertise-ip
       - ${REMOTEFLASH_PUBLIC_IP:-127.0.0.1}
       - --advertise-port

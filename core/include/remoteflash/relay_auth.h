@@ -18,9 +18,8 @@
 namespace remoteflash::relay {
 
 inline uint64_t authNowSec() {
-    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
-                                     std::chrono::system_clock::now().time_since_epoch())
-                                     .count());
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
 }
 
 inline bool authTimestampFresh(uint64_t ts, uint64_t now = authNowSec()) {
@@ -52,14 +51,15 @@ inline void hmacSha256(uint8_t out[kAccessKeyMacSize], std::string_view key, con
     crypto_auth_hmacsha256_final(&st, out);
 }
 
-// Appends mode=AccessKey + timestamp + HMAC over the base message and the
-// trailer header. Returns the total message size.
-inline size_t appendAccessKeyAuth(uint8_t* out, size_t baseLen, std::string_view key,
-                                  uint64_t nowSec = authNowSec()) {
+// Appends a timestamp and random nonce covered by the HMAC. Returns the total message size.
+inline size_t appendAccessKeyAuth(uint8_t* out, size_t baseLen, std::string_view key, uint64_t nowSec = authNowSec()) {
     if (key.empty())
         return baseLen;
-    writeAuthHeader(out + baseLen, AuthMode::AccessKey, nowSec, 0);
-    const size_t signedLen = baseLen + kAuthHeaderSize;
+    if (sodium_init() < 0)
+        return 0;
+    writeAuthHeader(out + baseLen, AuthMode::AccessKey, nowSec, kAccessKeyNonceSize);
+    randombytes_buf(out + baseLen + kAuthHeaderSize, kAccessKeyNonceSize);
+    const size_t signedLen = baseLen + kAuthHeaderSize + kAccessKeyNonceSize;
     hmacSha256(out + signedLen, key, out, signedLen);
     return signedLen + kAccessKeyMacSize;
 }
@@ -107,18 +107,17 @@ inline bool verifyAuth(const uint8_t* msg, size_t size, size_t baseLen, std::str
     uint64_t ts = 0;
     for (int i = 0; i < 8; ++i)
         ts |= static_cast<uint64_t>(msg[baseLen + 1 + i]) << (8 * i);
-    const size_t payloadLen = static_cast<size_t>(msg[baseLen + 9]) |
-                              (static_cast<size_t>(msg[baseLen + 10]) << 8);
+    const size_t payloadLen = static_cast<size_t>(msg[baseLen + 9]) | (static_cast<size_t>(msg[baseLen + 10]) << 8);
     if (size != baseLen + kAuthHeaderSize + payloadLen + (mode == AuthMode::AccessKey ? kAccessKeyMacSize : 0))
         return false;
 
     info.mode = mode;
     info.timestamp = ts;
     if (mode == AuthMode::AccessKey) {
-        if (accessKey.empty() || payloadLen != 0 || !authTimestampFresh(ts))
+        if (accessKey.empty() || payloadLen != kAccessKeyNonceSize || !authTimestampFresh(ts))
             return false;
         uint8_t expect[kAccessKeyMacSize];
-        const size_t signedLen = baseLen + kAuthHeaderSize;
+        const size_t signedLen = baseLen + kAuthHeaderSize + payloadLen;
         hmacSha256(expect, accessKey, msg, signedLen);
         if (sodium_memcmp(expect, msg + signedLen, sizeof(expect)) != 0)
             return false;

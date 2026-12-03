@@ -95,8 +95,8 @@ enum class Status : uint8_t {
     IdMismatch = 5,   // device id is bound to a different host identity key
 };
 
-// Auth trailer appended to Register/LookupId. AccessKey mode carries an
-// HMAC-SHA256 over the base message plus the trailer header; Account mode
+// Auth trailer appended to Register/LookupId. AccessKey mode carries a random
+// nonce and HMAC-SHA256 over the base message, trailer header and nonce; Account mode
 // carries an account-signed device certificate or session ticket whose own
 // trailing signature covers the payload. Open deployments omit the trailer.
 enum class AuthMode : uint8_t {
@@ -110,6 +110,7 @@ inline constexpr size_t kAuthTimestampSize = 8;
 inline constexpr size_t kAuthPayloadLenSize = 2;
 inline constexpr size_t kAuthHeaderSize = kAuthModeSize + kAuthTimestampSize + kAuthPayloadLenSize;
 inline constexpr size_t kAccessKeyMacSize = 32;
+inline constexpr size_t kAccessKeyNonceSize = 16;
 inline constexpr size_t kAccountSignatureSize = 64;
 inline constexpr size_t kRelayTokenMacSize = 32;
 
@@ -122,13 +123,16 @@ inline constexpr uint8_t kSessionTicketType = 2;
 inline constexpr size_t kSessionTicketSignedSize = 1 + kIdSize + 16 + 16 + 8 + 8 + 2 + 4 + 16;  // 80
 inline constexpr size_t kSessionTicketSize = kSessionTicketSignedSize + kAccountSignatureSize;   // 144
 
-inline constexpr size_t kAccessKeyAuthSize = kAuthHeaderSize + kAccessKeyMacSize;  // 43
+inline constexpr size_t kAccessKeyAuthSize = kAuthHeaderSize + kAccessKeyNonceSize + kAccessKeyMacSize;
 inline constexpr size_t kAuthTimestampSkewSec = 300;
 
 inline constexpr size_t kHeaderSize = 5;  // magic + type
 // Register is fixed-size in v3: the identity key is mandatory.
 inline constexpr size_t kRegisterSize = kHeaderSize + kIdSize + kIdentityKeySize;
 inline constexpr size_t kRegisterAccountSize = kRegisterSize + kAuthHeaderSize + kDeviceCertSize;
+// Account Register appends a nonce and a host Ed25519 signature over all preceding bytes.
+inline constexpr size_t kRegisterProofNonceSize = 16;
+inline constexpr size_t kRegisterProofSize = kRegisterProofNonceSize + kAccountSignatureSize;
 inline constexpr size_t kRegisterAckSize = kHeaderSize + 1;
 inline constexpr size_t kLookupIdSize = kHeaderSize + kIdSize;
 inline constexpr size_t kLookupAccountSize = kLookupIdSize + kAuthHeaderSize + kSessionTicketSize;

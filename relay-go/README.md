@@ -69,7 +69,8 @@ claim new certificates with a fresh enrollment code.
 `relay_auth.h`:
 
 - `TFR3`, u16 little-endian TCP framing.
-- AccessKey: SHA-256(key) + HMAC-SHA256 over message and auth header.
+- AccessKey: SHA-256(key) + HMAC-SHA256 over the message, auth header, and 16-byte nonce. The master discards duplicates within the timestamp window.
+- Account registration: the host appends a 16-byte nonce and signs the entire preceding registration with its Ed25519 identity key. The master requires a timestamp within 30 seconds and discards duplicate proofs.
 - Account: ed25519-signed 140-byte device certificate / 144-byte session ticket.
 - Relay token: SHA-256(secret) + HMAC-SHA256.
 - ForwarderHello: HMAC-SHA256 with the raw forwarder secret and a 5-minute window.

@@ -19,6 +19,8 @@ import tempfile
 import time
 import urllib.request
 
+from relay_test_identity import HostIdentity
+
 MAGIC = b"TFR3"
 REGISTER, REGISTER_ACK, LOOKUP, REPLY, PAIROFFER, BIND = 1, 2, 3, 4, 9, 10
 ID = b"123456789"
@@ -136,7 +138,8 @@ def main() -> int:
         )
         token = signup["token"]
         enrollment = post(base + "/v1/enrollments", {"name": "e2e host"}, token)
-        host_key = os.urandom(32)
+        identity = HostIdentity(bin_dir)
+        host_key = identity.public
         claim = post(
             base + "/v1/claim",
             {
@@ -157,17 +160,31 @@ def main() -> int:
         assert ack[:5] == MAGIC + bytes([REGISTER_ACK]) and ack[5] == 4, ack.hex()
         host.close()
 
-        # Account certificate is accepted and binds the id to the host key.
+        # A certificate without proof of possession cannot register.
+        base_register = MAGIC + bytes([REGISTER]) + ID + host_key
+        with socket.create_connection(("127.0.0.1", master_port), timeout=5) as unsigned:
+            unsigned.sendall(frame(base_register + account_auth(cert)))
+            assert read_record(unsigned)[5] == 4
+
+        # The signed registration binds the id to the host key and is single-use.
         host = socket.create_connection(("127.0.0.1", master_port), timeout=5)
-        host.sendall(frame(MAGIC + bytes([REGISTER]) + ID + host_key + account_auth(cert)))
+        registration = identity.registration(base_register, cert)
+        host.sendall(frame(registration))
         ack = read_record(host)
         assert ack[:5] == MAGIC + bytes([REGISTER_ACK]) and ack[5] == 0, ack.hex()
+        with socket.create_connection(("127.0.0.1", master_port), timeout=5) as duplicate:
+            duplicate.sendall(frame(registration))
+            duplicate.settimeout(0.3)
+            try:
+                assert not duplicate.recv(1), "duplicate registration received a response"
+            except socket.timeout:
+                pass
 
         # A second host key cannot reuse the certificate (it is bound to the key).
         bad_key = bytearray(host_key)
         bad_key[0] ^= 1
         other = socket.create_connection(("127.0.0.1", master_port), timeout=5)
-        other.sendall(frame(MAGIC + bytes([REGISTER]) + UNRELATED + bytes(bad_key) + account_auth(cert)))
+        other.sendall(frame(identity.registration(MAGIC + bytes([REGISTER]) + UNRELATED + bytes(bad_key), cert)))
         bad_ack = read_record(other)
         assert bad_ack[5] == 4, bad_ack.hex()
         other.close()

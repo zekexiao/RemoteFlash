@@ -265,8 +265,8 @@ void onBind(Server& srv, const uint8_t* data, size_t size, const sockaddr* from,
         b.lastActive = t;
         b.lastActiveB = t;
         srv.tokenByEndpoint[fromKey] = token;
-        std::printf("udp paired %s with %s (token %s...)\n", endpointText(from).c_str(),
-                    endpointText(reinterpret_cast<const sockaddr*>(&b.a)).c_str(), token.substr(0, 8).c_str());
+        std::printf("udp paired %s with %s\n", endpointText(from).c_str(),
+                    endpointText(reinterpret_cast<const sockaddr*>(&b.a)).c_str());
         return;
     }
     // Both slots are owned by other endpoints. Normally the established
@@ -284,8 +284,7 @@ void onBind(Server& srv, const uint8_t* data, size_t size, const sockaddr* from,
     (deadA ? b.lastActiveA : b.lastActiveB) = t;
     b.lastActive = t;
     srv.tokenByEndpoint[fromKey] = token;
-    std::printf("udp slot replaced for %s after peer silence (token %s...)\n", endpointText(from).c_str(),
-                token.substr(0, 8).c_str());
+    std::printf("udp slot replaced for %s after peer silence\n", endpointText(from).c_str());
 }
 
 void onRecv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf, const sockaddr* from, unsigned) {
@@ -337,7 +336,7 @@ void dropTcpStream(Server& srv, TcpStream& stream) {
         return;
     TcpPair& pair = pairIt->second;
     TcpStream* peer = pair.a == &stream ? pair.b : pair.a;
-    std::printf("tcp stream dropped (token %s...)\n", token.substr(0, 8).c_str());
+    std::printf("tcp stream dropped\n");
     srv.tcpPairs.erase(pairIt);
     if (peer && !peer->closing) {
         srv.tcpToken.erase(peer);
@@ -423,7 +422,7 @@ void onTcpRecord(TcpStream& conn, const uint8_t* rec, size_t n) {
         pair.a->backSource = &conn;
         if (!pair.notified) {
             pair.notified = true;
-            std::printf("tcp paired (token %s...)\n", token.substr(0, 8).c_str());
+            std::printf("tcp paired\n");
         }
         flushBacklog(srv, pair);
         return;
@@ -438,7 +437,7 @@ void onTcpRecord(TcpStream& conn, const uint8_t* rec, size_t n) {
         if (!pair.b) {
             // Partner not connected yet: queue with a hard budget.
             if (pair.backlog.size() >= kTcpBacklogRecords || pair.backlogBytes + n > kTcpBacklogBytes) {
-                std::printf("tcp pair %s... backlog overflow, closing\n", token.substr(0, 8).c_str());
+                std::printf("tcp pair backlog overflow, closing\n");
                 relayd::tcpClose(conn);
                 return;
             }

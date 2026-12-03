@@ -14,6 +14,8 @@ import time
 import urllib.error
 import urllib.request
 
+from relay_test_identity import HostIdentity
+
 MAGIC = b"TFR3"
 REGISTER, REGISTER_ACK = 1, 2
 ID = b"123456789"
@@ -38,10 +40,6 @@ def read_record(sock: socket.socket) -> bytes:
             raise EOFError("eof")
         data += chunk
     return data
-
-
-def account_auth(payload: bytes) -> bytes:
-    return bytes([2]) + struct.pack("<Q", 0) + struct.pack("<H", len(payload)) + payload
 
 
 def wait_port(port: int, timeout: float = 10.0) -> None:
@@ -118,7 +116,8 @@ def main() -> int:
 
         # Create an account and register a host with its device certificate.
         email = "admin-e2e@example.com"
-        host_key = os.urandom(32)
+        identity = HostIdentity(bin_dir)
+        host_key = identity.public
         status, body = request(admin + "/v1/signup", "POST",
                                {"email": email, "password": "password123"})
         assert status == 201, (status, body)
@@ -136,7 +135,7 @@ def main() -> int:
 
         base = MAGIC + bytes([REGISTER]) + ID + host_key
         host = socket.create_connection(("127.0.0.1", master_port), timeout=5)
-        host.sendall(frame(base + account_auth(cert)))
+        host.sendall(frame(identity.registration(base, cert)))
         ack = read_record(host)
         assert ack[:5] == MAGIC + bytes([REGISTER_ACK]) and ack[5] == 0, ack.hex()
         host.close()
@@ -151,7 +150,7 @@ def main() -> int:
 
         # The same certificate re-establishes the binding.
         host = socket.create_connection(("127.0.0.1", master_port), timeout=5)
-        host.sendall(frame(base + account_auth(cert)))
+        host.sendall(frame(identity.registration(base, cert)))
         ack = read_record(host)
         assert ack[5] == 0, ack.hex()
         host.close()

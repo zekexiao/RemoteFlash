@@ -126,6 +126,7 @@ private:
         bool hasToken = false;
         bool tcpBound = false;  // Bind has been queued on the TCP stream
         KeyPair kp;
+        std::optional<std::array<uint8_t, 32>> verifiedHostKey;
         SecureChannel ch;  // keys, sequences, replay windows, reliable streams
         bool proofed = false;  // authenticated Pong answered our Ping
         bool active = false;
@@ -195,10 +196,9 @@ private:
 
     // Identity pinning (TOFU), same semantics as v2.
     const std::string knownHosts = knownHostsPath(client.stateDir_);
-    const std::optional<std::array<uint8_t, 32>> pinnedHostKey =
+    std::optional<std::array<uint8_t, 32>> pinnedHostKey =
         client.idMode_ ? loadHostKeyPin(knownHosts, client.deviceId_) : std::optional<std::array<uint8_t, 32>>{};
     std::optional<std::array<uint8_t, 32>> expectedHostKey = pinnedHostKey;
-    bool hostKeySaved = false;
     uint64_t lastVersionErrorUs = 0;
 
     NatProbe natProbe;
@@ -519,6 +519,15 @@ void StreamClient::NetSession::deactivateSession(const char* why) {
 }
 
 void StreamClient::NetSession::activateSession(Candidate& c) {
+    if (!pinnedHostKey && c.verifiedHostKey) {
+        pinnedHostKey = c.verifiedHostKey;
+        expectedHostKey = pinnedHostKey;
+        saveHostKeyPin(knownHosts, client.deviceId_, *pinnedHostKey);
+        for (auto& other : cands) {
+            if (other->ch.encrypted && other->verifiedHostKey != pinnedHostKey)
+                killCandidate(*other);
+        }
+    }
     if (active && active != &c) {
         auto* old = active;
         old->active = false;
@@ -819,10 +828,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
                 client.run_ = false;  // identity failures end the connection
                 return;
             }
-            if (!hostKeySaved) {
-                hostKeySaved = true;
-                saveHostKeyPin(knownHosts, client.deviceId_, *expectedHostKey);
-            }
+            c.verifiedHostKey = expectedHostKey;
         }
         if (!deriveClientSessionKeys(c.ch.keys, c.kp, reply.serverPublicKey, client.password_))
             return;

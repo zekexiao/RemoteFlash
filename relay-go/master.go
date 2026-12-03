@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -21,12 +22,14 @@ import (
 )
 
 const (
-	registrationTTL  = 35 * time.Second
-	forwarderTTL     = 20 * time.Second
-	maxRegistrations = 4096
-	maxControlPerIP  = 60
-	controlWindow    = time.Second
-	maxTCPRecords    = 128
+	registrationTTL   = 35 * time.Second
+	forwarderTTL      = 20 * time.Second
+	maxRegistrations  = 4096
+	maxControlPerIP   = 60
+	controlWindow     = time.Second
+	maxTCPRecords     = 128
+	maxRequestProofs  = 524288
+	registerProofSkew = 30
 )
 
 type config struct {
@@ -88,17 +91,18 @@ type ipWindow struct {
 type master struct {
 	cfg config
 
-	mu          sync.Mutex
-	hostsUDP    map[string]*udpRegistration
-	hostsTCP    map[string]*tcpRegistration
-	fwdUDP      map[string]*udpForwarder
-	fwdTCP      map[string]*tcpForwarder
-	bindings    map[string][identityKeySize]byte
-	nextFwdUDP  int
-	nextFwdTCP  int
-	controlByIP map[string]*ipWindow
-	pairs       uint64
-	started     time.Time
+	mu            sync.Mutex
+	hostsUDP      map[string]*udpRegistration
+	hostsTCP      map[string]*tcpRegistration
+	fwdUDP        map[string]*udpForwarder
+	fwdTCP        map[string]*tcpForwarder
+	bindings      map[string][identityKeySize]byte
+	nextFwdUDP    int
+	nextFwdTCP    int
+	controlByIP   map[string]*ipWindow
+	requestProofs map[[sha256.Size]byte]uint64
+	pairs         uint64
+	started       time.Time
 
 	account *accountService
 
@@ -109,14 +113,15 @@ type master struct {
 
 func newMaster(cfg config) *master {
 	return &master{
-		cfg:         cfg,
-		hostsUDP:    make(map[string]*udpRegistration),
-		hostsTCP:    make(map[string]*tcpRegistration),
-		fwdUDP:      make(map[string]*udpForwarder),
-		fwdTCP:      make(map[string]*tcpForwarder),
-		bindings:    make(map[string][identityKeySize]byte),
-		controlByIP: make(map[string]*ipWindow),
-		started:     time.Now(),
+		cfg:           cfg,
+		hostsUDP:      make(map[string]*udpRegistration),
+		hostsTCP:      make(map[string]*tcpRegistration),
+		fwdUDP:        make(map[string]*udpForwarder),
+		fwdTCP:        make(map[string]*tcpForwarder),
+		bindings:      make(map[string][identityKeySize]byte),
+		controlByIP:   make(map[string]*ipWindow),
+		requestProofs: make(map[[sha256.Size]byte]uint64),
+		started:       time.Now(),
 	}
 }
 
@@ -248,8 +253,30 @@ func (m *master) forgetID(id string) bool {
 	return true
 }
 
+// Internal outcome: silently discard duplicate requests, including UDP duplicates.
+const statusDiscard status = 255
+
+func (m *master) rememberRequest(msg []byte, expires uint64) bool {
+	digest := sha256.Sum256(msg)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, seen := m.requestProofs[digest]; seen || len(m.requestProofs) >= maxRequestProofs {
+		return false
+	}
+	m.requestProofs[digest] = expires
+	return true
+}
+
 func (m *master) authorizeRegister(msg []byte, id string, hostKey []byte) (registerAuth, status, bool) {
-	info, ok := verifyAuth(msg, registerSize, m.cfg.accessKey, m.cfg.accountPub)
+	credential := msg
+	if len(m.cfg.accountPub) > 0 {
+		const accountRegisterSize = registerSize + authHeaderSize + deviceCertSize
+		if len(msg) != accountRegisterSize+registerProofSize {
+			return registerAuth{}, statusUnauthorized, false
+		}
+		credential = msg[:accountRegisterSize]
+	}
+	info, ok := verifyAuth(credential, registerSize, m.cfg.accessKey, m.cfg.accountPub)
 	if !ok {
 		return registerAuth{}, statusUnauthorized, false
 	}
@@ -262,10 +289,24 @@ func (m *master) authorizeRegister(msg []byte, id string, hostKey []byte) (regis
 			cert.issuedAt > nowSec()+authTimestampSkewSec || cert.notAfter <= cert.issuedAt || cert.notAfter < nowSec() {
 			return registerAuth{}, statusUnauthorized, false
 		}
+		now := nowSec()
+		if info.timestamp < now-registerProofSkew || info.timestamp > now+registerProofSkew {
+			return registerAuth{}, statusUnauthorized, false
+		}
+		unsigned := msg[:len(msg)-ed25519.SignatureSize]
+		if !ed25519.Verify(ed25519.PublicKey(hostKey), unsigned, msg[len(unsigned):]) {
+			return registerAuth{}, statusUnauthorized, false
+		}
+		if !m.rememberRequest(unsigned, info.timestamp+registerProofSkew) {
+			return registerAuth{}, statusDiscard, false
+		}
 		return registerAuth{account: true, tenantID: cert.tenantID, maxBitrate: cert.maxBitrate}, statusOK, true
 	}
 	if m.cfg.accessKey != "" && info.mode != authAccessKey {
 		return registerAuth{}, statusUnauthorized, false
+	}
+	if info.mode == authAccessKey && !m.rememberRequest(msg, info.timestamp+authTimestampSkewSec) {
+		return registerAuth{}, statusDiscard, false
 	}
 	return registerAuth{}, statusOK, true
 }
@@ -288,6 +329,9 @@ func (m *master) authorizeLookup(msg []byte, id string) (registerAuth, status, b
 	}
 	if m.cfg.accessKey != "" && info.mode != authAccessKey {
 		return registerAuth{}, statusUnauthorized, false
+	}
+	if info.mode == authAccessKey && !m.rememberRequest(msg, info.timestamp+authTimestampSkewSec) {
+		return registerAuth{}, statusDiscard, false
 	}
 	return registerAuth{}, statusOK, true
 }
@@ -331,6 +375,9 @@ func (m *master) handleUDPRegister(data []byte, from *net.UDPAddr) {
 	hostKey := data[5+idSize : 5+idSize+identityKeySize]
 	auth, st, ok := m.authorizeRegister(data, id, hostKey)
 	if !ok {
+		if st == statusDiscard {
+			return
+		}
 		m.sendUDP(m.udpConn, writeRegisterAck(st), from)
 		log.Printf("udp registration rejected: id %s from %s", id, from)
 		return
@@ -376,6 +423,9 @@ func (m *master) handleUDPLookup(data []byte, from *net.UDPAddr) {
 	}
 	id := string(data[5 : 5+idSize])
 	if _, st, ok := m.authorizeLookup(data, id); !ok {
+		if st == statusDiscard {
+			return
+		}
 		m.sendUDP(m.udpConn, writeLookupReply(st), from)
 		log.Printf("udp lookup rejected: id %s from %s", id, from)
 		return
@@ -606,6 +656,9 @@ func (m *master) handleTCPRegister(peer *tcpConn, st *tcpConnState, data []byte)
 	hostKey := data[5+idSize : 5+idSize+identityKeySize]
 	auth, code, ok := m.authorizeRegister(data, id, hostKey)
 	if !ok {
+		if code == statusDiscard {
+			return
+		}
 		_ = peer.writeRecord(writeRegisterAck(code))
 		return
 	}
@@ -653,6 +706,9 @@ func (m *master) handleTCPLookup(peer *tcpConn, data []byte) {
 	}
 	id := string(data[5 : 5+idSize])
 	if _, code, ok := m.authorizeLookup(data, id); !ok {
+		if code == statusDiscard {
+			return
+		}
 		_ = peer.writeRecord(writeLookupReply(code))
 		return
 	}
@@ -755,6 +811,11 @@ func (m *master) runTCP(listener *net.TCPListener) {
 func (m *master) sweep() {
 	now := time.Now()
 	m.mu.Lock()
+	for digest, expires := range m.requestProofs {
+		if expires < uint64(now.Unix()) {
+			delete(m.requestProofs, digest)
+		}
+	}
 	for id, reg := range m.hostsUDP {
 		if now.Sub(reg.lastSeen) > registrationTTL {
 			delete(m.hostsUDP, id)

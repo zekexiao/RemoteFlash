@@ -81,7 +81,7 @@ func TestAccessKeyAuth(t *testing.T) {
 	key := testHostKey()
 	base := writeRegister("123456789", key)
 	msg := appendAccessKeyAuth(base, len(base), "deployment-secret", nowSec())
-	if len(msg) != registerSize+authHeaderSize+accessKeyMACSize {
+	if len(msg) != registerSize+authHeaderSize+accessKeyNonceSize+accessKeyMACSize {
 		t.Fatalf("auth size = %d", len(msg))
 	}
 	info, ok := verifyAuth(msg, registerSize, "deployment-secret", nil)

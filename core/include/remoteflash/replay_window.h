@@ -10,6 +10,8 @@ namespace remoteflash {
 // ordinary UDP reordering.
 class ReplayWindow {
 public:
+    bool wouldAdvance(uint64_t seq) const { return !initialized_ || seq > maxSeq_; }
+
     bool accept(uint64_t seq) {
         if (!initialized_) {
             initialized_ = true;
