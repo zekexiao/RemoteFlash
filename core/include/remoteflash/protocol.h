@@ -680,15 +680,19 @@ inline void write(ByteWriter& w, const Nack& m) {
     w.putBytes(m.bitmap);
 }
 
-// The returned bitmap span refers into the reader's buffer.
+// The returned bitmap span refers into the reader's buffer. Malformed lengths
+// fail the reader like every other fixed-record parser instead of yielding an
+// empty Nack that the caller silently ignores.
 inline Nack readNack(ByteReader& r) {
     Nack m;
     m.frameId = r.get<uint32_t>();
     m.fragCount = r.get<uint16_t>();
     const size_t bytes = (static_cast<size_t>(m.fragCount) + 7) / 8;
     const auto rest = r.rest();
-    if (rest.size() < bytes || bytes == 0 || bytes > kMaxNackBitmapBytes)
+    if (bytes == 0 || bytes > kMaxNackBitmapBytes || rest.size() != bytes) {
+        r.fail();
         return {};
+    }
     m.bitmap = rest.first(bytes);
     return m;
 }

@@ -59,6 +59,8 @@ struct HostPath {
     bool sessionUsedTemp = false;
     int trialsLeft = 0;
     uint64_t handshakeStartedUs = 0;
+    uint64_t lastPrincipalSwapUs = 0;
+    uint64_t lastSwapLogUs = 0;
 
     uint8_t bindToken[remoteflash::relay::kTokenSize] = {};
     uint8_t bindMac[remoteflash::relay::kRelayTokenMacSize] = {};
@@ -88,6 +90,14 @@ struct PendingApp {
 constexpr size_t kPendingAppMax = 64;
 constexpr size_t kPendingAppBytesMax = 256 * 1024;
 constexpr uint64_t kPendingAppAgeUs = 5'000'000;
+
+// A plaintext Hello carries no proof of its source, so replacing an
+// authenticated client principal on a path needs both silence and a throttle.
+// The interval gives a real client a full window to finish the handshake that
+// just reset the path; without it, a spoofed Hello every two seconds could
+// keep resetting the keys and starve the legitimate re-handshake forever.
+constexpr uint64_t kPrincipalSwapSilenceUs = 2'000'000;
+constexpr uint64_t kPrincipalSwapIntervalUs = 10'000'000;
 
 // Every v3 host adapter supports all defined capabilities; local policy is
 // carried by Allow, which starts fully enabled except that the controlling
@@ -151,6 +161,7 @@ private:
     bool activatePath(HostPath& p, const SessionOpenMsg& request);
     void updateHelloMeta(HostPath& p, const Hello& h);
     void processHello(HostPath& p, const Endpoint* from, const Hello& h);
+    bool allowPrincipalSwap(HostPath& p, uint64_t now);
     void queuePasteResult(uint64_t seq, PasteStatus status);
     PasteStatus doPaste(uint64_t clock);
     void applyPendingMove();
@@ -430,6 +441,21 @@ void HostNetwork::updateHelloMeta(HostPath& p, const Hello& h) {
         state.keyRequested = true;
 }
 
+bool HostNetwork::allowPrincipalSwap(HostPath& p, uint64_t now) {
+    if (now - p.lastPrincipalSwapUs < kPrincipalSwapIntervalUs) {
+        // Log at most every five seconds: the source is unauthenticated, so a
+        // spammer must not turn this into a log amplification channel.
+        if (now - p.lastSwapLogUs >= 5'000'000) {
+            p.lastSwapLogUs = now;
+            remoteflash::log::warn("path %llu: client re-handshake with a new key throttled\n",
+                                   static_cast<unsigned long long>(p.id));
+        }
+        return false;
+    }
+    p.lastPrincipalSwapUs = now;
+    return true;
+}
+
 void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h) {
     const uint64_t now = nowUs();
     // A Hello is plaintext, so its source address is unauthenticated. Only let
@@ -480,7 +506,9 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         }
         // A live encrypted path is never replaced by a plaintext key
         // change; a quiet path may re-handshake after the auth timeout.
-        if (now - p.lastValidUs < 2'000'000)
+        if (now - p.lastValidUs < kPrincipalSwapSilenceUs)
+            return;
+        if (!allowPrincipalSwap(p, now))
             return;
         resetPathKeys(p);
         if (p.active) {
@@ -488,7 +516,9 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
             state.encrypted = false;
         }
     } else if (p.haveKeys && p.clientPublic != h.publicKey) {
-        if (now - p.handshakeStartedUs < 2'000'000)
+        if (now - p.handshakeStartedUs < kPrincipalSwapSilenceUs)
+            return;
+        if (!allowPrincipalSwap(p, now))
             return;
         resetPathKeys(p);
     }
@@ -963,7 +993,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
     }
     case ControlType::Nack: {
         const Nack nack = readNack(r);
-        if (nack.fragCount != 0 && &p == activePath && p.kind == HostPath::Kind::Udp) {
+        if (r.ok() && &p == activePath && p.kind == HostPath::Kind::Udp) {
             VideoSink sink;
             sink.udp = p.udp;
             store.retransmit(nack.frameId, nack.fragCount, nack.bitmap, sink, sock, session, videoSeq, p.ch.keys.tx);
@@ -1056,7 +1086,7 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
         // A re-handshake after the client dropped its keys arrives as a
         // plaintext Hello; accept it only once the old ciphertext path is
         // clearly dead, so stray traffic cannot reset a live session.
-        if (p.ch.encrypted && now - p.lastValidUs >= 2'000'000 && plaintextHello())
+        if (p.ch.encrypted && now - p.lastValidUs >= kPrincipalSwapSilenceUs && plaintextHello())
             return;
         if (!p.handshakeEstablished) {
             --p.trialsLeft;

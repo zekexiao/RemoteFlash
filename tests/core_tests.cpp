@@ -722,6 +722,62 @@ static void testReliableRxBounds() {
     CHECK(rx.ackMask(44) == 3);
 }
 
+static void testReliableRxIncomingCap() {
+    ReliableRx rx;
+    const std::vector<uint8_t> full(kReliableFragPayload, 9);
+    const std::vector<uint8_t> tail(10, 10);
+    for (uint32_t i = 0; i < kReliableMaxIncoming; ++i) {
+        CHECK(!rx.onChunk(100 + i, 0, 2, full, 0));
+        CHECK(rx.ackMask(100 + i) == 1);
+    }
+    // A new id at the cap is refused instead of reserving another message
+    // buffer; its ack mask stays empty so the sender retries.
+    CHECK(!rx.onChunk(999, 0, 2, full, 0));
+    CHECK(rx.ackMask(999) == 0);
+    // The refusal is not permanent: sweeping the stalled entries frees room.
+    rx.sweep(11'000'000);
+    CHECK(!rx.onChunk(999, 0, 2, full, 11'000'000));
+    const auto done = rx.onChunk(999, 1, 2, tail, 11'000'000);
+    CHECK(done.has_value());
+    CHECK(done && done->size() == kReliableFragPayload + tail.size());
+}
+
+static void testNackParsing() {
+    Nack in;
+    in.frameId = 0x01020304;
+    in.fragCount = 10;  // two bitmap bytes
+    const uint8_t bits[2] = {0xAA, 0x03};
+    in.bitmap = {bits, sizeof(bits)};
+    uint8_t buf[64];
+    ByteWriter w(buf);
+    write(w, in);
+    CHECK(w.ok() && w.size() == 1 + 4 + 2 + 2);
+    ByteReader r({buf, w.size()});
+    CHECK(r.get<uint8_t>() == static_cast<uint8_t>(ControlType::Nack));
+    const Nack out = readNack(r);
+    CHECK(r.ok());
+    CHECK(out.frameId == in.frameId && out.fragCount == in.fragCount);
+    CHECK(out.bitmap.size() == 2 && out.bitmap[0] == 0xAA && out.bitmap[1] == 0x03);
+
+    // A bitmap shorter than fragCount needs fails the reader instead of
+    // yielding an empty Nack that the caller silently ignores.
+    ByteReader shortBitmap({buf, w.size() - 1});
+    shortBitmap.get<uint8_t>();
+    readNack(shortBitmap);
+    CHECK(!shortBitmap.ok());
+
+    // fragCount 0 has no bitmap on the wire and is malformed too.
+    uint8_t zero[8];
+    ByteWriter wz(zero);
+    wz.put(static_cast<uint8_t>(ControlType::Nack));
+    wz.put<uint32_t>(1);
+    wz.put<uint16_t>(0);
+    ByteReader rz({zero, wz.size()});
+    rz.get<uint8_t>();
+    readNack(rz);
+    CHECK(!rz.ok());
+}
+
 static void testIdentitySignVerify() {
     uint8_t pk[32], sk[64];
     CHECK(generateIdentityKeyPair(pk, sk));
@@ -1750,6 +1806,8 @@ int main() {
     testReliableCaps();
     testReliableTcpBackpressureRetry();
     testReliableRxBounds();
+    testReliableRxIncomingCap();
+    testNackParsing();
     testIdentitySignVerify();
     testNatProbeClassification();
     testKeyReplySignatureRoundTrip();

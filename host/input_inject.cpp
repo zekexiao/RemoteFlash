@@ -33,11 +33,13 @@ uint32_t keyId(const HidScanMap& m) {
 void moveAbsolute(uint16_t x, uint16_t y, const RECT& mon) {
     const LONG vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
     const LONG vw = GetSystemMetrics(SM_CXVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    const LONG mw = mon.right - mon.left, mh = mon.bottom - mon.top;
+    const LONG mw = std::max<LONG>(0, mon.right - mon.left), mh = std::max<LONG>(0, mon.bottom - mon.top);
     const LONG px = mon.left + static_cast<LONG>(static_cast<int64_t>(x) * mw / 65535);
     const LONG py = mon.top + static_cast<LONG>(static_cast<int64_t>(y) * mh / 65535);
-    const LONG ax = static_cast<LONG>((static_cast<int64_t>(px) - vx) * 65535 / (vw - 1));
-    const LONG ay = static_cast<LONG>((static_cast<int64_t>(py) - vy) * 65535 / (vh - 1));
+    // A one-pixel virtual screen makes (vw - 1) zero; keep the absolute
+    // coordinate space non-degenerate instead of dividing by zero.
+    const LONG ax = static_cast<LONG>((static_cast<int64_t>(px) - vx) * 65535 / std::max<LONG>(1, vw - 1));
+    const LONG ay = static_cast<LONG>((static_cast<int64_t>(py) - vy) * 65535 / std::max<LONG>(1, vh - 1));
     INPUT in{};
     in.type = INPUT_MOUSE;
     in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
@@ -209,8 +211,18 @@ void injectReleaseAllHeld() {
 void injectPasteShortcut() {
     static const HidScanMap ctrl{0xE0, 0x1D, 0};
     static const HidScanMap v{0x19, 0x2F, 0};
-    keyEvent(ctrl, true);
-    keyEvent(v, true);
-    keyEvent(v, false);
-    keyEvent(ctrl, false);
+    // Synthesize only the transitions the user is not already holding. An
+    // unconditional Ctrl-up would release a Ctrl the user still has down and
+    // leave g_heldKeys tracking it as held, so the real key-up would be a
+    // duplicate release and the next injected Ctrl would think it is held.
+    const bool ctrlHeld = g_heldKeys.contains(keyId(ctrl));
+    const bool vHeld = g_heldKeys.contains(keyId(v));
+    if (!ctrlHeld)
+        keyEvent(ctrl, true);
+    if (!vHeld) {
+        keyEvent(v, true);
+        keyEvent(v, false);
+    }
+    if (!ctrlHeld)
+        keyEvent(ctrl, false);
 }

@@ -26,6 +26,11 @@ namespace remoteflash {
 inline constexpr size_t kReliableFragPayload = 960;  // chunk total stays within the 1024-byte control budget
 inline constexpr size_t kReliableMaxFrags = 64;
 inline constexpr size_t kReliableMaxMessage = kReliableFragPayload * kReliableMaxFrags;  // 61440
+// Hard ceiling on half-received messages. ReliableTx already keeps at most 8
+// in flight; the extra headroom absorbs duplicates and an epoch overlap after
+// a reset. Without a cap, one authenticated peer could pin 60 KiB per chosen
+// message id until the sweep timer reclaims it.
+inline constexpr size_t kReliableMaxIncoming = 16;
 
 // Sender side. queue() fragments a message; poll() emits fragments that are
 // due (initial burst, then retransmissions of whatever the acks still miss);
@@ -149,7 +154,16 @@ public:
         if (doneMasks_.count(messageId))
             return std::nullopt;  // duplicate of an already delivered message; the ack still goes out
 
-        auto& inc = incoming_[messageId];
+        auto it = incoming_.find(messageId);
+        if (it == incoming_.end()) {
+            // Refuse new ids at the cap rather than evicting an in-progress
+            // message. The sender retransmits, and sweep() frees the stalled
+            // entries once they age out.
+            if (incoming_.size() >= kReliableMaxIncoming)
+                return std::nullopt;
+            it = incoming_.emplace(messageId, Incoming{}).first;
+        }
+        Incoming& inc = it->second;
         if (inc.fragCount == 0) {
             inc.fragCount = fragCount;
             inc.buf.resize(static_cast<size_t>(fragCount) * kReliableFragPayload);
