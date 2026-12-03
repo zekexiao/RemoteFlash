@@ -1,5 +1,6 @@
 #include "account_client.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -334,10 +335,14 @@ bool AccountClient::hasDevice(const QString& deviceId) const {
 
 QString AccountClient::ticketFor(const QString& deviceId) {
     if (!signedIn_ || token_.isEmpty() || deviceId.size() != static_cast<int>(remoteflash::relay::kIdSize)) {
+        // Signing out must end sessions that depend on this credential, not
+        // look like a transient network error.
+        ticketFailureStatus_ = 401;
         return {};
     }
     const Response r = request("POST", QStringLiteral("/v1/devices/%1/ticket").arg(deviceId), {}, token_);
     if (r.status != 200 || !r.json.contains(QStringLiteral("ticket"))) {
+        ticketFailureStatus_ = r.status;
         setStatus(errorText(r.json, r.status));
         if (r.status == 401) {
             token_.clear();
@@ -346,19 +351,37 @@ QString AccountClient::ticketFor(const QString& deviceId) {
         }
         return {};
     }
+    ticketFailureStatus_ = 0;
     const QByteArray ticket = QByteArray::fromBase64(r.json.value(QStringLiteral("ticket")).toString().toLatin1());
     if (ticket.size() != static_cast<int>(remoteflash::relay::kSessionTicketSize)) {
         setStatus(QStringLiteral("账号服务器返回的会话票据无效"));
+        ticketFailureStatus_ = 500;  // treat a malformed reply as transient
         return {};
+    }
+    // expires_at drives how often the session launcher refreshes the file.
+    int ttl = ticketTtlSecs_ > 0 ? ticketTtlSecs_ : 3600;
+    if (r.json.contains(QStringLiteral("expires_at"))) {
+        const qint64 expiresAt = static_cast<qint64>(r.json.value(QStringLiteral("expires_at")).toDouble());
+        const qint64 remaining = expiresAt - QDateTime::currentSecsSinceEpoch();
+        if (remaining > 0)
+            ttl = static_cast<int>(std::clamp<qint64>(remaining, 60, 7 * 24 * 3600));
+    }
+    if (ttl != ticketTtlSecs_) {
+        ticketTtlSecs_ = ttl;
+        emit ticketTtlSecsChanged();
     }
     const QString path = QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
                              .filePath(QStringLiteral("remoteflash-ticket-%1.bin").arg(deviceId));
+    // Write in place rather than replacing the file: the session process polls
+    // it, and a rename can fail while that reader holds the file open on
+    // Windows. The session rejects any read that is not exactly one ticket, so
+    // a torn write is ignored instead of used.
     QFile out(path);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(ticket) != ticket.size()) {
         setStatus(QStringLiteral("无法写入会话票据"));
         return {};
     }
-    out.write(ticket);
+    out.close();
     return path;
 }
 

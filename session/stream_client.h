@@ -126,7 +126,24 @@ public:
     // before start; an account ticket takes precedence.
     void setRelayCredential(std::string relayKey, std::vector<uint8_t> accountTicket) {
         relayKey_ = std::move(relayKey);
-        accountTicket_ = std::move(accountTicket);
+        setAccountTicket(std::move(accountTicket));
+    }
+    // Replaces the signed ticket used by later rendezvous lookups. Thread-safe:
+    // the platform refreshes it while the session runs so a reconnect after the
+    // original hour-long ticket expired still works.
+    void setAccountTicket(std::vector<uint8_t> ticket) {
+        std::lock_guard lk(ticketMutex_);
+        accountTicket_ = std::move(ticket);
+    }
+    std::vector<uint8_t> accountTicketSnapshot() const {
+        std::lock_guard lk(ticketMutex_);
+        return accountTicket_;
+    }
+    // Ticket file the control center rewrites on refresh. The session reloads
+    // it before/while rendezvousing; an empty path uses the in-memory ticket.
+    void setAccountTicketFile(std::string path) {
+        std::lock_guard lk(ticketMutex_);
+        accountTicketPath_ = std::move(path);
     }
     void stop();
 
@@ -224,6 +241,10 @@ private:
     // runs the actual networking (same pattern as the host).
     class NetSession;
     void netLoop();
+    // Reads accountTicketPath_ (when set) into accountTicket_. Called at start
+    // and periodically by the net loop; a missing or empty file leaves the
+    // current ticket alone, so a truncated write never wipes a valid one.
+    bool loadAccountTicketFile();
 
     // More than this many frames waiting for the decoder means we are falling
     // behind: drop them all and resync on a key frame instead of adding delay.
@@ -239,7 +260,9 @@ private:
     std::string relaySpec_;
     std::string password_;
     std::string relayKey_;
+    mutable std::mutex ticketMutex_;
     std::vector<uint8_t> accountTicket_;
+    std::string accountTicketPath_;
     std::string stateDir_;
     std::thread net_;
     std::atomic<bool> run_{false};

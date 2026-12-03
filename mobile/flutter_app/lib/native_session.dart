@@ -6,11 +6,14 @@
 import 'dart:async';
 import 'dart:ffi' as ffi;
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:ffi/ffi.dart' as pkgffi;
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+import 'account_client.dart';
 
 final ffi.DynamicLibrary _lib = ffi.DynamicLibrary.open(
   'libremoteflash_jni.so',
@@ -106,6 +109,16 @@ typedef _cState = ffi.Int32 Function(ffi.Pointer<ffi.Void>);
 typedef _dState = int Function(ffi.Pointer<ffi.Void>);
 typedef _cKeyReq = ffi.Void Function(ffi.Pointer<ffi.Void>);
 typedef _dKeyReq = void Function(ffi.Pointer<ffi.Void>);
+typedef _cSetTicket = ffi.Void Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Void>,
+  ffi.Int32,
+);
+typedef _dSetTicket = void Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Void>,
+  int,
+);
 
 final _setStateDir = _lib.lookupFunction<_cStateDir, _dStateDir>(
   'rf_set_state_dir',
@@ -133,6 +146,9 @@ final _requestKeyFrame = _lib.lookupFunction<_cKeyReq, _dKeyReq>(
 );
 final _networkChanged = _lib.lookupFunction<_cKeyReq, _dKeyReq>(
   'rf_network_changed',
+);
+final _setAccountTicket = _lib.lookupFunction<_cSetTicket, _dSetTicket>(
+  'rf_set_account_ticket',
 );
 
 // rf_start blocks on getaddrinfo, so it must not run on the UI isolate.
@@ -245,6 +261,7 @@ class SessionController extends ChangeNotifier {
 
   ffi.Pointer<ffi.Void> _h = ffi.nullptr;
   Timer? _poll;
+  Timer? _ticketTimer;
   ffi.Pointer<ffi.Int64>? _statsBuf;
   Future<void>? _stopping;
   int _generation = 0;
@@ -253,6 +270,17 @@ class SessionController extends ChangeNotifier {
   String? _lastClip;
   int _qualityBitrate = 0;
   int _qualityFps = 0;
+
+  /// True when the account server definitively refused a ticket refresh
+  /// (disabled account, deleted device, signed-out session). The UI uses it to
+  /// explain why the session ended.
+  bool accountRevoked = false;
+  VoidCallback? onAccountRevoked;
+  // Non-empty while this session's ticket came from the account server. The
+  // UI uses it to end the session on logout or an account switch.
+  bool accountSession = false;
+  String _accountTokenUsed = '';
+  String get accountTokenUsed => _accountTokenUsed;
 
   bool get active => _h != ffi.nullptr;
 
@@ -264,8 +292,14 @@ class SessionController extends ChangeNotifier {
     String relayKey,
     Uint8List? accountTicket,
     String id,
-    bool forceRelay,
-  ) async {
+    bool forceRelay, {
+    String accountServer = '',
+    String accountToken = '',
+    int accountTicketTtlSecs = 0,
+  }) async {
+    accountRevoked = false;
+    accountSession = false;
+    _accountTokenUsed = '';
     final stopped = stop();
     final generation = _generation;
     await stopped;
@@ -303,6 +337,12 @@ class SessionController extends ChangeNotifier {
       _h = ffi.Pointer<ffi.Void>.fromAddress(address);
       textureId = idTexture;
       address = null;
+      _startTicketRefresh(
+        accountServer,
+        accountToken,
+        id,
+        accountTicketTtlSecs,
+      );
     } on PlatformException {
       return false;
     } finally {
@@ -365,6 +405,8 @@ class SessionController extends ChangeNotifier {
     _h = ffi.nullptr;
     _poll?.cancel();
     _poll = null;
+    _ticketTimer?.cancel();
+    _ticketTimer = null;
     final buf = _statsBuf;
     _statsBuf = null;
     if (buf != null) pkgffi.calloc.free(buf);
@@ -392,6 +434,72 @@ class SessionController extends ChangeNotifier {
     }();
     _stopping = fut;
     return fut;
+  }
+
+  void _startTicketRefresh(
+    String server,
+    String token,
+    String deviceId,
+    int ttlSecs,
+  ) {
+    _ticketTimer?.cancel();
+    _ticketTimer = null;
+    if (server.isEmpty || token.isEmpty || deviceId.isEmpty) return;
+    accountSession = true;
+    _accountTokenUsed = token;
+    _scheduleTicketRefresh(server, token, deviceId, ttlSecs);
+  }
+
+  void _scheduleTicketRefresh(
+    String server,
+    String token,
+    String deviceId,
+    int ttlSecs,
+  ) {
+    // Refresh at a third of the lifetime, at most every five minutes and no
+    // more often than every 15 seconds. A missing expires_at falls back to the
+    // server's default one-hour ticket.
+    final ttl = ttlSecs > 0 ? ttlSecs : 3600;
+    final delay = math.min(300, math.max(15, ttl ~/ 3));
+    _ticketTimer = Timer(Duration(seconds: delay), () async {
+      if (!active) return;
+      try {
+        final ticket = await AccountApi.ticket(server, token, deviceId);
+        if (!active) return;
+        _applyAccountTicket(ticket.bytes);
+        _scheduleTicketRefresh(
+          server,
+          token,
+          deviceId,
+          ticket.ttlSecs > 0 ? ticket.ttlSecs : 3600,
+        );
+      } on AccountException catch (e) {
+        if (!active) return;
+        if (e.status == 401 || e.status == 403 || e.status == 404) {
+          // Definitively refused: disabled account, deleted device or an
+          // invalidated login. End the established session instead of letting
+          // it keep running.
+          accountRevoked = true;
+          _ticketTimer = null;
+          final callback = onAccountRevoked;
+          await stop();
+          callback?.call();
+        } else {
+          // Network error or server hiccup: keep the session and retry soon.
+          _scheduleTicketRefresh(server, token, deviceId, 180);
+        }
+      }
+    });
+  }
+
+  void _applyAccountTicket(Uint8List ticket) {
+    final p = pkgffi.malloc.allocate<ffi.Uint8>(ticket.length);
+    try {
+      p.asTypedList(ticket.length).setAll(0, ticket);
+      _setAccountTicket(_h, p.cast<ffi.Void>(), ticket.length);
+    } finally {
+      pkgffi.malloc.free(p);
+    }
   }
 
   double _lastX = 0.5;

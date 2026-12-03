@@ -187,6 +187,7 @@ private:
     bool forcedSwitchDone = false;
 
     uint64_t firstLookupUs = 0;
+    uint64_t lastTicketCheckUs = 0;  // account ticket file poll
     uint64_t udpLookupSentUs = 0;  // 0: first lookup goes out immediately
     uint64_t udpPairedAtUs = 0;
     bool tcpRaceTriggered = false;
@@ -1165,7 +1166,7 @@ void StreamClient::NetSession::startTcpLookup() {
     std::shared_ptr<TcpConn> conn = job->conn;
     const std::string id = client.deviceId_;
     const std::string relayKey = client.relayKey_;
-    const std::vector<uint8_t> accountTicket = client.accountTicket_;
+    const std::vector<uint8_t> accountTicket = client.accountTicketSnapshot();
     const bool ok = job->conn->start(
         masterTcp,
         [jobWeak, conn, id, relayKey, accountTicket] {
@@ -1433,6 +1434,14 @@ void StreamClient::NetSession::pumpReliable(Candidate& c, uint64_t now) {
 void StreamClient::NetSession::housekeeping() {
     const uint64_t now = nowUs();
 
+    // The control center rewrites the ticket file before it expires; pick the
+    // new bytes up for later lookups. Cheap enough to poll every 10 s, which
+    // keeps the session ahead of a server configured with a short ticket TTL.
+    if (now - lastTicketCheckUs >= 10'000'000) {
+        lastTicketCheckUs = now;
+        client.loadAccountTicketFile();
+    }
+
     if (const uint64_t gen = client.netChangeGeneration_.load(); gen != netChangeSeen) {
         netChangeSeen = gen;
         netSuspectUntilUs = now + 4'000'000;
@@ -1485,9 +1494,9 @@ void StreamClient::NetSession::housekeeping() {
         if (expired || stalePair) {
             uint8_t msg[256];
             size_t sz = remoteflash::relay::writeLookupId(msg, client.deviceId_.c_str());
-            if (!client.accountTicket_.empty())
-                sz = remoteflash::relay::appendAccountAuth(msg, sz, client.accountTicket_.data(),
-                                                           client.accountTicket_.size());
+            const std::vector<uint8_t> ticket = client.accountTicketSnapshot();
+            if (!ticket.empty())
+                sz = remoteflash::relay::appendAccountAuth(msg, sz, ticket.data(), ticket.size());
             else if (!client.relayKey_.empty())
                 sz = remoteflash::relay::appendAccessKeyAuth(msg, sz, client.relayKey_);
             client.sock_.send(masterUdp, {msg, sz});

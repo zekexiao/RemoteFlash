@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -43,5 +44,27 @@ void main() {
       ),
     );
     expect(paths, ['/v1/devices']);
+  });
+
+  test('ticket reports the lifetime the session refreshes against', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final ticket = base64Encode(List<int>.filled(144, 7));
+    server.listen((request) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        '{"ticket":"$ticket","expires_at":${now + 90}}',
+      );
+      await request.response.close();
+    });
+
+    final result = await AccountApi.ticket(
+      'http://127.0.0.1:${server.port}',
+      'test-token',
+      '123456789',
+    );
+    expect(result.bytes.length, 144);
+    expect(result.ttlSecs, inInclusiveRange(80, 90));
   });
 }

@@ -4,11 +4,15 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QPointer>
 #include <QProcess>
+#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
 #include <algorithm>
 
+#include "account_client.h"
 #include "child_job.h"
 #include "remoteflash/log.h"
 
@@ -24,6 +28,10 @@ class SessionLauncher : public QAbstractListModel {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    // Account control plane used to refresh the ticket of sessions that were
+    // launched with one. Sessions close when a refresh proves the account or
+    // device is no longer authorized.
+    Q_PROPERTY(AccountClient* accountClient READ accountClient WRITE setAccountClient NOTIFY accountChanged)
 
 public:
     enum Roles { TargetRole = Qt::UserRole + 1, KeyRole };
@@ -34,8 +42,13 @@ public:
         // Detach the removal handlers first: a process exiting during teardown
         // would otherwise fire finished(), which mutates sessions_ out from
         // under the loops below.
-        for (auto& s : sessions_)
+        for (auto& s : sessions_) {
             s.process->disconnect(this);
+            delete s.ticketTimer;  // stop refresh callbacks before teardown
+            s.ticketTimer = nullptr;
+            if (!s.ownedTicketPath.isEmpty())
+                QFile::remove(s.ownedTicketPath);
+        }
         closeAll();
         QElapsedTimer timer;
         timer.start();
@@ -55,6 +68,14 @@ public:
 
     int rowCount(const QModelIndex& = {}) const override { return static_cast<int>(sessions_.size()); }
 
+    AccountClient* accountClient() const { return account_; }
+    void setAccountClient(AccountClient* account) {
+        if (account_ == account)
+            return;
+        account_ = account;
+        emit accountChanged();
+    }
+
     QVariant data(const QModelIndex& index, int role) const override {
         if (!index.isValid() || index.row() >= sessions_.size())
             return {};
@@ -72,9 +93,12 @@ public:
 
     // Spawns the session process, or raises the existing window if this target
     // is already connected. Returns true when a new process was started.
+    // `refreshTicket` marks a session whose ticket this control center can
+    // renew with the signed-in account. Sessions launched from a CLI-supplied
+    // ticket file are not refreshed (the file may belong to another account).
     Q_INVOKABLE bool launch(const QString& target, const QString& host, int port, const QString& password,
                             const QString& relay, const QString& relayKey, const QString& accountTicket,
-                            const QString& deviceId, bool forceRelay) {
+                            const QString& deviceId, bool forceRelay, bool refreshTicket) {
         const QString skey = (!deviceId.isEmpty() ? QStringLiteral("id:") : QStringLiteral("ip:")) + target;
         for (int i = 0; i < sessions_.size(); ++i) {
             if (sessions_[i].skey == skey) {
@@ -105,9 +129,14 @@ public:
 
         const int row = static_cast<int>(sessions_.size());
         beginInsertRows({}, row, row);
-        sessions_.append({process, target, skey, nullptr, false, 0});
+        sessions_.append(
+            {process, target, skey, nullptr, false, 0, deviceId, nullptr, refreshTicket ? accountTicket : QString()});
         endInsertRows();
         emit countChanged();
+        // Only account-ticket sessions can be re-authorized; access-key and
+        // direct sessions have no account to refresh or revoke.
+        if (refreshTicket && account_ && !accountTicket.isEmpty() && !deviceId.isEmpty())
+            startTicketRefresh(process, deviceId);
 
         connect(process, &QProcess::started, this, [this, process, password] {
             if (!remoteflash::assignToKillOnCloseJob(process->processId()))
@@ -168,6 +197,7 @@ signals:
     void launchFailed(QString target, QString reason);
     void sessionConnected(QString skey);
     void sessionEnded(QString skey, int durationSecs);
+    void accountChanged();
 
 private:
     struct Session {
@@ -177,7 +207,65 @@ private:
         void* hwnd;
         bool connected;
         qint64 connectedAtMs;
+        QString deviceId;      // non-empty when the session uses an account ticket
+        QTimer* ticketTimer;
+        QString ownedTicketPath;  // ticket file created here; removed on exit
     };
+
+    // Refreshes the signed ticket before it expires and closes the window when
+    // the account server refuses: a disabled account, a deleted device or a
+    // signed-out control center must not keep an established session alive.
+    void startTicketRefresh(QProcess* process, const QString& deviceId) {
+        auto* timer = new QTimer(process);  // dies with the session process object
+        timer->setTimerType(Qt::VeryCoarseTimer);
+        timer->setInterval(ticketRefreshIntervalMs());
+        // ticketFor() runs a nested event loop, so the process (and its row)
+        // can disappear while the refresh is in flight. Track it with a
+        // QPointer and re-find the row after every call.
+        const QPointer<QProcess> guard(process);
+        connect(timer, &QTimer::timeout, this, [this, guard, deviceId] {
+            QProcess* proc = guard.data();
+            int row = proc ? indexOf(proc) : -1;
+            if (row < 0)
+                return;
+            const QString path = account_ ? account_->ticketFor(deviceId) : QString();
+            row = proc ? indexOf(proc) : -1;
+            if (row < 0)
+                return;
+            if (path.isEmpty()) {
+                const int status = account_ ? account_->ticketFailureStatus() : 0;
+                if (status == 401 || status == 403 || status == 404) {
+                    // Disabled account, deleted/revoked device or a signed-out
+                    // control center: end the established session too.
+                    remoteflash::log::warn("control: account revoked for %s (%d), closing session\n",
+                                           deviceId.toStdString().c_str(), status);
+                    closeAt(row);
+                } else {
+                    // Transient network/server error: the current ticket may
+                    // still be valid, so keep the session and retry soon.
+                    remoteflash::log::info("control: account ticket refresh failed for %s (%d), retrying\n",
+                                           deviceId.toStdString().c_str(), status);
+                    if (sessions_[row].ticketTimer)
+                        sessions_[row].ticketTimer->setInterval(60 * 1000);
+                }
+                return;
+            }
+            if (sessions_[row].ticketTimer)
+                sessions_[row].ticketTimer->setInterval(ticketRefreshIntervalMs());
+        });
+        if (const int row = indexOf(process); row >= 0)
+            sessions_[row].ticketTimer = timer;
+        timer->start();
+    }
+
+    int ticketRefreshIntervalMs() const {
+        // Refresh at a third of the lifetime (the server's --ticket-ttl) and at
+        // least every five minutes, which also bounds how long a disabled
+        // account keeps an established session. The floor keeps a tiny
+        // configured TTL from spinning.
+        const int ttl = account_ && account_->ticketTtlSecs() > 0 ? account_->ticketTtlSecs() : 3600;
+        return std::clamp(ttl / 3, 15, 300) * 1000;
+    }
 
     int indexOf(QProcess* process) const {
         for (int i = 0; i < sessions_.size(); ++i)
@@ -218,6 +306,9 @@ private:
 
     void removeProcess(QProcess* process, int row) {
         if (row >= 0) {
+            // Never leave a usable signed ticket behind after the window ends.
+            if (!sessions_[row].ownedTicketPath.isEmpty())
+                QFile::remove(sessions_[row].ownedTicketPath);
             beginRemoveRows({}, row, row);
             sessions_.removeAt(row);
             endRemoveRows();
@@ -257,4 +348,5 @@ private:
 #endif
 
     QList<Session> sessions_;
+    QPointer<AccountClient> account_;
 };

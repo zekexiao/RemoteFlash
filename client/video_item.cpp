@@ -670,18 +670,11 @@ void VideoItem::restart() {
     }
     if ((host_.isEmpty() && remoteId_.isEmpty()) || port_ <= 0 || port_ > 65535 || password_.isEmpty())
         return;
-    std::vector<uint8_t> accountTicket;
-    if (!accountTicketPath_.isEmpty()) {
-        QFile ticketFile(accountTicketPath_);
-        if (!ticketFile.open(QIODevice::ReadOnly)) {
-            remoteflash::log::error("client: cannot read account ticket %s\n",
-                                    accountTicketPath_.toStdString().c_str());
-            return;
-        }
-        const QByteArray bytes = ticketFile.readAll();
-        accountTicket.assign(bytes.begin(), bytes.end());
-    }
-    client_->setRelayCredential(relayKey_.toStdString(), std::move(accountTicket));
+    // The ticket file is owned by the control center, which rewrites it before
+    // the ticket expires. The session reloads it at start and periodically, so
+    // a long session can reconnect without an expired credential.
+    client_->setRelayCredential(relayKey_.toStdString(), {});
+    client_->setAccountTicketFile(accountTicketPath_.toStdString());
     // Runs on the decode thread; update() must be called on the GUI thread.
     const auto onFrame = [this] { QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection); };
     if (client_->start(host_.toStdString(), static_cast<uint16_t>(port_), password_.toStdString(), relay_.toStdString(),

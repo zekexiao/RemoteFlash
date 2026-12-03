@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 
 #include "remoteflash/log.h"
 #include "remoteflash/crypto.h"
@@ -56,6 +58,18 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     stats.activated = false;
     stats.overTcp = false;
     effectiveAllow_ = 0;
+    loadAccountTicketFile();
+    if (accountTicketSnapshot().empty()) {
+        std::string ticketPath;
+        {
+            std::lock_guard lk(ticketMutex_);
+            ticketPath = accountTicketPath_;
+        }
+        if (!ticketPath.empty()) {
+            remoteflash::log::error("client: cannot read account ticket %s\n", ticketPath.c_str());
+            return false;
+        }
+    }
     run_ = true;
     net_ = std::thread(&StreamClient::netLoop, this);
     return true;
@@ -63,6 +77,25 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
 
 void StreamClient::setStateDir(std::string dir) {
     stateDir_ = std::move(dir);
+}
+
+bool StreamClient::loadAccountTicketFile() {
+    std::string path;
+    {
+        std::lock_guard lk(ticketMutex_);
+        path = accountTicketPath_;
+    }
+    if (path.empty())
+        return false;
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return false;
+    std::vector<uint8_t> ticket((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    // A truncated write is not a ticket: never replace a valid one with it.
+    if (ticket.size() != relay::kSessionTicketSize)
+        return false;
+    setAccountTicket(std::move(ticket));
+    return true;
 }
 
 void StreamClient::stop() {

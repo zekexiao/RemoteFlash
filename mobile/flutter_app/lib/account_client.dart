@@ -92,7 +92,9 @@ class AccountApi {
     return list.whereType<Map<String, dynamic>>().toList();
   }
 
-  static Future<Uint8List> ticket(
+  /// Fetches a signed session ticket and the remaining lifetime reported by
+  /// the server, so a long session can refresh before it expires.
+  static Future<({Uint8List bytes, int ttlSecs})> ticket(
     String server,
     String token,
     String deviceId,
@@ -106,7 +108,10 @@ class AccountApi {
     );
     final b64 = json['ticket'] as String? ?? '';
     if (b64.isEmpty) throw const AccountException('账号服务器没有返回会话票据');
-    return base64Decode(b64);
+    final expiresAt = (json['expires_at'] as num?)?.toInt() ?? 0;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final ttl = expiresAt > now ? expiresAt - now : 0;
+    return (bytes: base64Decode(b64), ttlSecs: ttl);
   }
 }
 

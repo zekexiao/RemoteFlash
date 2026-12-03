@@ -49,12 +49,34 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _controller.onAccountRevoked = () =>
+        _handleAccountRevoked('账号已停用或设备已删除，远控会话已结束');
+    widget.settings.addListener(_onSettingsChanged);
   }
 
   @override
   void dispose() {
+    _controller.onAccountRevoked = null;
+    widget.settings.removeListener(_onSettingsChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onSettingsChanged() {
+    // Logging out or switching accounts must not leave the previous account's
+    // session running with a token that is no longer shown in the UI.
+    if (!_inSession || !_controller.accountSession) return;
+    if (widget.settings.accountToken != _controller.accountTokenUsed) {
+      _handleAccountRevoked('账号已退出或切换，远控会话已结束');
+    }
+  }
+
+  void _handleAccountRevoked(String message) {
+    if (!mounted || !_inSession) return;
+    _closeSession();
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -219,13 +241,16 @@ class _HomeTabState extends State<HomeTab> {
     final isId = RegExp(r'^\d{9}$').hasMatch(target);
     final s = widget.settings;
     Uint8List? accountTicket;
+    var accountTicketTtl = 0;
     if (isId && s.accountServer.isNotEmpty && s.accountToken.isNotEmpty) {
       try {
-        accountTicket = await AccountApi.ticket(
+        final ticket = await AccountApi.ticket(
           s.accountServer,
           s.accountToken,
           target,
         );
+        accountTicket = ticket.bytes;
+        accountTicketTtl = ticket.ttlSecs;
       } on AccountException catch (e) {
         if (!mounted) return;
         setState(() {
@@ -244,6 +269,9 @@ class _HomeTabState extends State<HomeTab> {
       accountTicket,
       isId ? target : '',
       s.forceRelay,
+      accountServer: s.accountServer,
+      accountToken: s.accountToken,
+      accountTicketTtlSecs: accountTicketTtl,
     );
     if (!mounted) return;
     if (!ok) {

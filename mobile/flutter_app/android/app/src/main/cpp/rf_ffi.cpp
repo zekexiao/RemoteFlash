@@ -72,6 +72,18 @@ __attribute__((visibility("default"))) int rf_start(void* h, const char* host, i
     return ok ? 1 : 0;
 }
 
+// Replaces the signed control-plane ticket used by later rendezvous lookups.
+// The UI refreshes it before expires_at so a session that reconnects after the
+// original ticket expired is not rejected.
+__attribute__((visibility("default"))) void rf_set_account_ticket(void* h, const void* account_ticket,
+                                                                  int account_ticket_len) {
+    auto s = acquireSession(h);
+    if (!s || !account_ticket || account_ticket_len <= 0)
+        return;
+    const auto* bytes = static_cast<const uint8_t*>(account_ticket);
+    s->client.setAccountTicket(std::vector<uint8_t>(bytes, bytes + account_ticket_len));
+}
+
 __attribute__((visibility("default"))) void rf_stop(void* h) {
     if (auto s = acquireSession(h)) {
         s->stopDecode();

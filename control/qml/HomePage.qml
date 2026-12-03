@@ -86,6 +86,7 @@ Item {
 
     SessionLauncher {
         id: sessions
+        accountClient: account
 
         onSessionConnected: function(skey) {
             const pending = home.pendingConnects[skey];
@@ -140,7 +141,7 @@ Item {
         }
         sessions.launch(target, isId ? "" : target, persisted.savedClientPort, password,
                         persisted.savedRelay, persisted.relayKey(), ticket, isId ? target : "",
-                        persisted.savedForceRelay);
+                        persisted.savedForceRelay, ticket !== "");
     }
 
     // CLI autoconnect path: same launch, but with the values given on the
@@ -149,7 +150,7 @@ Item {
         const target = id.length > 0 ? id : host;
         const skey = (id.length > 0 ? "id:" : "ip:") + target;
         pendingConnects[skey] = { target: target, password: password, isId: id.length > 0 };
-        sessions.launch(target, host, port, password, relay, relayKey, accountTicket, id, forceRelay);
+        sessions.launch(target, host, port, password, relay, relayKey, accountTicket, id, forceRelay, false);
     }
 
     function navigateTo(target) {

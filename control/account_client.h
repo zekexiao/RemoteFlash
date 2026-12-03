@@ -19,6 +19,9 @@ class AccountClient : public QObject {
     Q_PROPERTY(QVariantList devices READ devices NOTIFY devicesChanged)
     Q_PROPERTY(QString accountDeviceId READ accountDeviceId NOTIFY accountDeviceIdChanged)
     Q_PROPERTY(QString certPath READ certPath NOTIFY certPathChanged)
+    // Lifetime of the last issued ticket, from the server's expires_at. The
+    // session launcher uses it to refresh before the credential expires.
+    Q_PROPERTY(int ticketTtlSecs READ ticketTtlSecs NOTIFY ticketTtlSecsChanged)
 
 public:
     explicit AccountClient(QObject* parent = nullptr);
@@ -33,6 +36,11 @@ public:
     QVariantList devices() const { return devices_; }
     QString accountDeviceId() const { return accountDeviceId_; }
     QString certPath() const { return certPath_; }
+    int ticketTtlSecs() const { return ticketTtlSecs_; }
+    // HTTP status of the last ticketFor failure (0 = transport error). The
+    // session launcher keeps a live session on a network blip but closes it on
+    // 401/403/404, which mean the credential is definitively refused.
+    int ticketFailureStatus() const { return ticketFailureStatus_; }
 
     Q_INVOKABLE void login(const QString& server, const QString& email, const QString& password);
     Q_INVOKABLE void logout();
@@ -54,6 +62,7 @@ signals:
     void devicesChanged();
     void accountDeviceIdChanged();
     void certPathChanged();
+    void ticketTtlSecsChanged();
 
 private:
     struct Response {
@@ -83,4 +92,6 @@ private:
     QVariantList devices_;
     QString accountDeviceId_;
     QString certPath_;
+    int ticketTtlSecs_ = 0;
+    int ticketFailureStatus_ = 0;
 };
