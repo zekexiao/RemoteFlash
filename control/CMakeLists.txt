@@ -48,13 +48,27 @@ qt_add_qml_module(remoteflash
   NO_CACHEGEN
   QML_FILES
     qml/Main.qml
+    qml/ControlCenter.qml
+    qml/TitleBar.qml
     qml/HomePage.qml
     qml/Sidebar.qml
     qml/HomeView.qml
+    qml/ShareCard.qml
+    qml/ConnectCard.qml
+    qml/RecentConnectionRow.qml
     qml/DevicesView.qml
     qml/DeviceRow.qml
+    qml/DeviceEditDialog.qml
+    qml/GroupNameDialog.qml
+    qml/GroupMenu.qml
+    qml/DeviceDeletePopup.qml
     qml/GroupChip.qml
     qml/SettingsView.qml
+    qml/SettingsSection.qml
+    qml/ShareSettingsSection.qml
+    qml/ConnectSettingsSection.qml
+    qml/AccountSettingsSection.qml
+    qml/LogSettingsSection.qml
     qml/TitleButton.qml
     qml/IconButton.qml
     qml/FormRow.qml
@@ -76,10 +90,12 @@ qt_add_qml_module(remoteflash
     service_link.h service_link.cpp
     elevation.h elevation.cpp
     elevated_start.h elevated_start.cpp
-    log_manager.h
-    device_model.h
-    relay_probe.h
-    session_launcher.h
+    single_instance.h single_instance.cpp
+    close_to_tray_filter.h close_to_tray_filter.cpp
+    log_manager.h log_manager.cpp
+    device_model.h device_model.cpp
+    relay_probe.h relay_probe.cpp
+    session_launcher.h session_launcher.cpp
     ${CMAKE_SOURCE_DIR}/shared/child_job.h
     ${CMAKE_SOURCE_DIR}/shared/secret_store.h
     ${CMAKE_SOURCE_DIR}/shared/service_protocol.h

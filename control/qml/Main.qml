@@ -58,85 +58,15 @@ Window {
                                 initialAccountTicket, initialId, initialForceRelay);
     }
 
-    // ---- custom titlebar ----
-    Rectangle {
+    TitleBar {
         id: titleBar
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 44
-        color: "#ffffff"
+        window: root
+        agent: windowAgent
+        titleText: root.title
         z: 10
-
-        Component.onCompleted: windowAgent.setTitleBar(titleBar)
-
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 1
-            color: Geist.line
-        }
-
-        Image {
-            id: iconItem
-            anchors.left: parent.left
-            anchors.leftMargin: 14
-            anchors.verticalCenter: parent.verticalCenter
-            width: 20
-            height: 20
-            source: "qrc:/icons/appicon.png"
-            fillMode: Image.PreserveAspectFit
-            Component.onCompleted: windowAgent.setSystemButton(WindowAgent.WindowIcon, iconItem)
-        }
-
-        Text {
-            anchors.left: iconItem.right
-            anchors.leftMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.title
-            color: Geist.ink
-            font.pixelSize: 13
-            font.weight: Font.DemiBold
-        }
-
-        Row {
-            anchors.top: parent.top
-            anchors.right: parent.right
-            height: parent.height
-            spacing: 0
-
-            TitleButton {
-                id: minButton
-                height: parent.height
-                kind: "minimize"
-                onClicked: root.showMinimized()
-                Component.onCompleted: windowAgent.setSystemButton(WindowAgent.Minimize, minButton)
-            }
-
-            TitleButton {
-                id: maxButton
-                height: parent.height
-                kind: root.visibility === Window.Maximized ? "restore" : "maximize"
-                onClicked: {
-                    if (root.visibility === Window.Maximized)
-                        root.showNormal();
-                    else
-                        root.showMaximized();
-                }
-                Component.onCompleted: windowAgent.setSystemButton(WindowAgent.Maximize, maxButton)
-            }
-
-            TitleButton {
-                id: closeButton
-                height: parent.height
-                kind: "close"
-                hoverColor: "#e81123"
-                hoverTextColor: "#ffffff"
-                onClicked: root.close()
-                Component.onCompleted: windowAgent.setSystemButton(WindowAgent.Close, closeButton)
-            }
-        }
     }
 
     // ---- content ----
@@ -146,9 +76,14 @@ Window {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
 
+        ControlCenter {
+            id: control
+        }
+
         HomePage {
             id: homePage
             anchors.fill: parent
+            control: control
             initialHost: root.initialHost
             initialPort: root.initialPort
             initialPassword: root.initialPassword
