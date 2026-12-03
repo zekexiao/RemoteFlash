@@ -185,6 +185,13 @@ def main() -> int:
         status, body = request(admin + "/v1/admin/users", header=auth)
         assert not any(d["device_id"] == ID.decode() for d in body["devices"]), body
 
+        # A deleted device's certificate is rejected even though its signature
+        # still verifies: the master consults the account revocation cutoff.
+        host = socket.create_connection(("127.0.0.1", master_port), timeout=5)
+        host.sendall(frame(identity.registration(base, cert)))
+        assert read_record(host)[5] == 4, "deleted device certificate accepted"
+        host.close()
+
         # The audit trail records login blocks and admin mutations, and is
         # protected by the same admin key.
         status, body = request(admin + "/api/audit", header=auth)

@@ -199,6 +199,137 @@ func TestAccountLifecycle(t *testing.T) {
 	}
 }
 
+func TestAccountRevocation(t *testing.T) {
+	svc := newTestAccountService(t)
+	owner, _, err := svc.signup("revoke@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostKey := testHostKey()
+	code, err := svc.createEnrollment(owner.ID, "revoked pc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := svc.claim(code, hostKey, "223456789")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := base64.StdEncoding.DecodeString(claim.Cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certInfo, ok := decodeDeviceCert(cert)
+	if !ok {
+		t.Fatal("cannot decode device certificate")
+	}
+	ticketResult, err := svc.ticketFor(owner.ID, claim.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticketBytes, err := base64.StdEncoding.DecodeString(ticketResult["ticket"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket, ok := decodeSessionTicket(ticketBytes)
+	if !ok {
+		t.Fatal("cannot decode session ticket")
+	}
+	if svc.revokedCert(certInfo.deviceID, certInfo.tenantID[:], certInfo.issuedAt) {
+		t.Fatal("fresh certificate reported revoked")
+	}
+	if svc.revokedTicket(ticket.deviceID, ticket.userID[:], ticket.tenantID[:], ticket.issuedAt) {
+		t.Fatal("fresh ticket reported revoked")
+	}
+
+	// Deleting the device invalidates the certificate and every ticket that
+	// was issued for it before the deletion.
+	if err := svc.deleteDevice(claim.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.revokedCert(certInfo.deviceID, certInfo.tenantID[:], certInfo.issuedAt) {
+		t.Fatal("deleted device certificate still accepted")
+	}
+	if !svc.revokedTicket(ticket.deviceID, ticket.userID[:], ticket.tenantID[:], ticket.issuedAt) {
+		t.Fatal("ticket for a deleted device still accepted")
+	}
+
+	// Re-claiming the same id issues fresh credentials. A cutoff covers the
+	// whole second of the change (wire timestamps are seconds), so a
+	// credential minted in that same second may transiently report revoked;
+	// anything issued after the cutoff second is accepted.
+	code, err = svc.createEnrollment(owner.ID, "reclaimed pc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err = svc.claim(code, hostKey, claim.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err = base64.StdEncoding.DecodeString(claim.Cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certInfo, ok = decodeDeviceCert(cert)
+	if !ok {
+		t.Fatal("cannot decode reclaimed certificate")
+	}
+	later := uint64(accountNow() + 2)
+	if svc.revokedCert(certInfo.deviceID, certInfo.tenantID[:], later) {
+		t.Fatal("device revocation is permanent instead of a cutoff")
+	}
+
+	ticketResult, err = svc.ticketFor(owner.ID, claim.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticketBytes, err = base64.StdEncoding.DecodeString(ticketResult["ticket"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket, ok = decodeSessionTicket(ticketBytes)
+	if !ok {
+		t.Fatal("cannot decode reclaimed ticket")
+	}
+
+	// Disabling the account invalidates outstanding tenant credentials and
+	// blocks new enrolments, claims, refreshes and tickets.
+	if err := svc.setStatus(owner.ID, "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.revokedCert(certInfo.deviceID, certInfo.tenantID[:], certInfo.issuedAt) {
+		t.Fatal("certificate of a disabled account still accepted")
+	}
+	if !svc.revokedTicket(ticket.deviceID, ticket.userID[:], ticket.tenantID[:], ticket.issuedAt) {
+		t.Fatal("ticket of a disabled account still accepted")
+	}
+	code, err = svc.createEnrollment(owner.ID, "blocked pc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.claim(code, hostKey, ""); err == nil {
+		t.Fatal("claim accepted for a disabled account")
+	}
+	if _, err := svc.refreshCert(claim.DeviceID, claim.RefreshToken, hostKey); err == nil {
+		t.Fatal("certificate refresh accepted for a disabled account")
+	}
+	if _, err := svc.ticketFor(owner.ID, claim.DeviceID); err == nil {
+		t.Fatal("ticket issued for a disabled account")
+	}
+
+	// Re-enabling allows credentials issued after the cutoff but does not
+	// resurrect the ones revoked above.
+	if err := svc.setStatus(owner.ID, "active"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ticketFor(owner.ID, claim.DeviceID); err != nil {
+		t.Fatalf("ticket after re-enable: %v", err)
+	}
+	later = uint64(accountNow() + 2)
+	if svc.revokedTicket(ticket.deviceID, ticket.userID[:], ticket.tenantID[:], later) {
+		t.Fatal("future ticket still revoked after re-enable")
+	}
+}
+
 func TestAccountHTTP(t *testing.T) {
 	svc := newTestAccountService(t)
 	m := &master{cfg: config{adminKey: "test-admin"}, account: svc}

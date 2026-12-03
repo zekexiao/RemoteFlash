@@ -210,6 +210,16 @@ def main() -> int:
         assert offer[4] == PAIROFFER and offer[5:21] == relay_token and offer[21:53] == token_mac, offer.hex()
         assert len(offer) == 59, len(offer)
 
+        # Disabling the account revokes tickets issued before the change, so a
+        # signed ticket can no longer be replayed for a new lookup.
+        post(base + "/v1/admin/users/" + claim["user_id"] + "/status",
+             {"status": "disabled"}, admin="test-admin")
+        probe = socket.create_connection(("127.0.0.1", master_port), timeout=5)
+        probe.sendall(frame(MAGIC + bytes([LOOKUP]) + ID + account_auth(ticket)))
+        revoked = read_record(probe)
+        assert revoked[:5] == MAGIC + bytes([REPLY]) and revoked[5] == 4, revoked.hex()
+        probe.close()
+
         # Forwarder rejects a Bind without the master's token MAC.
         bad_bind = socket.create_connection(("127.0.0.1", forwarder_port), timeout=5)
         bad_bind.sendall(frame(MAGIC + bytes([BIND]) + relay_token))

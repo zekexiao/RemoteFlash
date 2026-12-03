@@ -47,8 +47,10 @@ by the Windows and Android clients: `/v1/signup`, `/v1/login`, `/v1/enrollments`
 `/v1/claim`, `/v1/devices`, `/v1/devices/{id}/ticket`, `/v1/devices/{id}/share`,
 `/v1/devices/refresh`, `/v1/me` and `/v1/logout`. Repeated login failures are
 throttled in-process per email and per source address (429 with
-`Retry-After`). Put it behind an HTTPS reverse proxy in production; the data
-plane never calls these endpoints.
+`Retry-After`). Deleting a device or disabling an account records a revocation
+cutoff, and the master rejects certificates/tickets issued before it. Put the
+listener behind an HTTPS reverse proxy in production; the data plane never
+calls these endpoints.
 
 If `--admin-addr` is not loopback, `--admin-key` is mandatory. Keep it on
 loopback in production and use an SSH tunnel or an authenticated reverse proxy.

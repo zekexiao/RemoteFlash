@@ -109,15 +109,26 @@ type accountData struct {
 	Enrollments map[string]*accountEnrollment `json:"enrollments"`
 	// Keyed by deviceID + "/" + userID.
 	Shares map[string]string `json:"shares"`
+	// Revocation cutoffs (unix seconds). Signed certificates and tickets are
+	// offline-verifiable, so the relay cannot learn about a deleted device or
+	// a disabled account any other way: anything issued before the cutoff is
+	// rejected even though its signature still verifies. Older entries are
+	// pruned once every certificate they cover has expired.
+	RevokedDevices map[string]int64 `json:"revoked_devices"`
+	RevokedTenants map[string]int64 `json:"revoked_tenants"`
+	RevokedUsers   map[string]int64 `json:"revoked_users"`
 }
 
 func newAccountData() accountData {
 	return accountData{
-		Users:       map[string]*accountUser{},
-		Sessions:    map[string]*accountSession{},
-		Devices:     map[string]*accountDevice{},
-		Enrollments: map[string]*accountEnrollment{},
-		Shares:      map[string]string{},
+		Users:          map[string]*accountUser{},
+		Sessions:       map[string]*accountSession{},
+		Devices:        map[string]*accountDevice{},
+		Enrollments:    map[string]*accountEnrollment{},
+		Shares:         map[string]string{},
+		RevokedDevices: map[string]int64{},
+		RevokedTenants: map[string]int64{},
+		RevokedUsers:   map[string]int64{},
 	}
 }
 
@@ -136,6 +147,15 @@ func (d *accountData) ensureMaps() {
 	}
 	if d.Shares == nil {
 		d.Shares = map[string]string{}
+	}
+	if d.RevokedDevices == nil {
+		d.RevokedDevices = map[string]int64{}
+	}
+	if d.RevokedTenants == nil {
+		d.RevokedTenants = map[string]int64{}
+	}
+	if d.RevokedUsers == nil {
+		d.RevokedUsers = map[string]int64{}
 	}
 }
 
@@ -203,6 +223,18 @@ func newAccountService(dir string, ticketTTL int) (*accountService, error) {
 	return svc, nil
 }
 
+// prune drops expired sessions and enrollments plus revocation cutoffs whose
+// credentials have all expired. Called periodically by the master sweeper.
+func (s *accountService) prune() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pruneLocked() {
+		if err := s.saveLocked(); err != nil {
+			log.Printf("cannot prune account data: %v", err)
+		}
+	}
+}
+
 func (s *accountService) pruneLocked() bool {
 	now := accountNow()
 	changed := false
@@ -215,6 +247,15 @@ func (s *accountService) pruneLocked() bool {
 	for hash, enrollment := range s.data.Enrollments {
 		if enrollment.ExpiresAt <= now {
 			delete(s.data.Enrollments, hash)
+			changed = true
+		}
+	}
+	// A deleted device only needs its cutoff until the longest-lived
+	// certificate issued before it has expired.
+	revokedBefore := now - accountDeviceCertTTL - 3600
+	for deviceID, revokedAt := range s.data.RevokedDevices {
+		if revokedAt < revokedBefore {
+			delete(s.data.RevokedDevices, deviceID)
 			changed = true
 		}
 	}
@@ -560,6 +601,10 @@ func (s *accountService) claim(code string, hostKey []byte, wantedID string) (ac
 		s.mu.Unlock()
 		return accountClaim{}, accountErr(400, "bad_code", "注册码无效或已过期")
 	}
+	if user.Status != "active" {
+		s.mu.Unlock()
+		return accountClaim{}, accountErr(403, "disabled", "账号已停用")
+	}
 	if s.countDevicesLocked(user.ID) >= accountMaxDevices(user.Plan) {
 		s.mu.Unlock()
 		return accountClaim{}, accountErr(402, "device_limit", "当前套餐的设备数已用完")
@@ -629,6 +674,10 @@ func (s *accountService) refreshCert(deviceID, refresh string, hostKey []byte) (
 		s.mu.Unlock()
 		return nil, accountErr(401, "bad_device_credential", "设备凭据无效")
 	}
+	if user.Status != "active" {
+		s.mu.Unlock()
+		return nil, accountErr(403, "disabled", "账号已停用")
+	}
 	device.LastSeen = accountNow()
 	tenant := append([]byte(nil), user.TenantID...)
 	plan := user.Plan
@@ -654,6 +703,44 @@ type accountDeviceView struct {
 }
 
 func shareKey(deviceID, userID string) string { return deviceID + "/" + userID }
+
+// ticketUserKey is the truncated SHA-256 of the account id that makeTicket
+// writes into the wire format. Revocation cutoffs use the same 16-byte key so
+// the relay can match a ticket without knowing the account table.
+func ticketUserKey(userID string) string {
+	digest := sha256.Sum256([]byte(userID))
+	return hex.EncodeToString(digest[:16])
+}
+
+func revokedBeforeCutoff(cutoffs map[string]int64, key string, issuedAt uint64) bool {
+	cutoff, ok := cutoffs[key]
+	return ok && issuedAt < uint64(cutoff)
+}
+
+// revokedCert reports whether a device certificate was invalidated by deleting
+// the device or by disabling the account that owns its tenant. The relay calls
+// this after signature and expiry checks; an external account issuer has no
+// local store, so revocation only applies to the built-in control plane.
+func (s *accountService) revokedCert(deviceID string, tenant []byte, issuedAt uint64) bool {
+	if deviceID == "" {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return revokedBeforeCutoff(s.data.RevokedDevices, deviceID, issuedAt) ||
+		revokedBeforeCutoff(s.data.RevokedTenants, hex.EncodeToString(tenant), issuedAt)
+}
+
+func (s *accountService) revokedTicket(deviceID string, userID, tenant []byte, issuedAt uint64) bool {
+	if deviceID == "" {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return revokedBeforeCutoff(s.data.RevokedDevices, deviceID, issuedAt) ||
+		revokedBeforeCutoff(s.data.RevokedUsers, hex.EncodeToString(userID), issuedAt) ||
+		revokedBeforeCutoff(s.data.RevokedTenants, hex.EncodeToString(tenant), issuedAt)
+}
 
 func (s *accountService) devicesFor(userID string) []accountDeviceView {
 	s.mu.Lock()
@@ -703,6 +790,10 @@ func (s *accountService) ticketFor(userID, deviceID string) (map[string]any, err
 	if !ok {
 		s.mu.Unlock()
 		return nil, accountErr(404, "not_found", "设备不存在")
+	}
+	if owner.Status != "active" {
+		s.mu.Unlock()
+		return nil, accountErr(403, "disabled", "设备所属账号已停用")
 	}
 	tenant := append([]byte(nil), owner.TenantID...)
 	bitrate := accountMaxBitrate(owner.Plan)
@@ -765,6 +856,16 @@ func (s *accountService) setStatus(userID, status string) error {
 	}
 	user.Status = status
 	if status != "active" {
+		// The +1 covers credentials issued in the same second as the change;
+		// timestamps on the wire have one-second resolution. New credentials
+		// issued after the cutoff second keep working, so re-enabling does not
+		// resurrect the old ones but does allow fresh ones.
+		cutoff := accountNow() + 1
+		// The tenant cutoff covers the account's own devices and tickets for
+		// them (including shared access); the user cutoff covers tickets
+		// issued to this user on somebody else's device.
+		s.data.RevokedTenants[hex.EncodeToString(user.TenantID)] = cutoff
+		s.data.RevokedUsers[ticketUserKey(userID)] = cutoff
 		for hash, session := range s.data.Sessions {
 			if session.UserID == userID {
 				delete(s.data.Sessions, hash)
@@ -780,6 +881,7 @@ func (s *accountService) deleteDevice(deviceID string) error {
 	if _, ok := s.data.Devices[deviceID]; !ok {
 		return accountErr(404, "not_found", "设备不存在")
 	}
+	s.data.RevokedDevices[deviceID] = accountNow() + 1
 	delete(s.data.Devices, deviceID)
 	prefix := deviceID + "/"
 	for key := range s.data.Shares {

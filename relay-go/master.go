@@ -291,6 +291,9 @@ func (m *master) authorizeRegister(msg []byte, id string, hostKey []byte) (regis
 			cert.issuedAt > nowSec()+authTimestampSkewSec || cert.notAfter <= cert.issuedAt || cert.notAfter < nowSec() {
 			return registerAuth{}, statusUnauthorized, false
 		}
+		if m.account != nil && m.account.revokedCert(cert.deviceID, cert.tenantID[:], cert.issuedAt) {
+			return registerAuth{}, statusUnauthorized, false
+		}
 		now := nowSec()
 		if info.timestamp < now-registerProofSkew || info.timestamp > now+registerProofSkew {
 			return registerAuth{}, statusUnauthorized, false
@@ -325,6 +328,10 @@ func (m *master) authorizeLookup(msg []byte, id string) (registerAuth, status, b
 		ticket, ok := decodeSessionTicket(info.payload)
 		if !ok || ticket.deviceID != id || ticket.issuedAt > nowSec()+authTimestampSkewSec ||
 			ticket.notAfter <= ticket.issuedAt || ticket.notAfter < nowSec() {
+			return registerAuth{}, statusUnauthorized, false
+		}
+		if m.account != nil &&
+			m.account.revokedTicket(ticket.deviceID, ticket.userID[:], ticket.tenantID[:], ticket.issuedAt) {
 			return registerAuth{}, statusUnauthorized, false
 		}
 		return registerAuth{account: true, tenantID: ticket.tenantID, maxBitrate: ticket.maxBitrate}, statusOK, true
@@ -855,8 +862,16 @@ func (m *master) sweep() {
 func (m *master) runSweeper() {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
+	lastPrune := time.Now()
 	for range ticker.C {
 		m.sweep()
+		// Expired sessions, enrollments and revocation cutoffs only need to
+		// leave the account table once a minute; the relay hot path never
+		// waits for that lock.
+		if m.account != nil && time.Since(lastPrune) >= time.Minute {
+			lastPrune = time.Now()
+			m.account.prune()
+		}
 	}
 }
 
