@@ -105,6 +105,8 @@ type master struct {
 	started       time.Time
 
 	account *accountService
+	audit   auditLog
+	logins  loginLimiter
 
 	udpConn   *net.UDPConn
 	probeConn *net.UDPConn

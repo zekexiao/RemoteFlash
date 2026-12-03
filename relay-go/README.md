@@ -35,6 +35,8 @@ Open `http://127.0.0.1:8081/` and enter `--admin-key`. The page is embedded from
 `admin.html` and stores the key only in `localStorage`. Relay API:
 
 - `GET /api/status` — uptime, counts, UDP/TCP hosts and forwarders.
+- `GET /api/audit` — newest security events first: logins, login blocks and
+  admin mutations.
 - `POST /api/forget-id` — `{ "id": "123456789" }`.
 - `GET /v1/admin/users`, `POST /v1/admin/users/{id}/plan|status`,
   `DELETE /v1/admin/devices/{id}`, `GET /v1/admin/stats` — account management,
@@ -43,8 +45,10 @@ Open `http://127.0.0.1:8081/` and enter `--admin-key`. The page is embedded from
 With `--account-dir`, the same listener also serves the public account API used
 by the Windows and Android clients: `/v1/signup`, `/v1/login`, `/v1/enrollments`,
 `/v1/claim`, `/v1/devices`, `/v1/devices/{id}/ticket`, `/v1/devices/{id}/share`,
-`/v1/devices/refresh`, `/v1/me` and `/v1/logout`. Put it behind an HTTPS reverse
-proxy in production; the data plane never calls these endpoints.
+`/v1/devices/refresh`, `/v1/me` and `/v1/logout`. Repeated login failures are
+throttled in-process per email and per source address (429 with
+`Retry-After`). Put it behind an HTTPS reverse proxy in production; the data
+plane never calls these endpoints.
 
 If `--admin-addr` is not loopback, `--admin-key` is mandatory. Keep it on
 loopback in production and use an SSH tunnel or an authenticated reverse proxy.

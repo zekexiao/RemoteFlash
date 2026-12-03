@@ -229,6 +229,7 @@ func TestAccountHTTP(t *testing.T) {
 	var signupBody struct {
 		Token string `json:"token"`
 		User  struct {
+			ID    string `json:"id"`
 			Email string `json:"email"`
 			Plan  string `json:"plan"`
 		} `json:"user"`
@@ -275,5 +276,43 @@ func TestAccountHTTP(t *testing.T) {
 	}
 	if rec := do("GET", "/v1/admin/users", "", "", "test-admin"); rec.Code != http.StatusOK {
 		t.Fatalf("admin users = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Five wrong passwords lock the email; the threshold attempt and the next
+	// one are 429 with Retry-After, and the event is audited.
+	for i := 0; i < loginEmailMaxFailures; i++ {
+		rec := do("POST", "/v1/login", `{"email":"http@example.com","password":"wrong-password"}`, "", "")
+		want := http.StatusUnauthorized
+		if i == loginEmailMaxFailures-1 {
+			want = http.StatusTooManyRequests
+		}
+		if rec.Code != want {
+			t.Fatalf("bad login %d = %d, want %d: %s", i, rec.Code, want, rec.Body.String())
+		}
+	}
+	rec := do("POST", "/v1/login", `{"email":"http@example.com","password":"password123"}`, "", "")
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("blocked login = %d, retry-after %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+
+	if rec := do("POST", "/v1/admin/users/"+signupBody.User.ID+"/plan", `{"plan":"pro"}`, "", "test-admin"); rec.Code != http.StatusOK {
+		t.Fatalf("admin plan = %d: %s", rec.Code, rec.Body.String())
+	}
+	events := m.audit.recent(0)
+	kinds := map[string]bool{}
+	for _, event := range events {
+		kinds[event.Kind] = true
+	}
+	if !kinds["signup"] || !kinds["login_fail"] || !kinds["login_blocked"] || !kinds["admin"] {
+		t.Fatalf("missing audit events: %+v", events)
+	}
+	foundPlan := false
+	for _, event := range events {
+		if event.Kind == "admin" && strings.Contains(event.Detail, "plan "+signupBody.User.ID+"=pro") {
+			foundPlan = true
+		}
+	}
+	if !foundPlan {
+		t.Fatalf("admin plan audit missing: %+v", events)
 	}
 }

@@ -168,7 +168,20 @@ func (m *master) startAdmin() (*http.Server, error) {
 			http.Error(w, "id is not bound", http.StatusNotFound)
 			return
 		}
+		m.audit.record(auditEvent{Kind: "admin", Actor: "admin", Detail: "forget-id " + req.ID,
+			Remote: requestHost(r)})
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/api/audit", func(w http.ResponseWriter, r *http.Request) {
+		if !m.adminAllowed(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"events": m.audit.recent(100)})
 	})
 	if m.account != nil {
 		mux.HandleFunc("/healthz", m.handleAccount)

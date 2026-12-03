@@ -66,6 +66,7 @@
     <button id="tab-overview" class="active" onclick="showTab('overview')">概览</button>
     <button id="tab-relay" onclick="showTab('relay')">中继</button>
     <button id="tab-accounts" onclick="showTab('accounts')">账号</button>
+    <button id="tab-audit" onclick="showTab('audit')">审计</button>
   </nav>
 
   <div id="view-overview">
@@ -116,6 +117,19 @@
       </table>
     </section>
   </div>
+
+  <div id="view-audit" style="display:none">
+    <section>
+      <h2>安全审计</h2>
+      <p class="muted" style="margin:0 0 12px">
+        最近 100 条登录、失败登录、封禁和管理员操作，仅保存在 master 内存中；关键事件同时写入进程日志。
+      </p>
+      <table>
+        <thead><tr><th>时间</th><th>类型</th><th>主体</th><th>详情</th><th>来源</th></tr></thead>
+        <tbody id="auditRows"></tbody>
+      </table>
+    </section>
+  </div>
 </main>
 <div id="toast" class="toast"></div>
 
@@ -139,11 +153,12 @@ function saveKey() {
 }
 function showTab(name) {
   currentTab = name;
-  for (const t of ['overview', 'relay', 'accounts']) {
+  for (const t of ['overview', 'relay', 'accounts', 'audit']) {
     document.getElementById('tab-' + t).classList.toggle('active', t === name);
     document.getElementById('view-' + t).style.display = t === name ? '' : 'none';
   }
   if (name === 'accounts') loadAccounts();
+  if (name === 'audit') loadAudit();
 }
 function toast(text) {
   const el = document.getElementById('toast');
@@ -295,16 +310,52 @@ async function deleteDevice(id) {
   } catch (error) { toast(error.message); }
 }
 
+async function loadAudit() {
+  try {
+    const data = await api('/api/audit');
+    renderAudit(data.events || []);
+  } catch (error) {
+    document.getElementById('auditRows').innerHTML =
+      `<tr><td colspan="5" class="bad">${esc(error.message)}</td></tr>`;
+  }
+}
+
+const auditKinds = {
+  login_ok: ['登录成功', 'ok'],
+  login_fail: ['登录失败', 'bad'],
+  login_blocked: ['登录封禁', 'bad'],
+  signup: ['注册', ''],
+  admin: ['管理员操作', '']
+};
+
+function renderAudit(events) {
+  const rows = events.map(event => {
+    const meta = auditKinds[event.kind] || [event.kind, ''];
+    const when = event.time ? new Date(event.time * 1000).toLocaleString() : '—';
+    return `<tr>
+      <td class="muted">${esc(when)}</td>
+      <td class="${meta[1]}">${esc(meta[0])}</td>
+      <td>${esc(event.actor)}</td>
+      <td>${esc(event.detail)}</td>
+      <td class="mono">${esc(event.remote)}</td>
+    </tr>`;
+  }).join('');
+  document.getElementById('auditRows').innerHTML = rows || '<tr><td colspan="5" class="empty">暂无事件</td></tr>';
+}
+
 function loadAll(showToast) {
   loadStatus().then(() => {
     if (currentTab === 'accounts') loadAccounts();
+    if (currentTab === 'audit') loadAudit();
     if (showToast) toast('已连接');
   });
 }
 
 loadStatus();
 setInterval(() => {
-  if (!document.hidden) loadStatus();
+  if (document.hidden) return;
+  loadStatus();
+  if (currentTab === 'audit') loadAudit();
 }, 5000);
 </script>
 </body>

@@ -422,8 +422,9 @@ func (s *accountService) login(email, password string) (accountUser, string, err
 	}
 	s.mu.Unlock()
 	if stored == nil {
-		// Keep the timing shape close to a real check; the reverse proxy is
-		// responsible for rate limiting.
+		// Keep the timing shape close to a real check. The HTTP handler
+		// throttles repeated failures by email and source address; direct
+		// service callers (tests) bypass that limiter.
 		pbkdf2SHA256([]byte("xxxxxxxx"), make([]byte, 16), accountDefaultIterations, 32)
 		return accountUser{}, "", accountErr(401, "bad_credentials", "邮箱或密码错误")
 	}
@@ -998,6 +999,8 @@ func (m *master) handleAccount(w http.ResponseWriter, r *http.Request) {
 			m.writeAccountError(w, err)
 			return
 		}
+		m.audit.record(auditEvent{Kind: "signup", Actor: user.Email, Detail: "account created",
+			Remote: requestHost(r)})
 		writeJSON(w, http.StatusCreated, map[string]any{"token": token, "user": publicAccountUser(user)})
 		return
 	case path == "/v1/login":
@@ -1010,11 +1013,39 @@ func (m *master) handleAccount(w http.ResponseWriter, r *http.Request) {
 			m.writeAccountError(w, err)
 			return
 		}
-		user, token, err := m.account.login(jsonString(body, "email"), jsonString(body, "password"))
+		email := strings.ToLower(strings.TrimSpace(jsonString(body, "email")))
+		remote := requestHost(r)
+		now := time.Now()
+		if wait := m.logins.retryAfter(email, remote, now); wait > 0 {
+			w.Header().Set("Retry-After", retryAfterHeader(wait))
+			m.audit.add(auditEvent{Kind: "login_blocked", Actor: email, Detail: "attempt while blocked",
+				Remote: remote})
+			m.writeAccountError(w, accountErr(429, "rate_limited", "尝试过于频繁，请稍后再试"))
+			return
+		}
+		user, token, err := m.account.login(email, jsonString(body, "password"))
 		if err != nil {
+			var api *accountError
+			badPassword := errors.As(err, &api) && api.status == http.StatusUnauthorized
+			detail := "rejected"
+			if api != nil {
+				detail = api.code
+			}
+			if badPassword {
+				if wait := m.logins.failure(email, remote, now); wait > 0 {
+					w.Header().Set("Retry-After", retryAfterHeader(wait))
+					m.audit.record(auditEvent{Kind: "login_blocked", Actor: email, Detail: "too many failures",
+						Remote: remote})
+					m.writeAccountError(w, accountErr(429, "rate_limited", "尝试过于频繁，请稍后再试"))
+					return
+				}
+			}
+			m.audit.add(auditEvent{Kind: "login_fail", Actor: email, Detail: detail, Remote: remote})
 			m.writeAccountError(w, err)
 			return
 		}
+		m.logins.success(email)
+		m.audit.record(auditEvent{Kind: "login_ok", Actor: user.Email, Detail: "session issued", Remote: remote})
 		writeJSON(w, http.StatusOK, map[string]any{"token": token, "user": publicAccountUser(user)})
 		return
 	case path == "/v1/logout":
@@ -1197,11 +1228,16 @@ func (m *master) handleAccount(w http.ResponseWriter, r *http.Request) {
 				m.writeAccountError(w, err)
 				return
 			}
+			detail := ""
 			switch parts[1] {
 			case "plan":
-				err = m.account.setPlan(parts[0], jsonString(body, "plan"))
+				plan := jsonString(body, "plan")
+				err = m.account.setPlan(parts[0], plan)
+				detail = "plan " + parts[0] + "=" + plan
 			case "status":
-				err = m.account.setStatus(parts[0], jsonString(body, "status"))
+				status := jsonString(body, "status")
+				err = m.account.setStatus(parts[0], status)
+				detail = "status " + parts[0] + "=" + status
 			default:
 				http.NotFound(w, r)
 				return
@@ -1210,6 +1246,7 @@ func (m *master) handleAccount(w http.ResponseWriter, r *http.Request) {
 				m.writeAccountError(w, err)
 				return
 			}
+			m.audit.record(auditEvent{Kind: "admin", Actor: "admin", Detail: detail, Remote: requestHost(r)})
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 			return
 		}
@@ -1225,6 +1262,8 @@ func (m *master) handleAccount(w http.ResponseWriter, r *http.Request) {
 				m.writeAccountError(w, err)
 				return
 			}
+			m.audit.record(auditEvent{Kind: "admin", Actor: "admin", Detail: "delete-device " + deviceID,
+				Remote: requestHost(r)})
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 			return
 		}

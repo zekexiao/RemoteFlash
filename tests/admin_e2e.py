@@ -165,6 +165,16 @@ def main() -> int:
         assert status == 200, status
         status, body = request(admin + "/v1/admin/users", header=auth)
         assert next(u for u in body["users"] if u["id"] == user_id)["plan"] == "pro", body
+
+        # Wrong passwords are throttled by the master, not left to a proxy.
+        for _ in range(5):
+            status, _ = request(admin + "/v1/login", "POST",
+                                {"email": email, "password": "wrong-password"})
+        assert status == 429, status
+        status, _ = request(admin + "/v1/login", "POST",
+                            {"email": email, "password": "password123"})
+        assert status == 429, status
+
         status, _ = request(admin + f"/v1/admin/users/{user_id}/status", "POST",
                             {"status": "disabled"}, auth)
         assert status == 200, status
@@ -174,6 +184,17 @@ def main() -> int:
         assert status == 200, status
         status, body = request(admin + "/v1/admin/users", header=auth)
         assert not any(d["device_id"] == ID.decode() for d in body["devices"]), body
+
+        # The audit trail records login blocks and admin mutations, and is
+        # protected by the same admin key.
+        status, body = request(admin + "/api/audit", header=auth)
+        assert status == 200, status
+        kinds = {event["kind"] for event in body["events"]}
+        assert {"login_blocked", "admin"} <= kinds, kinds
+        details = " ".join(event["detail"] for event in body["events"])
+        assert f"plan {user_id}=pro" in details, details
+        status, _ = request(admin + "/api/audit")
+        assert status == 401, status
         print("ADMIN E2E PASS")
         return 0
     finally:
