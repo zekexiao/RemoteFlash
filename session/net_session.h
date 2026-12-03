@@ -1,0 +1,339 @@
+#pragma once
+
+// Internal contract of the client session's network thread. The public
+// surface (StreamClient, the stats/queues the platform layer uses) is
+// stream_client.h; this header is what the net_session, net_transport,
+// net_app, net_input and net_relay translation units share.
+//
+// The split mirrors the host's network thread:
+//
+//   net_session.cpp   session lifecycle, path switching and selection, run()
+//   net_transport.cpp candidate table, UDP receive, handshake, control channel
+//   net_app.cpp       reliable application messages: files, clipboard, media feedback
+//   net_input.cpp     ordered InputOp stream and the realtime pointer slot
+//   net_relay.cpp     master lookup, pairing, hole punching, TCP plane
+//
+// Transport, keys and record counters live in remoteflash::PathLink, the same
+// base the host's HostPath uses.
+
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <deque>
+#include <fstream>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "remoteflash/clock.h"
+#include "remoteflash/handshake.h"
+#include "remoteflash/known_hosts.h"
+#include "remoteflash/nat_probe.h"
+#include "remoteflash/net_path.h"
+#include "remoteflash/path_quality.h"
+#include "remoteflash/protocol.h"
+#include "remoteflash/relay_protocol.h"
+#include "remoteflash/session_state.h"
+#include "remoteflash/uv_tcp.h"
+#include "stream_client.h"
+
+namespace remoteflash {
+
+namespace detail {
+// Per-device pin file, or empty when no state directory is configured.
+std::string knownHostsPath(const std::string& stateDir);
+}  // namespace detail
+
+// The client session state machine.
+//
+// All session state is single-threaded on the UDP socket's libuv loop
+// (receive callback, housekeeping timer and posted tasks); run() owns the
+// socket lifetime from the parked net thread, and becomes the session thread
+// itself when the UDP socket never came up.
+//
+// Path model: transport candidates race. UDP (relay-paired, optionally
+// upgraded to punched-direct) starts first; 2 s without any bidirectional
+// proof fires one TCP lookup. Proof = an authenticated Pong answering OUR
+// Ping. The first proved candidate owns the single SessionOpen; the host's
+// reply activates exactly one session and retires the rest. A full-load UDP
+// probe (no first frame within the window) can then hand the live session
+// over to a fresh TCP candidate: Bye on the old path, SessionOpen on the new.
+// A live path that stops answering is never re-handshaken in place: the host
+// has already timed it out, and after a NAT/interface change the address
+// itself is gone. The epoch ends and rendezvous restarts for a fresh token,
+// PeerInfo and punch.
+class StreamClient::NetSession {
+public:
+    NetSession(StreamClient& client, const Endpoint& hostEp, const Endpoint& masterUdp, const Endpoint& masterTcp)
+        : client(client), hostEp(hostEp), masterUdp(masterUdp), masterTcp(masterTcp) {}
+
+    void run();
+
+private:
+    using Xport = PathKind;
+
+    // One transport candidate. Transport, secure channel and record counters
+    // are the shared PathLink; the rest is client-side measurement, handshake
+    // and switch bookkeeping.
+    struct Candidate : PathLink {
+        uint8_t bindToken[remoteflash::relay::kTokenSize] = {};
+        uint8_t bindMac[remoteflash::relay::kRelayTokenMacSize] = {};
+        bool hasBindMac = false;
+        bool hasToken = false;
+        bool tcpBound = false;  // Bind has been queued on the TCP stream
+        KeyPair kp;
+        std::optional<std::array<uint8_t, 32>> verifiedHostKey;
+        bool proofed = false;  // authenticated Pong answered our Ping
+        bool active = false;
+        bool quiet = false;  // session moved away: no app traffic, keep probing
+        bool drop = false;
+        bool relay = false;  // UDP through the forwarder
+        bool direct = false; // UDP to the punched host endpoint
+        uint64_t lastHelloUs = 0, lastPingUs = 0, lastBindUs = 0;
+        uint64_t lastPongUs = 0;  // last authenticated Pong (bidirectional proof)
+        uint64_t pingTs = 0;
+        uint32_t pingSeq = 0;
+        PathQuality quality;
+        uint64_t betterSinceUs = 0;    // challenger has held its lead since
+        uint64_t cooldownUntilUs = 0;  // no switch onto this path before then
+        bool validSinceKeys = false;
+        RemoteAuthz host;  // the host's caps/allow/revision as we know them
+        std::optional<AllowUpdateMsg> stagedAllow;  // updates before activation
+        // Bind always targets the relay forwarder; c.udp then points there too
+        // for a relay candidate, or at the punched endpoint for a direct one.
+        std::optional<Endpoint> bindEp;
+    };
+
+    // Everything relay discovery produces: the pairing token, where the
+    // forwarder is, and the host identity key the master vouched for.
+    struct LookupAnswer {
+        Endpoint forwarder{};
+        const uint8_t* token = nullptr;     // kTokenSize bytes inside the reply
+        const uint8_t* mac = nullptr;       // null unless the master has a secret
+        std::array<uint8_t, 32> hostKey{};
+    };
+
+    StreamClient& client;
+    Endpoint hostEp;     // IP-mode direct UDP target
+    Endpoint masterUdp;  // rendezvous over UDP (also the NAT probe peer)
+    Endpoint masterTcp;  // rendezvous over TCP (same address, TCP transport)
+
+    // Test hook: REMOTEFLASH_DROP_PERCENT=5 drops 5% of video packets.
+    const int dropPercent = [] {
+        const char* v = std::getenv("REMOTEFLASH_DROP_PERCENT");
+        return v ? std::atoi(v) : 0;
+    }();
+    // Test hook for the acceptance matrix's "UDP completely disabled" case:
+    // device-id mode then has to reach the session over the TCP plane.
+    const bool tcpOnly = std::getenv("REMOTEFLASH_TCP_ONLY") != nullptr;
+    unsigned dropState = 1;
+
+    // ------------------------------------------------------------------
+    // Shared receive-side state
+    // ------------------------------------------------------------------
+    Reassembler reassembler;
+    std::vector<CompleteFrame> complete;
+    std::optional<uint16_t> videoSession;
+    uint64_t nextVideoSeq = 0;
+    uint8_t plain[kMaxDatagram + 64];
+    int64_t bestRttUs = std::numeric_limits<int64_t>::max();
+    uint64_t feedbackWindowStartUs = nowUs();
+    uint64_t feedbackReceived = 0, feedbackLost = 0, feedbackLossBase = 0;
+    unsigned pongSamples = 0;
+
+    // ------------------------------------------------------------------
+    // Candidates
+    // ------------------------------------------------------------------
+    std::vector<std::shared_ptr<Candidate>> cands;
+    uint64_t nextCandId = 1;
+    Candidate* pending = nullptr;  // carries our SessionOpen, awaiting reply
+    Candidate* active = nullptr;   // the activated session
+
+    // Path switch: the client asks the host to release the live session on the
+    // target path, then re-opens on that path. The old path stays alive as a
+    // standby during the handover and afterwards.
+    enum class SwitchPhase : uint8_t { None, WaitAck, WaitOpen };
+    SwitchPhase switchPhase = SwitchPhase::None;
+    Candidate* switchTarget = nullptr;
+    uint64_t switchStartedUs = 0;
+    uint64_t lastOpenSentUs = 0;
+    uint64_t lastSwitchUs = 0;
+    bool udpMediaStalled = false;  // full-load probe verdict for the live UDP path
+    uint64_t nextTcpStandbyUs = 0;
+    // The client picks a nonce once; it is the session's identity across
+    // re-activations, so a standby path can prove it belongs to this client.
+    uint64_t sessionNonce = 0;
+    uint64_t netChangeSeen = 0;
+    uint64_t netSuspectUntilUs = 0;  // short loss windows right after a change
+    // Acceptance hook: force one measured path switch after activation so the
+    // SwitchPath/SessionOpen handover can be exercised on loopback. The value
+    // is a delay in milliseconds (default 3000).
+    const uint64_t forceSwitchAfterUs = [] {
+        const char* v = std::getenv("REMOTEFLASH_FORCE_SWITCH");
+        if (!v)
+            return uint64_t{0};
+        const long ms = std::atol(v);
+        return static_cast<uint64_t>(ms > 0 ? ms : 3000) * 1000;
+    }();
+    bool forcedSwitchDone = false;
+
+    uint64_t firstLookupUs = 0;
+    uint64_t lastTicketCheckUs = 0;  // account ticket file poll
+    uint64_t udpLookupSentUs = 0;    // 0: first lookup goes out immediately
+    uint64_t udpPairedAtUs = 0;
+    bool tcpRaceTriggered = false;
+    uint64_t tcpLookupNextUs = 0;
+    bool udpPathDead = false;
+    bool tcpPlaneEnabled = false;  // set after UDP open attempt: id mode + relay
+
+    // Identity pinning (TOFU), same semantics as v2.
+    const std::string knownHosts = detail::knownHostsPath(client.stateDir_);
+    std::optional<std::array<uint8_t, 32>> pinnedHostKey =
+        client.idMode_ ? loadHostKeyPin(knownHosts, client.deviceId_) : std::optional<std::array<uint8_t, 32>>{};
+    std::optional<std::array<uint8_t, 32>> expectedHostKey = pinnedHostKey;
+    uint64_t lastVersionErrorUs = 0;
+
+    NatProbe natProbe;
+    bool natTypeLogged = false;
+
+    // ------------------------------------------------------------------
+    // Local authorization / sequencing state
+    // ------------------------------------------------------------------
+    const uint32_t myCaps = kCapKeyPhysical | kCapTextEdit | kCapPointer | kCapClipToHost | kCapClipFromHost |
+                            kCapPasteVersioned | kCapFileUpload;
+    bool clipboardOn = true;
+    uint64_t localAllowRev = 1;
+    uint32_t localAllow = 0;
+    ClipClock clipClock{ClipOrigin::Client};
+    uint64_t appliedClock = 0;
+    uint8_t appliedOrigin = 0;
+    uint8_t appliedStatus = 0;
+    uint64_t nextInputSeq = 1;
+    uint64_t nextPointerSeq = 1;
+    uint64_t lastButtonOpSeq = 0;
+    uint64_t configRev = 0;
+    uint64_t cfgSeenGeneration = 0;
+    uint64_t lastKeyReqSentUs = 0;
+    uint64_t lastReliableSweepUs = 0;
+    std::optional<std::vector<uint8_t>> openPending;    // SessionOpen awaiting the rtx window
+    std::optional<std::vector<uint8_t>> allowPending;   // AllowUpdate awaiting the window
+    std::optional<std::vector<uint8_t>> configPending;  // SessionConfig awaiting the window
+    uint64_t configPendingGeneration = 0;               // generation encoded in configPending
+    std::vector<uint8_t> sessionOpenRequest;            // exact request for this session epoch
+    struct FileSend {
+        std::ifstream in;
+        std::string name;
+        uint32_t fileId = 0;
+        uint64_t size = 0;
+        uint32_t chunkCount = 0;
+        uint32_t nextChunk = 0;
+        std::vector<uint8_t> metaMsg;  // kept until the reliable layer accepts it
+        bool metaAccepted = false;     // FileResult(part=meta, Accepted) arrived
+        uint64_t bytesDone = 0;
+        std::unordered_set<uint32_t> partsAccepted;          // host-confirmed chunk indices
+        std::unordered_map<uint32_t, uint32_t> chunkQueued;  // reliable msg id -> chunk index
+        bool finished() const {
+            return metaAccepted && nextChunk == chunkCount && chunkQueued.empty() && partsAccepted.size() == chunkCount;
+        }
+    };
+    std::optional<FileSend> fileSend;
+    struct PathProbe {
+        bool running = false;
+        int fullFailRounds = 0;
+        uint64_t id = 0;  // 0 = round not started yet
+        uint64_t sentAtUs = 0;
+        uint64_t waitUs = 0;
+        bool sawSent = false;
+        bool sawData = false;
+    } pathProbe;
+    uint64_t probeCooldownUs = 0;
+    bool firstFrameSeen = false;
+    uint64_t activatedAtUs = 0;
+    // Consecutive handshakes that completed the key exchange but never carried
+    // one authenticated record: the host is rejecting this credential.
+    int unauthenticatedHandshakes = 0;
+    // ------------------------------------------------------------------
+    // Marshalling: TCP callbacks hop onto the single session thread.
+    // ------------------------------------------------------------------
+    std::mutex taskMutex;
+    std::deque<std::function<void()>> fallbackTasks;
+    bool udpAlive = false;
+    // ------------------------------------------------------------------
+    // TCP plane: transient master lookup jobs + forwarder candidates
+    // ------------------------------------------------------------------
+    struct MasterJob {
+        std::shared_ptr<TcpConn> conn;
+        uint64_t startedUs = 0;
+    };
+    std::vector<std::shared_ptr<MasterJob>> masterJobs;
+
+    // --- Session lifecycle and scheduling (net_session.cpp) ----------------
+    uint32_t computeAllow();
+    void updateEffective();
+    void runOnLoop(std::function<void()> fn);
+    void deactivateSession(const char* why);
+    void activateSession(Candidate& c);
+    void noteUnauthenticatedHandshake();
+    void openOnPending();
+    void beginSwitch(Candidate& target, const char* why);
+    void cancelSwitch(const char* why);
+    Candidate* bestStandby(uint64_t now);
+    void publishPathStats();
+    void requestTcpFailover(const char* why);
+    void pumpSwitchTimers(uint64_t now);
+    void pumpPendingOpen(uint64_t now);
+    void housekeeping();
+
+    // --- Candidate table, receive path, handshake (net_transport.cpp) ------
+    auto makeCandidate(Xport xp) -> std::shared_ptr<Candidate>;
+    void resetCandidateKeys(Candidate& c);
+    void closeCandidateTcp(Candidate& c);
+    void killCandidate(Candidate& c);
+    void purgeCandidates();
+    bool tcpCandidateLive();
+    bool anyUdpProofed();
+    bool sendRecord(Candidate& c, std::span<const uint8_t> payload);
+    template <typename Msg>
+    bool sendMessage(Candidate& c, const Msg& msg);
+    void handleNetworkChange(uint64_t now);
+    void pumpCandidates(uint64_t now);
+    void pumpReliable(Candidate& c, uint64_t now);
+    void handleUdp(const Endpoint& from, const uint8_t* buf, size_t n);
+    void handleSessionRecord(Candidate& c, const uint8_t* buf, size_t n);
+    void handleVideoRecord(Candidate& c, const uint8_t* buf, size_t n);
+    void dispatchControlRecord(Candidate& c, const uint8_t* buf, size_t n);
+
+    // --- Reliable application messages (net_app.cpp) -----------------------
+    void dispatchReliable(Candidate& c, std::vector<uint8_t>& msg);
+    void pumpActiveSession(uint64_t now);
+
+    // --- Ordered input and the pointer slot (net_input.cpp) ----------------
+    void pumpInput(Candidate& c);
+    void pumpPointerMove(Candidate& c);
+
+    // --- Relay discovery, pairing, punching, TCP plane (net_relay.cpp) -----
+    bool decodeLookup(const uint8_t* buf, size_t n, LookupAnswer& out);
+    bool handleRelayDatagram(const Endpoint& from, const uint8_t* buf, size_t n);
+    void handleUdpLookupReply(const LookupAnswer& answer);
+    void handleMasterTcpRecord(const uint8_t* rec, size_t n);
+    void startTcpCandidate(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd);
+    void startTcpLookup();
+    void pumpNatProbe(uint64_t now);
+    void pumpRendezvous(uint64_t now);
+};
+
+template <typename Msg>
+bool StreamClient::NetSession::sendMessage(Candidate& c, const Msg& msg) {
+    uint8_t payload[kMaxDatagram];
+    ByteWriter w(payload);
+    write(w, msg);
+    return w.ok() && sendRecord(c, {payload, w.size()});
+}
+
+}  // namespace remoteflash

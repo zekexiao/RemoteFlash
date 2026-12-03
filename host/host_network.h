@@ -15,6 +15,7 @@
 
 #include "remoteflash/clock.h"
 #include "remoteflash/crypto.h"
+#include "remoteflash/handshake.h"
 #include "remoteflash/packetizer.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/uv_socket.h"
@@ -128,11 +129,8 @@ constexpr uint64_t kClientTimeoutUs = 3'000'000;
 
 // Long-term ed25519 identity: signs the handshake KeyReply and is registered
 // at the master with the device id. Invalid only if key generation failed.
-struct HostIdentity {
-    uint8_t pk[32] = {};
-    uint8_t sk[64] = {};
-    bool valid = false;
-};
+// The type and its signing helpers are shared with the client's verifier.
+using HostIdentity = IdentityKey;
 
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
                    std::atomic<uint64_t>& videoSeq, RECT monRect, Passwords& passwords, std::optional<Endpoint> relayEp,

@@ -1,6 +1,10 @@
 add_executable(remoteflash_host
   main.cpp
   host_network.cpp
+  host_transport.cpp
+  host_app.cpp
+  host_input.cpp
+  host_relay.cpp
   input_inject.cpp
   cursor_shape.cpp
   device_id.cpp

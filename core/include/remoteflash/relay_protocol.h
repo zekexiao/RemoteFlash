@@ -322,6 +322,79 @@ inline size_t writeBind(uint8_t* out, const uint8_t token[kTokenSize], const uin
     return kBindSize;
 }
 
+// ---------------------------------------------------------------------------
+// Readers for the messages an endpoint consumes. The wire form is the same on
+// UDP datagrams and TCP records; callers only need isControl plus the size.
+// ---------------------------------------------------------------------------
+
+struct PairOfferView {
+    const uint8_t* token = nullptr;     // kTokenSize bytes
+    const uint8_t* tokenMac = nullptr;  // null when the master has no secret
+    uint8_t fwdIpNbo[4] = {};
+    uint8_t fwdPortNbo[2] = {};
+};
+
+inline bool readPairOffer(const uint8_t* data, size_t n, PairOfferView& out) {
+    if (n < kPairOfferSize || !isControl(data, n) || static_cast<Type>(data[4]) != Type::PairOffer)
+        return false;
+    out = {};
+    size_t off = 5;
+    out.token = data + off;
+    off += kTokenSize;
+    if (n >= kPairOfferMacSize) {
+        out.tokenMac = data + off;
+        off += kRelayTokenMacSize;
+    }
+    std::memcpy(out.fwdIpNbo, data + off, 4);
+    std::memcpy(out.fwdPortNbo, data + off + 4, 2);
+    return true;
+}
+
+struct LookupReplyView {
+    Status status = Status::NotFound;
+    const uint8_t* token = nullptr;
+    const uint8_t* tokenMac = nullptr;
+    uint8_t fwdIpNbo[4] = {};
+    uint8_t fwdPortNbo[2] = {};
+    const uint8_t* hostKey = nullptr;  // kIdentityKeySize bytes
+};
+
+inline bool readLookupReply(const uint8_t* data, size_t n, LookupReplyView& out) {
+    out = {};
+    if (n < kLookupReplySize || !isControl(data, n) || static_cast<Type>(data[4]) != Type::LookupReply)
+        return false;
+    out.status = static_cast<Status>(data[5]);
+    if (out.status != Status::Ok)
+        return true;  // failure form: header + status only
+    if (n < kLookupReplyOkSize)
+        return false;
+    size_t off = 6;
+    out.token = data + off;
+    off += kTokenSize;
+    if (n >= kLookupReplyOkMacSize) {
+        out.tokenMac = data + off;
+        off += kRelayTokenMacSize;
+    }
+    std::memcpy(out.fwdIpNbo, data + off, 4);
+    std::memcpy(out.fwdPortNbo, data + off + 4, 2);
+    off += 6;
+    out.hostKey = data + off;
+    return true;
+}
+
+struct PeerInfoView {
+    uint8_t ipNbo[4] = {};
+    uint8_t portNbo[2] = {};
+};
+
+inline bool readPeerInfo(const uint8_t* data, size_t n, PeerInfoView& out) {
+    if (n < kPeerInfoSize || !isControl(data, n) || static_cast<Type>(data[4]) != Type::PeerInfo)
+        return false;
+    std::memcpy(out.ipNbo, data + 5, 4);
+    std::memcpy(out.portNbo, data + 9, 2);
+    return true;
+}
+
 // listenPortNbo: the forwarder's data-plane port. advertiseIpNbo: all-zero to
 // mean "use the source of this message", otherwise an explicit public IPv4
 // for deployments behind 1:1 NAT. The caller fills the trailing timestamp

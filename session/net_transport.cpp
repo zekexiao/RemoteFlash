@@ -1,0 +1,519 @@
+// Candidate table, UDP receive path and the encrypted control channel:
+// handshake completion, heartbeats, reliable framing and path liveness.
+
+#include <algorithm>
+#include <cstdlib>
+
+#include "net_session.h"
+#include "remoteflash/clock.h"
+#include "remoteflash/log.h"
+
+namespace remoteflash {
+
+namespace {
+
+// The host releases a silent client after 3 s (kClientTimeoutUs), so an active
+// path that stops authenticating is already gone on the other side. Retrying
+// the handshake on that address can never recover a NAT rebinding or an
+// interface switch; the session has to go back through the master for a fresh
+// token and PeerInfo. Give one in-flight exchange the benefit of the doubt,
+// then tear the dead path down.
+constexpr uint64_t kActivePathLossUs = 4'000'000;
+// Pings run every second. Receiving media while replies stop arriving means
+// only the client->host direction is dead; that is just as unusable.
+constexpr uint64_t kHeartbeatLossUs = 5'000'000;
+
+}  // namespace
+
+auto StreamClient::NetSession::makeCandidate(Xport xp) -> std::shared_ptr<Candidate> {
+    auto c = std::make_shared<Candidate>();
+    c->id = nextCandId++;
+    c->kind = xp;
+    c->createdAtUs = nowUs();
+    c->lastValidUs = c->createdAtUs;
+    generateKeyPair(c->kp);
+    cands.push_back(c);
+    return c;
+}
+
+bool StreamClient::NetSession::sendRecord(Candidate& c, std::span<const uint8_t> payload) {
+    if (c.drop)
+        return false;
+    return sendControlRecord(c, client.sock_, payload, c.ch.encrypted, !udpPathDead);
+}
+
+void StreamClient::NetSession::resetCandidateKeys(Candidate& c) {
+    c.ch.reset();
+    c.proofed = false;
+    c.validSinceKeys = false;
+    c.quality = PathQuality();
+    generateKeyPair(c.kp);  // fresh handshake epoch
+    c.lastHelloUs = 0;
+    c.lastPingUs = 0;
+    c.lastPongUs = 0;
+    c.pingTs = 0;
+    c.host.reset();
+    c.stagedAllow.reset();
+}
+
+void StreamClient::NetSession::closeCandidateTcp(Candidate& c) {
+    if (!c.tcp)
+        return;
+    auto tcp = c.tcp;
+    c.tcp.reset();
+    runOnLoop([tcp] { tcp->close(); });  // never inline: may run on the tcp loop thread
+}
+
+void StreamClient::NetSession::killCandidate(Candidate& c) {
+    if (c.drop)
+        return;
+    remoteflash::log::info("client: dropping %s candidate %llu\n", c.kind == Xport::Tcp ? "tcp" : "udp",
+                           static_cast<unsigned long long>(c.id));
+    c.drop = true;
+    if (&c == pending)
+        pending = nullptr;
+    if (&c == switchTarget) {
+        switchTarget = nullptr;
+        switchPhase = SwitchPhase::None;
+        openPending.reset();
+        if (active)
+            active->quiet = false;  // the handover died: resume the old path
+    }
+    if (&c == active)
+        deactivateSession("candidate dropped");
+    closeCandidateTcp(c);
+}
+
+void StreamClient::NetSession::purgeCandidates() {
+    for (auto it = cands.begin(); it != cands.end();) {
+        if ((*it)->drop)
+            it = cands.erase(it);
+        else
+            ++it;
+    }
+}
+
+bool StreamClient::NetSession::tcpCandidateLive() {
+    for (const auto& c : cands)
+        if (c->kind == Xport::Tcp && !c->drop)
+            return true;
+    return false;
+}
+
+bool StreamClient::NetSession::anyUdpProofed() {
+    for (const auto& c : cands)
+        if (c->kind == Xport::Udp && !c->drop && c->proofed)
+            return true;
+    return false;
+}
+
+void StreamClient::NetSession::handleNetworkChange(uint64_t now) {
+    if (const uint64_t gen = client.netChangeGeneration_.load(); gen != netChangeSeen) {
+        netChangeSeen = gen;
+        netSuspectUntilUs = now + 4'000'000;
+        remoteflash::log::info("client: network change reported, re-probing every path\n");
+        if (client.relayEnabled_ && !udpPathDead)
+            natProbe.start(masterUdp, now);
+        // Force a Hello/Ping/Bind from the new source immediately. The paths
+        // keep their keys: an authenticated record from the new address
+        // rebinds them on the host without a new handshake or session.
+        for (auto& cand : cands) {
+            Candidate& c = *cand;
+            if (c.drop)
+                continue;
+            c.quality = PathQuality();
+            c.lastHelloUs = 0;
+            c.lastPingUs = 0;
+            c.lastBindUs = 0;
+            c.betterSinceUs = 0;
+        }
+        nextTcpStandbyUs = 0;
+    }
+}
+
+void StreamClient::NetSession::pumpCandidates(uint64_t now) {
+    for (auto& cand : cands) {
+        Candidate& c = *cand;
+        if (c.drop)
+            continue;
+        c.quality.tick(now);
+        // During a handover the old path goes fully silent: if SwitchPath was
+        // lost, the host has to time the old session out before the retried
+        // SessionOpen can claim the slot.
+        if (c.quiet)
+            continue;
+        // Un-proved candidates are temporary experiments: retire them.
+        const uint64_t ttl = c.kind == Xport::Tcp ? 10'000'000 : 15'000'000;
+        if (!c.proofed && !c.active && now - c.createdAtUs > ttl) {
+            killCandidate(c);
+            continue;
+        }
+        // A live path that stopped authenticating is already gone on the host
+        // (it times a silent client out after 3 s). Prefer a measured standby
+        // over a fresh rendezvous: the session moves with SwitchPath, and the
+        // master is only consulted when nothing else is alive.
+        const bool activeSilent = &c == active && c.ch.encrypted &&
+                                  now - c.lastValidUs > (now < netSuspectUntilUs ? 2'000'000 : kActivePathLossUs);
+        const bool activeNoPong =
+            &c == active && c.proofed && now - c.lastPongUs > (now < netSuspectUntilUs ? 2'000'000 : kHeartbeatLossUs);
+        if (activeSilent || activeNoPong) {
+            remoteflash::log::warn(
+                "client: %s for %llu ms, looking for a standby path\n",
+                activeSilent ? "no authenticated traffic" : "no heartbeat reply",
+                static_cast<unsigned long long>(((activeSilent ? now - c.lastValidUs : now - c.lastPongUs)) / 1000));
+            Candidate* standby = bestStandby(now);
+            if (standby) {
+                // Move the session with SwitchPath: the host releases the old
+                // slot immediately even if the old path is only half-dead.
+                beginSwitch(*standby, activeSilent ? "active path lost" : "heartbeat lost");
+            } else {
+                killCandidate(c);  // falls back to discovery below
+            }
+            continue;
+        }
+        // Keys up but nothing authenticated for 4 s: wrong password, a rotated
+        // password, or a dead peer. A standby is retired; the active path ends
+        // the epoch locally so a fresh handshake can re-open when the host
+        // releases its slot.
+        if (c.ch.encrypted && now - c.lastValidUs > 4'000'000) {
+            if (&c != active) {
+                // Keys up, never authenticated. With a session already live on
+                // another path this is just a broken standby; with nothing
+                // live it means the credential was rejected (see above).
+                if (!c.validSinceKeys && !active)
+                    noteUnauthenticatedHandshake();
+                killCandidate(c);
+                continue;
+            }
+            if (!c.validSinceKeys && client.stats.failReason.load() == kSessionFailNone)
+                client.stats.failReason = kSessionFailAuth;
+            deactivateSession("active path stopped authenticating");
+            continue;
+        }
+
+        // Hellos: handshake, keepalive, codec caps, key-frame requests.
+        const bool needKey = (&c == active) && reassembler.needKeyFrame();
+        const int64_t rttForKey = client.stats.rttUs.load();
+        const uint64_t keyReqIntervalUs =
+            static_cast<uint64_t>(std::max<int64_t>(250'000, rttForKey > 0 ? 2 * rttForKey : 250'000));
+        const bool wantKeyReq = needKey && now - lastKeyReqSentUs >= keyReqIntervalUs;
+        if ((c.kind == Xport::Udp || c.tcpBound) && (now - c.lastHelloUs >= 500'000 || wantKeyReq)) {
+            Hello h;
+            h.flags = kHelloHasLastFrame;  // lastFrameId is always meaningful
+            if (const auto last = reassembler.lastDelivered())
+                h.lastFrameId = *last;
+            h.publicKey = c.kp.publicKey;
+            h.codecCaps = client.codecCaps_.load();
+            h.natType = natProbe.done() ? static_cast<uint8_t>(natProbe.type()) : 0;
+            h.version = kProtocolVersion;
+            if (needKey && (&c == active || (&c == pending && c.ch.encrypted))) {
+                h.flags |= kHelloRequestKeyFrame;
+                lastKeyReqSentUs = now;
+            }
+            sendMessage(c, h);
+            if (c.kind == Xport::Udp && c.relay && c.hasToken && c.bindEp && now - c.lastBindUs >= 2'000'000) {
+                uint8_t bind[64];
+                const size_t bn = remoteflash::relay::writeBind(bind, c.bindToken, c.hasBindMac ? c.bindMac : nullptr);
+                client.sock_.send(*c.bindEp, {bind, bn});  // keep the relay slot warm across path changes
+                c.lastBindUs = now;
+            }
+            c.lastHelloUs = now;
+        }
+        // Pings: RTT, jitter, loss and the bidirectional key proof, on every
+        // live path (the active one and its standbys).
+        if (c.ch.encrypted && now - c.lastPingUs >= 1'000'000) {
+            c.pingTs = now;
+            ++c.pingSeq;
+            c.quality.notePingSent(c.pingSeq, now);
+            sendMessage(c, Ping{c.pingTs, c.pingSeq, c.txRecords, c.rxRecords});
+            c.lastPingUs = now;
+            if (&c == active)
+                publishPathStats();
+        }
+    }
+    purgeCandidates();
+    // IP-direct mode has no rendezvous to rebuild a path from: recreate the
+    // single direct candidate so a lost session keeps retrying the host.
+    if (!client.idMode_ && !active &&
+        std::none_of(cands.begin(), cands.end(), [](const auto& c) { return !c->drop; })) {
+        auto c = makeCandidate(Xport::Udp);
+        c->udp = hostEp;
+        c->direct = true;
+    }
+
+    // Keep one TCP path warm while the session runs on UDP: it is the
+    // measured comparison for "UDP is bad" and the instant fallback when the
+    // UDP path stops delivering.
+    if (!std::getenv("REMOTEFLASH_NO_TCP_STANDBY") && tcpPlaneEnabled && !tcpCandidateLive() &&
+        now >= nextTcpStandbyUs) {
+        nextTcpStandbyUs = now + 15'000'000;
+        startTcpLookup();
+    }
+}
+
+void StreamClient::NetSession::handleUdp(const Endpoint& from, const uint8_t* buf, size_t n) {
+    if (n == 0)
+        return;
+    if (udpPathDead)
+        return;
+    if (handleRelayDatagram(from, buf, n))
+        return;
+    if (n < kPacketHeaderSize + 1)
+        return;
+    // Session datagrams are routed by their source endpoint: the relay
+    // candidate owns the forwarder address, the direct candidate the punched
+    // host address. They are measured side by side.
+    for (auto& cand : cands) {
+        Candidate& c = *cand;
+        if (c.drop || c.kind != Xport::Udp || c.udp != from)
+            continue;
+        handleSessionRecord(c, buf, n);
+        return;
+    }
+}
+
+void StreamClient::NetSession::handleSessionRecord(Candidate& c, const uint8_t* buf, size_t n) {
+    if (n < kPacketHeaderSize + 1)
+        return;
+    ByteReader peek({buf, kPacketHeaderSize});
+    const PacketHeader ph = readPacketHeader(peek);
+    if (!peek.ok())
+        return;
+    if (ph.channel == Channel::Video)
+        handleVideoRecord(c, buf, n);
+    else
+        dispatchControlRecord(c, buf, n);
+}
+
+void StreamClient::NetSession::handleVideoRecord(Candidate& c, const uint8_t* buf, size_t n) {
+    if (&c != active || !c.ch.encrypted)
+        return;
+    const size_t plainLen = c.ch.decrypt(plain, {buf, n});
+    if (!plainLen)
+        return;
+    ByteReader pr({plain, plainLen});
+    const auto accepted = c.ch.acceptInner(pr, Channel::Video);
+    if (!accepted)
+        return;
+    const PacketHeader& inner = *accepted;
+    c.lastValidUs = nowUs();
+    c.validSinceKeys = true;
+    unauthenticatedHandshakes = 0;
+    if (client.stats.failReason.load() != 0)
+        client.stats.failReason = kSessionFailNone;
+    const VideoHeader vh = readVideoHeader(pr);
+    if (!pr.ok())
+        return;
+    if (videoSession != inner.session) {
+        // The host restarted: its frame ids start over.
+        videoSession = inner.session;
+        reassembler = Reassembler();
+        nextVideoSeq = inner.seq;
+    }
+    if (inner.seq > nextVideoSeq) {
+        const uint64_t gap = inner.seq - nextVideoSeq;
+        client.stats.packetsLost += gap;
+        feedbackLost += gap;
+    }
+    nextVideoSeq = std::max(nextVideoSeq, inner.seq + 1);
+    dropState = dropState * 1103515245 + 12345;
+    if (dropPercent && c.kind == Xport::Udp && int((dropState >> 16) % 100) < dropPercent)
+        return;
+    ++feedbackReceived;
+    client.stats.bytes += static_cast<uint64_t>(n);
+    reassembler.push(vh, pr.rest(), nowUs(), complete);
+    client.stats.lossEvents = reassembler.lossEvents();
+    if (complete.empty())
+        return;
+    firstFrameSeen = true;
+    pathProbe.running = false;  // a frame got through: the path is fine
+    {
+        std::lock_guard lk(client.queueMutex_);
+        for (auto& f : complete) {
+            if (client.queue_.size() >= kMaxBacklog) {
+                client.queue_.clear();
+                reassembler.reset();
+                ++client.stats.backlogDrops;
+                break;
+            }
+            client.queue_.push_back(std::move(f));
+        }
+    }
+    complete.clear();
+    client.queueCv_.notify_one();
+}
+
+void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t* buf, size_t n) {
+    ByteReader outer({buf, n});
+    const PacketHeader ph = readPacketHeader(outer);
+    if (!outer.ok() || ph.channel != Channel::Control)
+        return;
+
+    if (!c.ch.encrypted) {
+        // Before encryption only an exact-size KeyReply is legal.
+        const bool sigForm = n == kPacketHeaderSize + 1 + 2 * kHandshakeKeySize + 1 + kHandshakeSignatureSize;
+        if (n != kPacketHeaderSize + 1 + 2 * kHandshakeKeySize + 1 && !sigForm)
+            return;
+        ByteReader r(outer.rest());
+        if (static_cast<ControlType>(r.get<uint8_t>()) != ControlType::KeyReply)
+            return;
+        const KeyReply reply = readKeyReply(r);
+        if (!r.ok() || !r.rest().empty() || reply.clientPublicKey != c.kp.publicKey)
+            return;
+        if (reply.version != kProtocolVersion) {
+            client.stats.failReason = kSessionFailVersionMismatch;
+            const uint64_t now = nowUs();
+            if (now - lastVersionErrorUs >= 5'000'000) {
+                lastVersionErrorUs = now;
+                remoteflash::log::error("protocol version mismatch: host v%u, client v%u - upgrade both endpoints\n",
+                                        reply.version, kProtocolVersion);
+            }
+            killCandidate(c);
+            return;
+        }
+        if (expectedHostKey) {
+            if (!verifyKeyReply(reply, expectedHostKey->data())) {
+                client.stats.failReason = kSessionFailBadSignature;
+                remoteflash::log::warn("client: rejected KeyReply with missing/invalid host signature\n");
+                client.run_ = false;  // identity failures end the connection
+                return;
+            }
+            c.verifiedHostKey = expectedHostKey;
+        }
+        if (!deriveClientSessionKeys(c.ch.keys, c.kp, reply.serverPublicKey, client.password_))
+            return;
+        c.ch.encrypted = true;
+        c.validSinceKeys = false;
+        c.lastValidUs = nowUs();
+        c.ch.resetStreams();
+        remoteflash::log::info("client: encrypted channel up on candidate %llu\n",
+                               static_cast<unsigned long long>(c.id));
+        return;
+    }
+
+    const size_t plainLen = c.ch.decrypt(plain, {buf, n});
+    if (!plainLen)
+        return;
+    ByteReader pr({plain, plainLen});
+    if (!c.ch.acceptInner(pr, Channel::Control))
+        return;
+    ++c.rxRecords;
+    c.lastValidUs = nowUs();
+    c.validSinceKeys = true;
+    unauthenticatedHandshakes = 0;
+    if (&c == active && client.stats.failReason.load() != 0)
+        client.stats.failReason = kSessionFailNone;
+
+    ByteReader r(pr.rest());
+    switch (static_cast<ControlType>(r.get<uint8_t>())) {
+    case ControlType::Pong: {
+        const Pong p = readPong(r);
+        if (!r.ok() || p.seq != c.pingSeq || p.clientTsUs != c.pingTs)
+            break;  // only the reply to OUR outstanding ping proves bidirectionality
+        const uint64_t t = nowUs();
+        const int64_t rtt = static_cast<int64_t>(t - p.clientTsUs);
+        c.lastPongUs = t;
+        c.quality.notePong(p.seq, static_cast<uint64_t>(std::max<int64_t>(rtt, 0)), t);
+        c.quality.noteCounters(c.txRecords, p.hostRxRecords, p.hostTxRecords, c.rxRecords);
+        if (&c == active) {
+            client.stats.rttUs = rtt;
+            publishPathStats();
+        }
+        ++pongSamples;
+        bestRttUs = std::min(bestRttUs, rtt);
+        if (rtt <= bestRttUs + std::max<int64_t>(1'000, bestRttUs / 4))
+            client.clockOffsetUs_ = static_cast<int64_t>(p.hostTsUs) - static_cast<int64_t>(p.clientTsUs + rtt / 2);
+        if (!c.proofed) {
+            c.proofed = true;
+            remoteflash::log::info("client: bidirectional proof on candidate %llu (%s)\n",
+                                   static_cast<unsigned long long>(c.id),
+                                   c.kind == Xport::Tcp ? "tcp" : (c.direct ? "direct udp" : "relay udp"));
+            if (!pending && !active)
+                pending = &c;
+        }
+        if (&c == pending && !openPending)
+            openOnPending();
+        break;
+    }
+    case ControlType::Bye: {
+        if (&c == active) {
+            remoteflash::log::info("client: host closed the session\n");
+            resetCandidateKeys(c);
+            deactivateSession("host bye");
+        }
+        break;
+    }
+    case ControlType::CursorPos: {
+        if (&c != active)
+            break;
+        const CursorPos pos = readCursorPos(r);
+        if (!r.ok())
+            break;
+        client.stats.cursorX = pos.x;
+        client.stats.cursorY = pos.y;
+        client.stats.cursorVisible = pos.visible != 0;
+        client.stats.cursorShape = pos.shape;
+        break;
+    }
+    case ControlType::ProbeSent: {
+        const ProbeSentMsg m = readProbeSent(r);
+        if (pathProbe.running && m.id == pathProbe.id)
+            pathProbe.sawSent = true;
+        break;
+    }
+    case ControlType::ProbeData: {
+        const uint64_t pid = readProbeData(r);
+        if (pathProbe.running && pid == pathProbe.id) {
+            pathProbe.sawData = true;
+            uint8_t ackbuf[32];
+            ByteWriter aw(ackbuf);
+            write(aw, ProbeAckMsg{pid});
+            if (aw.ok())
+                sendRecord(c, {ackbuf, aw.size()});
+        }
+        break;
+    }
+    case ControlType::SwitchAck: {
+        const SwitchAckMsg a = readSwitchAck(r);
+        if (!r.ok() || a.nonce != sessionNonce)
+            break;
+        if (switchPhase == SwitchPhase::WaitAck && switchTarget == &c) {
+            // Accepted means the host released the old slot; ignored means
+            // there was no session to release. Both lead to the same open,
+            // which the retry timer covers if the slot is still held.
+            switchPhase = SwitchPhase::WaitOpen;
+            pending = &c;
+            openOnPending();
+        }
+        break;
+    }
+    case ControlType::ReliableChunk: {
+        if (&c != active && &c != pending)
+            break;
+        const ReliableChunk chunk = readReliableChunk(r);
+        if (!r.ok())
+            break;
+        auto message = c.ch.receiveChunk(chunk, nowUs(), [&](std::span<const uint8_t> ack) { sendRecord(c, ack); });
+        if (message && !message->empty())
+            dispatchReliable(c, *message);
+        break;
+    }
+    case ControlType::ReliableAck: {
+        const uint32_t messageId = r.get<uint32_t>();
+        const uint64_t bitmap = r.get<uint64_t>();
+        if (!r.ok() || (&c != active && &c != pending))
+            break;
+        if (const auto done = c.ch.rtx.onAck(messageId, bitmap); done && &c == active && fileSend)
+            fileSend->chunkQueued.erase(*done);  // frees a file window slot
+        break;
+    }
+    default: break;
+    }
+}
+
+void StreamClient::NetSession::pumpReliable(Candidate& c, uint64_t now) {
+    c.ch.pumpReliable(now, client.stats.rttUs.load(), c.kind == Xport::Udp,
+                      [&](std::span<const uint8_t> chunk) { return sendRecord(c, chunk); });
+}
+
+}  // namespace remoteflash

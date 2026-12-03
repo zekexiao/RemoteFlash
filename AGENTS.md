@@ -11,8 +11,8 @@ remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android �
 |---|---|
 | `control/` | `remoteflash.exe` 控制中心。管理共享、设置、设备历史和会话进程。 |
 | `client/` | `remoteflash_client.exe`。Qt Quick 会话窗口、D3D11VA 解码和 `QQuickRhiItem` 渲染。解码入口是 `desktop_decoder.cpp` 和 `video_decoder.cpp`。 |
-| `host/`、`platform/windows/` | `remoteflash_host.exe`。主机编排与网络在 `host/`，DXGI 采集、D3D11 转换和 FFmpeg 编码适配在 `platform/windows/`。 |
-| `session/`、`core/` | `session/` 是 Windows 与 Android 共用的控制端会话层。`core/` 提供线格式、密码学、可靠重组、授权状态和 libuv 传输，无 Qt 依赖。 |
+| `host/`、`platform/windows/` | `remoteflash_host.exe`。主机编排在 `host/`，网络线程声明在 `host_network_impl.h`，实现按会话/传输/应用消息/输入/中继分在 `host_network.cpp`、`host_transport.cpp`、`host_app.cpp`、`host_input.cpp`、`host_relay.cpp`；DXGI 采集、D3D11 转换和 FFmpeg 编码适配在 `platform/windows/`。 |
+| `session/`、`core/` | `session/` 是 Windows 与 Android 共用的控制端会话层，网络线程声明在 `net_session.h`，实现按会话/传输/应用消息/输入/中继分在 `net_session.cpp`、`net_transport.cpp`、`net_app.cpp`、`net_input.cpp`、`net_relay.cpp`。`core/` 提供线格式、密码学、可靠重组、授权状态和 libuv 传输，无 Qt 依赖；主机与控制端共用 `net_path.h`（路径传输与记录发送）和 `handshake.h`（KeyReply 签名/校验）。 |
 | `service/` | 可选 Windows 系统服务 `remoteflash_service.exe`，管理当前控制台会话里的共享主机。 |
 | `relay/` | `remoteflash_forwarder`（C++）负责转发，`common.*` 提供共用 libuv 基础设施。 |
 | `relay-go/` | `remoteflash_master`（Go）负责注册、查找、配对、管理控制台和可选的账号控制面（`account.go`）。 |

@@ -21,7 +21,12 @@ set(REMOTEFLASH_CORE_DESKTOP_SOURCES
 set(REMOTEFLASH_SESSION_SOURCES
   session/stream_client.h
   session/stream_client.cpp
-  session/stream_net.cpp
+  session/net_session.h
+  session/net_session.cpp
+  session/net_transport.cpp
+  session/net_app.cpp
+  session/net_input.cpp
+  session/net_relay.cpp
 )
 
 function(remoteflash_prefix_sources out_var root)

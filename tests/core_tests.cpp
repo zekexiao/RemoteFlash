@@ -12,6 +12,7 @@
 #include "remoteflash/auth_limiter.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/crypto.h"
+#include "remoteflash/handshake.h"
 #include "remoteflash/hid_keyboard.h"
 #include "remoteflash/known_hosts.h"
 #include "remoteflash/mailbox.h"
@@ -889,11 +890,13 @@ static void testKeyReplySignatureRoundTrip() {
     CHECK(generateKeyPair(clientKeys));
     uint8_t pk[32], sk[64];
     CHECK(generateIdentityKeyPair(pk, sk));
+    IdentityKey identity;
+    std::memcpy(identity.pk, pk, sizeof(pk));
+    std::memcpy(identity.sk, sk, sizeof(sk));
+    identity.valid = true;
 
     KeyReply reply{serverKeys.publicKey, clientKeys.publicKey};
-    uint8_t transcript[kHandshakeTranscriptSize];
-    buildHandshakeTranscript(transcript, reply);
-    reply.hasSignature = identitySign(reply.signature.data(), {transcript, sizeof(transcript)}, sk);
+    signKeyReply(reply, identity);
     CHECK(reply.hasSignature);
 
     uint8_t msg[256];
@@ -908,7 +911,10 @@ static void testKeyReplySignatureRoundTrip() {
     CHECK(r.rest().empty());
     CHECK(copy.hasSignature);
     CHECK(copy.version == kProtocolVersion);
-    CHECK(identityVerify(copy.signature.data(), {transcript, sizeof(transcript)}, pk));
+    CHECK(verifyKeyReply(copy, identity.pk));
+    std::array<uint8_t, 32> wrongKey{};
+    wrongKey.fill(0x5a);
+    CHECK(!verifyKeyReply(copy, wrongKey.data()));
 
     // An unsigned reply parses with hasSignature false.
     KeyReply unsignedReply{serverKeys.publicKey, clientKeys.publicKey};
@@ -920,6 +926,7 @@ static void testKeyReplySignatureRoundTrip() {
     CHECK(r2.ok() && r2.rest().empty());
     CHECK(!copy2.hasSignature);
     CHECK(copy2.version == kProtocolVersion);
+    CHECK(!verifyKeyReply(copy2, identity.pk));
 }
 
 static void testHelloRoundTrip() {
@@ -1206,6 +1213,44 @@ static void testTfr3Wire() {
     CHECK(reply[6 + 16 + 32 + 4] == 0xB8);
     CHECK(remoteflash::relay::writePairOffer(reply, token.data(), fwdIp, fwdPort, mac.data()) == 59);
     CHECK(remoteflash::relay::writeBind(reply, token.data(), mac.data()) == 53);
+
+    // The endpoint readers decode exactly those wire forms; the host and client
+    // both use them instead of re-parsing by hand.
+    remoteflash::relay::LookupReplyView lookup;
+    CHECK(remoteflash::relay::writeLookupReplyOk(reply, token.data(), fwdIp, fwdPort, key.data(), mac.data()) == 92);
+    CHECK(remoteflash::relay::readLookupReply(reply, 92, lookup));
+    CHECK(lookup.status == remoteflash::relay::Status::Ok);
+    CHECK(lookup.token && std::memcmp(lookup.token, token.data(), token.size()) == 0);
+    CHECK(lookup.tokenMac && std::memcmp(lookup.tokenMac, mac.data(), mac.size()) == 0);
+    CHECK(lookup.hostKey && lookup.hostKey[31] == 0xAB);
+    Endpoint fwdEp = endpointFromWire(lookup.fwdIpNbo, lookup.fwdPortNbo);
+    CHECK(fwdEp.port == 0xB823);
+    uint8_t ipBack[4];
+    std::memcpy(ipBack, &fwdEp.ip, 4);
+    CHECK(std::memcmp(ipBack, fwdIp, 4) == 0);
+
+    // Failure form: status only, no pairing payload.
+    CHECK(remoteflash::relay::writeLookupReply(reply, remoteflash::relay::Status::NotFound) ==
+          remoteflash::relay::kLookupReplySize);
+    CHECK(remoteflash::relay::readLookupReply(reply, remoteflash::relay::kLookupReplySize, lookup));
+    CHECK(lookup.status == remoteflash::relay::Status::NotFound);
+    CHECK(!lookup.token && !lookup.tokenMac && !lookup.hostKey);
+
+    remoteflash::relay::PairOfferView offer;
+    CHECK(remoteflash::relay::writePairOffer(reply, token.data(), fwdIp, fwdPort, mac.data()) == 59);
+    CHECK(remoteflash::relay::readPairOffer(reply, 59, offer));
+    CHECK(offer.token && std::memcmp(offer.token, token.data(), token.size()) == 0);
+    CHECK(offer.tokenMac && std::memcmp(offer.tokenMac, mac.data(), mac.size()) == 0);
+    CHECK(endpointFromWire(offer.fwdIpNbo, offer.fwdPortNbo).port == 0xB823);
+    CHECK(!remoteflash::relay::readPairOffer(reply, 26, offer));  // truncated
+
+    remoteflash::relay::PeerInfoView peer;
+    CHECK(remoteflash::relay::writePeerInfo(reply, fwdIp, fwdPort) == remoteflash::relay::kPeerInfoSize);
+    CHECK(remoteflash::relay::readPeerInfo(reply, remoteflash::relay::kPeerInfoSize, peer));
+    fwdEp = endpointFromWire(peer.ipNbo, peer.portNbo);
+    CHECK(fwdEp.port == 0xB823);
+    std::memcpy(ipBack, &fwdEp.ip, 4);
+    CHECK(std::memcmp(ipBack, fwdIp, 4) == 0);
 
     // Access-key trailer: HMAC over the message, trailer header and nonce.
     const std::string secret = "deployment-secret";
