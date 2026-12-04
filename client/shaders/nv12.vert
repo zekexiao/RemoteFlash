@@ -6,12 +6,12 @@ layout(location = 0) out vec2 v_uv;
 
 layout(std140, binding = 0) uniform buf {
     mat4 mvp;
-    vec2 uvScale;
-    float layer;
+    vec4 uvScale;
+    vec4 misc;
 } ubuf;
 
 void main()
 {
-    v_uv = texcoord * ubuf.uvScale;
+    v_uv = texcoord;
     gl_Position = ubuf.mvp * vec4(position, 0.0, 1.0);
 }
