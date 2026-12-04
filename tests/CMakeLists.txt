@@ -11,6 +11,14 @@ if(TARGET remoteflash_session)
   target_link_libraries(remoteflash_session_probe PRIVATE remoteflash_session)
 endif()
 
+# Manual capture-throughput source: presents a full-screen, video-like image at
+# the display rate so the host's capture and encode path can be measured end to
+# end. Needs a desktop, so it is built but not registered with CTest.
+if(WIN32)
+  add_executable(remoteflash_video_sim video_sim.cpp)
+  target_link_libraries(remoteflash_video_sim PRIVATE d3d11 dxgi d3dcompiler)
+endif()
+
 # Relay TCP end-to-end: starts master and forwarder on their default ports
 # (47810/47811), so it holds the "relay_ports" resource and needs them free.
 find_package(Python3 COMPONENTS Interpreter QUIET)

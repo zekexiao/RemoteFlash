@@ -67,7 +67,7 @@ C++ 代码风格由 [.clang-format](.clang-format) 定义，用 `python tools/fo
 |---|---|
 | `core/`、线格式和会话状态 | 构建后运行 `ctest --preset win-release --output-on-failure`。协议层适用时核对固定字节样例。`core/` 和 `session/` 的源文件列表在 `cmake/RemoteflashSources.cmake`，Windows 与 Android 构建共用。 |
 | master 或 forwarder | CTest 的中继测试：`relay_tcp_e2e`（需要 Python 3 和空闲的 47810/47811 端口）、`relay_access_key_e2e`、`account_e2e`、`admin_e2e`，以及运行 `go test ./...` 的 `relay_go_unit`。 |
-| Windows UI、渲染、主机 | 用测试凭据做环回连接，检查会话激活、窗口绘制、输入坐标和失焦行为。 |
+| Windows UI、渲染、主机 | 用测试凭据做环回连接，检查会话激活、窗口绘制、输入坐标和失焦行为。高帧率吞吐用 `python tests/video_fps_e2e.py` 核对：`remoteflash_video_sim` 用翻转链全屏呈现 144 Hz 视频式画面，探针按 `--min-fps`（默认 100）判定。 |
 | UDP 视频丢包、TCP 启动、上传 | 在独立测试进程中使用 `REMOTEFLASH_DROP_PERCENT=5` 模拟客户端 UDP 视频丢包，使用 `REMOTEFLASH_TCP_ONLY=1` 验证客户端通过 TCP 中继建连，或设置 `REMOTEFLASH_TEST_SEND_FILE` 为专用测试文件的路径。端到端弱网验收用 `python tests/weak_network_e2e.py` 启动主机、丢包代理和无头探针，逐档核对激活、帧数、NACK 和路径质量；只做代理可单独运行 `python tools/weak_net_proxy.py --target 127.0.0.1:47800 --loss-h2c 10 --delay-ms 20`。 |
 | Android UI 或 FFI | 在 `mobile/flutter_app` 运行 `flutter test`。涉及原生跨端行为时按 [Android 构建说明](mobile/flutter_app/README.md) 构建 APK 并做设备联调。 |
 
