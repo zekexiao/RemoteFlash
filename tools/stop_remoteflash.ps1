@@ -1,14 +1,21 @@
 <#
 .SYNOPSIS
-Stops every remoteflash process and service before a build.
+Closes running remoteflash processes, optionally including the installed service.
 
 .DESCRIPTION
-The host service runs as LocalSystem and keeps its binaries open, so a normal user
-cannot overwrite them. The service can only be stopped by an administrator, therefore
-this script re-launches itself through UAC when elevation is needed.
+Without -IncludeService this only closes processes owned by the current user, which
+never needs elevation. The installed service runs as LocalSystem and keeps its own
+binary open, so only an administrator can stop it; -IncludeService re-launches this
+script through UAC when that is actually necessary.
+
+dobuild.ps1 calls this first without -IncludeService after a build fails on a locked
+output, and only escalates with -IncludeService when the service binary is the one
+still locked. A build that does not relink anything therefore never prompts for UAC.
 #>
 [CmdletBinding()]
-param()
+param(
+    [switch]$IncludeService
+)
 
 $ErrorActionPreference = 'Stop'
 $processNames = 'remoteflash*'
@@ -29,24 +36,27 @@ function Get-RemoteflashProcesses {
     return @(Get-Process -Name $processNames -ErrorAction SilentlyContinue)
 }
 
-$services = Get-RemoteflashServices
-$processes = Get-RemoteflashProcesses
+# Processes owned by another account (the LocalSystem service and the host it
+# starts) have no Path for a normal user, and Stop-Process cannot touch them
+# without elevation. The service stops its host itself when the last control
+# center disconnects, so they normally disappear on their own.
+function Get-SystemProcesses {
+    return @(Get-RemoteflashProcesses | Where-Object { -not $_.Path })
+}
 
-if ($services.Count -eq 0 -and $processes.Count -eq 0) {
+$services = if ($IncludeService) { Get-RemoteflashServices } else { @() }
+
+if ($services.Count -eq 0 -and (Get-RemoteflashProcesses).Count -eq 0) {
     exit 0
 }
 
-# For a normal user, processes owned by another account (the LocalSystem service and
-# its hosts) have no Path, and a service cannot be stopped without elevation.
-$needsAdministrator = $services.Count -gt 0 -or
-    @($processes | Where-Object { -not $_.Path }).Count -gt 0
-
-if ($needsAdministrator -and -not (Test-Administrator)) {
+if ($IncludeService -and -not (Test-Administrator) -and
+    ($services.Count -gt 0 -or (Get-SystemProcesses).Count -gt 0)) {
     Write-Host 'Elevating to stop the remoteflash service...'
     try {
         $child = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList @(
             '-NoProfile', '-ExecutionPolicy', 'Bypass',
-            '-File', ('"{0}"' -f $PSCommandPath))
+            '-File', ('"{0}"' -f $PSCommandPath), '-IncludeService')
     } catch {
         Write-Host 'Failed to elevate. Run dobuild.ps1 as administrator to stop the remoteflash service.'
         exit 1
@@ -73,6 +83,12 @@ while ($true) {
         break
     }
     foreach ($process in $remaining) {
+        if (-not $process.Path -and -not (Test-Administrator)) {
+            # Owned by the service; -IncludeService already stopped the service,
+            # and without it the service reaps this host. An elevated run can
+            # terminate it directly.
+            continue
+        }
         Write-Host ('Closing {0} (pid {1})...' -f $process.ProcessName, $process.Id)
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
     }
@@ -85,6 +101,13 @@ while ($true) {
 $leftover = Get-RemoteflashProcesses
 if ($leftover.Count -gt 0) {
     $names = ($leftover | ForEach-Object { $_.ProcessName }) -join ', '
+    if (-not $IncludeService -and (Get-SystemProcesses).Count -eq $leftover.Count) {
+        # Only the service-owned host is left. It exits once the last control
+        # center disconnects; dobuild.ps1 retries with -IncludeService if its
+        # binary is still locked.
+        Write-Host ('Still running (owned by the service): {0}' -f $names)
+        exit 0
+    }
     Write-Host ('Still running: {0}. Run dobuild.ps1 as administrator.' -f $names)
     exit 1
 }
