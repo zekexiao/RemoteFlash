@@ -10,7 +10,7 @@
 
 #include "remoteflash/crypto.h"
 
-// Wire format v4. All integers are little-endian.
+// Wire format v5. All integers are little-endian.
 //
 // UDP datagram = PacketHeader (12 bytes, plaintext; AEAD associated data and
 // nonce) + channel payload (+ 16 byte AEAD tag once encrypted), total cap
@@ -20,16 +20,17 @@
 // record_framing.h); the session handshake and crypto rules are identical on
 // both transports.
 //
-// v4 replaces the X25519 key exchange with X-Wing (ML-KEM-768 + X25519). The
+// v4 replaced the X25519 key exchange with X-Wing (ML-KEM-768 + X25519). The
 // KEM key and ciphertext no longer fit one datagram, so the handshake messages
-// travel as HandshakePart slices; see the Hello/KeyReply constants below. v4 is
-// a clean cut: endpoints that speak a different version must not be paired.
-// Infrastructure messages use the TFR3
-// magic (relay_protocol.h).
+// travel as HandshakePart slices; see the Hello/KeyReply constants below.
+// v5 adds the host's ed25519 identity key to the signed KeyReply, so a direct
+// connection (no master to vouch for the key) can pin it on first use. The
+// version is a clean cut: endpoints that speak a different version must not be
+// paired. Infrastructure messages use the TFR3 magic (relay_protocol.h).
 namespace remoteflash {
 
 inline constexpr uint16_t kDefaultPort = 47800;
-inline constexpr uint8_t kProtocolVersion = 4;
+inline constexpr uint8_t kProtocolVersion = 5;
 inline constexpr size_t kMaxDatagram = 1200;
 inline constexpr size_t kPacketHeaderSize = 12;
 inline constexpr size_t kVideoHeaderSize = 24;
@@ -328,19 +329,24 @@ inline constexpr size_t kHelloMetaSize = 1 + 4 + 1 + 1 + 1;
 inline constexpr size_t kHelloFullSize = kHelloMetaSize + kHandshakeKeySize;
 
 // Host -> client key exchange response: the KEM ciphertext for the key in this
-// Hello, plus a digest of that key so a stale reply is rejected without a
-// decapsulation. In device-id mode the ed25519 signature over the transcript
-// (client key || ciphertext || version) is mandatory and version must be 4;
-// direct IP mode stays unverified. A signed reply is the two-slice shape and an
-// unsigned one is the single-slice shape, so the count alone says which it is.
+// Hello, a digest of that key so a stale reply is rejected without a
+// decapsulation, and the host's ed25519 identity key. The signature over the
+// transcript (client key || ciphertext || identity key || version) is mandatory
+// in both modes: in device-id mode the client compares the key with the one the
+// master supplied (or its pin), and in direct IP mode it shows the fingerprint
+// and pins it on first contact. A signed reply is the two-slice shape and an
+// unsigned one - only ever used to report a version mismatch - is the
+// single-slice shape, so the count alone says which it is.
 struct KeyReply {
     HandshakeCiphertext ciphertext{};
     std::array<uint8_t, kHandshakeKeyHashSize> clientKeyHash{};
+    std::array<uint8_t, kIdentityPublicKeySize> identityKey{};
     std::array<uint8_t, kHandshakeSignatureSize> signature{};
     bool hasSignature = false;
     uint8_t version = kProtocolVersion;
 };
-inline constexpr size_t kKeyReplyBodySize = kHandshakeCiphertextSize + kHandshakeKeyHashSize + 1;
+inline constexpr size_t kKeyReplyBodySize =
+    kHandshakeCiphertextSize + kHandshakeKeyHashSize + kIdentityPublicKeySize + 1;
 inline constexpr size_t kKeyReplySignedBodySize = kKeyReplyBodySize + kHandshakeSignatureSize;
 
 // Every message body, and therefore every slice, has to stay inside one
@@ -352,16 +358,18 @@ static_assert(kHelloFullSize <= 2 * kHandshakeChunkSize);
 static_assert(kKeyReplyBodySize <= kHandshakeChunkSize);
 static_assert(kKeyReplySignedBodySize <= 2 * kHandshakeChunkSize);
 
-inline constexpr size_t kHandshakeTranscriptSize = kHandshakeKeySize + kHandshakeCiphertextSize + 1;
+inline constexpr size_t kHandshakeTranscriptSize =
+    kHandshakeKeySize + kHandshakeCiphertextSize + kIdentityPublicKeySize + 1;
 inline void buildHandshakeTranscript(uint8_t out[kHandshakeTranscriptSize], const HandshakePublicKey& clientKey,
                                      const KeyReply& r) {
     std::memcpy(out, clientKey.data(), kHandshakeKeySize);
     std::memcpy(out + kHandshakeKeySize, r.ciphertext.data(), kHandshakeCiphertextSize);
-    out[kHandshakeKeySize + kHandshakeCiphertextSize] = r.version;
+    std::memcpy(out + kHandshakeKeySize + kHandshakeCiphertextSize, r.identityKey.data(), kIdentityPublicKeySize);
+    out[kHandshakeKeySize + kHandshakeCiphertextSize + kIdentityPublicKeySize] = r.version;
 }
 
-// A v3 host cannot parse a v4 Hello (the key field grew from 32 to 1216
-// bytes), so a v4 client facing one gets no reply at all. The reverse
+// A v3 host cannot parse a v4/v5 Hello (the key field grew from 32 to 1216
+// bytes), so a newer client facing one gets no reply at all. The reverse
 // direction stays diagnosable: the host recognises the old fixed 53-byte Hello
 // and answers with the old fixed 78-byte KeyReply, whose version byte is all
 // the client needs to report "upgrade the host" instead of timing out.
@@ -635,6 +643,15 @@ inline constexpr size_t kHandshakePartDatagramSize =
     kPacketHeaderSize + 1 + kHandshakePartHeaderSize + kHandshakeChunkSize;
 static_assert(kHandshakePartDatagramSize <= kMaxDatagram);
 
+// Exact body bytes carried by slice `index` of a message whose full body is
+// `total`. Returns 0 when the index is out of range. Both the sender (which
+// must not pad or truncate) and the receiver (which must reject any other
+// length) derive the slice size from this one function.
+inline size_t handshakeSliceLength(uint8_t index, size_t total) {
+    const size_t off = static_cast<size_t>(index) * kHandshakeChunkSize;
+    return off >= total ? 0 : std::min(kHandshakeChunkSize, total - off);
+}
+
 // Reassembles HandshakePart slices into one message body. `total` is fixed by
 // the slice count (1 or 2), so a short or invented length is rejected instead
 // of being trusted as the front of a key. A duplicate index 0 starts a new
@@ -657,7 +674,7 @@ struct SliceAssembly {
             reset();
             return std::nullopt;
         }
-        const size_t len = std::min(kHandshakeChunkSize, total - off);
+        const size_t len = handshakeSliceLength(index, total);
         if (body.size() != len) {
             reset();
             return std::nullopt;
@@ -687,9 +704,13 @@ inline size_t keyReplyBodySizeForCount(uint8_t count) {
     return count == 1 ? kKeyReplyBodySize : kKeyReplySignedBodySize;
 }
 
-// Reassembles the two handshake messages. Both fit the Hello capacity, which is
-// the larger of the two.
-using HandshakeAssembly = SliceAssembly<kHelloFullSize>;
+// Reassembles the two handshake messages. The buffer must cover the larger
+// shape: the signed KeyReply, not the keyed Hello (v5's reply carries the host
+// identity key on top of the ciphertext).
+inline constexpr size_t kHandshakeAssemblyCapacity =
+    kHelloFullSize > kKeyReplySignedBodySize ? kHelloFullSize : kKeyReplySignedBodySize;
+static_assert(kHandshakeAssemblyCapacity <= 2 * kHandshakeChunkSize);
+using HandshakeAssembly = SliceAssembly<kHandshakeAssemblyCapacity>;
 
 // Shape of a reply is decided by its slice count: one slice is the unsigned
 // body, two are the signed one.
@@ -701,6 +722,7 @@ inline size_t writeKeyReplyBody(uint8_t* out, const KeyReply& m) {
     ByteWriter w({out, keyReplyBodySize(m)});
     w.putBytes(m.ciphertext);
     w.putBytes(m.clientKeyHash);
+    w.putBytes(m.identityKey);
     w.put(m.version);
     if (m.hasSignature)
         w.putBytes(m.signature);
@@ -716,7 +738,9 @@ inline std::optional<KeyReply> parseKeyReplyBody(std::span<const uint8_t> body) 
     const auto rest = r.rest();
     std::memcpy(m.ciphertext.data(), rest.data(), kHandshakeCiphertextSize);
     std::memcpy(m.clientKeyHash.data(), rest.data() + kHandshakeCiphertextSize, kHandshakeKeyHashSize);
-    r.take(kHandshakeCiphertextSize + kHandshakeKeyHashSize);
+    std::memcpy(m.identityKey.data(), rest.data() + kHandshakeCiphertextSize + kHandshakeKeyHashSize,
+                kIdentityPublicKeySize);
+    r.take(kHandshakeCiphertextSize + kHandshakeKeyHashSize + kIdentityPublicKeySize);
     m.version = r.get<uint8_t>();
     if (signedForm) {
         std::memcpy(m.signature.data(), r.rest().data(), kHandshakeSignatureSize);

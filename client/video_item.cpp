@@ -625,6 +625,11 @@ void VideoItem::pasteClipboard() {
         client_->postPaste();
 }
 
+void VideoItem::respondHostKey(bool accept) {
+    if (client_)
+        client_->respondHostKey(accept);
+}
+
 void VideoItem::setForceRelay(bool force) {
     if (forceRelay_ == force)
         return;
@@ -653,6 +658,12 @@ void VideoItem::restart() {
         connected_ || failReason_ != 0 || decodedFps_ != 0 || bitrateMbps_ != 0.0 || rttMs_ != -1.0;
     connected_ = false;
     failReason_ = 0;
+    if (hostKeyPending_) {
+        hostKeyPending_ = false;
+        hostKeyFingerprint_.clear();
+        hostKeyTarget_.clear();
+        emit hostKeyPromptChanged();
+    }
     updateKeyboardHook();
     decodedFps_ = 0;
     bitrateMbps_ = 0.0;
@@ -687,6 +698,17 @@ void VideoItem::restart() {
 
 void VideoItem::updateStats() {
     auto& s = client_->stats;
+    // First-contact direct connection: mirror the session's prompt so the
+    // overlay can show the fingerprint before anything is opened.
+    const auto prompt = client_->hostKeyPrompt();
+    const QString fingerprint = prompt ? QString::fromStdString(prompt->fingerprint) : QString();
+    const QString target = prompt ? QString::fromStdString(prompt->target) : QString();
+    if (prompt.has_value() != hostKeyPending_ || fingerprint != hostKeyFingerprint_ || target != hostKeyTarget_) {
+        hostKeyPending_ = prompt.has_value();
+        hostKeyFingerprint_ = fingerprint;
+        hostKeyTarget_ = target;
+        emit hostKeyPromptChanged();
+    }
     const uint64_t decoded = s.framesDecoded.exchange(0);
     const uint64_t rendered = s.framesRendered.exchange(0);
     const double mbps = double(s.bytes.exchange(0)) * 8 / 1e6;

@@ -193,11 +193,17 @@ private:
     bool udpPathDead = false;
     bool tcpPlaneEnabled = false;  // set after UDP open attempt: id mode + relay
 
-    // Identity pinning (TOFU), same semantics as v2.
+    // Identity pinning (TOFU). Device-id mode gets the key from the master and
+    // uses the pin only to catch a change; direct IP mode has no master, so the
+    // first contact prompts for the fingerprint and the pin authenticates every
+    // later connection.
     const std::string knownHosts = detail::knownHostsPath(client.stateDir_);
-    std::optional<std::array<uint8_t, 32>> pinnedHostKey =
-        client.idMode_ ? loadHostKeyPin(knownHosts, client.deviceId_) : std::optional<std::array<uint8_t, 32>>{};
+    std::optional<std::array<uint8_t, 32>> pinnedHostKey = loadHostKeyPin(knownHosts, client.pinKey_);
     std::optional<std::array<uint8_t, 32>> expectedHostKey = pinnedHostKey;
+    // Direct first contact: the candidate whose key is waiting for the user,
+    // and the key itself (a prompt is per target, not per candidate).
+    Candidate* hostKeyPending = nullptr;
+    std::array<uint8_t, 32> hostKeyCandidate{};
     uint64_t lastVersionErrorUs = 0;
 
     NatProbe natProbe;
@@ -282,6 +288,11 @@ private:
     void activateSession(Candidate& c);
     void noteUnauthenticatedHandshake();
     void openOnPending();
+    // First-contact direct handshake: publish the fingerprint, then wait for
+    // the platform's answer before any SessionOpen goes out.
+    void requestHostKeyConfirmation(Candidate& c, const std::array<uint8_t, 32>& key);
+    void pollHostKeyDecision(uint64_t now);
+    void clearHostKeyPending(const char* why);
     void beginSwitch(Candidate& target, const char* why);
     void cancelSwitch(const char* why);
     Candidate* bestStandby(uint64_t now);

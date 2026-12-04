@@ -283,6 +283,42 @@ class _HomeTabState extends State<HomeTab> {
     }
     final up = await widget.controller.waitConnected(
       const Duration(seconds: 15),
+      // Direct (IP) first contact: the host is authenticated only by the
+      // fingerprint the user compares out of band. Nothing opens until this
+      // dialog accepts.
+      hostKeyPrompt: (target, fingerprint) async {
+        if (!mounted) return false;
+        final accepted = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: const Text('首次连接到这台主机'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('请在主机控制中心的「共享本机」卡片里核对指纹，不一致时不要连接。\n$target'),
+                const SizedBox(height: 12),
+                SelectableText(
+                  fingerprint,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('信任并连接'),
+              ),
+            ],
+          ),
+        );
+        return accepted == true;
+      },
     );
     if (!mounted) return;
     setState(() => _connecting = false);

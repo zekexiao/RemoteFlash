@@ -25,7 +25,9 @@ enum SessionFail : int {
     kSessionFailVersionMismatch = 2,
     kSessionFailBadSignature = 3,
     kSessionFailSocket = 4,
-    kSessionFailAuth = 5
+    kSessionFailAuth = 5,
+    // First-contact direct connection: the user refused the host fingerprint.
+    kSessionFailHostKeyRejected = 6
 };
 
 // Counters are summed by the worker threads and drained by the UI once a second.
@@ -158,6 +160,18 @@ public:
     // empty falls back to the platform default (%APPDATA% on Windows).
     void setStateDir(std::string dir);
 
+    // First-contact host key confirmation for direct (IP) connections. The
+    // net thread completes the handshake, verifies the reply against the key it
+    // carries, then stops before SessionOpen until the platform answers. The
+    // prompt is also the fingerprint to show; accept pins the key and opens the
+    // session, reject ends it with kSessionFailHostKeyRejected.
+    struct HostKeyPrompt {
+        std::string target;       // "host:port" as typed
+        std::string fingerprint;  // formatFingerprint() of the 32-byte key
+    };
+    std::optional<HostKeyPrompt> hostKeyPrompt() const;
+    void respondHostKey(bool accept);
+
     // Platform decode-loop interface. popCompressedFrame blocks up to
     // timeoutMs for the next reassembled compressed frame; returns false on
     // timeout or shutdown. requestKeyFrame drops everything queued and asks
@@ -264,8 +278,18 @@ private:
     std::vector<uint8_t> accountTicket_;
     std::string accountTicketPath_;
     std::string stateDir_;
+    std::string pinKey_;  // known_hosts entry: device id, or "ip:host:port" in direct mode
     std::thread net_;
     std::atomic<bool> run_{false};
+
+    // First-contact host key prompt, written by the net thread and read by the
+    // platform. hostKeyDecision_ is the platform's answer: 0 pending, 1 accept,
+    // -1 reject. The net thread polls it on the housekeeping tick.
+    mutable std::mutex hostKeyMutex_;
+    std::optional<HostKeyPrompt> hostKeyPrompt_;
+    std::atomic<int> hostKeyDecision_{0};
+    void setHostKeyPrompt(HostKeyPrompt prompt);
+    void clearHostKeyPrompt();
 
     std::mutex queueMutex_;
     std::condition_variable queueCv_;

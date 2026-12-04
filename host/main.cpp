@@ -24,6 +24,7 @@
 #include "passwords.h"
 #include "platform/media.h"
 #include "platform/windows/windows_media.h"
+#include "remoteflash/known_hosts.h"
 #include "state_dir.h"
 
 #include <iostream>
@@ -717,12 +718,16 @@ int main(int argc, char** argv) {
     HostIdentity identity;
     identity.valid = loadOrCreateIdentityKey(identity.pk, identity.sk);
     if (!identity.valid) {
-        if (!opt.relay.empty()) {
-            remoteflash::log::error("relay mode requires a persistent host identity key\n");
-            return 1;
-        }
-        remoteflash::log::warn("no host identity key - direct-mode handshake signatures disabled\n");
+        // Both modes authenticate the host to the client now: relay mode through
+        // the master, direct mode through the fingerprint the client pins on
+        // first contact. Without a key neither can complete.
+        remoteflash::log::error("a persistent host identity key is required for handshake authentication\n");
+        return 1;
     }
+    // The control center shows this so a direct-mode client can compare the
+    // fingerprint it is about to pin.
+    remoteflash::log::event("host-fingerprint",
+                            remoteflash::hexKey(identity.pk, remoteflash::kIdentityPublicKeySize).c_str());
 
     std::vector<uint8_t> accountCert;
     std::string certPath = opt.accountCert.empty() ? remoteflash::state::file("account.cert") : opt.accountCert;

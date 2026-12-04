@@ -8,11 +8,13 @@
 #include <string>
 #include <vector>
 
-// TOFU pinning of host identity keys, one line per device id in a known_hosts
-// file ("<id> <hex key>"). The master normally supplies the key at lookup
-// time; the pin is what catches the key changing between sessions, which
-// means either a reinstalled host or a master/key compromise - the user
-// decides which by knowing whether they reinstalled.
+// TOFU pinning of host identity keys, one line per target in a known_hosts
+// file ("<target> <hex key>"). Device-id connections look the key up at the
+// master and use the pin to catch the key changing between sessions; direct IP
+// connections have no master, so the first contact shows the fingerprint and
+// the pin is what authenticates every later connection. In both cases a changed
+// key means either a reinstalled host or a key compromise - the user decides
+// which by knowing whether they reinstalled.
 namespace remoteflash {
 
 inline std::string hexKey(const uint8_t* key, size_t n) {
@@ -21,6 +23,20 @@ inline std::string hexKey(const uint8_t* key, size_t n) {
     for (size_t i = 0; i < n; ++i) {
         out[i * 2] = digits[key[i] >> 4];
         out[i * 2 + 1] = digits[key[i] & 15];
+    }
+    return out;
+}
+
+// Human-comparable fingerprint: the 32-byte key as eight groups of eight
+// lowercase hex digits. The pin file stores the same key without the spaces.
+inline std::string formatFingerprint(const std::array<uint8_t, 32>& key) {
+    const std::string hex = hexKey(key.data(), key.size());
+    std::string out;
+    out.reserve(hex.size() + hex.size() / 8);
+    for (size_t i = 0; i < hex.size(); i += 8) {
+        if (i != 0)
+            out.push_back(' ');
+        out.append(hex, i, 8);
     }
     return out;
 }

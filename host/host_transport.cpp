@@ -33,7 +33,7 @@ void HostNetwork::sendKeyReply(HostPath& p, const KeyReply& reply) {
     const uint8_t count = handshakePartCount(n);
     for (uint8_t i = 0; i < count; ++i) {
         const size_t off = static_cast<size_t>(i) * kHandshakeChunkSize;
-        const size_t len = std::min(kHandshakeChunkSize, n - off);
+        const size_t len = handshakeSliceLength(i, n);
         sendMessage(p, HandshakePart{ControlType::KeyReply, i, count, {body.data() + off, len}}, false);
     }
 }
@@ -329,9 +329,12 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
             sendMessage(p, legacy, false);
             return true;
         }
-        // Exact sizes only: an encrypted record whose first ciphertext byte
-        // happens to be the Hello type must not be mistaken for a slice.
-        if (n != kHandshakePartDatagramSize && n != kPacketHeaderSize + 1 + kHandshakePartHeaderSize + kHelloMetaSize)
+        // The slice length is fixed by the shape its count selects. Accepting
+        // only that exact length keeps an encrypted record whose first
+        // ciphertext byte happens to be the Hello type from being read as a
+        // partial key, while still allowing both slices of a keyed Hello (the
+        // second one is shorter than a full datagram).
+        if (n < kPacketHeaderSize + 1 + kHandshakePartHeaderSize || n > kHandshakePartDatagramSize)
             return false;
         ByteReader r({data + kPacketHeaderSize, n - kPacketHeaderSize});
         if (static_cast<ControlType>(r.get<uint8_t>()) != ControlType::Hello)
@@ -340,7 +343,12 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
         const uint8_t count = r.get<uint8_t>();
         if (!r.ok())
             return false;
-        const auto body = p.helloAsm.push(index, count, helloBodySizeForCount(count), r.rest());
+        if (count == 0 || count > 2 || index >= count)
+            return false;
+        const size_t total = helloBodySizeForCount(count);
+        if (handshakeSliceLength(index, total) == 0 || r.rest().size() != handshakeSliceLength(index, total))
+            return false;
+        const auto body = p.helloAsm.push(index, count, total, r.rest());
         if (!body)
             return true;
         if (const auto h = parseHelloBody(*body))

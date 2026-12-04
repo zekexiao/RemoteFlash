@@ -927,6 +927,9 @@ static void testKeyReplySignatureRoundTrip() {
     reply.clientKeyHash = handshakeKeyHash(clientKeys.publicKey);
     signKeyReply(reply, clientKeys.publicKey, identity);
     CHECK(reply.hasSignature);
+    // The reply carries the key that signed it, so a direct connection with no
+    // master can show and pin it.
+    CHECK(std::memcmp(reply.identityKey.data(), pk, sizeof(pk)) == 0);
 
     std::array<uint8_t, kKeyReplySignedBodySize> msg{};
     CHECK(writeKeyReplyBody(msg.data(), reply) == kKeyReplySignedBodySize);
@@ -936,10 +939,29 @@ static void testKeyReplySignatureRoundTrip() {
     CHECK(copy->version == kProtocolVersion);
     CHECK(copy->ciphertext == ciphertext);
     CHECK(copy->clientKeyHash == handshakeKeyHash(clientKeys.publicKey));
+    CHECK(copy->identityKey == reply.identityKey);
     CHECK(verifyKeyReply(*copy, clientKeys.publicKey, identity.pk));
+    // The signed reply is two slices and its body is larger than a keyed Hello,
+    // so the reassembly buffer must cover it.
+    {
+        HandshakeAssembly asmReply;
+        const std::span<const uint8_t> r0{msg.data(), kHandshakeChunkSize};
+        const std::span<const uint8_t> r1{msg.data() + kHandshakeChunkSize,
+                                          kKeyReplySignedBodySize - kHandshakeChunkSize};
+        CHECK(!asmReply.push(0, 2, kKeyReplySignedBodySize, r0).has_value());
+        const auto done = asmReply.push(1, 2, kKeyReplySignedBodySize, r1);
+        CHECK(done.has_value());
+        CHECK(done && parseKeyReplyBody(*done).has_value());
+    }
     std::array<uint8_t, 32> wrongKey{};
     wrongKey.fill(0x5a);
     CHECK(!verifyKeyReply(*copy, clientKeys.publicKey, wrongKey.data()));
+    // The identity key is part of the signed transcript: swapping it for
+    // another key invalidates the signature even if the bytes are otherwise
+    // intact.
+    KeyReply tampered = *copy;
+    tampered.identityKey[0] ^= 0x01;
+    CHECK(!verifyKeyReply(tampered, clientKeys.publicKey, tampered.identityKey.data()));
     // The transcript is bound to the Hello key, so a reply lifted onto another
     // handshake does not verify even though the signature itself is genuine.
     HandshakeKeyPair otherKeys;
@@ -990,8 +1012,17 @@ static void testHelloRoundTrip() {
     CHECK(kHelloFullSize == 1224);
     CHECK(kHelloMetaSize == 8);
     CHECK(kHandshakePartDatagramSize == 1200);
-    CHECK(kKeyReplyBodySize == 1153);
-    CHECK(kKeyReplySignedBodySize == 1217);
+    CHECK(kKeyReplyBodySize == 1185);
+    CHECK(kKeyReplySignedBodySize == 1249);
+    CHECK(kHandshakeChunkSize == 1185);
+    // The sender and the receiver agree on each slice; the second slice of a
+    // keyed Hello is shorter than a full datagram, so a receiver must not
+    // insist on one fixed datagram size.
+    CHECK(handshakeSliceLength(0, kHelloFullSize) == kHandshakeChunkSize);
+    CHECK(handshakeSliceLength(1, kHelloFullSize) == kHelloFullSize - kHandshakeChunkSize);
+    CHECK(handshakeSliceLength(0, kKeyReplySignedBodySize) == kHandshakeChunkSize);
+    CHECK(handshakeSliceLength(1, kKeyReplySignedBodySize) == kKeyReplySignedBodySize - kHandshakeChunkSize);
+    CHECK(handshakeSliceLength(2, kKeyReplySignedBodySize) == 0);
     CHECK(handshakePartCount(kHelloFullSize) == 2);
     CHECK(handshakePartCount(kHelloMetaSize) == 1);
     CHECK(handshakePartCount(kKeyReplyBodySize) == 1);
@@ -1099,6 +1130,15 @@ static void testKnownHosts() {
         ++lines;
     in.close();
     CHECK(lines == 1);
+    // Direct-mode pins are keyed by the typed address, not a device id.
+    saveHostKeyPin(path, "ip:192.168.1.5:47800", a);
+    const auto direct = loadHostKeyPin(path, "ip:192.168.1.5:47800");
+    CHECK(direct && *direct == a);
+    // The display form is the same key, grouped for reading.
+    std::array<uint8_t, 32> fp{};
+    for (size_t i = 0; i < fp.size(); ++i)
+        fp[i] = static_cast<uint8_t>(i);
+    CHECK(formatFingerprint(fp) == "00010203 04050607 08090a0b 0c0d0e0f 10111213 14151617 18191a1b 1c1d1e1f");
     std::filesystem::remove(path);
 }
 

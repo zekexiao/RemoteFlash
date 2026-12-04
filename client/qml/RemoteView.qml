@@ -95,8 +95,9 @@ Item {
     Component.onCompleted: loadSessionConfig()
 
     // SessionFail (session/stream_client.h): 0 none, 1 host key changed,
-    // 2 version mismatch, 3 bad signature, 4 socket, 5 auth. It is cleared
-    // again by valid traffic, so it is shown only while the session is down.
+    // 2 version mismatch, 3 bad signature, 4 socket, 5 auth, 6 host key
+    // rejected. It is cleared again by valid traffic, so it is shown only while
+    // the session is down.
     function failMessage(reason) {
         switch (reason) {
         case 1: return "主机身份密钥已变更，已拒绝连接"
@@ -104,6 +105,7 @@ Item {
         case 3: return "主机签名校验失败"
         case 4: return "网络不可用"
         case 5: return "密码错误"
+        case 6: return "已拒绝主机指纹，未建立连接"
         default: return "连接超时"
         }
     }
@@ -237,8 +239,8 @@ Item {
 
             BusyIndicator {
                 Layout.alignment: Qt.AlignHCenter
-                running: connectOverlay.visible && !root.connectFailed
-                visible: !video.connected && !root.connectFailed
+                running: connectOverlay.visible && !root.connectFailed && !video.hostKeyPending
+                visible: !video.connected && !root.connectFailed && !video.hostKeyPending
             }
 
             Label {
@@ -249,9 +251,64 @@ Item {
                 font.weight: Font.DemiBold
                 text: root.connectFailed
                       ? root.failMessage(video.failReason)
-                      : (!video.connected
-                         ? (root.connectTimedOut ? "连接超时，正在重试…" : "正在连接远程主机...")
-                         : "已连接，等待视频画面...")
+                      : (video.hostKeyPending
+                         ? "首次连接到这台主机"
+                         : (!video.connected
+                            ? (root.connectTimedOut ? "连接超时，正在重试…" : "正在连接远程主机...")
+                            : "已连接，等待视频画面..."))
+            }
+
+            // Direct (IP) first contact: the host is authenticated only by the
+            // fingerprint the user compares out of band. Nothing is opened
+            // until "信任并连接" is pressed.
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                color: "#6e6e73"
+                visible: video.hostKeyPending
+                text: "请在主机控制中心的「共享本机」卡片里核对指纹，不一致时不要连接。\n" + video.hostKeyTarget
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: fingerprintLabel.implicitHeight + 16
+                visible: video.hostKeyPending
+                radius: 8
+                color: "#f5f5f7"
+                border.color: "#e0e0e5"
+
+                Text {
+                    id: fingerprintLabel
+                    anchors.centerIn: parent
+                    width: parent.width - 20
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WrapAnywhere
+                    font.family: "Consolas"
+                    font.pixelSize: 13
+                    color: "#1d1d1f"
+                    text: video.hostKeyFingerprint
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 2
+                visible: video.hostKeyPending
+                spacing: 10
+
+                Item { Layout.fillWidth: true }
+
+                GeistButton {
+                    text: "取消"
+                    onClicked: video.respondHostKey(false)
+                }
+
+                GeistButton {
+                    text: "信任并连接"
+                    primary: true
+                    onClicked: video.respondHostKey(true)
+                }
             }
 
             // Only a wrong or rotated password has something the user can act
@@ -264,7 +321,7 @@ Item {
                 visible: text.length > 0
                 text: root.connectFailed && video.failReason === 5
                       ? "请关闭此窗口，在控制中心使用正确的密码重新连接。"
-                      : (!video.connected && !root.connectTimedOut && !root.connectFailed
+                      : (!video.connected && !root.connectTimedOut && !root.connectFailed && !video.hostKeyPending
                          ? "首次连接可能需要几秒钟。"
                          : "")
             }
@@ -739,7 +796,7 @@ Item {
 
     Timer {
         interval: 8000
-        running: root.sessionActive && !video.connected && !root.connectTimedOut
+        running: root.sessionActive && !video.connected && !root.connectTimedOut && !video.hostKeyPending
         onTriggered: root.connectTimedOut = true
     }
 }

@@ -127,6 +127,7 @@ void StreamClient::NetSession::deactivateSession(const char* why) {
         std::lock_guard lk(client.inputMutex_);
         client.opIn_.clear();
     }
+    clearHostKeyPending(why);
     updateEffective();
 }
 
@@ -134,7 +135,7 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
     if (!pinnedHostKey && c.verifiedHostKey) {
         pinnedHostKey = c.verifiedHostKey;
         expectedHostKey = pinnedHostKey;
-        saveHostKeyPin(knownHosts, client.deviceId_, *pinnedHostKey);
+        saveHostKeyPin(knownHosts, client.pinKey_, *pinnedHostKey);
         for (auto& other : cands) {
             if (other->ch.encrypted && other->verifiedHostKey != pinnedHostKey)
                 killCandidate(*other);
@@ -214,6 +215,11 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
 void StreamClient::NetSession::openOnPending() {
     if (!pending || !pending->ch.encrypted)
         return;
+    // First direct contact: no SessionOpen until the user accepts the host
+    // fingerprint. The handshake stays alive on Pings, so the prompt has no
+    // deadline of its own.
+    if (hostKeyPending)
+        return;
     // Every SessionOpen starts a fresh authorization epoch: revision 1 with
     // the current local allow. The bytes are kept for retries - the host
     // treats a different request from the same candidate as an error.
@@ -228,6 +234,75 @@ void StreamClient::NetSession::openOnPending() {
     }
     openPending = sessionOpenRequest;
     lastOpenSentUs = nowUs();
+}
+
+void StreamClient::NetSession::requestHostKeyConfirmation(Candidate& c, const std::array<uint8_t, 32>& key) {
+    if (hostKeyPending == &c) {
+        // The host repeats the same KeyReply until encrypted traffic arrives.
+        // Keep the prompt and any decision the user already made; only a
+        // changed key on the same candidate starts a new question.
+        if (hostKeyCandidate == key)
+            return;
+        hostKeyCandidate = key;
+    } else if (hostKeyPending) {
+        // A prompt is already up for this target. A second candidate must
+        // present the same identity; anything else is a competing host.
+        if (hostKeyCandidate != key)
+            killCandidate(c);
+        return;
+    } else {
+        hostKeyPending = &c;
+        hostKeyCandidate = key;
+    }
+    client.hostKeyDecision_ = 0;
+    StreamClient::HostKeyPrompt prompt;
+    prompt.target = client.hostName_ + ":" + std::to_string(client.hostPort_);
+    prompt.fingerprint = formatFingerprint(hostKeyCandidate);
+    client.setHostKeyPrompt(std::move(prompt));
+    remoteflash::log::info("client: first direct connection to %s:%u awaits host key confirmation\n",
+                           client.hostName_.c_str(), static_cast<unsigned>(client.hostPort_));
+}
+
+void StreamClient::NetSession::pollHostKeyDecision(uint64_t now) {
+    if (!hostKeyPending)
+        return;
+    const int decision = client.hostKeyDecision_.exchange(0);
+    if (decision == 0)
+        return;
+    Candidate* c = hostKeyPending;
+    hostKeyPending = nullptr;
+    client.clearHostKeyPrompt();
+    if (decision < 0) {
+        remoteflash::log::warn("client: host key fingerprint rejected, not connecting\n");
+        client.stats.failReason = kSessionFailHostKeyRejected;
+        client.run_ = false;
+        return;
+    }
+    pinnedHostKey = hostKeyCandidate;
+    expectedHostKey = pinnedHostKey;
+    saveHostKeyPin(knownHosts, client.pinKey_, *pinnedHostKey);
+    remoteflash::log::info("client: host key accepted for %s\n", client.pinKey_.c_str());
+    // The handshake was held before key derivation, so ask the host for a
+    // fresh KeyReply now instead of waiting for the next 500 ms Hello. The
+    // unproved-candidate TTL restarts too: the user may have taken longer than
+    // the 15 s window while the prompt was open.
+    if (c && !c->drop) {
+        c->createdAtUs = now;
+        c->lastHelloUs = 0;
+    }
+    // The path may have said its Pongs while the prompt was open; resume the
+    // single SessionOpen now that the identity is trusted.
+    if (c && !c->drop && c == pending && !active && c->ch.encrypted)
+        openOnPending();
+}
+
+void StreamClient::NetSession::clearHostKeyPending(const char* why) {
+    if (!hostKeyPending)
+        return;
+    hostKeyPending = nullptr;
+    client.hostKeyDecision_ = 0;
+    client.clearHostKeyPrompt();
+    remoteflash::log::info("client: host key confirmation cleared (%s)\n", why);
 }
 
 // The best live path other than the active one, by measured score. Only paths
@@ -404,6 +479,7 @@ void StreamClient::NetSession::housekeeping() {
     if (!client.run_)
         return;
 
+    pollHostKeyDecision(now);
     pumpRendezvous(now);
     pumpCandidates(now);
     pumpSwitchTimers(now);

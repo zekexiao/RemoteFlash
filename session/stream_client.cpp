@@ -54,6 +54,12 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     hostPort_ = port;
     relaySpec_ = relay;
     password_ = std::move(password);
+    // The pin is keyed by the device id in id mode and by the address the user
+    // typed in direct mode: there is no other stable name for a host with no
+    // rendezvous entry.
+    pinKey_ = idMode_ ? deviceId_ : "ip:" + hostName_ + ":" + std::to_string(hostPort_);
+    clearHostKeyPrompt();
+    hostKeyDecision_ = 0;
     stats.failReason = kSessionFailNone;
     stats.activated = false;
     stats.overTcp = false;
@@ -77,6 +83,25 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
 
 void StreamClient::setStateDir(std::string dir) {
     stateDir_ = std::move(dir);
+}
+
+void StreamClient::setHostKeyPrompt(HostKeyPrompt prompt) {
+    std::lock_guard lk(hostKeyMutex_);
+    hostKeyPrompt_ = std::move(prompt);
+}
+
+void StreamClient::clearHostKeyPrompt() {
+    std::lock_guard lk(hostKeyMutex_);
+    hostKeyPrompt_.reset();
+}
+
+std::optional<StreamClient::HostKeyPrompt> StreamClient::hostKeyPrompt() const {
+    std::lock_guard lk(hostKeyMutex_);
+    return hostKeyPrompt_;
+}
+
+void StreamClient::respondHostKey(bool accept) {
+    hostKeyDecision_.store(accept ? 1 : -1);
 }
 
 bool StreamClient::loadAccountTicketFile() {
@@ -126,6 +151,8 @@ void StreamClient::stop() {
         clipResults_.clear();
     }
     stats.activated = false;
+    clearHostKeyPrompt();
+    hostKeyDecision_ = 0;
 }
 
 bool StreamClient::popCompressedFrame(CompleteFrame& out, int timeoutMs) {

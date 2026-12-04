@@ -55,8 +55,26 @@ int main(int argc, char** argv) {
     });
 
     const double started = nowMs();
+    // Test hook: hold the first-contact prompt open longer than the host's
+    // 15 s unauthenticated-path TTL to exercise the re-handshake path.
+    const long delayAcceptMs = [] {
+        const char* v = std::getenv("PROBE_DELAY_ACCEPT_MS");
+        return v ? std::atol(v) : 0L;
+    }();
     bool activated = false;
-    while (nowMs() - started < 15000) {
+    bool acceptedHostKey = false;
+    while (nowMs() - started < 15000 + delayAcceptMs) {
+        // Direct mode asks for the fingerprint on first contact. This probe is
+        // headless, so it trusts (and pins) whatever the host presents.
+        if (!acceptedHostKey && client.hostKeyPrompt()) {
+            if (delayAcceptMs > 0 && nowMs() - started < delayAcceptMs) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                continue;
+            }
+            std::printf("PROBE host-key-accept\n");
+            client.respondHostKey(true);
+            acceptedHostKey = true;
+        }
         if (client.stats.activated.load()) {
             activated = true;
             break;

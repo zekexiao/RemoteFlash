@@ -17,8 +17,8 @@ static_assert(kKemSharedSecretSize == crypto_kem_xwing_SHAREDSECRETBYTES, "KEM s
 
 // Each direction gets its own key off the one KEM secret. The peer derives the
 // mirror image: the client's rx is the host's tx.
-constexpr std::string_view kServerToClient = "remoteflash v4 s2c";
-constexpr std::string_view kClientToServer = "remoteflash v4 c2s";
+constexpr std::string_view kServerToClient = "remoteflash v5 s2c";
+constexpr std::string_view kClientToServer = "remoteflash v5 c2s";
 
 bool deriveDirectional(CryptoKey& out, const CryptoKey& shared, std::string_view label) {
     return crypto_generichash(out.data(), out.size(), reinterpret_cast<const unsigned char*>(label.data()),

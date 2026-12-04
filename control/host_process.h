@@ -19,6 +19,9 @@ class HostProcess : public QObject {
     Q_PROPERTY(QString resolvedExecutablePath READ resolvedExecutablePath NOTIFY executablePathChanged)
     Q_PROPERTY(QString password READ password NOTIFY passwordChanged)
     Q_PROPERTY(QString deviceId READ deviceId NOTIFY deviceIdChanged)
+    // The host's ed25519 identity fingerprint (64 lowercase hex chars), shown
+    // so a direct-mode client can compare the key it is about to pin.
+    Q_PROPERTY(QString hostFingerprint READ hostFingerprint NOTIFY hostFingerprintChanged)
     Q_PROPERTY(int relayState READ relayState NOTIFY relayStateChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(QString logText READ logText NOTIFY logTextChanged)
@@ -39,6 +42,7 @@ public:
     QString resolvedExecutablePath() const { return resolveExecutable(); }
     QString password() const { return password_; }
     QString deviceId() const { return deviceId_; }
+    QString hostFingerprint() const { return hostFingerprint_; }
     int relayState() const { return relayState_; }
     QString statusText() const { return statusText_; }
     QString logText() const { return logText_; }
@@ -69,6 +73,7 @@ signals:
     void executablePathChanged();
     void relayStateChanged();
     void deviceIdChanged();
+    void hostFingerprintChanged();
     void passwordChanged();
     void statusTextChanged();
     void logTextChanged();
@@ -111,6 +116,7 @@ private:
     void setRunning(bool running);
     void setPassword(const QString& password);
     void setDeviceId(const QString& id);
+    void setHostFingerprint(const QString& fingerprint);
     void setRelayState(int state);
     void setStatusText(const QString& status);
 
@@ -121,6 +127,7 @@ private:
     QString executableOverride_;
     QString password_;
     QString deviceId_;
+    QString hostFingerprint_;
     int relayState_ = 0;  // 0 none, 1 registering, 2 registered
     QString statusText_;
     QString logText_;

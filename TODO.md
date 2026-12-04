@@ -21,7 +21,8 @@
 
 ### 连接与输入
 
-- [x] 后量子握手。v4 把 X25519 换成 X-Wing（`crypto_kem_xwing_*`，即 ML-KEM-768 + X25519），共享密钥按方向拆分后再混入密码；单包上限同时从 1400 降到 1200，覆盖 IPv6 最小 MTU 和 WireGuard。带密钥的 `Hello`（1224 字节体）和带签名的 `KeyReply`（1217 字节体）各切两片 `HandshakePart`，稳态 `Hello` 不带密钥、只占一条 23 字节数据报，视频载荷随之从 1348 降到 1148。身份签名仍是 ed25519，单靠 KEM 只解决抓包回头解密的威胁，签名替换要等 ML-DSA 可用。仍需在真实 UDP 路径上核对 >1200 MTU 链路的吞吐、forwarder 转发和 Android 上的握手耗时。
+- [x] 后量子握手与主机身份。v4 把 X25519 换成 X-Wing（`crypto_kem_xwing_*`，即 ML-KEM-768 + X25519），共享密钥按方向拆分后再混入密码；v5 让签名 `KeyReply`（1249 字节体）带上主机 ed25519 公钥：设备 ID 模式用 master/pin 校验，直连模式首次显示指纹、用户确认前不派生会话密钥也不发加密流量，确认后写入 `known_hosts` 并强制验签，未签名或指纹变化直接拒绝。单包上限同时从 1400 降到 1200，覆盖 IPv6 最小 MTU 和 WireGuard；带密钥的 `Hello`（1224 字节体）各切两片 `HandshakePart`，稳态 `Hello` 不带密钥、只占一条 23 字节数据报，视频载荷随之从 1348 降到 1148。身份签名仍是 ed25519，单靠 KEM 只解决抓包回头解密的威胁，签名替换要等 ML-DSA 可用。仍需在真实 UDP 路径上核对 >1200 MTU 链路的吞吐、forwarder 转发和 Android 上的握手耗时。
+- [ ] 验收直连指纹确认。Windows 会话窗口和 Android 对话框已接入首次连接确认；需在真机核对指纹展示、拒绝后不建立会话、`known_hosts` 写入后重连不再提示，以及主机重装后 `SessionFailHostKeyChanged` 的提示与重置方式（当前需手动删除 `known_hosts`）。
 - [x] 分离 UDP 直连与中继候选。两者各自握手和计分，`Bind` 固定发往 forwarder，直连激活后中继槽保持。仍需在不同 NAT 后的两台设备上验证直连、打洞失败自动使用中继，以及强制中继模式。
 - [ ] 验收本机与 Android 的网络变化通知。已接入 Windows 接口通知和 Android 默认网络回调，客户端会重发 Hello/Ping/Bind 并把失联窗口缩短到 2 秒，主机用 AEAD 重绑定新源地址。需在 Wi-Fi/蜂窝切换、NAT 重绑定、主机侧公网地址变化和 master DNS 变化时核对恢复时间与承载。主机自身地址变化受 10 秒注册周期限制，DNS 结果当前只在启动时解析。
 - [x] 实现活跃会话的路径切换。客户端用 `SwitchPath`/`SwitchAck` 释放会话槽，再在新路径 `SessionOpen`，旧路径保留为备用；不再暂存活跃会话期间的 `PairOffer`。仍需验收直连/中继/TCP 之间的切换、应答丢失后的重试和临时密码轮换后的凭据提示。

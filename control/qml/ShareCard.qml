@@ -209,6 +209,36 @@ Rectangle {
         }
 
         Text {
+            text: "主机指纹"
+            color: Geist.inkTertiary
+            font.pixelSize: 11
+            Layout.topMargin: 16
+            Layout.bottomMargin: 4
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 4
+
+            Text {
+                readonly property string raw: card.backend.hostFingerprint
+                readonly property string grouped: raw.length === 64 ? raw.match(/.{8}/g).join(" ") : raw
+                Layout.fillWidth: true
+                text: raw.length > 0 ? grouped : "—"
+                color: Geist.inkSecondary
+                font.pixelSize: 12
+                font.family: "Consolas"
+                wrapMode: Text.WrapAnywhere
+            }
+
+            IconButton {
+                iconSource: "icons/icon-copy.svg"
+                visible: card.backend.hostFingerprint.length > 0
+                onClicked: card.copyRequested(card.backend.hostFingerprint)
+            }
+        }
+
+        Text {
             id: shareError
             Layout.fillWidth: true
             Layout.topMargin: 8

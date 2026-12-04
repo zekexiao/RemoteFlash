@@ -49,6 +49,11 @@ class VideoItem : public QQuickRhiItem {
     Q_PROPERTY(QString fileTransferName READ fileTransferName NOTIFY fileTransferChanged)
     Q_PROPERTY(double fileTransferProgress READ fileTransferProgress NOTIFY fileTransferChanged)
     Q_PROPERTY(int fileQueueCount READ fileQueueCount NOTIFY fileTransferChanged)
+    // First direct connection: the session is holding before SessionOpen until
+    // the user compares and accepts the fingerprint.
+    Q_PROPERTY(bool hostKeyPending READ hostKeyPending NOTIFY hostKeyPromptChanged)
+    Q_PROPERTY(QString hostKeyFingerprint READ hostKeyFingerprint NOTIFY hostKeyPromptChanged)
+    Q_PROPERTY(QString hostKeyTarget READ hostKeyTarget NOTIFY hostKeyPromptChanged)
 
 public:
     explicit VideoItem(QQuickItem* parent = nullptr);
@@ -98,6 +103,9 @@ public:
 
     // Queues a local file for upload to the host (Downloads/remoteflash there).
     Q_INVOKABLE void sendFile(const QString& path);
+    // Answers a pending first-contact host key prompt. Accept pins the
+    // fingerprint and lets the session open; reject ends the connection.
+    Q_INVOKABLE void respondHostKey(bool accept);
     int cfgBitrateMbps() const { return cfgBitrateMbps_; }
     void setCfgBitrateMbps(int v);
     int cfgFps() const { return cfgFps_; }
@@ -108,6 +116,9 @@ public:
     QString fileTransferName() const { return fileName_; }
     double fileTransferProgress() const { return fileProgress_; }
     int fileQueueCount() const { return fileQueued_; }
+    bool hostKeyPending() const { return hostKeyPending_; }
+    QString hostKeyFingerprint() const { return hostKeyFingerprint_; }
+    QString hostKeyTarget() const { return hostKeyTarget_; }
 
 signals:
     void hostChanged();
@@ -124,6 +135,7 @@ signals:
     void videoSizeChanged();
     void fileTransferChanged();
     void sessionConfigChanged();
+    void hostKeyPromptChanged();
 
 protected:
     void componentComplete() override;
@@ -152,6 +164,9 @@ private:
     QString fileName_;
     double fileProgress_ = 0.0;
     int fileQueued_ = 0;
+    bool hostKeyPending_ = false;
+    QString hostKeyFingerprint_;
+    QString hostKeyTarget_;
 
     std::shared_ptr<remoteflash::StreamClient> client_;
     // Declared after client_ so it destructs first: the decode thread must be

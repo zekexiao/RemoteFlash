@@ -238,6 +238,28 @@ __attribute__((visibility("default"))) void rf_network_changed(void* h) {
         s->client.notifyNetworkChanged();
 }
 
+// First direct connection: the session holds before SessionOpen until the user
+// compares the fingerprint. Returns "target\nfingerprint" while a prompt is
+// pending, or nullptr. Release with rf_free_string.
+__attribute__((visibility("default"))) char* rf_host_key_prompt(void* h) {
+    auto s = acquireSession(h);
+    if (!s)
+        return nullptr;
+    const auto prompt = s->client.hostKeyPrompt();
+    if (!prompt)
+        return nullptr;
+    const std::string text = prompt->target + "\n" + prompt->fingerprint;
+    char* out = static_cast<char*>(std::malloc(text.size() + 1));
+    if (out)
+        std::memcpy(out, text.c_str(), text.size() + 1);
+    return out;
+}
+
+__attribute__((visibility("default"))) void rf_respond_host_key(void* h, int accept) {
+    if (auto s = acquireSession(h))
+        s->client.respondHostKey(accept != 0);
+}
+
 // Packed session state for cheap polling: low bit = connected, high byte =
 // fail reason (SessionFail). 0 for a null handle.
 __attribute__((visibility("default"))) int rf_state(void* h) {

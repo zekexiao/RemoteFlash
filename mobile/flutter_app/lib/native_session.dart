@@ -119,6 +119,10 @@ typedef _dSetTicket = void Function(
   ffi.Pointer<ffi.Void>,
   int,
 );
+typedef _cPrompt = ffi.Pointer<pkgffi.Utf8> Function(ffi.Pointer<ffi.Void>);
+typedef _dPrompt = ffi.Pointer<pkgffi.Utf8> Function(ffi.Pointer<ffi.Void>);
+typedef _cRespondKey = ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Int32);
+typedef _dRespondKey = void Function(ffi.Pointer<ffi.Void>, int);
 
 final _setStateDir = _lib.lookupFunction<_cStateDir, _dStateDir>(
   'rf_set_state_dir',
@@ -149,6 +153,12 @@ final _networkChanged = _lib.lookupFunction<_cKeyReq, _dKeyReq>(
 );
 final _setAccountTicket = _lib.lookupFunction<_cSetTicket, _dSetTicket>(
   'rf_set_account_ticket',
+);
+final _hostKeyPrompt = _lib.lookupFunction<_cPrompt, _dPrompt>(
+  'rf_host_key_prompt',
+);
+final _respondHostKey = _lib.lookupFunction<_cRespondKey, _dRespondKey>(
+  'rf_respond_host_key',
 );
 
 // rf_start blocks on getaddrinfo, so it must not run on the UI isolate.
@@ -223,6 +233,8 @@ String sessionFailMessage(int reason) {
       return '无法打开网络套接字';
     case 5:
       return '密码错误或主机拒绝了连接';
+    case 6:
+      return '已拒绝主机指纹，未建立连接';
     default:
       return '连接超时：主机无响应';
   }
@@ -373,13 +385,50 @@ class SessionController extends ChangeNotifier {
     return true;
   }
 
+  /// Reads the first-contact prompt as (target, fingerprint), or null. The
+  /// native side returns a malloc'ed "target\nfingerprint" string.
+  (String, String)? _readHostKeyPrompt() {
+    if (_h == ffi.nullptr) return null;
+    final p = _hostKeyPrompt(_h);
+    if (p == ffi.nullptr) return null;
+    try {
+      final text = p.toDartString();
+      final nl = text.indexOf('\n');
+      if (nl < 0) return null;
+      return (text.substring(0, nl), text.substring(nl + 1));
+    } finally {
+      _freeStr(p);
+    }
+  }
+
   /// True once the encrypted session is up; false on any reported failure
   /// (retrying a wrong password only feeds the host's auth limiter), an
-  /// inactive session, or timeout.
-  Future<bool> waitConnected(Duration timeout) async {
-    final deadline = DateTime.now().add(timeout);
+  /// inactive session, or timeout. A direct first contact pauses here until
+  /// [hostKeyPrompt] accepts or refuses the fingerprint; the timeout restarts
+  /// after the answer.
+  Future<bool> waitConnected(
+    Duration timeout, {
+    Future<bool> Function(String target, String fingerprint)? hostKeyPrompt,
+  }) async {
+    var deadline = DateTime.now().add(timeout);
+    String? handledPrompt;
     for (;;) {
       if (!active) return false;
+      final pending = _readHostKeyPrompt();
+      if (pending != null) {
+        final id = '${pending.$1}\n${pending.$2}';
+        if (id != handledPrompt) {
+          handledPrompt = id;
+          final accept =
+              await (hostKeyPrompt?.call(pending.$1, pending.$2) ??
+                  Future.value(false));
+          _respondHostKey(_h, accept ? 1 : 0);
+          deadline = DateTime.now().add(timeout);
+        }
+        await Future.delayed(const Duration(milliseconds: 100));
+        continue;
+      }
+      handledPrompt = null;
       final state = _state(_h);
       final reason = (state >> 8) & 0xff;
       stats.failReason = reason;

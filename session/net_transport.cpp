@@ -48,7 +48,7 @@ void StreamClient::NetSession::sendHello(Candidate& c, const Hello& h) {
     const uint8_t count = handshakePartCount(n);
     for (uint8_t i = 0; i < count; ++i) {
         const size_t off = static_cast<size_t>(i) * kHandshakeChunkSize;
-        const size_t len = std::min(kHandshakeChunkSize, n - off);
+        const size_t len = handshakeSliceLength(i, n);
         sendMessage(c, HandshakePart{ControlType::Hello, i, count, {body.data() + off, len}});
     }
 }
@@ -96,6 +96,8 @@ void StreamClient::NetSession::reportVersionMismatch(Candidate& c, uint8_t hostV
 void StreamClient::NetSession::killCandidate(Candidate& c) {
     if (c.drop)
         return;
+    if (&c == hostKeyPending)
+        clearHostKeyPending("candidate dropped");
     remoteflash::log::info("client: dropping %s candidate %llu\n", c.kind == Xport::Tcp ? "tcp" : "udp",
                            static_cast<unsigned long long>(c.id));
     c.drop = true;
@@ -171,9 +173,11 @@ void StreamClient::NetSession::pumpCandidates(uint64_t now) {
         // SessionOpen can claim the slot.
         if (c.quiet)
             continue;
-        // Un-proved candidates are temporary experiments: retire them.
+        // Un-proved candidates are temporary experiments: retire them. The one
+        // waiting for a first-contact fingerprint is exempt - the user may take
+        // longer than the TTL, and the handshake stays valid.
         const uint64_t ttl = c.kind == Xport::Tcp ? 10'000'000 : 15'000'000;
-        if (!c.proofed && !c.active && now - c.createdAtUs > ttl) {
+        if (!c.proofed && !c.active && &c != hostKeyPending && now - c.createdAtUs > ttl) {
             killCandidate(c);
             continue;
         }
@@ -425,12 +429,44 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
             return;
         if (expectedHostKey) {
             if (!verifyKeyReply(reply, c.kp.publicKey, expectedHostKey->data())) {
-                client.stats.failReason = kSessionFailBadSignature;
+                // A pinned direct host that no longer matches is the
+                // reinstalled-or-compromised case the pin exists for; in
+                // device-id mode the master key is the anchor and a bad reply
+                // is a signature failure.
+                const bool pinnedDirect = !client.idMode_ && pinnedHostKey && *pinnedHostKey == *expectedHostKey;
+                client.stats.failReason = pinnedDirect ? kSessionFailHostKeyChanged : kSessionFailBadSignature;
                 remoteflash::log::warn("client: rejected KeyReply with missing/invalid host signature\n");
                 client.run_ = false;  // identity failures end the connection
                 return;
             }
             c.verifiedHostKey = expectedHostKey;
+        } else if (!client.idMode_) {
+            // First direct contact: there is no master and no pin yet, so the
+            // reply is verified against the identity key it carries. That only
+            // proves the peer holds the private key - a first-contact MITM can
+            // present its own - so the session is held until the user compares
+            // the fingerprint and pins it.
+            if (!reply.hasSignature || !verifyKeyReply(reply, c.kp.publicKey, reply.identityKey.data())) {
+                client.stats.failReason = kSessionFailBadSignature;
+                remoteflash::log::warn("client: direct host sent a missing/invalid signature\n");
+                client.run_ = false;
+                return;
+            }
+            c.verifiedHostKey = reply.identityKey;
+            requestHostKeyConfirmation(c, reply.identityKey);
+            // Do not derive session keys or send anything encrypted until the
+            // user accepts: a first-contact MITM that substituted its own
+            // ciphertext knows the KEM secret but must not get an encrypted
+            // sample to test passwords against offline.
+            return;
+        } else {
+            // Device-id mode always resolves a key (master or pin). Reaching
+            // this point means the lookup was lost: fail closed, never accept
+            // an unauthenticated reply.
+            client.stats.failReason = kSessionFailBadSignature;
+            remoteflash::log::warn("client: KeyReply arrived before the master supplied a host key\n");
+            client.run_ = false;
+            return;
         }
         CryptoKey shared;
         if (!handshakeDecapsulate(shared, c.kp, reply.ciphertext))

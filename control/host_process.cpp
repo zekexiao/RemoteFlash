@@ -338,6 +338,8 @@ void HostProcess::handleOutputLine(const QString& line) {
             setPassword(value);
         else if (name == QStringLiteral("device-id"))
             setDeviceId(value);
+        else if (name == QStringLiteral("host-fingerprint"))
+            setHostFingerprint(value);
         else if (name == QStringLiteral("relay") && value == QStringLiteral("registering"))
             setRelayState(1);
         else if (name == QStringLiteral("relay") && value == QStringLiteral("registered"))
@@ -388,6 +390,13 @@ void HostProcess::setDeviceId(const QString& id) {
         return;
     deviceId_ = id;
     emit deviceIdChanged();
+}
+
+void HostProcess::setHostFingerprint(const QString& fingerprint) {
+    if (hostFingerprint_ == fingerprint)
+        return;
+    hostFingerprint_ = fingerprint;
+    emit hostFingerprintChanged();
 }
 
 void HostProcess::setRelayState(int state) {
