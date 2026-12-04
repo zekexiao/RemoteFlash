@@ -76,7 +76,7 @@ docker compose up -d master
 
 数据目录中的 `account.ed25519` 是签名私钥（权限 0600），`account.pub` 是对应的 base64 公钥，`account.json` 保存用户、设备、共享和会话。密钥格式与旧 `account/server.py` 相同，复用同一目录即可继续接受此前签发的证书和票据；旧的 SQLite `account.db` 不会自动导入，用户需要重新注册，设备随后按新的注册码领取证书。
 
-Windows 控制中心在“设置 → 账号”登录后，可以给本机共享主机注册设备；随后按设备 ID 连接时会自动向账号接口申请短期票据。Android 设置页提供同样的账号登录入口。票据默认 1 小时有效，可用 `--ticket-ttl` 调整；长时间会话中若需要重新选路，重新连接一次即可刷新。未启用账号时仍可用中继密钥模式。
+Windows 控制中心在“设置 → 我的账号”打开“启用账号功能”并登录后，可以给本机共享主机注册设备；随后按设备 ID 连接时会自动向账号接口申请短期票据。Android 设置页提供同样的账号开关和登录入口。账号功能默认关闭，只使用中继密钥或共享密码的部署可以一直不开；升级前已经登录的安装会自动保持启用。关闭开关会清除本机保存的登录状态和缓存票据，但保留设备注册，重新启用后无需再次注册。票据默认 1 小时有效，可用 `--ticket-ttl` 调整；长时间会话中若需要重新选路，重新连接一次即可刷新。未启用账号时仍可用中继密钥模式。
 
 ### 预编译镜像
 
@@ -129,6 +129,8 @@ ctest --preset win-release
 从 `build/win-release/bin/` 启动 `remoteflash.exe`。便携分发时保留整个目录及其 Qt 运行时，目标机器需安装 x64 Microsoft Visual C++ Redistributable。[Windows CI 工作流](.github/workflows/build-windows.yml)构建并测试 Windows 版本，打包安装程序，并在 `main` 推送时更新 `alpha` 预发行版；[Android 工作流](.github/workflows/build-android.yml)把 arm64 APK 挂到同一个预发行版。
 
 ## 共享和连接
+
+Windows 主机默认使用 DXGI 捕获显示器。如果远端任务栏区域显示为黑条，可以在 PowerShell 中执行 `$env:REMOTEFLASH_CAPTURE = 'wgc'`，再从同一个终端启动便携控制中心并开启共享（先退出已运行的控制中心）。主机日志出现 `Windows Graphics Capture active` 表示已切换。WGC 启动失败时，日志会记录错误码并回退到 DXGI。服务启动的主机不会继承该终端的环境变量。
 
 1. 在被控的 Windows 电脑启动 `remoteflash.exe`。使用设备 ID 连接时，先在主机和控制端的设置中填写相同的中继主机名或 IP，默认端口为 `47810`。中继启用访问密钥时，两边还要填写相同的「中继密钥」。然后在主机的主页开启共享。
 2. 用 Windows 或 Android 控制端输入主机的 9 位设备 ID 和访问密码。局域网也可以直接输入主机的 IP 地址。

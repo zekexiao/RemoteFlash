@@ -61,6 +61,23 @@ void AccountClient::setEmail(const QString& email) {
     persist();
 }
 
+void AccountClient::setEnabled(bool enabled) {
+    if (enabled_ == enabled)
+        return;
+    enabled_ = enabled;
+    if (!enabled) {
+        // The feature switch is local intent, so disabling must not wait on a
+        // network round trip. Dropping the token is enough: the server-side
+        // token expires on its own.
+        resetSession();
+        setStatus(QStringLiteral("账号功能已关闭"));
+    } else {
+        setStatus(QStringLiteral("账号功能已启用"));
+    }
+    persist();
+    emit enabledChanged();
+}
+
 void AccountClient::setStatus(const QString& text) {
     if (status_ == text)
         return;
@@ -73,6 +90,16 @@ void AccountClient::setSignedIn(bool value) {
         return;
     signedIn_ = value;
     emit signedInChanged();
+}
+
+void AccountClient::resetSession() {
+    token_.clear();
+    setSignedIn(false);
+    setPlan(QString());
+    if (!devices_.isEmpty()) {
+        devices_.clear();
+        emit devicesChanged();
+    }
 }
 
 void AccountClient::setPlan(const QString& plan) {
@@ -104,6 +131,7 @@ QString AccountClient::hostStateFile(const char* name) const {
 
 void AccountClient::persist() {
     QSettings settings;
+    settings.setValue(QStringLiteral("remoteflash/accountEnabled"), enabled_);
     settings.setValue(QStringLiteral("remoteflash/accountServer"), server_);
     settings.setValue(QStringLiteral("remoteflash/accountEmail"), email_);
     settings.setValue(QStringLiteral("remoteflash/accountToken"), remoteflash::secret::protect(token_));
@@ -118,6 +146,11 @@ void AccountClient::load() {
     token_ = remoteflash::secret::unprotect(settings.value(QStringLiteral("remoteflash/accountToken")).toString());
     plan_ = settings.value(QStringLiteral("remoteflash/accountPlan")).toString();
     accountDeviceId_ = settings.value(QStringLiteral("remoteflash/accountDeviceId")).toString();
+    // Settings written before the switch existed have no enabled key. Keep a
+    // configured or signed-in account visible instead of silently hiding it.
+    const QString enabledKey = QStringLiteral("remoteflash/accountEnabled");
+    enabled_ =
+        settings.contains(enabledKey) ? settings.value(enabledKey).toBool() : !server_.isEmpty() || !token_.isEmpty();
     setCertPath(hostStateFile("account.cert"));
     signedIn_ = !token_.isEmpty();
 }
@@ -193,6 +226,10 @@ void AccountClient::applyUser(const QJsonObject& user) {
 }
 
 void AccountClient::login(const QString& server, const QString& email, const QString& password) {
+    if (!enabled_) {
+        setStatus(QStringLiteral("请先启用账号功能"));
+        return;
+    }
     setServer(server);
     setEmail(email);
     setStatus(QStringLiteral("正在登录..."));
@@ -215,11 +252,7 @@ void AccountClient::login(const QString& server, const QString& email, const QSt
 void AccountClient::logout() {
     if (signedIn_)
         request("POST", QStringLiteral("/v1/logout"), {}, token_);
-    token_.clear();
-    setSignedIn(false);
-    setPlan(QString());
-    devices_.clear();
-    emit devicesChanged();
+    resetSession();
     setStatus(QStringLiteral("未登录"));
     persist();
 }
@@ -236,7 +269,7 @@ bool AccountClient::readHostIdentity(QString* hostKeyB64) {
 }
 
 QString AccountClient::enrollHost(const QString& name) {
-    if (!signedIn_ || token_.isEmpty()) {
+    if (!enabled_ || !signedIn_ || token_.isEmpty()) {
         setStatus(QStringLiteral("请先登录账号"));
         return {};
     }
@@ -296,7 +329,7 @@ QString AccountClient::enrollHost(const QString& name) {
 }
 
 void AccountClient::refreshHostCert() {
-    if (!signedIn_ || token_.isEmpty())
+    if (!enabled_ || !signedIn_ || token_.isEmpty())
         return;
     QFile idFile(hostStateFile("account.id"));
     QFile refreshFile(hostStateFile("account.refresh"));
@@ -334,7 +367,8 @@ bool AccountClient::hasDevice(const QString& deviceId) const {
 }
 
 QString AccountClient::ticketFor(const QString& deviceId) {
-    if (!signedIn_ || token_.isEmpty() || deviceId.size() != static_cast<int>(remoteflash::relay::kIdSize)) {
+    if (!enabled_ || !signedIn_ || token_.isEmpty() ||
+        deviceId.size() != static_cast<int>(remoteflash::relay::kIdSize)) {
         // Signing out must end sessions that depend on this credential, not
         // look like a transient network error.
         ticketFailureStatus_ = 401;
@@ -386,7 +420,7 @@ QString AccountClient::ticketFor(const QString& deviceId) {
 }
 
 void AccountClient::refreshDevices() {
-    if (!signedIn_ || token_.isEmpty())
+    if (!enabled_ || !signedIn_ || token_.isEmpty())
         return;
     const Response r = request("GET", QStringLiteral("/v1/devices"), {}, token_);
     if (r.status != 200 || !r.json.contains(QStringLiteral("devices"))) {

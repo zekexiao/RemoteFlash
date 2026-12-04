@@ -20,10 +20,11 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture_;
 };
 
-// Desktop Duplication capture of one monitor. Frames stay on the GPU.
-// Note: the mouse cursor is not part of the duplicated image.
+// GPU capture of one monitor via Desktop Duplication or Windows Graphics Capture.
 class DxgiFrameSource final : public FrameSource {
 public:
+    DxgiFrameSource();
+    ~DxgiFrameSource() override;
     bool initialize(const CaptureOptions& options) override;
     bool restart() override;
     const CaptureFormat& format() const noexcept override { return format_; }
@@ -34,6 +35,9 @@ public:
     ID3D11DeviceContext* context() const { return context_.Get(); }
 
 private:
+    struct WgcCapture;
+    std::unique_ptr<WgcCapture> wgc_;
+    bool preferWgc_ = false;
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<IDXGIOutput1> output_;

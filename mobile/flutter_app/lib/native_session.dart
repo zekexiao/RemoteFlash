@@ -5,6 +5,7 @@
 // ignore_for_file: camel_case_types
 import 'dart:async';
 import 'dart:ffi' as ffi;
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
@@ -224,7 +225,7 @@ Future<bool> _startOffThread(
 String sessionFailMessage(int reason) {
   switch (reason) {
     case 1:
-      return '主机身份密钥已变更，已拒绝连接';
+      return '主机身份密钥已变更，已拒绝连接；主机若已重装，请在设置中清除已信任主机指纹后重试';
     case 2:
       return '协议版本不匹配，请同时升级两端';
     case 3:
@@ -237,6 +238,26 @@ String sessionFailMessage(int reason) {
       return '已拒绝主机指纹，未建立连接';
     default:
       return '连接超时：主机无响应';
+  }
+}
+
+/// Deletes the pinned host identity file written by the native session. A host
+/// reinstall changes its key, and the changed-key error blocks every reconnect
+/// until the stale pin is removed.
+Future<bool> clearKnownHosts() async {
+  try {
+    final dir = await SessionController._bridge.invokeMethod<String>(
+      'filesDir',
+    );
+    if (dir == null || dir.isEmpty) return false;
+    final file = File('$dir/known_hosts');
+    if (!await file.exists()) return true;
+    await file.delete();
+    return true;
+  } on PlatformException {
+    return false;
+  } on FileSystemException {
+    return false;
   }
 }
 
@@ -288,6 +309,9 @@ class SessionController extends ChangeNotifier {
   /// explain why the session ended.
   bool accountRevoked = false;
   VoidCallback? onAccountRevoked;
+  // Every successfully refreshed ticket is reported so the UI can cache it for
+  // a cold start while the account server is unreachable.
+  void Function(String deviceId, Uint8List ticket, int ttlSecs)? onTicket;
   // Non-empty while this session's ticket came from the account server. The
   // UI uses it to end the session on logout or an account switch.
   bool accountSession = false;
@@ -516,12 +540,9 @@ class SessionController extends ChangeNotifier {
         final ticket = await AccountApi.ticket(server, token, deviceId);
         if (!active) return;
         _applyAccountTicket(ticket.bytes);
-        _scheduleTicketRefresh(
-          server,
-          token,
-          deviceId,
-          ticket.ttlSecs > 0 ? ticket.ttlSecs : 3600,
-        );
+        final ttl = ticket.ttlSecs > 0 ? ticket.ttlSecs : 3600;
+        onTicket?.call(deviceId, ticket.bytes, ttl);
+        _scheduleTicketRefresh(server, token, deviceId, ttl);
       } on AccountException catch (e) {
         if (!active) return;
         if (e.status == 401 || e.status == 403 || e.status == 404) {

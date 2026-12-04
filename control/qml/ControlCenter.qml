@@ -138,7 +138,7 @@ Item {
         const skey = (isId ? "id:" : "ip:") + target;
         pendingConnects[skey] = { target: target, password: password, isId: isId };
         let ticket = "";
-        if (isId && accountClient.signedIn && accountClient.hasDevice(target)) {
+        if (isId && accountClient.enabled && accountClient.signedIn && accountClient.hasDevice(target)) {
             ticket = accountClient.ticketFor(target);
             if (ticket === "") {
                 connectError("无法获取账号票据：" + accountClient.status);

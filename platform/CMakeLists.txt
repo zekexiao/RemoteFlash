@@ -12,6 +12,6 @@ if(WIN32)
   )
   target_link_libraries(remoteflash_windows_media
     PUBLIC remoteflash_desktop_media
-    PRIVATE d3d11 dxgi dxguid remoteflash_ffmpeg
+    PRIVATE d3d11 dxgi dxguid windowsapp remoteflash_ffmpeg
   )
 endif()

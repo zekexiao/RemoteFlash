@@ -5,7 +5,9 @@ import remoteflashmain
 // Settings page: single-column grouped row forms (share / connect / account /
 // logs). Values load from the persisted Settings object when the page opens;
 // edits stay in the sections until the footer saves them. Cancel reloads the
-// persisted values, and leaving the page discards edits.
+// persisted values, and leaving the page discards edits. The account card
+// owns its enable switch and applies it immediately; its server/email fields
+// still follow the page's save/cancel rules.
 Item {
     id: view
 
@@ -13,7 +15,7 @@ Item {
     required property var backend   // HostProcess
     required property var account   // AccountClient
 
-    readonly property bool dirty: shareSection.dirty || connectSection.dirty
+    readonly property bool dirty: shareSection.dirty || connectSection.dirty || accountSection.dirty
     property string savedMessage: ""
 
     Timer {
@@ -31,6 +33,7 @@ Item {
     function save() {
         shareSection.commit();
         connectSection.commit();
+        accountSection.commit();
         backend.applyConfig(settings.savedHostPort, settings.savedFps, settings.savedBitrate,
                             settings.savedCodecIndex === 0 ? "hevc" : "h264", settings.chromaName(),
                             settings.savedMonitor, settings.savedAdaptive, settings.permanentPassword(),

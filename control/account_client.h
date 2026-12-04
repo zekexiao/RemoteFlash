@@ -13,6 +13,11 @@ class AccountClient : public QObject {
     QML_ELEMENT
     Q_PROPERTY(QString server READ server WRITE setServer NOTIFY serverChanged)
     Q_PROPERTY(QString email READ email WRITE setEmail NOTIFY emailChanged)
+    // Master switch for the optional account feature. Turning it off clears
+    // the local session and stops ticket requests; the host's device
+    // registration (account.cert/account.id) is kept so re-enabling does not
+    // require enrolling the machine again.
+    Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
     Q_PROPERTY(bool signedIn READ signedIn NOTIFY signedInChanged)
     Q_PROPERTY(QString plan READ plan NOTIFY planChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
@@ -30,6 +35,8 @@ public:
     void setServer(const QString& server);
     QString email() const { return email_; }
     void setEmail(const QString& email);
+    bool enabled() const { return enabled_; }
+    void setEnabled(bool enabled);
     bool signedIn() const { return signedIn_; }
     QString plan() const { return plan_; }
     QString status() const { return status_; }
@@ -56,6 +63,7 @@ public:
 signals:
     void serverChanged();
     void emailChanged();
+    void enabledChanged();
     void signedInChanged();
     void planChanged();
     void statusChanged();
@@ -73,6 +81,7 @@ private:
     Response request(const QByteArray& method, const QString& path, const QJsonObject& body = {},
                      const QString& token = {});
     void applyUser(const QJsonObject& user);
+    void resetSession();
     void setStatus(const QString& text);
     void setSignedIn(bool value);
     void setPlan(const QString& plan);
@@ -86,6 +95,7 @@ private:
     QString server_;
     QString email_;
     QString token_;
+    bool enabled_ = false;
     bool signedIn_ = false;
     QString plan_;
     QString status_;

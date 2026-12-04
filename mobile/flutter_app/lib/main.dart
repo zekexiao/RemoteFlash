@@ -67,12 +67,16 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _controller.onAccountRevoked = () =>
         _handleAccountRevoked('账号已停用或设备已删除，远控会话已结束');
+    _controller.onTicket = (deviceId, ticket, ttl) {
+      widget.settings.cacheTicket(deviceId, ticket, ttl);
+    };
     widget.settings.addListener(_onSettingsChanged);
   }
 
   @override
   void dispose() {
     _controller.onAccountRevoked = null;
+    _controller.onTicket = null;
     _connectRequest.dispose();
     widget.settings.removeListener(_onSettingsChanged);
     WidgetsBinding.instance.removeObserver(this);
@@ -91,9 +95,8 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
   void _handleAccountRevoked(String message) {
     if (!mounted || !_inSession) return;
     _closeSession();
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -348,7 +351,10 @@ class _HomeTabState extends State<HomeTab> {
     }
     Uint8List? accountTicket;
     var accountTicketTtl = 0;
-    if (isId && s.accountServer.isNotEmpty && s.accountToken.isNotEmpty) {
+    if (isId &&
+        s.accountEnabled &&
+        s.accountServer.isNotEmpty &&
+        s.accountToken.isNotEmpty) {
       try {
         final ticket = await AccountApi.ticket(
           s.accountServer,
@@ -357,13 +363,23 @@ class _HomeTabState extends State<HomeTab> {
         );
         accountTicket = ticket.bytes;
         accountTicketTtl = ticket.ttlSecs;
+        await s.cacheTicket(target, ticket.bytes, ticket.ttlSecs);
       } on AccountException catch (e) {
-        if (!mounted) return;
-        setState(() {
-          _connecting = false;
-          _error = '账号票据：${e.message}';
-        });
-        return;
+        // The account server is unreachable or down: a still-valid cached
+        // ticket is enough for the master to accept this lookup. A definitive
+        // auth rejection must not be papered over with the cache.
+        final revoked = e.status == 401 || e.status == 403 || e.status == 404;
+        final cached = revoked ? null : s.cachedTicket(target);
+        if (cached == null) {
+          if (!mounted) return;
+          setState(() {
+            _connecting = false;
+            _error = '账号票据：${e.message}';
+          });
+          return;
+        }
+        accountTicket = cached.bytes;
+        accountTicketTtl = cached.ttlSecs;
       }
     }
     final ok = await widget.controller.start(
@@ -515,9 +531,7 @@ class _HomeTabState extends State<HomeTab> {
           onManage: r.managed
               ? null
               : () => widget.devices.manage(r.target, r.isId),
-          onRemove: r.managed
-              ? null
-              : () => widget.devices.removeDevice(r.key),
+          onRemove: r.managed ? null : () => widget.devices.removeDevice(r.key),
         ),
     ];
   }
@@ -767,6 +781,7 @@ class _SettingsTabState extends State<SettingsTab> {
   late final TextEditingController _accountPassword;
   bool _accountBusy = false;
   String _accountStatus = '';
+  String _hostKeyStatus = '';
   List<Map<String, dynamic>> _accountDevices = const [];
 
   @override
@@ -789,6 +804,54 @@ class _SettingsTabState extends State<SettingsTab> {
     _accountEmail.dispose();
     _accountPassword.dispose();
     super.dispose();
+  }
+
+  Future<void> _clearHostKeys() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('清除已信任的主机指纹'),
+        content: const Text(
+          '清除后，下次连接直连主机时会重新显示指纹并等待确认。'
+          '只有主机重装或指纹确实变化时才需要这样做。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('清除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final ok = await clearKnownHosts();
+    if (!mounted) return;
+    setState(() => _hostKeyStatus = ok ? '已清除已信任主机指纹' : '清除失败');
+  }
+
+  Future<void> _setAccountEnabled(bool enabled) async {
+    final s = widget.settings;
+    final server = s.accountServer;
+    final token = s.accountToken;
+    // Apply the switch locally first so it reacts immediately; the
+    // server-side sign-out is best effort and may time out.
+    await s.setAccountEnabled(enabled);
+    if (!mounted) return;
+    setState(() {
+      _accountDevices = const [];
+      _accountStatus = '';
+    });
+    if (!enabled && token.isNotEmpty) {
+      try {
+        await AccountApi.logout(server, token);
+      } on AccountException {
+        // The token expires on its own.
+      }
+    }
   }
 
   Future<void> _login() async {
@@ -837,6 +900,15 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   Future<void> _logout() async {
+    final s = widget.settings;
+    if (s.accountServer.isNotEmpty && s.accountToken.isNotEmpty) {
+      try {
+        await AccountApi.logout(s.accountServer, s.accountToken);
+      } on AccountException {
+        // The local sign-out still has to happen when the server is down; the
+        // token will expire on its own.
+      }
+    }
     await widget.settings.clearAccount();
     if (!mounted) return;
     setState(() {
@@ -941,6 +1013,47 @@ class _SettingsTabState extends State<SettingsTab> {
                           },
                         ),
                       ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '已信任的主机指纹',
+                                  style: TextStyle(
+                                    color: GeistColors.ink,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  '主机重装后指纹会变化，需先清除再重新确认',
+                                  style: TextStyle(
+                                    color: GeistColors.inkTertiary,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _clearHostKeys,
+                            child: const Text('清除'),
+                          ),
+                        ],
+                      ),
+                      if (_hostKeyStatus.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          _hostKeyStatus,
+                          style: const TextStyle(
+                            color: GeistColors.inkTertiary,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -950,58 +1063,91 @@ class _SettingsTabState extends State<SettingsTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const GeistSectionHeader(
-                        '账号（可选）',
-                        subtitle: '登录后由账号服务器签发设备证书和会话票据',
+                        '我的账号',
+                        subtitle: '可选。启用后可登录账号服务器，注册设备并按设备 ID 申请票据',
                       ),
                       const SizedBox(height: 16),
-                      const GeistFieldLabel('账号服务器'),
-                      GeistTextField(
-                        controller: _accountServer,
-                        hint: 'https://account.example.com',
-                        monospace: true,
-                        onChanged: (v) => s.setAccountServer(v),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '启用账号功能',
+                                  style: TextStyle(
+                                    color: GeistColors.ink,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  '关闭后不再申请会话票据，仍可用中继密钥或共享密码连接',
+                                  style: TextStyle(
+                                    color: GeistColors.inkTertiary,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch(
+                            value: s.accountEnabled,
+                            activeThumbColor: Colors.white,
+                            activeTrackColor: GeistColors.ink,
+                            onChanged: _setAccountEnabled,
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 14),
-                      const GeistFieldLabel('邮箱'),
-                      GeistTextField(
-                        controller: _accountEmail,
-                        hint: 'you@example.com',
-                        onChanged: (v) => s.setAccountEmail(v),
-                      ),
-                      const SizedBox(height: 14),
-                      const GeistFieldLabel('密码'),
-                      GeistTextField(
-                        controller: _accountPassword,
-                        obscureText: true,
-                        onSubmitted: (_) => _accountBusy ? null : _login(),
-                      ),
-                      const SizedBox(height: 14),
-                      GeistPrimaryButton(
-                        text: _accountBusy
-                            ? '请稍候...'
-                            : (s.accountToken.isEmpty ? '登录' : '重新登录'),
-                        onPressed: _accountBusy ? null : _login,
-                      ),
-                      if (s.accountToken.isNotEmpty) ...[
-                        const SizedBox(height: 8),
+                      if (s.accountEnabled && s.accountToken.isEmpty) ...[
+                        const SizedBox(height: 16),
+                        const GeistFieldLabel('账号服务器'),
+                        GeistTextField(
+                          controller: _accountServer,
+                          hint: 'https://account.example.com',
+                          monospace: true,
+                          onChanged: (v) => s.setAccountServer(v),
+                        ),
+                        const SizedBox(height: 14),
+                        const GeistFieldLabel('邮箱'),
+                        GeistTextField(
+                          controller: _accountEmail,
+                          hint: 'you@example.com',
+                          onChanged: (v) => s.setAccountEmail(v),
+                        ),
+                        const SizedBox(height: 14),
+                        const GeistFieldLabel('密码'),
+                        GeistTextField(
+                          controller: _accountPassword,
+                          obscureText: true,
+                          onSubmitted: (_) => _accountBusy ? null : _login(),
+                        ),
+                        const SizedBox(height: 14),
+                        GeistPrimaryButton(
+                          text: _accountBusy ? '请稍候...' : '登录',
+                          onPressed: _accountBusy ? null : _login,
+                        ),
+                      ],
+                      if (s.accountEnabled && s.accountToken.isNotEmpty) ...[
+                        const SizedBox(height: 16),
                         Row(
                           children: [
                             Expanded(
                               child: Text(
                                 '已登录 ${s.accountEmail} · ${s.accountPlan.isEmpty ? "free" : s.accountPlan}',
                                 style: const TextStyle(
-                                  color: GeistColors.inkTertiary,
-                                  fontSize: 11,
+                                  color: GeistColors.ink,
+                                  fontSize: 13,
                                 ),
                               ),
                             ),
                             TextButton(
                               onPressed: _logout,
-                              child: const Text('退出'),
+                              child: const Text('退出登录'),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 4),
                         Row(
                           children: [
                             TextButton(
@@ -1023,7 +1169,7 @@ class _SettingsTabState extends State<SettingsTab> {
                             ),
                           ),
                       ],
-                      if (_accountStatus.isNotEmpty) ...[
+                      if (s.accountEnabled && _accountStatus.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Text(
                           _accountStatus,

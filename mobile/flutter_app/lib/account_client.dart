@@ -83,6 +83,14 @@ class AccountApi {
     );
   }
 
+  /// Invalidates the session token at the account server, matching the
+  /// control center's logout. Best effort: the caller clears local state even
+  /// when the request fails, and a missing token is already signed out.
+  static Future<void> logout(String server, String token) async {
+    if (token.isEmpty) return;
+    await _request(server, 'POST', '/v1/logout', body: const {}, token: token);
+  }
+
   static Future<List<Map<String, dynamic>>> devices(
     String server,
     String token,

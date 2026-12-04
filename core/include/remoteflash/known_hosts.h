@@ -71,9 +71,9 @@ inline std::optional<std::array<uint8_t, 32>> loadHostKeyPin(const std::string& 
     return std::nullopt;
 }
 
-inline void saveHostKeyPin(const std::string& path, const std::string& deviceId, const std::array<uint8_t, 32>& key) {
+inline bool saveHostKeyPin(const std::string& path, const std::string& deviceId, const std::array<uint8_t, 32>& key) {
     if (path.empty())
-        return;
+        return false;
     std::vector<std::string> lines;
     bool replaced = false;
     {
@@ -99,6 +99,7 @@ inline void saveHostKeyPin(const std::string& path, const std::string& deviceId,
     std::ofstream out(path, std::ios::trunc);
     for (const auto& l : lines)
         out << l << "\n";
+    return static_cast<bool>(out);
 }
 
 enum class HostKeyDecision { Unverified, Verify, Refuse };

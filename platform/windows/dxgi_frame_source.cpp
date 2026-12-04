@@ -1,6 +1,11 @@
 #include "dxgi_frame_source.h"
 
 #include <d3d10.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Graphics.Capture.h>
+#include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
+#include <windows.graphics.capture.interop.h>
+#include <windows.graphics.directx.direct3d11.interop.h>
 
 #include <cstdio>
 #include "remoteflash/log.h"
@@ -9,6 +14,69 @@ using Microsoft::WRL::ComPtr;
 
 namespace remoteflash::media::windows {
 
+namespace capture = winrt::Windows::Graphics::Capture;
+namespace directx = winrt::Windows::Graphics::DirectX;
+
+struct DxgiFrameSource::WgcCapture {
+    capture::Direct3D11CaptureFramePool pool{nullptr};
+    capture::GraphicsCaptureSession session{nullptr};
+    capture::Direct3D11CaptureFrame held{nullptr};
+    std::shared_ptr<winrt::handle> ready =
+        std::make_shared<winrt::handle>(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+
+    ~WgcCapture() {
+        try {
+            if (session)
+                session.Close();
+            if (pool)
+                pool.Close();
+        } catch (const winrt::hresult_error&) {
+        }
+    }
+
+    void start(HMONITOR monitor, IDXGIDevice* device, CaptureFormat& format) {
+        winrt::check_bool(static_cast<bool>(*ready));
+        auto factory = winrt::get_activation_factory<capture::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+        capture::GraphicsCaptureItem item{nullptr};
+        winrt::check_hresult(
+            factory->CreateForMonitor(monitor, winrt::guid_of<capture::IGraphicsCaptureItem>(), winrt::put_abi(item)));
+        directx::Direct3D11::IDirect3DDevice projected{nullptr};
+        winrt::check_hresult(
+            CreateDirect3D11DeviceFromDXGIDevice(device, reinterpret_cast<IInspectable**>(winrt::put_abi(projected))));
+        const auto size = item.Size();
+        pool = capture::Direct3D11CaptureFramePool::CreateFreeThreaded(
+            projected, directx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size);
+        pool.FrameArrived([signal = ready](auto const&, auto const&) { SetEvent(signal->get()); });
+        session = pool.CreateCaptureSession(item);
+        session.IsCursorCaptureEnabled(false);
+        session.StartCapture();
+        format.width = size.Width;
+        format.height = size.Height;
+    }
+
+    CaptureStatus acquire(int timeoutMs, const CaptureFormat& format, FramePtr& frame) {
+        auto next = pool.TryGetNextFrame();
+        if (!next) {
+            WaitForSingleObject(ready->get(), timeoutMs);
+            next = pool.TryGetNextFrame();
+        }
+        if (!next)
+            return CaptureStatus::Timeout;
+        held = std::move(next);
+        const auto size = held.ContentSize();
+        if (size.Width != format.width || size.Height != format.height)
+            return CaptureStatus::DeviceLost;
+        auto access = held.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+        ComPtr<ID3D11Texture2D> texture;
+        winrt::check_hresult(access->GetInterface(IID_PPV_ARGS(&texture)));
+        frame = std::make_unique<D3d11Frame>(std::move(texture));
+        return CaptureStatus::Captured;
+    }
+};
+
+DxgiFrameSource::DxgiFrameSource() = default;
+DxgiFrameSource::~DxgiFrameSource() = default;
+
 static std::string narrow(const wchar_t* w) {
     char buf[256] = {};
     WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, sizeof(buf) - 1, nullptr, nullptr);
@@ -16,6 +84,9 @@ static std::string narrow(const wchar_t* w) {
 }
 
 bool DxgiFrameSource::initialize(const CaptureOptions& options) {
+    wchar_t backend[16]{};
+    preferWgc_ = GetEnvironmentVariableW(L"REMOTEFLASH_CAPTURE", backend, ARRAYSIZE(backend)) == 3 &&
+                 _wcsicmp(backend, L"wgc") == 0;
     ComPtr<IDXGIFactory1> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
         return false;
@@ -64,7 +135,35 @@ bool DxgiFrameSource::initialize(const CaptureOptions& options) {
 
 bool DxgiFrameSource::restart() {
     release();
+    wgc_.reset();
     dup_.Reset();
+    if (preferWgc_) {
+        try {
+            // Keep WinRT initialized for the lifetime of the capture thread.
+            struct Apartment {
+                HRESULT result = RoInitialize(RO_INIT_MULTITHREADED);
+                ~Apartment() {
+                    if (SUCCEEDED(result))
+                        RoUninitialize();
+                }
+            };
+            static thread_local Apartment apartment;
+            if (apartment.result != RPC_E_CHANGED_MODE)
+                winrt::check_hresult(apartment.result);
+            DXGI_OUTPUT_DESC desc{};
+            winrt::check_hresult(output_->GetDesc(&desc));
+            ComPtr<IDXGIDevice> dxgi;
+            winrt::check_hresult(device_.As(&dxgi));
+            auto capture = std::make_unique<WgcCapture>();
+            capture->start(desc.Monitor, dxgi.Get(), format_);
+            wgc_ = std::move(capture);
+            remoteflash::log::info("capture: Windows Graphics Capture active\n");
+            return true;
+        } catch (const winrt::hresult_error& e) {
+            remoteflash::log::warn("capture: WGC failed 0x%08lx, using Desktop Duplication\n",
+                                   static_cast<unsigned long>(e.code().value));
+        }
+    }
     if (FAILED(output_->DuplicateOutput(device_.Get(), &dup_)))
         return false;
     DXGI_OUTDUPL_DESC d{};
@@ -75,6 +174,14 @@ bool DxgiFrameSource::restart() {
 }
 
 CaptureStatus DxgiFrameSource::acquire(int timeoutMs, FramePtr& frame) {
+    if (wgc_) {
+        release();
+        try {
+            return wgc_->acquire(timeoutMs, format_, frame);
+        } catch (const winrt::hresult_error&) {
+            return CaptureStatus::DeviceLost;
+        }
+    }
     if (!dup_)
         return CaptureStatus::DeviceLost;
     release();
@@ -104,6 +211,8 @@ CaptureStatus DxgiFrameSource::acquire(int timeoutMs, FramePtr& frame) {
 }
 
 void DxgiFrameSource::release() noexcept {
+    if (wgc_)
+        wgc_->held = nullptr;
     if (held_ && dup_)
         dup_->ReleaseFrame();
     held_ = false;

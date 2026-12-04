@@ -19,8 +19,14 @@ namespace detail {
 std::string knownHostsPath(const std::string& stateDir) {
     if (!stateDir.empty())
         return stateDir + "/known_hosts";
+#if defined(_WIN32)
     if (const char* appdata = std::getenv("APPDATA"))
         return std::string(appdata) + "\\remoteflash\\known_hosts";
+#endif
+    // Android always passes its app files directory through setStateDir(); a
+    // missing one means there is no writable pin location, so do not fall back
+    // to a bogus path and leave TOFU silently unenforced.
+    remoteflash::log::warn("client: no state directory; host identity pins will not persist\n");
     return {};
 }
 
@@ -135,7 +141,8 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
     if (!pinnedHostKey && c.verifiedHostKey) {
         pinnedHostKey = c.verifiedHostKey;
         expectedHostKey = pinnedHostKey;
-        saveHostKeyPin(knownHosts, client.pinKey_, *pinnedHostKey);
+        if (!saveHostKeyPin(knownHosts, client.pinKey_, *pinnedHostKey))
+            remoteflash::log::warn("client: cannot persist host key pin for %s\n", client.pinKey_.c_str());
         for (auto& other : cands) {
             if (other->ch.encrypted && other->verifiedHostKey != pinnedHostKey)
                 killCandidate(*other);
@@ -280,7 +287,8 @@ void StreamClient::NetSession::pollHostKeyDecision(uint64_t now) {
     }
     pinnedHostKey = hostKeyCandidate;
     expectedHostKey = pinnedHostKey;
-    saveHostKeyPin(knownHosts, client.pinKey_, *pinnedHostKey);
+    if (!saveHostKeyPin(knownHosts, client.pinKey_, *pinnedHostKey))
+        remoteflash::log::warn("client: cannot persist host key pin for %s\n", client.pinKey_.c_str());
     remoteflash::log::info("client: host key accepted for %s\n", client.pinKey_.c_str());
     // The handshake was held before key derivation, so ask the host for a
     // fresh KeyReply now instead of waiting for the next 500 ms Hello. The

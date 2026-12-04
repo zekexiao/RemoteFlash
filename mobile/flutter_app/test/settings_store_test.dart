@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remoteflash_flutter/settings_store.dart';
@@ -19,6 +20,14 @@ class FakeCipher implements PasswordCipher {
   }
 }
 
+class FailingCipher extends FakeCipher {
+  bool fail = false;
+
+  @override
+  Future<String?> encrypt(String plain) async =>
+      fail ? null : super.encrypt(plain);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -36,6 +45,7 @@ void main() {
     expect(store.relayServer, '');
     expect(store.relayKey, '');
     expect(store.accountToken, '');
+    expect(store.accountEnabled, isFalse);
     expect(store.forceRelay, isFalse);
     expect(store.hostPort, 47800);
     expect(store.defaultQuality, 1);
@@ -63,7 +73,12 @@ void main() {
     final store = newStore();
     await store.load();
     await store.setRelayKey('relay-secret');
-    await store.setAccountLogin('https://acc.example.com', 'a@b.c', 'token-secret', 'pro');
+    await store.setAccountLogin(
+      'https://acc.example.com',
+      'a@b.c',
+      'token-secret',
+      'pro',
+    );
 
     final p = await SharedPreferences.getInstance();
     final relayRaw = p.getString('relay_key')!;
@@ -84,4 +99,94 @@ void main() {
     await cleared.load();
     expect(cleared.accountToken, '');
   });
+
+  test(
+    'a cipher failure removes the previous secret instead of keeping it',
+    () async {
+      final cipher = FailingCipher();
+      final store = SettingsStore(cipher: cipher);
+      await store.load();
+      await store.setRelayKey('old-secret');
+      var p = await SharedPreferences.getInstance();
+      expect(p.getString('relay_key'), isNotNull);
+
+      cipher.fail = true;
+      await store.setRelayKey('new-secret');
+      p = await SharedPreferences.getInstance();
+      expect(p.getString('relay_key'), isNull);
+
+      final reloaded = newStore();
+      await reloaded.load();
+      expect(reloaded.relayKey, '');
+    },
+  );
+
+  test(
+    'the account switch clears the session and stays off across reloads',
+    () async {
+      final store = newStore();
+      await store.load();
+      await store.setAccountLogin(
+        'https://acc.example.com',
+        'a@b.c',
+        'token-secret',
+        'pro',
+      );
+      expect(store.accountEnabled, isTrue);
+      await store.cacheTicket(
+        '123456789',
+        Uint8List.fromList([1, 2, 3, 4]),
+        3600,
+      );
+
+      await store.setAccountEnabled(false);
+      expect(store.accountEnabled, isFalse);
+      expect(store.accountToken, '');
+      expect(store.cachedTicket('123456789'), isNull);
+
+      final reloaded = newStore();
+      await reloaded.load();
+      expect(reloaded.accountEnabled, isFalse);
+      expect(reloaded.accountToken, '');
+    },
+  );
+
+  test('accounts saved before the switch existed load as enabled', () async {
+    final tokenBlob = await FakeCipher().encrypt('legacy-token');
+    SharedPreferences.setMockInitialValues({
+      'account_server': 'https://acc.example.com',
+      'account_email': 'a@b.c',
+      'account_token': tokenBlob!,
+    });
+
+    final store = newStore();
+    await store.load();
+
+    expect(store.accountEnabled, isTrue);
+    expect(store.accountToken, 'legacy-token');
+  });
+
+  test(
+    'tickets round-trip encrypted, stay device-bound and clear on logout',
+    () async {
+      final store = newStore();
+      await store.load();
+      final bytes = Uint8List.fromList([1, 2, 3, 4]);
+      await store.cacheTicket('123456789', bytes, 3600);
+
+      final p = await SharedPreferences.getInstance();
+      final raw = p.getString('account_ticket')!;
+      expect(raw.contains(base64Encode(bytes)), isFalse);
+
+      final reloaded = newStore();
+      await reloaded.load();
+      expect(reloaded.cachedTicket('123456789')!.bytes, bytes);
+      expect(reloaded.cachedTicket('987654321'), isNull);
+
+      await reloaded.clearAccount();
+      final cleared = newStore();
+      await cleared.load();
+      expect(cleared.cachedTicket('123456789'), isNull);
+    },
+  );
 }

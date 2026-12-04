@@ -194,12 +194,13 @@ __attribute__((visibility("default"))) void rf_free_string(char* p) {
     std::free(p);
 }
 
-// Stats snapshot, same layout as the JNI fillStats:
+// Stats snapshot, 22 int64 slots:
 //   0 framesDecoded/s  1 framesRendered/s  2 bytes/s  3 rttUs
 //   4 videoWidth  5 videoHeight  6 decodeTimeUs(sum)  7 decodedLatencyUs(sum)
 //   8 packetsLost  9 lossEvents  10 backlogDrops  11 nacksSent
 //   12 cursorX  13 cursorY  14 cursorVisible  15 cursorShape
-//   16 connected (rttUs >= 0)  17 failReason (SessionFail)
+//   16 connected (activated)  17 failReason (SessionFail)
+//   18 pathKind  19 qualityScore  20 pathLossPermille  21 jitterUs
 __attribute__((visibility("default"))) int rf_fill_stats(void* h, int64_t* out) {
     auto s = acquireSession(h);
     if (!s || !out)
