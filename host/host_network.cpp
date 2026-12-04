@@ -44,6 +44,8 @@ void HostNetwork::resetPathKeys(HostPath& p) {
     p.haveKeys = false;
     p.handshakeEstablished = false;
     p.clientPublic = {};
+    p.ciphertext = {};
+    p.helloAsm.reset();
     p.ch.reset();
     p.altKeys.clear();
     p.sessionUsedTemp = false;

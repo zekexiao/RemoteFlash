@@ -1,10 +1,15 @@
 #pragma once
 
-// The v3 handshake's identity half, shared by both endpoints: the host signs
+// The v4 handshake's identity half, shared by both endpoints: the host signs
 // its KeyReply with the ed25519 identity it registered at the master, and the
 // client verifies that signature against the key it obtained from the master
 // (or pinned earlier). Keeping transcript construction in one place means the
 // two sides can never disagree about what was signed.
+//
+// The transcript covers the client's Hello key as well as the KEM ciphertext,
+// so a KeyReply replayed from another handshake never verifies: the attacker
+// would have to find a ciphertext that matches this Hello, which is exactly
+// what the KEM makes hard.
 
 #include "remoteflash/crypto.h"
 #include "remoteflash/protocol.h"
@@ -20,19 +25,20 @@ struct IdentityKey {
     bool valid = false;
 };
 
-inline void signKeyReply(KeyReply& reply, const IdentityKey& identity) {
+inline void signKeyReply(KeyReply& reply, const HandshakePublicKey& clientKey, const IdentityKey& identity) {
     if (!identity.valid)
         return;
     uint8_t transcript[kHandshakeTranscriptSize];
-    buildHandshakeTranscript(transcript, reply);
+    buildHandshakeTranscript(transcript, clientKey, reply);
     reply.hasSignature = identitySign(reply.signature.data(), {transcript, sizeof(transcript)}, identity.sk);
 }
 
-inline bool verifyKeyReply(const KeyReply& reply, const uint8_t expectedPk[kIdentityPublicKeySize]) {
+inline bool verifyKeyReply(const KeyReply& reply, const HandshakePublicKey& clientKey,
+                           const uint8_t expectedPk[kIdentityPublicKeySize]) {
     if (!reply.hasSignature)
         return false;
     uint8_t transcript[kHandshakeTranscriptSize];
-    buildHandshakeTranscript(transcript, reply);
+    buildHandshakeTranscript(transcript, clientKey, reply);
     return identityVerify(reply.signature.data(), {transcript, sizeof(transcript)}, expectedPk);
 }
 

@@ -85,6 +85,8 @@ private:
     bool sendTo(HostPath& p, std::span<const uint8_t> payload, bool encrypt);
     template <typename Msg>
     bool sendMessage(HostPath& p, const Msg& msg, bool encrypt = true);
+    // Sends a KeyReply as its HandshakePart slices (two when signed).
+    void sendKeyReply(HostPath& p, const KeyReply& reply);
 
     // --- Session and path lifecycle (host_network.cpp) ---------------------
     void resetPathKeys(HostPath& p);

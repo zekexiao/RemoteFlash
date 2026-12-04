@@ -27,7 +27,7 @@ remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android �
 
 ## 协议和网络约定
 
-- 协议变更同时覆盖 Windows 主机、共享控制端会话层及 Android FFI、master 和 forwarder。v3 基础设施魔数是 `TFR3`，Hello 固定 53 字节，TCP 使用长度分帧。字段、序列号、固定字节样例和授权语义以 `core/include/remoteflash/protocol.h`、`relay_protocol.h` 和 `tests/core_tests.cpp` 为准。
+- 协议变更同时覆盖 Windows 主机、共享控制端会话层及 Android FFI、master 和 forwarder。会话协议 v4 用 X-Wing（ML-KEM-768 + X25519）做后量子密钥交换，单包上限 1200 字节（IPv6 最小 MTU 与 WireGuard 隧道内都装得下）；带密钥的 `Hello`（1224 字节体）和带签名的 `KeyReply`（1217 字节体）切成两片 `HandshakePart` 发送，稳态 `Hello` 不带密钥，只剩一条 23 字节数据报。基础设施魔数仍是 `TFR3`，TCP 使用长度分帧。字段、序列号、固定字节样例和授权语义以 `core/include/remoteflash/protocol.h`、`relay_protocol.h` 和 `tests/core_tests.cpp` 为准。
 - `Register`/`LookupId` 可带 `AccessKey` 或 `Account` 认证尾部：前者是自建中继的部署级 HMAC 密钥，后者是账号控制面签发的设备证书/会话票据。配置密钥或账号公钥后 master 拒绝无凭据请求；未配置时保持开放。配对 token 可带 master 的 HMAC，forwarder 用 `--master-secret` 校验。改动这些长度时同步更新固定字节测试、`relay-go/account.go` 和 Compose 文档。
 - 设备 ID 连接通过 master 查找，可使用 UDP 转发和 TCP 中继。按 IP 连接使用 UDP 直连。中继/直连/TCP 候选的测量、切换和平台网络变化处理见 `session/stream_net.cpp` 与 `host/host_network.cpp`。
 - `UvSocket` 承载 UDP 及网络线程的任务，TCP 端点使用 `TcpConn`。网络回调与共享会话状态按线程归属；客户端 DNS 和建连留在网络线程，中继的 libuv 事件循环独立于端点。Windows 上的 `UdpSocket` 等待使用 `WSAPoll`，避免对接收设置 `SO_RCVTIMEO`。

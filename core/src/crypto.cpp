@@ -10,6 +10,21 @@ namespace remoteflash {
 
 namespace {
 
+static_assert(kKemPublicKeySize == crypto_kem_xwing_PUBLICKEYBYTES, "Hello key size must match libsodium");
+static_assert(kKemSecretKeySize == crypto_kem_xwing_SECRETKEYBYTES, "X-Wing secret key size must match libsodium");
+static_assert(kKemCiphertextSize == crypto_kem_xwing_CIPHERTEXTBYTES, "KeyReply ciphertext size must match libsodium");
+static_assert(kKemSharedSecretSize == crypto_kem_xwing_SHAREDSECRETBYTES, "KEM secret size must match libsodium");
+
+// Each direction gets its own key off the one KEM secret. The peer derives the
+// mirror image: the client's rx is the host's tx.
+constexpr std::string_view kServerToClient = "remoteflash v4 s2c";
+constexpr std::string_view kClientToServer = "remoteflash v4 c2s";
+
+bool deriveDirectional(CryptoKey& out, const CryptoKey& shared, std::string_view label) {
+    return crypto_generichash(out.data(), out.size(), reinterpret_cast<const unsigned char*>(label.data()),
+                              label.size(), shared.data(), shared.size()) == 0;
+}
+
 bool mixPassword(CryptoKey& key, std::string_view password) {
     if (password.empty() || password.size() > crypto_generichash_KEYBYTES_MAX)
         return false;
@@ -33,11 +48,10 @@ bool cryptoInit() {
     return ok;
 }
 
-bool generateKeyPair(KeyPair& out) {
+bool generateHandshakeKeyPair(HandshakeKeyPair& out) {
     if (!cryptoInit())
         return false;
-    crypto_kx_keypair(out.publicKey.data(), out.secretKey.data());
-    return true;
+    return crypto_kem_xwing_keypair(out.publicKey.data(), out.secretKey.data()) == 0;
 }
 
 uint32_t cryptoRandomUniform(uint32_t upperBound) {
@@ -46,22 +60,38 @@ uint32_t cryptoRandomUniform(uint32_t upperBound) {
     return randombytes_uniform(upperBound);
 }
 
-bool deriveClientSessionKeys(SessionKeys& out, const KeyPair& clientKeys, const CryptoKey& serverPublicKey,
-                             std::string_view password) {
+bool handshakeEncapsulate(HandshakeCiphertext& ciphertext, CryptoKey& shared, const HandshakePublicKey& clientKey) {
     if (!cryptoInit())
         return false;
-    if (crypto_kx_client_session_keys(out.rx.data(), out.tx.data(), clientKeys.publicKey.data(),
-                                      clientKeys.secretKey.data(), serverPublicKey.data()) != 0)
+    return crypto_kem_xwing_enc(ciphertext.data(), shared.data(), clientKey.data()) == 0;
+}
+
+bool handshakeDecapsulate(CryptoKey& shared, const HandshakeKeyPair& keys, const HandshakeCiphertext& ciphertext) {
+    if (!cryptoInit())
+        return false;
+    return crypto_kem_xwing_dec(shared.data(), ciphertext.data(), keys.secretKey.data()) == 0;
+}
+
+CryptoKey handshakeKeyHash(const HandshakePublicKey& key) {
+    CryptoKey out{};
+    if (!cryptoInit())
+        return out;
+    crypto_generichash(out.data(), out.size(), key.data(), key.size(), nullptr, 0);
+    return out;
+}
+
+bool deriveClientSessionKeys(SessionKeys& out, const CryptoKey& shared, std::string_view password) {
+    if (!cryptoInit())
+        return false;
+    if (!deriveDirectional(out.rx, shared, kServerToClient) || !deriveDirectional(out.tx, shared, kClientToServer))
         return false;
     return mixPassword(out, password);
 }
 
-bool deriveServerSessionKeys(SessionKeys& out, const KeyPair& serverKeys, const CryptoKey& clientPublicKey,
-                             std::string_view password) {
+bool deriveServerSessionKeys(SessionKeys& out, const CryptoKey& shared, std::string_view password) {
     if (!cryptoInit())
         return false;
-    if (crypto_kx_server_session_keys(out.rx.data(), out.tx.data(), serverKeys.publicKey.data(),
-                                      serverKeys.secretKey.data(), clientPublicKey.data()) != 0)
+    if (!deriveDirectional(out.rx, shared, kClientToServer) || !deriveDirectional(out.tx, shared, kServerToClient))
         return false;
     return mixPassword(out, password);
 }

@@ -87,7 +87,8 @@ private:
         bool hasBindMac = false;
         bool hasToken = false;
         bool tcpBound = false;  // Bind has been queued on the TCP stream
-        KeyPair kp;
+        HandshakeKeyPair kp;
+        HandshakeAssembly replyAsm;
         std::optional<std::array<uint8_t, 32>> verifiedHostKey;
         bool proofed = false;  // authenticated Pong answered our Ping
         bool active = false;
@@ -295,9 +296,11 @@ private:
     void resetCandidateKeys(Candidate& c);
     void closeCandidateTcp(Candidate& c);
     void killCandidate(Candidate& c);
+    void reportVersionMismatch(Candidate& c, uint8_t hostVersion);
     void purgeCandidates();
     bool tcpCandidateLive();
     bool anyUdpProofed();
+    void sendHello(Candidate& c, const Hello& h);
     bool sendRecord(Candidate& c, std::span<const uint8_t> payload);
     template <typename Msg>
     bool sendMessage(Candidate& c, const Msg& msg);

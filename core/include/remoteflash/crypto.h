@@ -9,14 +9,8 @@
 namespace remoteflash {
 
 inline constexpr size_t kCryptoKeySize = 32;
-inline constexpr size_t kCryptoPublicKeySize = 32;
 
 using CryptoKey = std::array<uint8_t, kCryptoKeySize>;
-
-struct KeyPair {
-    CryptoKey publicKey{};
-    CryptoKey secretKey{};
-};
 
 // rx decrypts packets from the peer, tx encrypts packets to the peer.
 struct SessionKeys {
@@ -25,13 +19,51 @@ struct SessionKeys {
 };
 
 bool cryptoInit();
-bool generateKeyPair(KeyPair& out);
 uint32_t cryptoRandomUniform(uint32_t upperBound);
 
-bool deriveClientSessionKeys(SessionKeys& out, const KeyPair& clientKeys, const CryptoKey& serverPublicKey,
-                             std::string_view password);
-bool deriveServerSessionKeys(SessionKeys& out, const KeyPair& serverKeys, const CryptoKey& clientPublicKey,
-                             std::string_view password);
+// The handshake key exchange is X-Wing: the hybrid of ML-KEM-768 and X25519
+// that libsodium exposes through its crypto_kem interface. The client's
+// encapsulation key rides in Hello, the host answers with a ciphertext in
+// KeyReply, and both ends recover one 32-byte shared secret. X-Wing is what
+// TLS 1.3 calls X25519MLKEM768: an attacker has to break the lattice KEM and
+// the classical DH together, so neither a future quantum computer nor a
+// classical break of either primitive is enough on its own.
+inline constexpr size_t kKemPublicKeySize = 1216;    // crypto_kem_xwing_PUBLICKEYBYTES
+inline constexpr size_t kKemSecretKeySize = 32;      // crypto_kem_xwing_SECRETKEYBYTES
+inline constexpr size_t kKemCiphertextSize = 1120;   // crypto_kem_xwing_CIPHERTEXTBYTES
+inline constexpr size_t kKemSharedSecretSize = 32;   // crypto_kem_xwing_SHAREDSECRETBYTES
+
+using HandshakePublicKey = std::array<uint8_t, kKemPublicKeySize>;
+using HandshakeCiphertext = std::array<uint8_t, kKemCiphertextSize>;
+
+// The client's per-handshake key pair. libsodium keeps only the 32-byte seed
+// as the secret key and expands it during decapsulation.
+struct HandshakeKeyPair {
+    HandshakePublicKey publicKey{};
+    std::array<uint8_t, kKemSecretKeySize> secretKey{};
+};
+
+bool generateHandshakeKeyPair(HandshakeKeyPair& out);
+
+// Host side: encapsulate to the client's Hello key. The ciphertext is the only
+// thing the client needs to recover `shared`, and it is bound to `clientKey`.
+bool handshakeEncapsulate(HandshakeCiphertext& ciphertext, CryptoKey& shared, const HandshakePublicKey& clientKey);
+
+// Client side: recover the shared secret from KeyReply. X-Wing rejects a bad
+// ciphertext implicitly - it returns a pseudorandom secret instead of an
+// error - so a forged reply is caught by the echoed key hash, the signature
+// and the session keys never authenticating, never here.
+bool handshakeDecapsulate(CryptoKey& shared, const HandshakeKeyPair& keys, const HandshakeCiphertext& ciphertext);
+
+// Digest of the client's Hello key, echoed in KeyReply so a stale or forged
+// reply is dropped without a decapsulation attempt.
+CryptoKey handshakeKeyHash(const HandshakePublicKey& key);
+
+// Directional session keys for one candidate password. `shared` is the KEM
+// secret; rx/tx are split off it by label and the password is mixed in
+// afterwards, so guessing the key still leaves the password to break.
+bool deriveClientSessionKeys(SessionKeys& out, const CryptoKey& shared, std::string_view password);
+bool deriveServerSessionKeys(SessionKeys& out, const CryptoKey& shared, std::string_view password);
 
 // Host long-term identity (ed25519). The secret key never leaves the host;
 // the public key is registered with the master alongside the device id and
@@ -40,6 +72,10 @@ bool deriveServerSessionKeys(SessionKeys& out, const KeyPair& serverKeys, const 
 // exchange otherwise has against anyone in a position to relay or inject
 // traffic (forwarder, network attacker) - only registration-time key swaps
 // by the master itself remain, which client-side key pinning detects.
+//
+// The signature is what a quantum computer breaks first; it protects against
+// impersonation, not against recording traffic today, so it is the later of
+// the two upgrades.
 inline constexpr size_t kIdentityPublicKeySize = 32;   // crypto_sign_PUBLICKEYBYTES
 inline constexpr size_t kIdentitySecretKeySize = 64;   // crypto_sign_SECRETKEYBYTES
 inline constexpr size_t kIdentitySignatureSize = 64;   // crypto_sign_BYTES

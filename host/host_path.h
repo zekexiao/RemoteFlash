@@ -25,8 +25,11 @@ struct HostPath : remoteflash::PathLink {
 
     uint32_t peerIp = 0;
 
-    remoteflash::KeyPair handshakeKeys;
-    remoteflash::CryptoKey clientPublic{};
+    // The client's Hello key and the KeyReply ciphertext encapsulating to it.
+    // Both are kept so a retransmitted Hello gets the same reply: the client
+    // must be able to recover the secret it already started using.
+    remoteflash::HandshakePublicKey clientPublic{};
+    remoteflash::HandshakeCiphertext ciphertext{};
     struct AltKey {
         remoteflash::SessionKeys keys;
         bool isTemp = false;
@@ -45,6 +48,9 @@ struct HostPath : remoteflash::PathLink {
     bool hasBindMac = false;
 
     remoteflash::Hello hello;
+    // Slices of the handshake messages, the only ones that span two datagrams.
+    // Steady-state traffic never touches this.
+    remoteflash::HandshakeAssembly helloAsm;
     uint64_t lastHelloUs = 0;
     std::optional<remoteflash::AllowUpdateMsg> stagedAllow;
 

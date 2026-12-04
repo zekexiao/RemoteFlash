@@ -9,6 +9,35 @@
 #include "remoteflash/clock.h"
 #include "remoteflash/log.h"
 
+namespace {
+
+// The reply that belongs to the Hello this path committed to. The ciphertext
+// and the key digest both come from the committed handshake, so resending it
+// after a lost datagram cannot hand the client a second, conflicting secret.
+remoteflash::KeyReply makeKeyReply(const HostPath& p, const remoteflash::IdentityKey& identity) {
+    remoteflash::KeyReply reply;
+    reply.ciphertext = p.ciphertext;
+    reply.clientKeyHash = remoteflash::handshakeKeyHash(p.clientPublic);
+    reply.version = remoteflash::kProtocolVersion;
+    remoteflash::signKeyReply(reply, p.clientPublic, identity);
+    return reply;
+}
+
+}  // namespace
+
+void HostNetwork::sendKeyReply(HostPath& p, const KeyReply& reply) {
+    std::array<uint8_t, kKeyReplySignedBodySize> body{};
+    const size_t n = writeKeyReplyBody(body.data(), reply);
+    if (!n)
+        return;
+    const uint8_t count = handshakePartCount(n);
+    for (uint8_t i = 0; i < count; ++i) {
+        const size_t off = static_cast<size_t>(i) * kHandshakeChunkSize;
+        const size_t len = std::min(kHandshakeChunkSize, n - off);
+        sendMessage(p, HandshakePart{ControlType::KeyReply, i, count, {body.data() + off, len}}, false);
+    }
+}
+
 void HostNetwork::updateHelloMeta(HostPath& p, const Hello& h) {
     p.hello = h;
     p.lastHelloUs = nowUs();
@@ -40,6 +69,12 @@ bool HostNetwork::allowPrincipalSwap(HostPath& p, uint64_t now) {
 
 void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h) {
     const uint64_t now = nowUs();
+    // A plaintext Hello without the handshake key is not actionable: the client
+    // only drops the key once it considers the channel up, and from then on its
+    // Hello rides inside the channel. Ignoring the keyless form keeps an
+    // unauthenticated source from steering a half-established path.
+    if (!(h.flags & kHelloHasKey))
+        return;
     // A Hello is plaintext, so its source address is unauthenticated. Only let
     // it move the path's *reply* endpoint while it belongs to the handshake
     // this path already committed to (or before any keys exist). A different
@@ -62,18 +97,18 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
             remoteflash::log::warn("client protocol version %u unsupported, host speaks %u\n",
                                    static_cast<unsigned>(h.version), kProtocolVersion);
         }
+        // No ciphertext: the client only reads the version and reports the
+        // mismatch instead of failing the decapsulation later.
         KeyReply reply;
-        reply.clientPublicKey = h.publicKey;
+        reply.clientKeyHash = handshakeKeyHash(h.publicKey);
         reply.version = kProtocolVersion;
-        sendMessage(p, reply, false);
+        sendKeyReply(p, reply);
         return;
     }
     if (!p.ch.encrypted && p.haveKeys && p.handshakeEstablished && p.clientPublic == h.publicKey) {
         // KeyReply may have been lost; the same handshake still deserves
         // an answer, and there is no new state to derive.
-        KeyReply reply{p.handshakeKeys.publicKey, p.clientPublic};
-        signKeyReply(reply, identity);
-        sendMessage(p, reply, false);
+        sendKeyReply(p, makeKeyReply(p, identity));
         updateHelloMeta(p, h);
         return;
     }
@@ -103,7 +138,11 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
     if (!authLimiter.allowHello(p.peerIp, now))
         return;
     if (!p.haveKeys) {
-        if (!generateKeyPair(p.handshakeKeys))
+        // Encapsulate once: every password candidate has to be derived from
+        // the same ciphertext, otherwise the client only ever decrypts one.
+        CryptoKey shared;
+        HandshakeCiphertext ciphertext;
+        if (!handshakeEncapsulate(ciphertext, shared, h.publicKey))
             return;
         p.handshakeStartedUs = now;
         p.altKeys.clear();
@@ -111,7 +150,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         bool derived = false;
         for (const auto& candidate : passwords.validPasswords()) {
             SessionKeys ck;
-            if (!deriveServerSessionKeys(ck, p.handshakeKeys, h.publicKey, candidate.value))
+            if (!deriveServerSessionKeys(ck, shared, candidate.value))
                 continue;
             if (!derived) {
                 p.ch.keys = ck;
@@ -124,6 +163,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         if (!derived)
             return;
         p.clientPublic = h.publicKey;
+        p.ciphertext = ciphertext;
         p.haveKeys = true;
         p.handshakeEstablished = false;
         p.trialsLeft = 3;
@@ -132,9 +172,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         // source may be whoever forced the reset. The real peer's next Hello
         // carries the same key and then updates the address (one round trip).
     }
-    KeyReply reply{p.handshakeKeys.publicKey, p.clientPublic};
-    signKeyReply(reply, identity);
-    sendMessage(p, reply, false);
+    sendKeyReply(p, makeKeyReply(p, identity));
     updateHelloMeta(p, h);
 }
 
@@ -169,9 +207,17 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
     }
     switch (static_cast<ControlType>(r.get<uint8_t>())) {
     case ControlType::Hello: {
-        const Hello h = readHello(r);
-        if (r.ok())
-            updateHelloMeta(p, h);  // metadata only; keys are already live
+        const uint8_t index = r.get<uint8_t>();
+        const uint8_t count = r.get<uint8_t>();
+        if (!r.ok())
+            break;
+        // Metadata only; keys are already live, and the key itself is gone
+        // from the Hello by now.
+        const auto body = p.helloAsm.push(index, count, helloBodySizeForCount(count), r.rest());
+        if (!body)
+            break;
+        if (const auto h = parseHelloBody(*body))
+            updateHelloMeta(p, *h);
         break;
     }
     case ControlType::Ping: {
@@ -274,15 +320,31 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
     if (!peek.ok() || ph.channel != Channel::Control)
         return;  // v3: no video from the client
     const auto plaintextHello = [&]() -> bool {
-        if (n != kHelloDatagramSize || data[kPacketHeaderSize] != static_cast<uint8_t>(ControlType::Hello))
+        if (isLegacyHello(data, n)) {
+            // An old client: answer in the shape its parser expects, with our
+            // version, so it can say "upgrade the host" instead of timing out.
+            LegacyKeyReply legacy;
+            std::memcpy(legacy.clientKey.data(), data + kPacketHeaderSize + 1 + 1 + 4, kLegacyHandshakeKeySize);
+            legacy.version = kProtocolVersion;
+            sendMessage(p, legacy, false);
+            return true;
+        }
+        // Exact sizes only: an encrypted record whose first ciphertext byte
+        // happens to be the Hello type must not be mistaken for a slice.
+        if (n != kHandshakePartDatagramSize && n != kPacketHeaderSize + 1 + kHandshakePartHeaderSize + kHelloMetaSize)
             return false;
         ByteReader r({data + kPacketHeaderSize, n - kPacketHeaderSize});
         if (static_cast<ControlType>(r.get<uint8_t>()) != ControlType::Hello)
             return false;
-        const Hello h = readHello(r);
-        if (!r.ok() || !r.rest().empty())
+        const uint8_t index = r.get<uint8_t>();
+        const uint8_t count = r.get<uint8_t>();
+        if (!r.ok())
             return false;
-        processHello(p, from, h);
+        const auto body = p.helloAsm.push(index, count, helloBodySizeForCount(count), r.rest());
+        if (!body)
+            return true;
+        if (const auto h = parseHelloBody(*body))
+            processHello(p, from, *h);
         return true;
     };
     if (!p.ch.encrypted && plaintextHello())

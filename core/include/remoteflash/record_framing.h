@@ -6,19 +6,21 @@
 #include <span>
 #include <vector>
 
+#include "remoteflash/protocol.h"
+
 // TCP record framing shared by every v3 component that speaks TCP: the relay
 // servers (TFR3 control messages and paired-session traffic) and the two
 // endpoints (infrastructure control AND encrypted session records).
 //
 // A record on the wire is `length:u16` (little-endian, the byte count that
 // follows, excluding the length field itself) then the record bytes. Legal
-// lengths are 1..kMaxRecordSize (1400) - the same budget as a UDP datagram,
-// so session records need no re-segmentation. A zero, oversized, truncated
+// lengths are 1..kMaxRecordSize - the same budget as a UDP datagram, so
+// session records need no re-segmentation. A zero, oversized, truncated
 // (EOF with residue) or otherwise malformed record is fatal for the
 // connection: the caller must close it.
 namespace remoteflash {
 
-inline constexpr uint16_t kMaxRecordSize = 1400;
+inline constexpr uint16_t kMaxRecordSize = static_cast<uint16_t>(kMaxDatagram);
 inline constexpr size_t kRecordLenSize = 2;
 // Largest framed record: length field + body.
 inline constexpr size_t kMaxRecordFramedSize = kRecordLenSize + kMaxRecordSize;

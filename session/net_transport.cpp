@@ -31,9 +31,26 @@ auto StreamClient::NetSession::makeCandidate(Xport xp) -> std::shared_ptr<Candid
     c->kind = xp;
     c->createdAtUs = nowUs();
     c->lastValidUs = c->createdAtUs;
-    generateKeyPair(c->kp);
+    generateHandshakeKeyPair(c->kp);
     cands.push_back(c);
     return c;
+}
+
+// One Hello goes out as its HandshakePart slices. Only the handshake shape -
+// the one that carries the KEM key - needs two datagrams; the steady-state
+// Hello stays a single small record, so a lost slice only costs one 500 ms
+// retry round.
+void StreamClient::NetSession::sendHello(Candidate& c, const Hello& h) {
+    std::array<uint8_t, kHelloFullSize> body{};
+    const size_t n = writeHelloBody(body.data(), h);
+    if (!n)
+        return;
+    const uint8_t count = handshakePartCount(n);
+    for (uint8_t i = 0; i < count; ++i) {
+        const size_t off = static_cast<size_t>(i) * kHandshakeChunkSize;
+        const size_t len = std::min(kHandshakeChunkSize, n - off);
+        sendMessage(c, HandshakePart{ControlType::Hello, i, count, {body.data() + off, len}});
+    }
 }
 
 bool StreamClient::NetSession::sendRecord(Candidate& c, std::span<const uint8_t> payload) {
@@ -44,10 +61,11 @@ bool StreamClient::NetSession::sendRecord(Candidate& c, std::span<const uint8_t>
 
 void StreamClient::NetSession::resetCandidateKeys(Candidate& c) {
     c.ch.reset();
+    c.replyAsm.reset();
     c.proofed = false;
     c.validSinceKeys = false;
     c.quality = PathQuality();
-    generateKeyPair(c.kp);  // fresh handshake epoch
+    generateHandshakeKeyPair(c.kp);  // fresh handshake epoch
     c.lastHelloUs = 0;
     c.lastPingUs = 0;
     c.lastPongUs = 0;
@@ -62,6 +80,17 @@ void StreamClient::NetSession::closeCandidateTcp(Candidate& c) {
     auto tcp = c.tcp;
     c.tcp.reset();
     runOnLoop([tcp] { tcp->close(); });  // never inline: may run on the tcp loop thread
+}
+
+void StreamClient::NetSession::reportVersionMismatch(Candidate& c, uint8_t hostVersion) {
+    client.stats.failReason = kSessionFailVersionMismatch;
+    const uint64_t now = nowUs();
+    if (now - lastVersionErrorUs >= 5'000'000) {
+        lastVersionErrorUs = now;
+        remoteflash::log::error("protocol version mismatch: host v%u, client v%u - upgrade both endpoints\n",
+                                hostVersion, kProtocolVersion);
+    }
+    killCandidate(c);
 }
 
 void StreamClient::NetSession::killCandidate(Candidate& c) {
@@ -202,7 +231,13 @@ void StreamClient::NetSession::pumpCandidates(uint64_t now) {
             h.flags = kHelloHasLastFrame;  // lastFrameId is always meaningful
             if (const auto last = reassembler.lastDelivered())
                 h.lastFrameId = *last;
-            h.publicKey = c.kp.publicKey;
+            // The key is only needed to (re)establish the channel. Sending it
+            // every 500 ms would cost two full datagrams a second on a link
+            // that is already established.
+            if (!c.ch.encrypted) {
+                h.flags |= kHelloHasKey;
+                h.publicKey = c.kp.publicKey;
+            }
             h.codecCaps = client.codecCaps_.load();
             h.natType = natProbe.done() ? static_cast<uint8_t>(natProbe.type()) : 0;
             h.version = kProtocolVersion;
@@ -210,7 +245,7 @@ void StreamClient::NetSession::pumpCandidates(uint64_t now) {
                 h.flags |= kHelloRequestKeyFrame;
                 lastKeyReqSentUs = now;
             }
-            sendMessage(c, h);
+            sendHello(c, h);
             if (c.kind == Xport::Udp && c.relay && c.hasToken && c.bindEp && now - c.lastBindUs >= 2'000'000) {
                 uint8_t bind[64];
                 const size_t bn = remoteflash::relay::writeBind(bind, c.bindToken, c.hasBindMac ? c.bindMac : nullptr);
@@ -350,29 +385,46 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
         return;
 
     if (!c.ch.encrypted) {
-        // Before encryption only an exact-size KeyReply is legal.
-        const bool sigForm = n == kPacketHeaderSize + 1 + 2 * kHandshakeKeySize + 1 + kHandshakeSignatureSize;
-        if (n != kPacketHeaderSize + 1 + 2 * kHandshakeKeySize + 1 && !sigForm)
+        // Before encryption only an exact-size KeyReply is legal. An old host
+        // answers with the v3 shape, which never carries a usable ciphertext:
+        // read its version and report the mismatch instead of timing out.
+        if (n == kLegacyKeyReplyPlainSize) {
+            ByteReader lr(outer.rest());
+            if (static_cast<ControlType>(lr.get<uint8_t>()) != ControlType::KeyReply)
+                return;
+            const uint8_t hostVersion = readLegacyKeyReply(lr).version;
+            if (hostVersion != kProtocolVersion)
+                reportVersionMismatch(c, hostVersion);
+            return;
+        }
+        // The handshake replies are sliced like our Hello: the signed form
+        // takes two datagrams, the unsigned one a single record.
+        if (n < kPacketHeaderSize + 1 + kHandshakePartHeaderSize)
             return;
         ByteReader r(outer.rest());
         if (static_cast<ControlType>(r.get<uint8_t>()) != ControlType::KeyReply)
             return;
-        const KeyReply reply = readKeyReply(r);
-        if (!r.ok() || !r.rest().empty() || reply.clientPublicKey != c.kp.publicKey)
+        const uint8_t partIndex = r.get<uint8_t>();
+        const uint8_t partCount = r.get<uint8_t>();
+        if (!r.ok())
             return;
+        const auto replyBody = c.replyAsm.push(partIndex, partCount, keyReplyBodySizeForCount(partCount), r.rest());
+        if (!replyBody)
+            return;
+        const auto parsedReply = parseKeyReplyBody(*replyBody);
+        if (!parsedReply)
+            return;
+        const KeyReply& reply = *parsedReply;
         if (reply.version != kProtocolVersion) {
-            client.stats.failReason = kSessionFailVersionMismatch;
-            const uint64_t now = nowUs();
-            if (now - lastVersionErrorUs >= 5'000'000) {
-                lastVersionErrorUs = now;
-                remoteflash::log::error("protocol version mismatch: host v%u, client v%u - upgrade both endpoints\n",
-                                        reply.version, kProtocolVersion);
-            }
-            killCandidate(c);
+            reportVersionMismatch(c, reply.version);
             return;
         }
+        // The digest ties the ciphertext to the Hello we just sent: a replayed
+        // or made-up reply is dropped before spending a decapsulation on it.
+        if (reply.clientKeyHash != handshakeKeyHash(c.kp.publicKey))
+            return;
         if (expectedHostKey) {
-            if (!verifyKeyReply(reply, expectedHostKey->data())) {
+            if (!verifyKeyReply(reply, c.kp.publicKey, expectedHostKey->data())) {
                 client.stats.failReason = kSessionFailBadSignature;
                 remoteflash::log::warn("client: rejected KeyReply with missing/invalid host signature\n");
                 client.run_ = false;  // identity failures end the connection
@@ -380,7 +432,10 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
             }
             c.verifiedHostKey = expectedHostKey;
         }
-        if (!deriveClientSessionKeys(c.ch.keys, c.kp, reply.serverPublicKey, client.password_))
+        CryptoKey shared;
+        if (!handshakeDecapsulate(shared, c.kp, reply.ciphertext))
+            return;
+        if (!deriveClientSessionKeys(c.ch.keys, shared, client.password_))
             return;
         c.ch.encrypted = true;
         c.validSinceKeys = false;

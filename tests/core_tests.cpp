@@ -162,7 +162,7 @@ static void testLossThenRecovery() {
     for (const auto& p : packetize(1, FrameType::Key, makeData(3000, 1), seq))
         feed(r, p, out);
     // Frame 2 loses a fragment.
-    auto f2 = packetize(2, FrameType::Delta, makeData(4000, 2), seq);
+    auto f2 = packetize(2, FrameType::Delta, makeData(3 * kMaxVideoPayload - 100, 2), seq);
     feed(r, f2[0], out);
     CHECK(out.size() == 1 && !r.needKeyFrame());
     // Frame 3 completes: frame 2 may still be retransmitted, so nothing is lost yet.
@@ -184,7 +184,7 @@ static void testDeadlineLossAndNacks() {
     g_now = 2'000'000;
     for (const auto& p : packetize(1, FrameType::Key, makeData(100, 1), seq))
         feed(r, p, out);
-    auto f2 = packetize(2, FrameType::Delta, makeData(4000, 2), seq);
+    auto f2 = packetize(2, FrameType::Delta, makeData(3 * kMaxVideoPayload - 100, 2), seq);
     feed(r, f2[0], out);
     feed(r, f2[2], out);
     CHECK(out.size() == 1);
@@ -251,7 +251,7 @@ static void testNacksDoNotRaceSerialization() {
 
     // Only the first fragment of frame 2 has arrived. The remaining ones are
     // not provably lost yet: paced sending may simply not have reached them.
-    const auto f2 = packetize(2, FrameType::Delta, makeData(4000, 2), seq);
+    const auto f2 = packetize(2, FrameType::Delta, makeData(3 * kMaxVideoPayload - 100, 2), seq);
     feed(r, f2[0], out);
     std::vector<NackRequest> nacks;
     r.collectNacks(g_now + 1'000, 0, nacks);
@@ -269,7 +269,7 @@ static void testNacksDoNotRaceSerialization() {
     std::vector<CompleteFrame> out2;
     for (const auto& p : packetize(1, FrameType::Key, makeData(100, 1), seq))
         feed(r2, p, out2);
-    const auto f3 = packetize(2, FrameType::Delta, makeData(4000, 2), seq);
+    const auto f3 = packetize(2, FrameType::Delta, makeData(3 * kMaxVideoPayload - 100, 2), seq);
     feed(r2, f3[0], out2);
     feed(r2, f3[2], out2);
     nacks.clear();
@@ -327,15 +327,24 @@ static void testReplayWindow() {
 
 static void testCryptoRoundTrip() {
     CHECK(cryptoInit());
-    KeyPair clientKeys, serverKeys;
-    CHECK(generateKeyPair(clientKeys));
-    CHECK(generateKeyPair(serverKeys));
+    HandshakeKeyPair clientKeys;
+    CHECK(generateHandshakeKeyPair(clientKeys));
+
+    // Host encapsulates to the client's Hello key; only the client can open it.
+    HandshakeCiphertext ciphertext;
+    CryptoKey hostShared;
+    CHECK(handshakeEncapsulate(ciphertext, hostShared, clientKeys.publicKey));
+    CryptoKey clientShared;
+    CHECK(handshakeDecapsulate(clientShared, clientKeys, ciphertext));
+    CHECK(clientShared == hostShared);
 
     SessionKeys client, server;
-    CHECK(deriveClientSessionKeys(client, clientKeys, serverKeys.publicKey, "123456"));
-    CHECK(deriveServerSessionKeys(server, serverKeys, clientKeys.publicKey, "123456"));
+    CHECK(deriveClientSessionKeys(client, clientShared, "123456"));
+    CHECK(deriveServerSessionKeys(server, hostShared, "123456"));
     CHECK(client.tx == server.rx);
     CHECK(server.tx == client.rx);
+    CHECK(client.rx != client.tx);
+    CHECK(client.rx != hostShared);
 
     uint8_t plain[64];
     const size_t plainLen = buildControl(plain, 42, Ping{123456789});
@@ -351,29 +360,45 @@ static void testCryptoRoundTrip() {
     CHECK(decryptDatagram(decrypted, {encrypted, encryptedLen}, server.rx) == 0);
 
     SessionKeys wrongPassword;
-    CHECK(deriveServerSessionKeys(wrongPassword, serverKeys, clientKeys.publicKey, "654321"));
+    CHECK(deriveServerSessionKeys(wrongPassword, hostShared, "654321"));
     CHECK(wrongPassword.rx != client.tx);
 
-    KeyReply reply{serverKeys.publicKey, clientKeys.publicKey};
-    uint8_t msg[96];
-    ByteWriter w(msg);
-    write(w, reply);
-    CHECK(w.ok());
-    ByteReader r({msg, w.size()});
-    CHECK(r.get<uint8_t>() == static_cast<uint8_t>(ControlType::KeyReply));
-    const KeyReply copy = readKeyReply(r);
-    CHECK(r.ok());
-    CHECK(copy.serverPublicKey == serverKeys.publicKey);
-    CHECK(copy.clientPublicKey == clientKeys.publicKey);
+    // X-Wing rejects a foreign ciphertext implicitly: it returns a different
+    // secret instead of failing. The key digest in KeyReply is what stops the
+    // client from ever reaching this point; check that the digest and the
+    // secret both catch the mismatch.
+    HandshakeKeyPair otherKeys;
+    CHECK(generateHandshakeKeyPair(otherKeys));
+    CHECK(handshakeKeyHash(otherKeys.publicKey) != handshakeKeyHash(clientKeys.publicKey));
+    CryptoKey foreignShared;
+    CHECK(handshakeDecapsulate(foreignShared, otherKeys, ciphertext));
+    CHECK(foreignShared != hostShared);
+
+    KeyReply reply;
+    reply.ciphertext = ciphertext;
+    reply.clientKeyHash = handshakeKeyHash(clientKeys.publicKey);
+    std::array<uint8_t, kKeyReplySignedBodySize> msg{};
+    CHECK(writeKeyReplyBody(msg.data(), reply) == kKeyReplyBodySize);
+    const auto copy = parseKeyReplyBody({msg.data(), kKeyReplyBodySize});
+    CHECK(copy.has_value());
+    CHECK(copy->ciphertext == ciphertext);
+    CHECK(copy->clientKeyHash == handshakeKeyHash(clientKeys.publicKey));
+    CHECK(!copy->hasSignature);
+    // An unsigned reply is a single slice; the signed one needs two.
+    CHECK(handshakePartCount(kKeyReplyBodySize) == 1);
+    CHECK(handshakePartCount(kKeyReplySignedBodySize) == 2);
 }
 
 static void testSecureChannel() {
-    KeyPair clientKeys, serverKeys;
-    CHECK(generateKeyPair(clientKeys));
-    CHECK(generateKeyPair(serverKeys));
+    HandshakeKeyPair clientKeys;
+    CHECK(generateHandshakeKeyPair(clientKeys));
+    HandshakeCiphertext ciphertext;
+    CryptoKey hostShared, clientShared;
+    CHECK(handshakeEncapsulate(ciphertext, hostShared, clientKeys.publicKey));
+    CHECK(handshakeDecapsulate(clientShared, clientKeys, ciphertext));
     SecureChannel client, host;
-    CHECK(deriveClientSessionKeys(client.keys, clientKeys, serverKeys.publicKey, "123456"));
-    CHECK(deriveServerSessionKeys(host.keys, serverKeys, clientKeys.publicKey, "123456"));
+    CHECK(deriveClientSessionKeys(client.keys, clientShared, "123456"));
+    CHECK(deriveServerSessionKeys(host.keys, hostShared, "123456"));
 
     // Encryption is refused until the channel is marked encrypted; plaintext
     // records still carry a fresh control sequence.
@@ -885,9 +910,11 @@ static void testNatProbeClassification() {
 }
 
 static void testKeyReplySignatureRoundTrip() {
-    KeyPair serverKeys, clientKeys;
-    CHECK(generateKeyPair(serverKeys));
-    CHECK(generateKeyPair(clientKeys));
+    HandshakeKeyPair clientKeys;
+    CHECK(generateHandshakeKeyPair(clientKeys));
+    HandshakeCiphertext ciphertext;
+    CryptoKey shared;
+    CHECK(handshakeEncapsulate(ciphertext, shared, clientKeys.publicKey));
     uint8_t pk[32], sk[64];
     CHECK(generateIdentityKeyPair(pk, sk));
     IdentityKey identity;
@@ -895,72 +922,152 @@ static void testKeyReplySignatureRoundTrip() {
     std::memcpy(identity.sk, sk, sizeof(sk));
     identity.valid = true;
 
-    KeyReply reply{serverKeys.publicKey, clientKeys.publicKey};
-    signKeyReply(reply, identity);
+    KeyReply reply;
+    reply.ciphertext = ciphertext;
+    reply.clientKeyHash = handshakeKeyHash(clientKeys.publicKey);
+    signKeyReply(reply, clientKeys.publicKey, identity);
     CHECK(reply.hasSignature);
 
-    uint8_t msg[256];
-    ByteWriter w(msg);
-    write(w, reply);
-    CHECK(w.ok());
-    CHECK(w.size() == 1 + 2 * kHandshakeKeySize + 1 + kHandshakeSignatureSize);
-    ByteReader r({msg, w.size()});
-    CHECK(r.get<uint8_t>() == static_cast<uint8_t>(ControlType::KeyReply));
-    const KeyReply copy = readKeyReply(r);
-    CHECK(r.ok());
-    CHECK(r.rest().empty());
-    CHECK(copy.hasSignature);
-    CHECK(copy.version == kProtocolVersion);
-    CHECK(verifyKeyReply(copy, identity.pk));
+    std::array<uint8_t, kKeyReplySignedBodySize> msg{};
+    CHECK(writeKeyReplyBody(msg.data(), reply) == kKeyReplySignedBodySize);
+    const auto copy = parseKeyReplyBody({msg.data(), kKeyReplySignedBodySize});
+    CHECK(copy.has_value());
+    CHECK(copy->hasSignature);
+    CHECK(copy->version == kProtocolVersion);
+    CHECK(copy->ciphertext == ciphertext);
+    CHECK(copy->clientKeyHash == handshakeKeyHash(clientKeys.publicKey));
+    CHECK(verifyKeyReply(*copy, clientKeys.publicKey, identity.pk));
     std::array<uint8_t, 32> wrongKey{};
     wrongKey.fill(0x5a);
-    CHECK(!verifyKeyReply(copy, wrongKey.data()));
+    CHECK(!verifyKeyReply(*copy, clientKeys.publicKey, wrongKey.data()));
+    // The transcript is bound to the Hello key, so a reply lifted onto another
+    // handshake does not verify even though the signature itself is genuine.
+    HandshakeKeyPair otherKeys;
+    CHECK(generateHandshakeKeyPair(otherKeys));
+    CHECK(!verifyKeyReply(*copy, otherKeys.publicKey, identity.pk));
 
-    // An unsigned reply parses with hasSignature false.
-    KeyReply unsignedReply{serverKeys.publicKey, clientKeys.publicKey};
-    ByteWriter w2(msg);
-    write(w2, unsignedReply);
-    ByteReader r2({msg, w2.size()});
-    r2.get<uint8_t>();
-    const KeyReply copy2 = readKeyReply(r2);
-    CHECK(r2.ok() && r2.rest().empty());
-    CHECK(!copy2.hasSignature);
-    CHECK(copy2.version == kProtocolVersion);
-    CHECK(!verifyKeyReply(copy2, identity.pk));
+    // An unsigned reply is the single-slice shape and parses without a
+    // signature.
+    KeyReply unsignedReply;
+    unsignedReply.ciphertext = ciphertext;
+    unsignedReply.clientKeyHash = handshakeKeyHash(clientKeys.publicKey);
+    CHECK(writeKeyReplyBody(msg.data(), unsignedReply) == kKeyReplyBodySize);
+    const auto copy2 = parseKeyReplyBody({msg.data(), kKeyReplyBodySize});
+    CHECK(copy2.has_value());
+    CHECK(!copy2->hasSignature);
+    CHECK(copy2->version == kProtocolVersion);
+    CHECK(!verifyKeyReply(*copy2, clientKeys.publicKey, identity.pk));
 }
 
 static void testHelloRoundTrip() {
     Hello in;
-    in.flags = kHelloRequestKeyFrame | kHelloHasLastFrame;
+    in.flags = kHelloRequestKeyFrame | kHelloHasLastFrame | kHelloHasKey;
     in.lastFrameId = 123456;
     for (size_t i = 0; i < in.publicKey.size(); ++i)
         in.publicKey[i] = static_cast<uint8_t>(i + 1);
     in.codecCaps = kCodecCapH264 | kCodecCapHevc | kCodecCapChroma444;
     in.natType = 3;
     in.version = kProtocolVersion;
-    uint8_t msg[64];
-    ByteWriter w(msg);
-    write(w, in);
-    CHECK(w.ok());
-    // v3 hello body is fixed-length: key, codec caps and version are mandatory.
-    CHECK(w.size() == kHelloBodySize);
-    CHECK(kHelloDatagramSize == kPacketHeaderSize + kHelloBodySize);
-    ByteReader r({msg, w.size()});
-    CHECK(r.get<uint8_t>() == static_cast<uint8_t>(ControlType::Hello));
-    const Hello out = readHello(r);
-    CHECK(r.ok() && r.rest().empty());
-    CHECK(out.flags == in.flags);
-    CHECK(out.lastFrameId == in.lastFrameId);
-    CHECK(out.publicKey == in.publicKey);
-    CHECK(out.codecCaps == in.codecCaps);
-    CHECK(out.natType == in.natType);
-    CHECK(out.version == kProtocolVersion);
 
-    // Truncated hello fails the parser (the v3 body is exactly 40 bytes).
-    ByteReader shortR({msg, w.size() - 8});
-    shortR.get<uint8_t>();
-    readHello(shortR);
-    CHECK(!shortR.ok());
+    std::array<uint8_t, kHelloFullSize> body{};
+    CHECK(writeHelloBody(body.data(), in) == kHelloFullSize);
+    const auto parsed = parseHelloBody({body.data(), kHelloFullSize});
+    CHECK(parsed.has_value());
+    CHECK(parsed->flags == in.flags);
+    CHECK(parsed->lastFrameId == in.lastFrameId);
+    CHECK(parsed->publicKey == in.publicKey);
+    CHECK(parsed->codecCaps == in.codecCaps);
+    CHECK(parsed->natType == in.natType);
+    CHECK(parsed->version == kProtocolVersion);
+
+    // The handshake messages do not fit one datagram: they take exactly two
+    // slices, each inside the budget.
+    CHECK(handshakePartCount(kHelloFullSize) == 2);
+    CHECK(kHandshakePartDatagramSize <= kMaxDatagram);
+    CHECK(kHandshakeChunkSize < kHelloFullSize);
+    // Pin the wire sizes: an accidental change here is a protocol break.
+    CHECK(kMaxDatagram == 1200);
+    CHECK(kHelloFullSize == 1224);
+    CHECK(kHelloMetaSize == 8);
+    CHECK(kHandshakePartDatagramSize == 1200);
+    CHECK(kKeyReplyBodySize == 1153);
+    CHECK(kKeyReplySignedBodySize == 1217);
+    CHECK(handshakePartCount(kHelloFullSize) == 2);
+    CHECK(handshakePartCount(kHelloMetaSize) == 1);
+    CHECK(handshakePartCount(kKeyReplyBodySize) == 1);
+    CHECK(handshakePartCount(kKeyReplySignedBodySize) == 2);
+
+    // A steady-state Hello drops the key and fits one small record.
+    Hello meta = in;
+    meta.flags = kHelloHasLastFrame;
+    std::array<uint8_t, kHelloFullSize> metaBody{};
+    CHECK(writeHelloBody(metaBody.data(), meta) == kHelloMetaSize);
+    CHECK(helloSize(meta) == kHelloMetaSize);
+    const auto metaOut = parseHelloBody({metaBody.data(), kHelloMetaSize});
+    CHECK(metaOut.has_value() && !(metaOut->flags & kHelloHasKey));
+
+    // The size decides whether a key is present; a disagreeing flag is
+    // malformed, never a silently truncated key.
+    CHECK(!parseHelloBody({body.data(), kHelloMetaSize}).has_value());
+    CHECK(!parseHelloBody({metaBody.data(), kHelloFullSize}).has_value());
+
+    const std::span<const uint8_t> p0{body.data(), kHandshakeChunkSize};
+    const std::span<const uint8_t> p1{body.data() + kHandshakeChunkSize, kHelloFullSize - kHandshakeChunkSize};
+
+    // Out-of-order slices still assemble.
+    HandshakeAssembly ordered;
+    CHECK(!ordered.push(0, 2, kHelloFullSize, p0).has_value());
+    const auto done = ordered.push(1, 2, kHelloFullSize, p1);
+    CHECK(done.has_value());
+    const auto doneBody = done ? parseHelloBody(*done) : std::nullopt;
+    CHECK(doneBody.has_value() && doneBody->publicKey == in.publicKey && doneBody->lastFrameId == in.lastFrameId);
+    HandshakeAssembly reordered;
+    CHECK(!reordered.push(1, 2, kHelloFullSize, p1).has_value());
+    CHECK(reordered.push(0, 2, kHelloFullSize, p0).has_value());
+
+    // A new round starting before the old one finished drops the stale half
+    // instead of mixing two keys into one message.
+    HandshakeAssembly restarted;
+    CHECK(!restarted.push(0, 2, kHelloFullSize, p0).has_value());
+    Hello other = in;
+    other.publicKey[0] ^= 0xff;
+    std::array<uint8_t, kHelloFullSize> otherBody{};
+    CHECK(writeHelloBody(otherBody.data(), other) == kHelloFullSize);
+    CHECK(!restarted.push(0, 2, kHelloFullSize, {otherBody.data(), kHandshakeChunkSize}).has_value());
+    const auto restartedDone = restarted.push(
+        1, 2, kHelloFullSize, {otherBody.data() + kHandshakeChunkSize, kHelloFullSize - kHandshakeChunkSize});
+    const auto restartedBody = restartedDone ? parseHelloBody(*restartedDone) : std::nullopt;
+    CHECK(restartedBody.has_value() && restartedBody->publicKey == other.publicKey);
+
+    // A short slice or a bogus part count never produces a message.
+    HandshakeAssembly rejected;
+    CHECK(!rejected.push(1, 2, kHelloFullSize, {p1.data(), p1.size() - 1}).has_value());
+    CHECK(!rejected.push(0, 9, kHelloFullSize, p0).has_value());
+    CHECK(!rejected.push(2, 2, kHelloFullSize, p1).has_value());
+
+    // The steady-state Hello is a single slice.
+    HandshakeAssembly single;
+    const auto singleDone = single.push(0, 1, kHelloMetaSize, {metaBody.data(), kHelloMetaSize});
+    CHECK(singleDone.has_value());
+    CHECK(singleDone ? parseHelloBody(*singleDone).has_value() : false);
+
+    // A v3 endpoint's fixed hello is still recognisable, so the host can tell
+    // it which side to upgrade.
+    std::array<uint8_t, kLegacyHelloDatagramSize> legacy{};
+    legacy[kPacketHeaderSize] = static_cast<uint8_t>(ControlType::Hello);
+    legacy[kLegacyHelloDatagramSize - 1] = 3;
+    CHECK(isLegacyHello(legacy.data(), legacy.size()));
+    CHECK(!isLegacyHello(body.data(), body.size()));
+
+    LegacyKeyReply legacyReply;
+    legacyReply.version = kProtocolVersion;
+    std::array<uint8_t, kLegacyKeyReplyBodySize> legacyMsg{};
+    ByteWriter lw(legacyMsg);
+    write(lw, legacyReply);
+    CHECK(lw.ok() && lw.size() == kLegacyKeyReplyBodySize);
+    ByteReader lr({legacyMsg.data(), lw.size()});
+    CHECK(lr.get<uint8_t>() == static_cast<uint8_t>(ControlType::KeyReply));
+    CHECK(readLegacyKeyReply(lr).version == kProtocolVersion);
 }
 
 static void testKnownHosts() {
@@ -1110,7 +1217,7 @@ static void testRecordFraming() {
     const uint8_t zeroLen[2] = {0, 0};
     RecordFrameDecoder dec3;
     CHECK(!dec3.feed(zeroLen, 2, [](const uint8_t*, size_t) {}));
-    const uint8_t bigLen[2] = {0x2d, 0x08};  // 2093 > 1400
+    const uint8_t bigLen[2] = {0x2d, 0x08};  // 2093 > 1200
     RecordFrameDecoder dec4;
     CHECK(!dec4.feed(bigLen, 2, [](const uint8_t*, size_t) {}));
 }
@@ -1467,7 +1574,7 @@ static void testV3PointerAndProbe() {
     CHECK(readProbeRequest(r2).id == 0xDEADBEEF);
 
     // ProbeData must fill the datagram to exactly kMaxDatagram once encrypted:
-    // header(12) + type(1) + id(8) + padding(1363) + tag(16) = 1400.
+    // header(12) + type(1) + id(8) + padding(1163) + tag(16) = 1200.
     auto probeBuf = std::vector<uint8_t>(2048);
     const size_t body = writeProbeData(probeBuf, 42);
     CHECK(body == 1 + 8 + kProbePadding);

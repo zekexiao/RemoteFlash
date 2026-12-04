@@ -31,7 +31,7 @@ std::string endpointText(const sockaddr* sa);
 void sendTo(uv_udp_t& socket, const uint8_t* data, size_t size, const sockaddr* dest);
 
 // Backing store lives in the receive callback's frame; large enough for any
-// remoteflash datagram (1400 bytes) plus control messages.
+// remoteflash datagram (1200 bytes) plus control messages.
 void onAlloc(uv_handle_t*, size_t suggested, uv_buf_t* buf);
 
 // Bind an IPv4 UDP socket on 0.0.0.0:port with enlarged buffers (video bursts
@@ -77,7 +77,7 @@ struct TcpStream {
     std::function<void(TcpStream&, int status)> onConnected;  // outbound only
 };
 
-// Backpressure watermarks per direction. Session records are at most 1400
+// Backpressure watermarks per direction. Session records are at most 1200
 // bytes; 1 MB in flight is a deep pipe that a momentarily slow reader can
 // drain without the relay ever dropping (TCP must not drop records).
 inline constexpr size_t kTcpHighWater = 1024 * 1024;
