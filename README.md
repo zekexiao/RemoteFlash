@@ -117,14 +117,14 @@ docker compose -f docker-compose.release.yml up -d
 
 准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.25 或更新版本、Ninja、Git、已初始化的 vcpkg、Go 1.22 或更新版本，以及带 `qtshadertools` 模块的 Qt 6.10.3 `msvc2022_64`。从仓库根目录执行，将示例 vcpkg 路径换成实际路径。
 
-```bat
-set "VCPKG_ROOT=C:\vcpkg"
+```powershell
+$env:VCPKG_ROOT = 'C:\vcpkg'
 cmake --preset win-release
 cmake --build --preset win-release
 ctest --preset win-release
 ```
 
-[构建预设](CMakePresets.json)默认查找 `C:/Qt/6.10.3/msvc2022_64`，vcpkg 依赖见[清单](vcpkg.json)。使用默认 Visual Studio Community 安装路径时，首次配置完成后也可运行 [dobuild.bat](dobuild.bat) 构建和测试，日志写入 `build_log.txt`。
+[构建预设](CMakePresets.json)默认查找 `C:/Qt/6.10.3/msvc2022_64`，vcpkg 依赖见[清单](vcpkg.json)。使用默认 Visual Studio Community 安装路径时，首次配置完成后也可运行 [dobuild.ps1](dobuild.ps1)（`powershell -ExecutionPolicy Bypass -File dobuild.ps1`）构建和测试，日志写入 `build_log.txt`。构建前会通过 [stop_remoteflash.ps1](tools/stop_remoteflash.ps1) 关闭所有 `remoteflash*` 进程和已安装的 `remoteflash` 服务；停止服务需要管理员权限，脚本会在需要时弹出 UAC 提示，拒绝提权则构建中止。
 
 从 `build/win-release/bin/` 启动 `remoteflash.exe`。便携分发时保留整个目录及其 Qt 运行时，目标机器需安装 x64 Microsoft Visual C++ Redistributable。[Windows CI 工作流](.github/workflows/build-windows.yml)构建并测试 Windows 版本，打包安装程序，并在 `main` 推送时更新 `alpha` 预发行版；[Android 工作流](.github/workflows/build-android.yml)把 arm64 APK 挂到同一个预发行版。
 
