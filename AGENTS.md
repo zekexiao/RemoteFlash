@@ -9,10 +9,10 @@ remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android �
 
 | 目录 | 职责 |
 |---|---|
-| `control/` | `remoteflash.exe` 控制中心。管理共享、设置、设备历史和会话进程。 |
-| `client/` | `remoteflash_client.exe`。Qt Quick 会话窗口、D3D11VA 解码和 `QQuickRhiItem` 渲染。解码入口是 `desktop_decoder.cpp` 和 `video_decoder.cpp`。 |
-| `host/`、`platform/windows/` | `remoteflash_host.exe`。主机编排在 `host/`，网络线程声明在 `host_network_impl.h`，实现按会话/传输/应用消息/输入/中继分在 `host_network.cpp`、`host_transport.cpp`、`host_app.cpp`、`host_input.cpp`、`host_relay.cpp`；DXGI 采集、D3D11 转换和 FFmpeg 编码适配在 `platform/windows/`。 |
-| `session/`、`core/` | `session/` 是 Windows 与 Android 共用的控制端会话层，网络线程声明在 `net_session.h`，实现按会话/传输/应用消息/输入/中继分在 `net_session.cpp`、`net_transport.cpp`、`net_app.cpp`、`net_input.cpp`、`net_relay.cpp`。`core/` 提供线格式、密码学、可靠重组、授权状态和 libuv 传输，无 Qt 依赖；主机与控制端共用 `net_path.h`（路径传输与记录发送）和 `handshake.h`（KeyReply 签名/校验）。 |
+| `control/` | `remoteflash.exe` 控制中心，管理共享、设置、设备历史和会话进程。 |
+| `client/` | `remoteflash_client.exe`。Qt Quick 会话窗口、D3D11VA 解码和 `QQuickRhiItem` 渲染。 |
+| `host/`、`platform/windows/` | `remoteflash_host.exe`。主机编排在 `host/`，DXGI 采集、D3D11 转换和 FFmpeg 编码适配在 `platform/windows/`。网络线程声明在 `host_network_impl.h`。 |
+| `session/`、`core/` | `session/` 是 Windows 与 Android 共用的控制端会话层。`core/` 提供线格式、密码学、可靠重组、授权状态和 libuv 传输，无 Qt 依赖；主机与控制端共用 `net_path.h`（路径传输与记录发送）和 `handshake.h`（KeyReply 签名/校验）。 |
 | `service/` | 可选 Windows 系统服务 `remoteflash_service.exe`，管理当前控制台会话里的共享主机。 |
 | `relay/` | `remoteflash_forwarder`（C++）负责转发，`common.*` 提供共用 libuv 基础设施。 |
 | `relay-go/` | `remoteflash_master`（Go）负责注册、查找、配对、管理控制台和可选的账号控制面（`account.go`）。 |
@@ -21,24 +21,24 @@ remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android �
 
 控制中心按用户单实例运行，使用 `QLockFile` 和同用户 `QLocalServer` 转交激活与连接参数。`SessionLauncher` 为每个连接启动独立 `remoteflash_client.exe`，窗口生命周期归会话进程。便携模式下，控制中心的 kill-on-close Job 管理会话进程和共享主机；服务模式下，共享主机由服务管理。
 
-`control/qml/ControlCenter.qml` 持有全部后端对象和业务规则（设置、共享、连接、历史、中继探测、会话进程、剪贴板），`control/qml/HomePage.qml` 只负责页面切换和侧栏骨架；设置页按共享/连接/账号/日志拆成独立 section 组件。`DeviceModel` 将历史存入 `QStandardPaths::AppDataLocation` 下的 `devices.json`。连接历史以会话进程的 `@event connected`（`ClientStats::activated`）为准，RTT 是独立指标。连接只记入主页的最近连接；设备页仅列出显式添加的 `managed` 设备，最近连接行提供“添加”动作。
+`control/qml/ControlCenter.qml` 持有全部后端对象和业务规则（设置、共享、连接、历史、中继探测、会话进程、剪贴板），页面组件只负责布局和切换。`DeviceModel` 将历史存入 `QStandardPaths::AppDataLocation` 下的 `devices.json`。连接历史以会话进程的 `@event connected`（`ClientStats::activated`）为准，RTT 是独立指标。连接只记入主页的最近连接；设备页仅列出显式添加的 `managed` 设备，最近连接行提供“添加”动作。
 
 两个 Qt 目标使用独立 QML URI（`remoteflashmain` 和 `remoteflash`）。共享 Geist 组件维护在 `shared/qml/`，由 `cmake/RemoteflashQt.cmake` 在配置阶段复制到各模块构建目录；Geist 是 QML 单例，模块使用 `NO_CACHEGEN`。控制中心和会话进程的命令行契约在 `shared/connect_args.h`。
 
 ## 协议和网络约定
 
-- 协议变更同时覆盖 Windows 主机、共享控制端会话层及 Android FFI、master 和 forwarder。会话协议 v5 用 X-Wing（ML-KEM-768 + X25519）做后量子密钥交换，单包上限 1200 字节（IPv6 最小 MTU 与 WireGuard 隧道内都装得下）；带密钥的 `Hello`（1224 字节体）和带签名的 `KeyReply`（1249 字节体，含主机 ed25519 公钥）切成两片 `HandshakePart` 发送，稳态 `Hello` 不带密钥，只剩一条 23 字节数据报。设备 ID 模式用 master 下发的公钥或本地 pin 校验签名；按 IP 直连没有 master，首次连接显示指纹并由用户确认后写入 `known_hosts`，确认前不派生会话密钥、不发加密流量，之后强制验签，未签名或指纹变化的 `KeyReply` 一律拒绝。基础设施魔数仍是 `TFR3`，TCP 使用长度分帧。字段、序列号、固定字节样例和授权语义以 `core/include/remoteflash/protocol.h`、`relay_protocol.h` 和 `tests/core_tests.cpp` 为准。
+- 协议变更同时覆盖 Windows 主机、共享控制端会话层及 Android FFI、master 和 forwarder。会话协议 v5 用 X-Wing（ML-KEM-768 + X25519）做后量子密钥交换，单包上限 1200 字节（IPv6 最小 MTU 与 WireGuard 隧道内都装得下），带密钥的 `Hello` 和带签名的 `KeyReply`（含主机 ed25519 公钥）切成两片 `HandshakePart` 发送，稳态 `Hello` 不带密钥。设备 ID 模式用 master 下发的公钥或本地 pin 校验签名；按 IP 直连没有 master，首次连接显示指纹并由用户确认后写入 `known_hosts`，确认前不派生会话密钥、不发加密流量，之后强制验签，未签名或指纹变化的 `KeyReply` 一律拒绝。基础设施魔数仍是 `TFR3`，TCP 使用长度分帧。
 - `Register`/`LookupId` 可带 `AccessKey` 或 `Account` 认证尾部：前者是自建中继的部署级 HMAC 密钥，后者是账号控制面签发的设备证书/会话票据。配置密钥或账号公钥后 master 拒绝无凭据请求；未配置时保持开放。配对 token 可带 master 的 HMAC，forwarder 用 `--master-secret` 校验。改动这些长度时同步更新固定字节测试、`relay-go/account.go` 和 Compose 文档。
 - 设备 ID 连接通过 master 查找，可使用 UDP 转发和 TCP 中继。按 IP 连接使用 UDP 直连。中继/直连/TCP 候选的测量、切换和平台网络变化处理见 `session/stream_net.cpp` 与 `host/host_network.cpp`。
 - `UvSocket` 承载 UDP 及网络线程的任务，TCP 端点使用 `TcpConn`。网络回调与共享会话状态按线程归属；客户端 DNS 和建连留在网络线程，中继的 libuv 事件循环独立于端点。Windows 上的 `UdpSocket` 等待使用 `WSAPoll`，避免对接收设置 `SO_RCVTIMEO`。
 - 授权状态以会话为边界。离散输入、IME 编辑和指定版本粘贴使用有序 `InputOp`，实时指针移动走 `PointerMove`。文件进度以 `FileResult` 的写入结果计算，可靠分片 ACK 只确认重组。
-- master 和 forwarder 发布各自的 UDP/TCP 端口，NAT 探测使用 master 的 UDP 端口加 2。中继镜像的 forwarder 依赖 libuv 和 libsodium，master 是静态 Go 二进制。维护 [Compose](docker-compose.yml) 时同时检查对外映射和 forwarder 宣告的端口。
+- master 和 forwarder 发布各自的 UDP/TCP 端口，NAT 探测使用 master 的 UDP 端口加 2。维护 [Compose](docker-compose.yml) 时同时检查对外映射和 forwarder 宣告的端口。
 
 ## Windows 媒体和输入
 
-- 主机采集链路为 DXGI Desktop Duplication、D3D11 BGRA 到 NV12 转换、FFmpeg AMF/NVENC。AMF 运行时调整码率需要重建编码器和转换器并请求关键帧。NVENC 支持运行时重配置，硬件验收见 [TODO](TODO.md)。AMF 提交与输出轮询是分离的，保持采集线程的处理节奏。
+- 主机采集链路为 DXGI Desktop Duplication、D3D11 BGRA 到 NV12 转换、FFmpeg AMF/NVENC。AMF 运行时调整码率需要重建编码器和转换器并请求关键帧，提交与输出轮询分离以保持采集线程节奏；NVENC 支持运行时重配置，硬件验收见 [TODO](TODO.md)。
 - 有依赖关系的编码帧以完整链处理。丢帧应在编码前进行，或清理依赖链并请求新关键帧。UDP 视频发送按码率节奏发送分片，避免整帧突发。NACK 优先覆盖已证实缺失的中间分片，尾部分片应等待较新的帧或发送宽限期。
-- 桌面端零拷贝渲染要让解码器与 Qt 共用 D3D11 设备。NV12 纹理数组按切片创建 SRV，以兼容 AMD。截图脚本 [winshot.py](winshot.py) 在调用 Win32 截图 API 前设置 DPI 感知，防止缩放下的窗口尺寸被虚拟化。
+- 桌面端零拷贝渲染要让解码器与 Qt 共用 D3D11 设备。NV12 纹理数组按切片创建 SRV，以兼容 AMD。
 - 输入坐标先按客户端实际视频矩形映射，再按主机采集输出区域还原。失焦时发送 `ReleaseAll`。主机以 Per-Monitor V2 DPI 感知运行，光标位置和形状作为独立的控制消息传输。
 - 视频拥有焦点且会话已激活时，客户端安装 `WH_KEYBOARD_LL` 捕获物理按键并下发，Win、Alt+Tab 和其他软件注册的全局快捷键因此只作用于主机；钩子必须在窗口失焦、最小化或会话断开时释放，并放行带 `LLKHF_INJECTED` 的注入事件，避免本机环回回显。`Ctrl+Alt+Del` 和安全桌面不经过该钩子，属于平台限制。
 
@@ -59,16 +59,16 @@ remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android �
 
 ## 构建和验证
 
-Windows 首次配置和部署步骤维护在 [README.md](README.md)。[dobuild.ps1](dobuild.ps1) 构建已有的 `win-release` 目录并运行 CTest，日志写到 `build_log.txt`。构建输出被运行中的进程锁定时，`dobuild.ps1` 先经 `tools/stop_remoteflash.ps1` 关闭当前用户的 `remoteflash*` 进程；服务二进制仍被锁定时再以 `-IncludeService` 通过 UAC 停止已安装的 `remoteflash` 服务（服务以 LocalSystem 运行）。master 由 Go 构建（`relay-go/`），Windows 构建机需要 Go 1.22+；只构建 forwarder 时可设置 `-DREMOTEFLASH_BUILD_GO_MASTER=OFF`。所有 Windows 可执行文件默认输出到 `build/win-release/bin/`，PDB 输出到 `build/win-release/symbols/`。[安装脚本](packaging/windows/build_installer.ps1) 使用 Inno Setup。Windows CI 维护滚动 alpha 预发布，Android CI 构建 arm64 APK 并把产物挂到同一个 alpha 预发布，中继 CI 在 `v*` 标签推送时发布 GHCR 镜像。[relay-image 工作流](.github/workflows/relay-image.yml) 同时为 PR 构建镜像并冒烟运行 master 与 forwarder。版本号以根 `CMakeLists.txt` 为准，用 `python tools/version.py bump patch` 同步 `pubspec.yaml` 和安装器脚本；推送 `vX.Y.Z` 后 [release 工作流](.github/workflows/release.yml) 先校验三处版本一致，再构建安装包和 APK 并创建 GitHub Release。
+Windows 首次配置和部署步骤维护在 [README.md](README.md)。[dobuild.ps1](dobuild.ps1) 构建已有的 `win-release` 目录并运行 CTest，日志写到 `build_log.txt`；构建输出被运行中的进程锁定时，它会先关闭当前用户的 `remoteflash*` 进程，仅当服务二进制仍被锁定时才以 `-IncludeService` 通过 UAC 停止已安装的 `remoteflash` 服务（服务以 LocalSystem 运行）。master 由 Go 构建（`relay-go/`），构建机需要 Go 1.22+；只构建 forwarder 时可设置 `-DREMOTEFLASH_BUILD_GO_MASTER=OFF`。安装脚本使用 Inno Setup。CI 在 `main` 推送时更新 `alpha` 预发布（Windows 安装包与 arm64 APK 挂在同一处），标签推送时发布 GHCR 中继镜像；[release 工作流](.github/workflows/release.yml) 先校验版本一致再出包。
 
 C++ 代码风格由 [.clang-format](.clang-format) 定义，用 `python tools/format.py` 格式化，`python tools/format.py --check` 只做检查。格式 CI 使用同一检查，要求 clang-format 21（`pip install clang-format==21.1.6` 或 `CLANG_FORMAT` 指向同主版本）。
 
 | 改动范围 | 对应检查 |
 |---|---|
-| `core/`、线格式和会话状态 | 构建后运行 `ctest --preset win-release --output-on-failure`。协议层适用时核对 v3 的固定字节样例。`core/` 和 `session/` 的源文件列表在 `cmake/RemoteflashSources.cmake`，Windows 与 Android 构建共用。 |
-| master 或 forwarder | CTest 的 `relay_tcp_e2e` 运行 `tests/relay_tcp_e2e.py`，需要 Python 3 和空闲的 47810/47811 端口；`relay_access_key_e2e` 验证访问密钥、ID 绑定和 token MAC；`account_e2e` 验证内置账号控制面签发的证书/票据；`admin_e2e` 验证控制台 API 和账号管理；`relay_go_unit` 运行 `go test ./...`。 |
+| `core/`、线格式和会话状态 | 构建后运行 `ctest --preset win-release --output-on-failure`。协议层适用时核对固定字节样例。`core/` 和 `session/` 的源文件列表在 `cmake/RemoteflashSources.cmake`，Windows 与 Android 构建共用。 |
+| master 或 forwarder | CTest 的中继测试：`relay_tcp_e2e`（需要 Python 3 和空闲的 47810/47811 端口）、`relay_access_key_e2e`、`account_e2e`、`admin_e2e`，以及运行 `go test ./...` 的 `relay_go_unit`。 |
 | Windows UI、渲染、主机 | 用测试凭据做环回连接，检查会话激活、窗口绘制、输入坐标和失焦行为。 |
-| UDP 视频丢包、TCP 启动、上传 | 在独立测试进程中使用 `REMOTEFLASH_DROP_PERCENT=5` 模拟客户端 UDP 视频丢包，使用 `REMOTEFLASH_TCP_ONLY=1` 验证客户端通过 TCP 中继建连，或设置 `REMOTEFLASH_TEST_SEND_FILE` 为专用测试文件的路径。端到端弱网验收用 `python tests/weak_network_e2e.py` 启动主机、`tools/weak_net_proxy.py` 丢包代理和无头探针，逐档核对激活、帧数、NACK 和路径质量；只做代理可单独运行 `python tools/weak_net_proxy.py --target 127.0.0.1:47800 --loss-h2c 10 --delay-ms 20`。 |
+| UDP 视频丢包、TCP 启动、上传 | 在独立测试进程中使用 `REMOTEFLASH_DROP_PERCENT=5` 模拟客户端 UDP 视频丢包，使用 `REMOTEFLASH_TCP_ONLY=1` 验证客户端通过 TCP 中继建连，或设置 `REMOTEFLASH_TEST_SEND_FILE` 为专用测试文件的路径。端到端弱网验收用 `python tests/weak_network_e2e.py` 启动主机、丢包代理和无头探针，逐档核对激活、帧数、NACK 和路径质量；只做代理可单独运行 `python tools/weak_net_proxy.py --target 127.0.0.1:47800 --loss-h2c 10 --delay-ms 20`。 |
 | Android UI 或 FFI | 在 `mobile/flutter_app` 运行 `flutter test`。涉及原生跨端行为时按 [Android 构建说明](mobile/flutter_app/README.md) 构建 APK 并做设备联调。 |
 
-更新文档时把当前使用方式写在 README，协议细节写在 `core/include/remoteflash/protocol.h`、`relay_protocol.h` 和对应固定字节测试，后续工作写在 TODO。
+更新文档时把当前使用方式写在 README，协议细节写在 `core/include/remoteflash/protocol.h`、`relay_protocol.h` 和对应固定字节测试，后续工作写在 TODO；代码里能读到的文件布局和实现细节不必再抄进文档。
