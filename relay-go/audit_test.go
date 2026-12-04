@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -106,13 +107,14 @@ func TestLoginLimiterBounded(t *testing.T) {
 }
 
 func TestAuditLogBounded(t *testing.T) {
-	var a auditLog
+	a := &auditLog{}
+	a.useStore(openTestStore(t, filepath.Join(t.TempDir(), "relay.db")))
 	for i := 0; i < auditMaxEvents+17; i++ {
 		a.add(auditEvent{Kind: "login_fail", Actor: fmt.Sprintf("user%d@example.com", i), Detail: "x"})
 	}
 	events := a.recent(auditMaxEvents * 2)
 	if len(events) != auditMaxEvents {
-		t.Fatalf("audit ring kept %d events, want %d", len(events), auditMaxEvents)
+		t.Fatalf("audit table kept %d events, want %d", len(events), auditMaxEvents)
 	}
 	if got, want := events[0].Actor, fmt.Sprintf("user%d@example.com", auditMaxEvents+16); got != want {
 		t.Fatalf("newest event = %q, want %q", got, want)

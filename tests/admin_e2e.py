@@ -78,21 +78,22 @@ def main() -> int:
     master_port = 47950
     admin_port = 18086
     procs = []
+    master_args = [
+        os.path.join(bin_dir, "remoteflash_master" + exe),
+        "--port",
+        str(master_port),
+        "--account-dir",
+        os.path.join(temp, "account"),
+        "--state-file",
+        os.path.join(temp, "master.state"),
+        "--admin-addr",
+        f"127.0.0.1:{admin_port}",
+        "--admin-key",
+        "admin-test",
+    ]
     try:
         master = subprocess.Popen(
-            [
-                os.path.join(bin_dir, "remoteflash_master" + exe),
-                "--port",
-                str(master_port),
-                "--account-dir",
-                os.path.join(temp, "account"),
-                "--state-file",
-                os.path.join(temp, "master.state"),
-                "--admin-addr",
-                f"127.0.0.1:{admin_port}",
-                "--admin-key",
-                "admin-test",
-            ],
+            master_args,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -202,6 +203,24 @@ def main() -> int:
         assert f"plan {user_id}=pro" in details, details
         status, _ = request(admin + "/api/audit")
         assert status == 401, status
+
+        # Account rows and audit events live in SQLite and survive a restart.
+        master.terminate()
+        master.wait(timeout=10)
+        procs.remove(master)
+        master = subprocess.Popen(master_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        procs.append(master)
+        wait_port(master_port)
+        wait_port(admin_port)
+        time.sleep(0.5)
+        status, body = request(admin + "/v1/admin/users", header=auth)
+        assert status == 200, status
+        user = next(u for u in body["users"] if u["id"] == user_id)
+        assert user["plan"] == "pro" and user["status"] == "disabled", user
+        status, body = request(admin + "/api/audit", header=auth)
+        assert status == 200, status
+        details = " ".join(event["detail"] for event in body["events"])
+        assert f"plan {user_id}=pro" in details, details
         print("ADMIN E2E PASS")
         return 0
     finally:

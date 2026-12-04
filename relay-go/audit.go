@@ -2,11 +2,12 @@ package main
 
 // Security audit trail and login throttling for the admin HTTP listener.
 //
-// Both are in-memory and bounded: the relay has no database, and the admin
-// plane must not become an unbounded memory or log sink. The audit ring keeps
-// the newest events for the console; security-relevant transitions
-// (successful logins, blocks, admin mutations) also go to stderr so they
-// survive a restart in the process log.
+// Events are appended to the master SQLite database (store.go) and the newest
+// auditMaxEvents rows are kept so the table cannot grow without bound. Login
+// throttling stays in memory: it only mirrors recent failures and needs no
+// durability across a restart. Security-relevant transitions (successful
+// logins, blocks, admin mutations) also go to stderr so they survive even if
+// the database becomes unavailable.
 
 import (
 	"log"
@@ -19,7 +20,7 @@ import (
 )
 
 const (
-	auditMaxEvents    = 256
+	auditMaxEvents    = 2048
 	auditMaxActorLen  = 96
 	auditMaxDetailLen = 160
 
@@ -45,8 +46,29 @@ type auditEvent struct {
 }
 
 type auditLog struct {
-	mu     sync.Mutex
-	events []auditEvent
+	// store is nil when persistence is disabled (for example in unit tests
+	// that never touch the admin listener). Events are then dropped and
+	// recent() returns nothing.
+	store *store
+	mu    sync.Mutex
+	count int
+}
+
+// useStore attaches the database and sizes the in-memory counter from it.
+func (a *auditLog) useStore(st *store) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.store = st
+	a.count = 0
+	if st == nil {
+		return
+	}
+	count, err := st.auditCount()
+	if err != nil {
+		log.Printf("cannot count audit events: %v", err)
+		return
+	}
+	a.count = count
 }
 
 // add stores one event without touching the process log. Use it for events an
@@ -59,11 +81,22 @@ func (a *auditLog) add(e auditEvent) {
 	e.Remote = cleanAuditText(e.Remote, auditMaxActorLen)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.events = append(a.events, e)
-	if len(a.events) > auditMaxEvents {
-		// Copy down so the backing array does not grow forever.
-		a.events = append(a.events[:0], a.events[len(a.events)-auditMaxEvents:]...)
+	if a.store == nil {
+		return
 	}
+	if err := a.store.addAudit(e); err != nil {
+		log.Printf("cannot write audit event: %v", err)
+		return
+	}
+	a.count++
+	if a.count <= auditMaxEvents {
+		return
+	}
+	if err := a.store.pruneAudit(auditMaxEvents); err != nil {
+		log.Printf("cannot prune audit events: %v", err)
+		return
+	}
+	a.count = auditMaxEvents
 }
 
 func (a *auditLog) record(e auditEvent) {
@@ -75,14 +108,15 @@ func (a *auditLog) record(e auditEvent) {
 // recent returns the newest `limit` events, newest first.
 func (a *auditLog) recent(limit int) []auditEvent {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	n := len(a.events)
-	if limit <= 0 || limit > n {
-		limit = n
+	st := a.store
+	a.mu.Unlock()
+	if st == nil {
+		return nil
 	}
-	out := make([]auditEvent, 0, limit)
-	for i := n - 1; i >= n-limit; i-- {
-		out = append(out, a.events[i])
+	out, err := st.recentAudit(limit)
+	if err != nil {
+		log.Printf("cannot read audit events: %v", err)
+		return nil
 	}
 	return out
 }

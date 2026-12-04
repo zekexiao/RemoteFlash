@@ -8,7 +8,8 @@
 
 FROM golang:1.23-bookworm AS gobuild
 WORKDIR /src/relay-go
-COPY relay-go/go.mod ./
+COPY relay-go/go.mod relay-go/go.sum ./
+RUN go mod download
 COPY relay-go/*.go ./
 COPY relay-go/admin.html ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/remoteflash_master .

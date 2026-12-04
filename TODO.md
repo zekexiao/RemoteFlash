@@ -17,7 +17,7 @@
 - [x] 长会话票据刷新与主动断连（控制端侧）。Windows 控制中心按票据 `expires_at` 每 15 秒至 5 分钟重写票据文件，会话进程启动时及每 10 秒重读并在 Lookup 前使用；Android 定时通过 `rf_set_account_ticket` 更新原生会话，并把最近一张票据用 Keystore 加密缓存，账号服务器暂时不可达时冷启动仍可使用未过期的票据。账号停用、设备删除/撤销或登录失效（401/403/404）时两端主动结束会话，网络错误只稍后重试，退出登录会调用 `/v1/logout` 使 token 失效。中继数据面不经 master，恶意改造的客户端仍可维持已建立的 P2P 流；master 继续拦截新的注册和 Lookup。
 - [ ] 服务模式下的账号注册。便携模式会把 `account.cert`/`account.id` 写入用户状态目录；服务模式的 `C:\\ProgramData\\remoteflash` 需要由提权助手完成注册和证书写入。
 - [ ] 订阅计费与配额。当前只有 free/pro 两档内存权益，尚未接支付 webhook、设备数/并发的服务端计量和 forwarder 按租户限速。
-- [ ] 账号数据迁移与并发存储。内置账号面用 `account.json` 原子覆盖保存，未导入旧的 `account.db`；多实例 master 或高并发账号操作需要换成共享数据库。
+- [ ] 多实例账号存储。账号、设备 ID 绑定和管理审计已经迁到单文件 SQLite（`relay-go/store.go`，首次启动导入旧的 `account.json` 和文本状态文件）；master 仍是单写者，多实例部署需要共享数据库或选主。
 
 ### 连接与输入
 

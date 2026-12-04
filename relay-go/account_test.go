@@ -7,13 +7,16 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func newTestAccountService(t *testing.T) *accountService {
 	t.Helper()
-	svc, err := newAccountService(t.TempDir(), 3600)
+	dir := t.TempDir()
+	st := openTestStore(t, filepath.Join(dir, "relay.db"))
+	svc, err := newAccountService(dir, 3600, st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +187,10 @@ func TestAccountLifecycle(t *testing.T) {
 	}
 
 	// State survives a restart, and the key file is reused.
-	reopened, err := newAccountService(svc.dir, 3600)
+	if err := svc.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := newAccountService(svc.dir, 3600, openTestStore(t, svc.store.path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,6 +339,7 @@ func TestAccountRevocation(t *testing.T) {
 func TestAccountHTTP(t *testing.T) {
 	svc := newTestAccountService(t)
 	m := &master{cfg: config{adminKey: "test-admin"}, account: svc}
+	m.audit.useStore(svc.store)
 
 	do := func(method, path, body, token, admin string) *httptest.ResponseRecorder {
 		t.Helper()

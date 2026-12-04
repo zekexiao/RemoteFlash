@@ -27,13 +27,20 @@ func main() {
 	flag.StringVar(&cfg.tokenSecret, "token-secret", "", "HMAC secret for relay pairing tokens (defaults to forwarder-secret)")
 	flag.StringVar(&accountPubB64, "account-pubkey", "", "base64 ed25519 public key of the account control plane")
 	flag.StringVar(&accountPubFile, "account-pubkey-file", "", "file containing the base64 account public key")
-	flag.StringVar(&cfg.stateFile, "state-file", cfg.stateFile, "device id binding state file")
+	flag.StringVar(&cfg.stateFile, "state-file", cfg.stateFile, "SQLite database path, or legacy text state file to import (empty disables persistence)")
+	flag.StringVar(&cfg.dbPath, "db", "", "SQLite database path (overrides --state-file)")
 	flag.StringVar(&cfg.adminAddr, "admin-addr", cfg.adminAddr, "admin and account HTTP listen address")
 	flag.StringVar(&cfg.adminKey, "admin-key", "", "admin bearer key (required for non-loopback admin-addr)")
 	flag.StringVar(&cfg.accountDir, "account-dir", "", "directory for the built-in account control plane (empty disables)")
 	flag.IntVar(&cfg.ticketTTL, "ticket-ttl", accountTicketTTL, "session ticket lifetime in seconds")
 	flag.StringVar(&forgetID, "forget-id", "", "remove a device id binding and exit")
 	flag.Parse()
+	stateFileSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "state-file" {
+			stateFileSet = true
+		}
+	})
 
 	if cfg.port <= 0 || cfg.port > 65535 {
 		log.Fatalf("invalid port %d", cfg.port)
@@ -65,13 +72,37 @@ func main() {
 		log.Fatalf("--ticket-ttl must be positive")
 	}
 
+	dbPath := cfg.dbPath
+	if dbPath == "" {
+		dbPath = cfg.stateFile
+	}
+	st, err := openStore(dbPath)
+	if err != nil {
+		log.Fatalf("database: %v", err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			log.Printf("close database: %v", err)
+		}
+	}()
+	if st != nil && stateFileSet && cfg.stateFile != "" && cfg.stateFile != dbPath {
+		// An explicit --db alongside an explicitly passed --state-file keeps
+		// the bindings from the text-format file.
+		if err := st.importLegacyStateFile(cfg.stateFile); err != nil {
+			log.Fatalf("legacy state file: %v", err)
+		}
+	}
+
 	var account *accountService
 	if cfg.accountDir != "" {
 		if cfg.adminAddr == "" {
 			log.Fatalf("--account-dir requires --admin-addr for the account HTTP endpoints")
 		}
+		if st == nil {
+			log.Fatalf("--account-dir requires a database path (--db or --state-file)")
+		}
 		var err error
-		account, err = newAccountService(cfg.accountDir, cfg.ticketTTL)
+		account, err = newAccountService(cfg.accountDir, cfg.ticketTTL, st)
 		if err != nil {
 			log.Fatalf("account control plane: %v", err)
 		}
@@ -84,7 +115,9 @@ func main() {
 	}
 
 	m := newMaster(cfg)
+	m.store = st
 	m.account = account
+	m.audit.useStore(st)
 	if err := m.loadBindings(); err != nil {
 		log.Fatalf("cannot load bindings: %v", err)
 	}

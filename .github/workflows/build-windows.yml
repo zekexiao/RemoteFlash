@@ -49,7 +49,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.23'
-          cache-dependency-path: relay-go/go.mod
+          cache-dependency-path: |
+            relay-go/go.mod
+            relay-go/go.sum
 
       - name: Setup vcpkg
         shell: pwsh

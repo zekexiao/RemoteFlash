@@ -7,7 +7,7 @@ session layer and `relay/forwarder_main.cpp`.
 ## Run
 
 ```bash
-go run . --port 47810 --state-file ./relay-data/master.state \
+go run . --port 47810 --db ./relay-data/relay.db \
   --forwarder-secret "$REMOTEFLASH_FORWARDER_SECRET" \
   --account-dir ./relay-data/account \
   --admin-addr 127.0.0.1:8081 --admin-key "$REMOTEFLASH_ADMIN_KEY"
@@ -24,7 +24,8 @@ Flags:
 | `--account-dir` | enable the built-in account control plane and account auth; empty disables |
 | `--ticket-ttl` | session ticket lifetime in seconds (default 3600) |
 | `--account-pubkey` / `--account-pubkey-file` | verify certificates/tickets signed elsewhere; not needed with `--account-dir` |
-| `--state-file` | persistent `device id → host identity key` bindings |
+| `--db` | SQLite database path; overrides `--state-file` |
+| `--state-file` | default database path; a text-format file there is imported |
 | `--forget-id <id>` | remove a binding and exit |
 | `--admin-addr` | admin console and account API listen address (default loopback `127.0.0.1:8081`; empty disables) |
 | `--admin-key` | bearer key; required for non-loopback admin addresses |
@@ -36,7 +37,7 @@ Open `http://127.0.0.1:8081/` and enter `--admin-key`. The page is embedded from
 
 - `GET /api/status` — uptime, counts, UDP/TCP hosts and forwarders.
 - `GET /api/audit` — newest security events first: logins, login blocks and
-  admin mutations.
+  admin mutations (stored in SQLite, newest 2048 kept).
 - `POST /api/forget-id` — `{ "id": "123456789" }`.
 - `GET /v1/admin/users`, `POST /v1/admin/users/{id}/plan|status`,
   `DELETE /v1/admin/devices/{id}`, `GET /v1/admin/stats` — account management,
@@ -55,14 +56,29 @@ calls these endpoints.
 If `--admin-addr` is not loopback, `--admin-key` is mandatory. Keep it on
 loopback in production and use an SSH tunnel or an authenticated reverse proxy.
 
+## Database
+
+One SQLite database holds everything that survives a restart: the
+`device id → host identity key` bindings, the built-in account control plane
+(users, sessions, devices, enrollment codes, shares and revocation cutoffs) and
+the newest 2048 admin audit events. `--db` selects the file and defaults to
+`--state-file`, so existing deployments keep their path; setting both to empty
+disables persistence. The master opens it in WAL mode and versions the schema
+with `PRAGMA user_version`; a database written by a newer binary is refused
+instead of being modified.
+
+Upgrading is automatic. A `--state-file` that is not a SQLite database is
+imported and moved to `<path>.pre-sqlite`. If you switch to an explicit `--db`
+path, pass the old `--state-file` once so its bindings are imported too. A
+legacy `account.json` in `--account-dir` is imported once and renamed to
+`account.json.imported`; keep that file as a rollback copy.
+
 ## Account data
 
-`--account-dir` holds three files:
+`--account-dir` holds the signing key files:
 
 - `account.ed25519` — raw 32-byte ed25519 seed, mode 0600. Keep it secret.
 - `account.pub` — base64 public key, printed at startup.
-- `account.json` — users, sessions, devices, enrollments and shares, written
-  atomically on every change.
 
 The key format matches the retired Python service, so pointing `--account-dir`
 at its old data directory keeps existing certificates and tickets valid. The

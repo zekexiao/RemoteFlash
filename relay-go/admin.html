@@ -122,7 +122,7 @@
     <section>
       <h2>安全审计</h2>
       <p class="muted" style="margin:0 0 12px">
-        最近 100 条登录、失败登录、封禁和管理员操作，仅保存在 master 内存中；关键事件同时写入进程日志。
+        最近 100 条登录、失败登录、封禁和管理员操作，保存在 master 的 SQLite 数据库（最多保留 2048 条）；关键事件同时写入进程日志。
       </p>
       <table>
         <thead><tr><th>时间</th><th>类型</th><th>主体</th><th>详情</th><th>来源</th></tr></thead>

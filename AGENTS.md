@@ -15,7 +15,7 @@ remoteflash 是远程桌面项目。Windows 端使用 Qt 6 和 C++20，Android �
 | `session/`、`core/` | `session/` 是 Windows 与 Android 共用的控制端会话层。`core/` 提供线格式、密码学、可靠重组、授权状态和 libuv 传输，无 Qt 依赖；主机与控制端共用 `net_path.h`（路径传输与记录发送）和 `handshake.h`（KeyReply 签名/校验）。 |
 | `service/` | 可选 Windows 系统服务 `remoteflash_service.exe`，管理当前控制台会话里的共享主机。 |
 | `relay/` | `remoteflash_forwarder`（C++）负责转发，`common.*` 提供共用 libuv 基础设施。 |
-| `relay-go/` | `remoteflash_master`（Go）负责注册、查找、配对、管理控制台和可选的账号控制面（`account.go`）。 |
+| `relay-go/` | `remoteflash_master`（Go）负责注册、查找、配对、管理控制台和可选的账号控制面（`account.go`）；`store.go` 用一个 SQLite 文件保存设备 ID 绑定、账号数据和审计。 |
 | `mobile/flutter_app/` | Android 控制端。Flutter 通过 FFI 接入 `session/`，Kotlin 负责平台接线，MediaCodec 输出到 Flutter 纹理。 |
 | `tests/` | CTest 核心测试和独立的 TCP 中继环回测试。 |
 

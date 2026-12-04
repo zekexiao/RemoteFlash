@@ -7,13 +7,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"log"
 	"net"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,6 +36,7 @@ type config struct {
 	tokenSecret     string
 	accountPub      ed25519.PublicKey
 	stateFile       string
+	dbPath          string
 	adminAddr       string
 	adminKey        string
 	// accountDir enables the built-in account control plane. Its signing key
@@ -105,6 +103,7 @@ type master struct {
 	started       time.Time
 
 	account *accountService
+	store   *store
 	audit   auditLog
 	logins  loginLimiter
 
@@ -172,55 +171,40 @@ func (m *master) pickForwarderTCP() (*tcpForwarder, bool) {
 }
 
 func (m *master) loadBindings() error {
-	if m.cfg.stateFile == "" {
+	if m.store == nil {
 		return nil
 	}
-	data, err := os.ReadFile(m.cfg.stateFile)
+	bindings, err := m.store.loadBindings()
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
+		return fmt.Errorf("load device id bindings: %w", err)
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 || !validID(fields[0]) {
-			continue
-		}
-		raw, err := hex.DecodeString(fields[1])
-		if err != nil || len(raw) != identityKeySize {
-			continue
-		}
-		var key [identityKeySize]byte
-		copy(key[:], raw)
-		m.bindings[fields[0]] = key
+	for id, key := range bindings {
+		m.bindings[id] = key
 	}
-	log.Printf("loaded %d device id bindings from %s", len(m.bindings), m.cfg.stateFile)
+	if len(bindings) > 0 {
+		log.Printf("loaded %d device id bindings from %s", len(bindings), m.store.path)
+	}
 	return nil
 }
 
-func (m *master) saveBindingsLocked() {
-	if m.cfg.stateFile == "" {
+// persistBindingLocked writes one binding through to SQLite. The in-memory map
+// stays authoritative for lookups so a failing disk does not drop live
+// registrations; the error is logged and the next change retries the write.
+func (m *master) persistBindingLocked(id string, key [identityKeySize]byte) {
+	if m.store == nil {
 		return
 	}
-	parent := filepath.Dir(m.cfg.stateFile)
-	if parent != "." {
-		_ = os.MkdirAll(parent, 0o755)
+	if err := m.store.saveBinding(id, key); err != nil {
+		log.Printf("cannot save binding for %s: %v", id, err)
 	}
-	var builder strings.Builder
-	for id, key := range m.bindings {
-		builder.WriteString(id)
-		builder.WriteByte(' ')
-		builder.WriteString(hex.EncodeToString(key[:]))
-		builder.WriteByte('\n')
-	}
-	tmp := m.cfg.stateFile + ".tmp"
-	if err := os.WriteFile(tmp, []byte(builder.String()), 0o600); err != nil {
-		log.Printf("cannot write state file: %v", err)
+}
+
+func (m *master) forgetBindingLocked(id string) {
+	if m.store == nil {
 		return
 	}
-	if err := os.Rename(tmp, m.cfg.stateFile); err != nil {
-		log.Printf("cannot replace state file: %v", err)
+	if err := m.store.deleteBinding(id); err != nil {
+		log.Printf("cannot delete binding for %s: %v", id, err)
 	}
 }
 
@@ -230,7 +214,7 @@ func (m *master) updateBinding(id string, hostKey [identityKeySize]byte, account
 	bound, ok := m.bindings[id]
 	if !ok {
 		m.bindings[id] = hostKey
-		m.saveBindingsLocked()
+		m.persistBindingLocked(id, hostKey)
 		return statusOK, true
 	}
 	if bound == hostKey {
@@ -240,7 +224,7 @@ func (m *master) updateBinding(id string, hostKey [identityKeySize]byte, account
 		return statusIDMismatch, false
 	}
 	m.bindings[id] = hostKey
-	m.saveBindingsLocked()
+	m.persistBindingLocked(id, hostKey)
 	return statusOK, true
 }
 
@@ -251,7 +235,7 @@ func (m *master) forgetID(id string) bool {
 		return false
 	}
 	delete(m.bindings, id)
-	m.saveBindingsLocked()
+	m.forgetBindingLocked(id)
 	return true
 }
 
@@ -917,9 +901,6 @@ func (m *master) close() {
 	if m.tcpListen != nil {
 		_ = m.tcpListen.Close()
 	}
-	m.mu.Lock()
-	m.saveBindingsLocked()
-	m.mu.Unlock()
 }
 
 func mustUDPAddr(spec string) *net.UDPAddr {

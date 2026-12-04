@@ -8,7 +8,9 @@ package main
 //
 // The ed25519 key is stored as a raw 32-byte seed in account.ed25519, which is
 // the same format account/server.py wrote, so an existing key directory can be
-// reused. User data lives in account.json; the old SQLite account.db is not
+// reused. Users, sessions, devices, enrollments and shares live in the master
+// SQLite database (see store.go); a legacy account.json in the directory is
+// imported once and moved aside. The old Python account.db is still not
 // imported.
 
 import (
@@ -162,7 +164,7 @@ func (d *accountData) ensureMaps() {
 type accountService struct {
 	mu         sync.Mutex
 	dir        string
-	dataPath   string
+	store      *store
 	ticketTTL  int64
 	iterations int
 	private    ed25519.PrivateKey
@@ -182,9 +184,12 @@ func accountErr(status int, code, message string) error {
 	return &accountError{status: status, code: code, message: message}
 }
 
-func newAccountService(dir string, ticketTTL int) (*accountService, error) {
+func newAccountService(dir string, ticketTTL int, st *store) (*accountService, error) {
 	if dir == "" {
 		return nil, errors.New("account directory is empty")
+	}
+	if st == nil {
+		return nil, errors.New("account control plane requires a database")
 	}
 	if ticketTTL <= 0 {
 		ticketTTL = accountTicketTTL
@@ -198,29 +203,59 @@ func newAccountService(dir string, ticketTTL int) (*accountService, error) {
 	}
 	svc := &accountService{
 		dir:        dir,
-		dataPath:   filepath.Join(dir, accountDataFilename),
+		store:      st,
 		ticketTTL:  int64(ticketTTL),
 		iterations: accountDefaultIterations,
 		private:    private,
 		public:     public,
 		data:       newAccountData(),
 	}
-	raw, err := os.ReadFile(svc.dataPath)
-	if err == nil {
-		if err := json.Unmarshal(raw, &svc.data); err != nil {
-			return nil, fmt.Errorf("parse %s: %w", svc.dataPath, err)
-		}
-		svc.data.ensureMaps()
-		if svc.pruneLocked() {
-			if err := svc.saveLocked(); err != nil {
-				log.Printf("cannot prune account data: %v", err)
-			}
-		}
-		log.Printf("loaded %d account users from %s", len(svc.data.Users), svc.dataPath)
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read %s: %w", svc.dataPath, err)
+	data, found, err := st.loadAccount()
+	if err != nil {
+		return nil, fmt.Errorf("load account data from %s: %w", st.path, err)
 	}
+	svc.data = data
+	if !found {
+		if err := svc.importLegacyJSON(); err != nil {
+			return nil, err
+		}
+	}
+	if svc.pruneLocked() {
+		if err := svc.saveLocked(); err != nil {
+			log.Printf("cannot prune account data: %v", err)
+		}
+	}
+	log.Printf("loaded %d account users from %s", len(svc.data.Users), st.path)
 	return svc, nil
+}
+
+// importLegacyJSON moves users from the pre-SQLite account.json into the
+// database once. The JSON file is kept as account.json.imported for rollback.
+func (s *accountService) importLegacyJSON() error {
+	path := filepath.Join(s.dir, accountDataFilename)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read legacy account data: %w", err)
+	}
+	legacy := newAccountData()
+	if err := json.Unmarshal(raw, &legacy); err != nil {
+		return fmt.Errorf("parse legacy account data %s: %w", path, err)
+	}
+	legacy.ensureMaps()
+	s.data = legacy
+	if err := s.saveLocked(); err != nil {
+		return fmt.Errorf("import legacy account data: %w", err)
+	}
+	backup := path + ".imported"
+	if err := os.Rename(path, backup); err != nil {
+		log.Printf("cannot move legacy account data to %s: %v", backup, err)
+	} else {
+		log.Printf("imported legacy account data from %s (backup %s)", path, backup)
+	}
+	return nil
 }
 
 // prune drops expired sessions and enrollments plus revocation cutoffs whose
@@ -297,18 +332,10 @@ func loadAccountKey(dir string) (ed25519.PrivateKey, ed25519.PublicKey, error) {
 }
 
 func (s *accountService) saveLocked() error {
-	raw, err := json.MarshalIndent(&s.data, "", "  ")
-	if err != nil {
-		return err
+	if s.store == nil {
+		return errNoStore
 	}
-	tmp := s.dataPath + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, s.dataPath); err != nil {
-		return err
-	}
-	return nil
+	return s.store.saveAccount(&s.data)
 }
 
 func accountNow() int64 { return int64(time.Now().Unix()) }
