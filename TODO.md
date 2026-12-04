@@ -80,6 +80,7 @@
 
 ### Android
 
+- [x] Android 设备记录。`device_store.dart` 对齐 Windows 的 `DeviceModel`：key 为 `id:`/`ip:` 加目标，保存名称、分组、备注、Keystore 加密密码、连接时间与时长；主页「最近连接」来自同一列表并可用「添加」提升为设备，设备页只列 managed 设备，支持搜索、分组筛选/重命名/删除、编辑与删除。旧的 `recent_connections` 在首次启动时迁入，之后由 `devices` 文档统一保存。
 - [ ] 为 CI 配置正式发布签名，验证签名后的 ARM64 APK 可安装并能覆盖同签名的旧版本。
 - [ ] 评估从 `createSurfaceTexture` 迁移到 `createSurfaceProducer`，在真机上对比解码显示延迟，验证旋转及前后台切换。
 - [ ] 在 Android 会话界面接入主机光标形状，验证远端光标与本地触控板指示的位置和显示时机。

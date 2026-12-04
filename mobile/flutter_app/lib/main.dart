@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'account_client.dart';
+import 'device_store.dart';
+import 'devices_page.dart';
 import 'geist.dart';
 import 'native_session.dart';
 import 'session_page.dart';
@@ -10,13 +12,19 @@ import 'settings_store.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = SettingsStore();
-  await settings.load();
-  runApp(RemoteflashApp(settings: settings));
+  final devices = DeviceStore();
+  await Future.wait([settings.load(), devices.load()]);
+  runApp(RemoteflashApp(settings: settings, devices: devices));
 }
 
 class RemoteflashApp extends StatelessWidget {
   final SettingsStore settings;
-  const RemoteflashApp({super.key, required this.settings});
+  final DeviceStore devices;
+  const RemoteflashApp({
+    super.key,
+    required this.settings,
+    required this.devices,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -24,17 +32,19 @@ class RemoteflashApp extends StatelessWidget {
       title: 'remoteflash',
       debugShowCheckedModeBanner: false,
       theme: buildGeistTheme(),
-      home: RootPage(settings: settings),
+      home: RootPage(settings: settings, devices: devices),
     );
   }
 }
 
 /// Root owns the session lifecycle. While a session is active it takes over
 /// the whole screen; otherwise compact widths use bottom navigation and wide
-/// layouts use a navigation rail to switch home (connect) and settings.
+/// layouts use a navigation rail to switch home (connect), devices and
+/// settings.
 class RootPage extends StatefulWidget {
   final SettingsStore settings;
-  const RootPage({super.key, required this.settings});
+  final DeviceStore devices;
+  const RootPage({super.key, required this.settings, required this.devices});
 
   @override
   State<RootPage> createState() => _RootPageState();
@@ -42,8 +52,14 @@ class RootPage extends StatefulWidget {
 
 class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
   final _controller = SessionController();
+  final _connectRequest = ValueNotifier<DeviceConnectRequest?>(null);
   int _tab = 0;
   bool _inSession = false;
+
+  /// Device record and wall-clock start of the running session, used to fill
+  /// the duration of the most recent connection when it ends.
+  String? _sessionKey;
+  DateTime? _sessionStartedAt;
 
   @override
   void initState() {
@@ -57,6 +73,7 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     _controller.onAccountRevoked = null;
+    _connectRequest.dispose();
     widget.settings.removeListener(_onSettingsChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -93,11 +110,30 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
     }
   }
 
-  void _openSession() => setState(() => _inSession = true);
+  void _openSession(String deviceKey) {
+    _sessionKey = deviceKey;
+    _sessionStartedAt = DateTime.now();
+    setState(() => _inSession = true);
+  }
 
   void _closeSession() {
     _controller.stop();
+    final key = _sessionKey;
+    final started = _sessionStartedAt;
+    _sessionKey = null;
+    _sessionStartedAt = null;
+    if (key != null && started != null) {
+      final secs = DateTime.now().difference(started).inSeconds;
+      widget.devices.recordDuration(key, secs);
+    }
     setState(() => _inSession = false);
+  }
+
+  /// Devices page connect action: hand the intent to the home tab, which owns
+  /// the form, relay validation and ticket lookup.
+  void _connectToDevice(String target, String password) {
+    setState(() => _tab = 0);
+    _connectRequest.value = DeviceConnectRequest(target, password);
   }
 
   Widget _tabStack() {
@@ -107,8 +143,11 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
         HomeTab(
           controller: _controller,
           settings: widget.settings,
+          devices: widget.devices,
+          connectRequest: _connectRequest,
           onConnected: _openSession,
         ),
+        DevicesPage(store: widget.devices, onConnect: _connectToDevice),
         SettingsTab(settings: widget.settings),
       ],
     );
@@ -150,6 +189,10 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
           NavigationRailDestination(
             icon: Icon(Icons.home_outlined),
             label: Text('主页'),
+          ),
+          NavigationRailDestination(
+            icon: Icon(Icons.devices_outlined),
+            label: Text('设备'),
           ),
           NavigationRailDestination(
             icon: Icon(Icons.settings_outlined),
@@ -196,6 +239,7 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
                 onSelected: (i) => setState(() => _tab = i),
                 destinations: const [
                   GeistDestination(icon: Icons.home_outlined, label: '主页'),
+                  GeistDestination(icon: Icons.devices_outlined, label: '设备'),
                   GeistDestination(icon: Icons.settings_outlined, label: '设置'),
                 ],
               ),
@@ -207,11 +251,15 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
 class HomeTab extends StatefulWidget {
   final SessionController controller;
   final SettingsStore settings;
-  final VoidCallback onConnected;
+  final DeviceStore devices;
+  final ValueNotifier<DeviceConnectRequest?> connectRequest;
+  final void Function(String deviceKey) onConnected;
   const HomeTab({
     super.key,
     required this.controller,
     required this.settings,
+    required this.devices,
+    required this.connectRequest,
     required this.onConnected,
   });
 
@@ -222,6 +270,7 @@ class HomeTab extends StatefulWidget {
 class _HomeTabState extends State<HomeTab> {
   final _target = TextEditingController();
   final _password = TextEditingController();
+  final _passwordFocus = FocusNode();
   bool _connecting = false;
   String? _error;
 
@@ -230,16 +279,73 @@ class _HomeTabState extends State<HomeTab> {
       _password.text.length >= 4 &&
       !_connecting;
 
+  @override
+  void initState() {
+    super.initState();
+    widget.connectRequest.addListener(_onConnectRequest);
+    _onConnectRequest();
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.connectRequest != widget.connectRequest) {
+      oldWidget.connectRequest.removeListener(_onConnectRequest);
+      widget.connectRequest.addListener(_onConnectRequest);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.connectRequest.removeListener(_onConnectRequest);
+    _target.dispose();
+    _password.dispose();
+    _passwordFocus.dispose();
+    super.dispose();
+  }
+
+  /// A device card's connect action arrives here; fill the form and connect
+  /// immediately when the saved password is usable, otherwise leave the
+  /// cursor in the password field.
+  void _onConnectRequest() {
+    final req = widget.connectRequest.value;
+    if (req == null) return;
+    widget.connectRequest.value = null;
+    _target.text = req.target;
+    _password.text = req.password;
+    setState(() => _error = null);
+    if (_canConnect) {
+      _connect();
+    } else {
+      // The home tab may still be offstage during this frame (the caller
+      // switched tabs just before notifying), so wait for it to be visible
+      // before asking for the keyboard.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _passwordFocus.requestFocus();
+      });
+    }
+  }
+
   Future<void> _connect() async {
     setState(() {
       _connecting = true;
       _error = null;
     });
     // 9-digit input is a device id registered at the relay; anything else is
-    // a host address for the direct path.
-    final target = _target.text.trim();
-    final isId = RegExp(r'^\d{9}$').hasMatch(target);
+    // a host address for the direct path. IDs are stored compact so the same
+    // machine keys one device record however it was typed.
+    final rawTarget = _target.text.trim();
+    final isId = DeviceStore.isDeviceId(rawTarget);
+    final target = DeviceStore.normalizeTarget(rawTarget);
+    if (isId) _target.text = target;
     final s = widget.settings;
+    if (isId && s.relayServer.isEmpty) {
+      setState(() {
+        _connecting = false;
+        _error = '通过设备 ID 连接需要先在设置中配置中继服务器。';
+      });
+      return;
+    }
     Uint8List? accountTicket;
     var accountTicketTtl = 0;
     if (isId && s.accountServer.isNotEmpty && s.accountToken.isNotEmpty) {
@@ -323,8 +429,8 @@ class _HomeTabState extends State<HomeTab> {
     if (!mounted) return;
     setState(() => _connecting = false);
     if (up) {
-      s.recordConnection(target, _password.text);
-      widget.onConnected();
+      await widget.devices.touch(target, _password.text, isId);
+      widget.onConnected(DeviceStore.makeKey(target, isId));
     } else {
       final reason = widget.controller.stats.failReason;
       await widget.controller.stop();
@@ -333,7 +439,7 @@ class _HomeTabState extends State<HomeTab> {
     }
   }
 
-  void _fillFromRecent(RecentConnection r) {
+  void _fillFromRecent(DeviceRecord r) {
     setState(() {
       _target.text = r.target;
       _password.text = r.password;
@@ -341,17 +447,13 @@ class _HomeTabState extends State<HomeTab> {
     });
   }
 
-  String _fmtTime(int ms) {
-    if (ms == 0) return '';
-    final t = DateTime.fromMillisecondsSinceEpoch(ms);
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final day = DateTime(t.year, t.month, t.day);
-    final hm =
-        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-    if (day == today) return '今天 $hm';
-    if (today.difference(day).inDays == 1) return '昨天 $hm';
-    return '${t.month}/${t.day} $hm';
+  void _quickConnect(DeviceRecord r) {
+    _fillFromRecent(r);
+    if (_canConnect) {
+      _connect();
+    } else {
+      _passwordFocus.requestFocus();
+    }
   }
 
   List<Widget> _connectFormChildren() {
@@ -376,6 +478,7 @@ class _HomeTabState extends State<HomeTab> {
       const GeistFieldLabel('密码'),
       GeistTextField(
         controller: _password,
+        focusNode: _passwordFocus,
         hint: '临时或长期密码',
         obscureText: true,
         monospace: true,
@@ -400,25 +503,27 @@ class _HomeTabState extends State<HomeTab> {
     ];
   }
 
-  List<Widget> _recentRows(List<RecentConnection> recents) {
+  List<Widget> _recentRows(List<DeviceRecord> recents) {
     return [
       for (final r in recents)
         _RecentConnectionRow(
           recent: r,
-          time: _fmtTime(r.lastAtMs),
+          time: r.time,
           connecting: _connecting,
           onTap: () => _fillFromRecent(r),
-          onQuickConnect: () {
-            _fillFromRecent(r);
-            _connect();
-          },
-          onRemove: () => widget.settings.removeRecent(r.target),
+          onQuickConnect: () => _quickConnect(r),
+          onManage: r.managed
+              ? null
+              : () => widget.devices.manage(r.target, r.isId),
+          onRemove: r.managed
+              ? null
+              : () => widget.devices.removeDevice(r.key),
         ),
     ];
   }
 
   Widget _connectCard(
-    List<RecentConnection> recents, {
+    List<DeviceRecord> recents, {
     required bool includeRecents,
   }) {
     return GeistCard(
@@ -446,7 +551,7 @@ class _HomeTabState extends State<HomeTab> {
     );
   }
 
-  Widget _recentsCard(List<RecentConnection> recents) {
+  Widget _recentsCard(List<DeviceRecord> recents) {
     return GeistCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -483,9 +588,9 @@ class _HomeTabState extends State<HomeTab> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: widget.settings,
+      animation: Listenable.merge([widget.settings, widget.devices]),
       builder: (context, _) {
-        final recents = widget.settings.recents;
+        final recents = widget.devices.devices;
         return LayoutBuilder(
           builder: (context, constraints) {
             final twoPane = constraints.maxWidth >= 760;
@@ -547,12 +652,16 @@ class _HomeTabState extends State<HomeTab> {
 }
 
 class _RecentConnectionRow extends StatelessWidget {
-  final RecentConnection recent;
+  final DeviceRecord recent;
   final String time;
   final bool connecting;
   final VoidCallback onTap;
   final VoidCallback onQuickConnect;
-  final VoidCallback onRemove;
+
+  /// Null for managed devices: promotion and deletion happen on the devices
+  /// page so the two lists never disagree.
+  final VoidCallback? onManage;
+  final VoidCallback? onRemove;
 
   const _RecentConnectionRow({
     required this.recent,
@@ -560,6 +669,7 @@ class _RecentConnectionRow extends StatelessWidget {
     required this.connecting,
     required this.onTap,
     required this.onQuickConnect,
+    required this.onManage,
     required this.onRemove,
   });
 
@@ -603,17 +713,33 @@ class _RecentConnectionRow extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (recent.managed)
+                  const Tooltip(
+                    message: '已在设备中',
+                    child: Icon(
+                      Icons.check_circle_outline,
+                      size: 16,
+                      color: GeistColors.inkTertiary,
+                    ),
+                  )
+                else
+                  GeistIconButton(
+                    icon: Icons.playlist_add,
+                    tooltip: '添加到设备',
+                    onPressed: onManage,
+                  ),
                 GeistIconButton(
                   icon: Icons.bolt,
                   tooltip: '直接连接',
                   color: GeistColors.accent,
                   onPressed: connecting ? null : onQuickConnect,
                 ),
-                GeistIconButton(
-                  icon: Icons.close,
-                  tooltip: '删除',
-                  onPressed: onRemove,
-                ),
+                if (onRemove != null)
+                  GeistIconButton(
+                    icon: Icons.close,
+                    tooltip: '删除记录',
+                    onPressed: onRemove,
+                  ),
                 const SizedBox(width: 4),
               ],
             ),

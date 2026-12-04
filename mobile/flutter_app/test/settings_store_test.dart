@@ -19,14 +19,6 @@ class FakeCipher implements PasswordCipher {
   }
 }
 
-class NullCipher implements PasswordCipher {
-  @override
-  Future<String?> encrypt(String plain) async => null;
-
-  @override
-  Future<String?> decrypt(String blob) async => null;
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -47,7 +39,6 @@ void main() {
     expect(store.forceRelay, isFalse);
     expect(store.hostPort, 47800);
     expect(store.defaultQuality, 1);
-    expect(store.recents, isEmpty);
   });
 
   test('setters persist values across a reload', () async {
@@ -68,92 +59,29 @@ void main() {
     expect(reloaded.defaultQuality, 2);
   });
 
-  test('recordConnection dedupes by target and keeps the newest first', () async {
+  test('secrets round-trip encrypted and never persist in plaintext', () async {
     final store = newStore();
     await store.load();
+    await store.setRelayKey('relay-secret');
+    await store.setAccountLogin('https://acc.example.com', 'a@b.c', 'token-secret', 'pro');
 
-    await store.recordConnection('host-a', 'first');
-    await store.recordConnection('host-b', 'second');
-    await store.recordConnection('host-a', 'updated');
-
-    expect(store.recents.map((e) => e.target), ['host-a', 'host-b']);
-    expect(store.recents.first.password, 'updated');
+    final p = await SharedPreferences.getInstance();
+    final relayRaw = p.getString('relay_key')!;
+    final tokenRaw = p.getString('account_token')!;
+    expect(relayRaw.contains('relay-secret'), isFalse);
+    expect(tokenRaw.contains('token-secret'), isFalse);
 
     final reloaded = newStore();
     await reloaded.load();
-    expect(reloaded.recents.map((e) => e.target), ['host-a', 'host-b']);
-    expect(reloaded.recents.first.password, 'updated');
-  });
+    expect(reloaded.relayKey, 'relay-secret');
+    expect(reloaded.accountToken, 'token-secret');
+    expect(reloaded.accountEmail, 'a@b.c');
+    expect(reloaded.accountPlan, 'pro');
 
-  test('recordConnection ignores blank targets and caps history at eight entries', () async {
-    final store = newStore();
-    await store.load();
-
-    await store.recordConnection('   ', 'ignored');
-    expect(store.recents, isEmpty);
-
-    for (var i = 0; i < 10; i++) {
-      await store.recordConnection('host-$i', 'pw');
-    }
-
-    expect(store.recents, hasLength(8));
-    expect(store.recents.first.target, 'host-9');
-    expect(store.recents.last.target, 'host-2');
-  });
-
-  test('removeRecent deletes only the requested target', () async {
-    final store = newStore();
-    await store.load();
-    await store.recordConnection('host-a', 'pw-a');
-    await store.recordConnection('host-b', 'pw-b');
-
-    await store.removeRecent('host-a');
-
-    expect(store.recents.map((e) => e.target), ['host-b']);
-  });
-
-  test('stored recents contain neither plaintext passwords nor a password key', () async {
-    final store = newStore();
-    await store.load();
-    await store.recordConnection('host-a', 'secret-pw');
-
-    final p = await SharedPreferences.getInstance();
-    final raw = p.getString('recent_connections')!;
-    expect(raw.contains('secret-pw'), isFalse);
-    expect(raw.contains('"password"'), isFalse);
-
-    // ...yet the password round-trips back into memory.
-    final reloaded = newStore();
-    await reloaded.load();
-    expect(reloaded.recents.first.password, 'secret-pw');
-  });
-
-  test('legacy plaintext entries migrate to encrypted blobs on load', () async {
-    SharedPreferences.setMockInitialValues({
-      'recent_connections': jsonEncode([
-        {'target': 'host-legacy', 'password': 'legacy-pw', 'lastAt': 1},
-      ]),
-    });
-    final store = newStore();
-
-    await store.load();
-
-    expect(store.recents.first.password, 'legacy-pw');
-    final p = await SharedPreferences.getInstance();
-    final raw = p.getString('recent_connections')!;
-    expect(raw.contains('legacy-pw'), isFalse);
-    expect(raw.contains('"password"'), isFalse);
-  });
-
-  test('a cipher that cannot encrypt drops the password but keeps the target', () async {
-    final store = SettingsStore(cipher: NullCipher());
-    await store.load();
-    await store.recordConnection('host-a', 'secret-pw');
-
-    final reloaded = SettingsStore(cipher: NullCipher());
-    await reloaded.load();
-
-    expect(reloaded.recents.first.target, 'host-a');
-    expect(reloaded.recents.first.password, '');
+    await reloaded.clearAccount();
+    expect(reloaded.accountToken, '');
+    final cleared = newStore();
+    await cleared.load();
+    expect(cleared.accountToken, '');
   });
 }

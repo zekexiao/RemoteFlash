@@ -92,6 +92,8 @@ class GeistTextField extends StatelessWidget {
   final bool obscureText;
   final bool monospace;
   final bool enabled;
+  final bool readOnly;
+  final FocusNode? focusNode;
   final TextInputType? keyboardType;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
@@ -103,6 +105,8 @@ class GeistTextField extends StatelessWidget {
     this.obscureText = false,
     this.monospace = false,
     this.enabled = true,
+    this.readOnly = false,
+    this.focusNode,
     this.keyboardType,
     this.onChanged,
     this.onSubmitted,
@@ -123,11 +127,13 @@ class GeistTextField extends StatelessWidget {
         controller: controller,
         obscureText: obscureText,
         enabled: enabled,
+        readOnly: readOnly,
+        focusNode: focusNode,
         keyboardType: keyboardType,
         onChanged: onChanged,
         onSubmitted: onSubmitted,
         style: TextStyle(
-          color: GeistColors.ink,
+          color: readOnly ? GeistColors.inkSecondary : GeistColors.ink,
           fontSize: 14,
           fontFamily: monospace ? 'monospace' : null,
         ),
@@ -197,6 +203,60 @@ class GeistPrimaryButton extends StatelessWidget {
           ),
         ),
         child: Text(text),
+      ),
+    );
+  }
+}
+
+/// Compact button used for row actions and dialog footers. Primary fills with
+/// the ink colour; the secondary variant is bordered white like the desktop
+/// control center's GeistButton.
+class GeistSmallButton extends StatelessWidget {
+  final String text;
+  final VoidCallback? onPressed;
+  final bool primary;
+
+  const GeistSmallButton({
+    super.key,
+    required this.text,
+    required this.onPressed,
+    this.primary = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    return SizedBox(
+      height: 34,
+      child: Material(
+        color: !enabled
+            ? const Color(0xFFF5F5F5)
+            : (primary ? GeistColors.ink : Colors.white),
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: onPressed,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: primary || !enabled ? Colors.transparent : GeistColors.line,
+              ),
+            ),
+            child: Text(
+              text,
+              style: TextStyle(
+                color: !enabled
+                    ? GeistColors.inkTertiary
+                    : (primary ? Colors.white : GeistColors.inkSecondary),
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
