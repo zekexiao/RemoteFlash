@@ -860,23 +860,8 @@ bool ServiceRuntime::launchHost(std::string& error) {
         environment = nullptr;
 
     std::wstring cmdline = L"\"" + exe + L"\"";
-    cmdline += L" --port " + std::to_wstring(cfg_.port);
-    cmdline += L" --fps " + std::to_wstring(cfg_.fps);
-    cmdline += L" --bitrate " + std::to_wstring(cfg_.bitrateMbps);
-    cmdline += L" --codec " + widen(cfg_.codec);
-    cmdline += L" --chroma " + widen(cfg_.chroma);
-    cmdline += L" --monitor " + std::to_wstring(cfg_.monitor);
-    if (!cfg_.adaptive)
-        cmdline += L" --no-adaptive";
-    if (!cfg_.relay.empty())
-        cmdline += L" --relay \"" + widen(cfg_.relay) + L"\"";
-    if (!cfg_.relayKey.empty())
-        cmdline += L" --relay-key \"" + widen(cfg_.relayKey) + L"\"";
-    if (cfg_.forceRelay)
-        cmdline += L" --force-relay";
-    cmdline += L" --temp-password-mode ";
-    cmdline += cfg_.tempPasswordMode ? L"daily" : L"after-use";
-    cmdline += L" --state-dir \"" + widen(stateDir_) + L"\"";
+    for (const std::string& arg : hostArgs(cfg_, stateDir_))
+        cmdline += L" \"" + widen(arg) + L"\"";
 
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof(si);

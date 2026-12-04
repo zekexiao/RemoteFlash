@@ -12,6 +12,10 @@
 // Transport: one byte-mode named-pipe connection per control center instance.
 // Both directions are line based UTF-8 ending in '\n'.
 //
+// The portable control center (no service installed) speaks this same protocol
+// to an in-process broker that owns a QProcess child, so this header is the
+// single host-control contract for both modes.
+//
 // client -> service:
 //   start port=47800 fps=144 bitrate=30 codec=hevc chroma=420 monitor=0 adaptive=1
 //         relay=host:port forceRelay=0 tempmode=0
@@ -72,6 +76,36 @@ inline std::string serializeStart(const HostConfig& c) {
         << " relay=" << c.relay << " relayKey=" << c.relayKey << " forceRelay=" << (c.forceRelay ? 1 : 0)
         << " tempmode=" << c.tempPasswordMode;
     return out.str();
+}
+
+// Command-line arguments for remoteflash_host.exe. Both launch paths use this
+// function - the service builds its CreateProcess command line from it and the
+// portable broker builds its QProcess argument list - so the two modes cannot
+// drift apart. stateDir is only set for the SYSTEM host (service mode).
+inline std::vector<std::string> hostArgs(const HostConfig& c, const std::string& stateDir = {}) {
+    std::vector<std::string> args;
+    const auto add = [&args](const char* key, const std::string& value) {
+        args.emplace_back(key);
+        args.push_back(value);
+    };
+    add("--port", std::to_string(c.port));
+    add("--fps", std::to_string(c.fps));
+    add("--bitrate", std::to_string(c.bitrateMbps));
+    add("--codec", c.codec);
+    add("--chroma", c.chroma);
+    add("--monitor", std::to_string(c.monitor));
+    if (!c.adaptive)
+        args.emplace_back("--no-adaptive");
+    if (!c.relay.empty())
+        add("--relay", c.relay);
+    if (!c.relayKey.empty())
+        add("--relay-key", c.relayKey);
+    if (c.forceRelay)
+        args.emplace_back("--force-relay");
+    add("--temp-password-mode", c.tempPasswordMode ? "daily" : "after-use");
+    if (!stateDir.empty())
+        add("--state-dir", stateDir);
+    return args;
 }
 
 inline std::vector<std::string> splitTokens(const std::string& line) {

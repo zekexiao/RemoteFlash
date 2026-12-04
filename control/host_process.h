@@ -1,12 +1,13 @@
 #pragma once
 
-#include <QProcess>
+#include <QObject>
 #include <QString>
 #include <QStringList>
-#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
-class ServiceLink;
+class HostBroker;
+class LocalHostBroker;
+class ServiceHostBroker;
 
 class HostProcess : public QObject {
     Q_OBJECT
@@ -51,8 +52,9 @@ public:
                                  int monitor, bool adaptive, const QString& permanentPassword, const QString& relay,
                                  const QString& relayKey, bool forceRelay = false, int tempPasswordMode = 0);
     Q_INVOKABLE void clearLog();
-    // Host command channel: the host's stdin in portable mode, the service
-    // pipe in service mode. rotate hands out a fresh temporary password
+    // Host command channel. Both modes speak the same service line protocol;
+    // the broker decides whether it reaches remoteflash_service.exe or the
+    // portable child process. rotate hands out a fresh temporary password
     // immediately; setPermanentPasswordLive updates the permanent password live
     // (empty clears it); setTempPasswordModeLive switches expiration policy
     // (0 after-use, 1 daily). All are no-ops when the host is not running; the
@@ -96,35 +98,25 @@ private:
     Config makeConfig(int port, int fps, int bitrateMbps, const QString& codec, const QString& chroma, int monitor,
                       bool adaptive, const QString& permanentPassword, const QString& relay, const QString& relayKey,
                       bool forceRelay, int tempPasswordMode) const;
-    bool launch(const Config& config);
-    // Service mode: the host belongs to remoteflash-service.exe, which owns the
-    // process and the lifetime. These send the same commands the stdin channel
-    // used to carry and consume the same output lines through the pipe.
-    bool startServiceMode(const Config& config);
+    bool startOnBroker();
     // The service refused to launch the SYSTEM host without consent: ask for
     // UAC and let the one-shot elevated helper re-send the command.
     void requestHostElevation();
-    void sendServiceCommand(const QString& line);
-    void handleServiceLine(const QString& line);
+    void handleBrokerLine(const QString& line);
     void handleServiceEvent(const QString& value);
     void attachService();
-    void gracefulStop();
     QString resolveExecutable() const;
     void appendLog(const QString& line);
     void handleOutputLine(const QString& line);
-    void readProcessOutput();
     void setRunning(bool running);
     void setPassword(const QString& password);
     void setDeviceId(const QString& id);
     void setRelayState(int state);
     void setStatusText(const QString& status);
 
-    QProcess process_;
-    QTimer restartTimer_;
-    QTimer killTimer_;
-    QTimer stableTimer_;
-    QTimer serviceWatchTimer_;
-    ServiceLink* service_ = nullptr;
+    LocalHostBroker* local_ = nullptr;
+    ServiceHostBroker* serviceBroker_ = nullptr;
+    HostBroker* broker_ = nullptr;
     bool serviceMode_ = false;
     QString executableOverride_;
     QString password_;
@@ -135,11 +127,6 @@ private:
     QString localAddresses_;
     QStringList logLines_;
     bool running_ = false;
-    bool expectStop_ = false;
     bool wanted_ = false;
-    bool restartingForConfig_ = false;
-    int backoffIndex_ = 0;
-    QString permanentPassword_;
     Config config_;
-    Config pendingConfig_;
 };

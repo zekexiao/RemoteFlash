@@ -1,16 +1,14 @@
 #include "host_process.h"
 
-#include <QCoreApplication>
-#include <QDir>
-#include <QFileInfo>
 #include <QHostAddress>
 #include <QNetworkInterface>
+#include <QTimer>
 
 #include <algorithm>
 #include <iterator>
 
-#include "child_job.h"
 #include "elevation.h"
+#include "host_broker.h"
 #include "remoteflash/log.h"
 #include "service_link.h"
 #include "service_protocol.h"
@@ -25,15 +23,9 @@ int addressRank(const QString& address) {
     return 2;
 }
 
-constexpr int kBackoffs[] = {1, 2, 4, 8, 16, 30};
-
 }  // namespace
 
 HostProcess::HostProcess(QObject* parent) : QObject(parent) {
-    restartTimer_.setSingleShot(true);
-    killTimer_.setSingleShot(true);
-    stableTimer_.setSingleShot(true);
-
     QStringList addresses;
     const auto allAddresses = QNetworkInterface::allAddresses();
     for (const QHostAddress& address : allAddresses) {
@@ -48,125 +40,49 @@ HostProcess::HostProcess(QObject* parent) : QObject(parent) {
         return ra == rb ? a < b : ra < rb;
     });
     localAddresses_ = addresses.join(QStringLiteral("  "));
-    statusText_ = available() ? QStringLiteral("后台未运行") : QStringLiteral("未找到 remoteflash_host.exe");
 
-    service_ = new ServiceLink(this);
-    connect(service_, &ServiceLink::lineReceived, this, &HostProcess::handleServiceLine);
-    connect(service_, &ServiceLink::disconnected, this, [this] {
-        if (serviceMode_)
-            appendLog(QStringLiteral("[界面] 后台服务连接已断开，正在重连"));
-    });
-    // The service keeps running while the control center is closed (that is the
-    // whole point of pre-login control), so keep trying to reattach to it.
-    serviceWatchTimer_.setInterval(2000);
-    connect(&serviceWatchTimer_, &QTimer::timeout, this, [this] {
-        if (!serviceMode_ || service_->connected())
-            return;
-        if (!service_->connectToService(200))
-            return;
+    local_ = new LocalHostBroker(this);
+    serviceBroker_ = new ServiceHostBroker(this);
+    statusText_ = available() ? QStringLiteral("后台未运行") : QStringLiteral("未找到 remoteflash_host.exe");
+    for (HostBroker* broker : {static_cast<HostBroker*>(local_), static_cast<HostBroker*>(serviceBroker_)}) {
+        connect(broker, &HostBroker::lineReceived, this, &HostProcess::handleBrokerLine);
+        connect(broker, &HostBroker::disconnected, this, [this] {
+            if (serviceMode_)
+                appendLog(QStringLiteral("[界面] 后台服务连接已断开，正在重连"));
+        });
+    }
+    connect(serviceBroker_, &HostBroker::reconnected, this, [this] {
         appendLog(QStringLiteral("[界面] 已重新连接到后台服务"));
         // The service stops the host when the last control center disconnects,
         // so a reattached control center re-asserts the configuration.
         if (wanted_)
-            startServiceMode(config_);
+            startOnBroker();
     });
     QTimer::singleShot(0, this, &HostProcess::attachService);
-
-    connect(&restartTimer_, &QTimer::timeout, this, [this] {
-        if (wanted_ && process_.state() == QProcess::NotRunning)
-            launch(config_);
-    });
-    connect(&killTimer_, &QTimer::timeout, this, [this] {
-        if (process_.state() != QProcess::NotRunning)
-            process_.kill();
-    });
-    connect(&stableTimer_, &QTimer::timeout, this, [this] { backoffIndex_ = 0; });
-
-    connect(&process_, &QProcess::started, this, [this] {
-        if (!remoteflash::assignToKillOnCloseJob(process_.processId()))
-            remoteflash::log::warn("control: failed to assign host process %lld to kill-on-close job",
-                                   static_cast<long long>(process_.processId()));
-        setRunning(true);
-        setStatusText(QStringLiteral("后台已启动"));
-        appendLog(QStringLiteral("[界面] 后台进程已启动"));
-        stableTimer_.start(60'000);
-        if (!permanentPassword_.isEmpty())
-            process_.write("permanent " + permanentPassword_.toUtf8() + "\n");
-    });
-    connect(&process_, &QProcess::readyReadStandardOutput, this, &HostProcess::readProcessOutput);
-    connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) {
-            appendLog(QStringLiteral("[界面] 后台启动失败：%1").arg(process_.errorString()));
-            wanted_ = false;
-            restartTimer_.stop();
-            setRunning(false);
-            setStatusText(QStringLiteral("后台启动失败"));
-        }
-    });
-    connect(&process_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this](int exitCode, QProcess::ExitStatus exitStatus) {
-                readProcessOutput();
-                setRunning(false);
-                setPassword(QString());
-                setRelayState(0);
-                stableTimer_.stop();
-                killTimer_.stop();
-
-                if (restartingForConfig_) {
-                    restartingForConfig_ = false;
-                    expectStop_ = false;
-                    appendLog(QStringLiteral("[界面] 后台进程已退出，代码 %1").arg(exitCode));
-                    if (wanted_)
-                        launch(pendingConfig_);
-                    return;
-                }
-
-                if (wanted_ && !expectStop_) {
-                    const int delay = kBackoffs[std::min(backoffIndex_, static_cast<int>(std::size(kBackoffs)) - 1)];
-                    backoffIndex_ = std::min(backoffIndex_ + 1, static_cast<int>(std::size(kBackoffs)) - 1);
-                    setStatusText(QStringLiteral("后台异常退出（代码 %1），%2 秒后重启").arg(exitCode).arg(delay));
-                    appendLog(QStringLiteral("[界面] 后台进程异常退出，代码 %1，%2 秒后重启").arg(exitCode).arg(delay));
-                    restartTimer_.start(delay * 1000);
-                } else {
-                    if (expectStop_ || (exitStatus == QProcess::NormalExit && exitCode == 0))
-                        setStatusText(QStringLiteral("后台未运行"));
-                    else
-                        setStatusText(QStringLiteral("后台异常退出（代码 %1）").arg(exitCode));
-                    appendLog(QStringLiteral("[界面] 后台进程已退出，代码 %1").arg(exitCode));
-                }
-                expectStop_ = false;
-            });
 }
 
-HostProcess::~HostProcess() {
-    restartTimer_.stop();
-    killTimer_.stop();
-    // In service mode the host belongs to the service and must survive this
-    // control center exiting; only the pipe connection goes away.
-    if (serviceMode_)
-        return;
-    if (process_.state() != QProcess::NotRunning) {
-        process_.write("quit\n");
-        if (!process_.waitForFinished(1500)) {
-            process_.kill();
-            process_.waitForFinished(1000);
-        }
-    }
-}
+HostProcess::~HostProcess() = default;
 
 bool HostProcess::available() const {
     if (ServiceLink::present())
         return true;
-    return !resolveExecutable().isEmpty();
+    return local_->available();
 }
 
 void HostProcess::attachService() {
-    if (serviceMode_ || !ServiceLink::present())
+    if (!ServiceLink::present())
         return;
-    if (!service_->connectToService(300))
+    if (serviceMode_) {
+        // Reconnection is normally driven by ServiceHostBroker's watch timer;
+        // this covers a start() that arrives while the pipe is still down.
+        if (!serviceBroker_->connected())
+            serviceBroker_->open();
+        return;
+    }
+    if (!serviceBroker_->open())
         return;
     serviceMode_ = true;
-    serviceWatchTimer_.start();
+    broker_ = serviceBroker_;
     appendLog(QStringLiteral("[界面] 已连接到后台服务（服务模式）"));
     remoteflash::log::info("control: attached to remoteflash service");
     emit serviceModeChanged();
@@ -177,36 +93,15 @@ void HostProcess::setExecutablePath(const QString& path) {
     if (executableOverride_ == path)
         return;
     executableOverride_ = path;
+    local_->setExecutablePath(path);
     emit executablePathChanged();
     if (!running_)
         setStatusText(available() ? QStringLiteral("后台未运行") : QStringLiteral("未找到 remoteflash_host.exe"));
 }
 
 QString HostProcess::resolveExecutable() const {
-    if (!executableOverride_.isEmpty() && QFileInfo::exists(executableOverride_))
-        return QFileInfo(executableOverride_).absoluteFilePath();
-
-    const QDir appDir(QCoreApplication::applicationDirPath());
-    const QStringList candidates{
-        appDir.filePath(QStringLiteral("remoteflash_host.exe")),
-        appDir.filePath(QStringLiteral("../host/remoteflash_host.exe")),
-        appDir.filePath(QStringLiteral("../bin/remoteflash_host.exe")),
-        appDir.filePath(QStringLiteral("../../host/remoteflash_host.exe")),
-    };
-    for (const QString& candidate : candidates)
-        if (QFileInfo::exists(candidate))
-            return QFileInfo(candidate).absoluteFilePath();
-    return {};
+    return local_->resolvedExecutable();
 }
-
-namespace {
-
-bool validCodecAndChroma(const QString& codec, const QString& chroma) {
-    return (codec == QStringLiteral("hevc") || codec == QStringLiteral("h264")) &&
-           (chroma == QStringLiteral("420") || chroma == QStringLiteral("444") || chroma == QStringLiteral("gray"));
-}
-
-}  // namespace
 
 HostProcess::Config HostProcess::makeConfig(int port, int fps, int bitrateMbps, const QString& codec,
                                             const QString& chroma, int monitor, bool adaptive,
@@ -228,71 +123,27 @@ HostProcess::Config HostProcess::makeConfig(int port, int fps, int bitrateMbps, 
     return c;
 }
 
-bool HostProcess::launch(const Config& c) {
-    const bool passwordValid =
-        c.permanentPassword.isEmpty() || (c.permanentPassword.size() >= 4 && c.permanentPassword.size() <= 32);
-    if (c.port <= 0 || c.port > 65535 || c.fps <= 0 || c.fps > 1000 || c.bitrateMbps <= 0 || c.monitor < 0 ||
-        !passwordValid || !validCodecAndChroma(c.codec, c.chroma) || c.tempPasswordMode < 0 || c.tempPasswordMode > 1) {
-        appendLog(QStringLiteral("[界面] 参数无效，未启动后台"));
-        setStatusText(QStringLiteral("参数无效"));
-        return false;
-    }
-
-    const QString exe = resolveExecutable();
-    if (exe.isEmpty()) {
-        appendLog(QStringLiteral("[界面] 未找到 remoteflash_host.exe；请确认它与界面程序一起发布"));
-        setStatusText(QStringLiteral("未找到 remoteflash_host.exe"));
-        return false;
-    }
-
-    QStringList args{QStringLiteral("--port"),    QString::number(c.port),
-                     QStringLiteral("--fps"),     QString::number(c.fps),
-                     QStringLiteral("--bitrate"), QString::number(c.bitrateMbps),
-                     QStringLiteral("--codec"),   c.codec,
-                     QStringLiteral("--chroma"),  c.chroma,
-                     QStringLiteral("--monitor"), QString::number(c.monitor)};
-    if (!c.adaptive)
-        args << QStringLiteral("--no-adaptive");
-    args << QStringLiteral("--temp-password-mode")
-         << (c.tempPasswordMode == 1 ? QStringLiteral("daily") : QStringLiteral("after-use"));
-    permanentPassword_ = c.permanentPassword;
-    if (!c.relay.isEmpty())
-        args << QStringLiteral("--relay") << c.relay;
-    if (!c.relayKey.isEmpty())
-        args << QStringLiteral("--relay-key") << c.relayKey;
-    if (c.forceRelay)
-        args << QStringLiteral("--force-relay");
-
-    setPassword(QString());
-    expectStop_ = false;
-    process_.setProgram(exe);
-    process_.setArguments(args);
-    process_.setProcessChannelMode(QProcess::MergedChannels);
-    setStatusText(QStringLiteral("正在启动后台..."));
-    QStringList logArgs = args;
-    for (int i = 0; i + 1 < logArgs.size(); ++i) {
-        if (logArgs[i] == QStringLiteral("--relay-key"))
-            logArgs[i + 1] = QStringLiteral("***");
-    }
-    appendLog(QStringLiteral("[界面] 启动后台：%1 %2").arg(exe, logArgs.join(QLatin1Char(' '))));
-    setRelayState(0);
-    process_.start();
-    return true;
-}
-
 bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec, const QString& chroma, int monitor,
                         bool adaptive, const QString& permanentPassword, const QString& relay, const QString& relayKey,
                         bool forceRelay, int tempPasswordMode) {
-    if (running_ || process_.state() != QProcess::NotRunning)
+    if (running_)
         return true;
-    restartTimer_.stop();
-    restartingForConfig_ = false;
     config_ = makeConfig(port, fps, bitrateMbps, codec, chroma, monitor, adaptive, permanentPassword, relay, relayKey,
                          forceRelay, tempPasswordMode);
     wanted_ = true;
+
     attachService();
-    if (serviceMode_ && service_->connected())
-        return startServiceMode(config_);
+    if (serviceMode_ && !serviceBroker_->connected()) {
+        // Keep wanted_ set: the broker's reconnect signal re-asserts the start
+        // as soon as the pipe is back, instead of silently dropping the share.
+        appendLog(QStringLiteral("[界面] 后台服务连接中断，正在重连"));
+        setStatusText(QStringLiteral("正在重新连接后台服务"));
+        return false;
+    }
+    if (serviceMode_ && serviceBroker_->connected()) {
+        broker_ = serviceBroker_;
+        return startOnBroker();
+    }
     // A service is installed but would not talk to this process: its pipe is
     // limited to the active console session, so this is an RDP/background
     // session (or a broken service). Do not fall back to a portable host,
@@ -303,18 +154,35 @@ bool HostProcess::start(int port, int fps, int bitrateMbps, const QString& codec
         wanted_ = false;
         return false;
     }
-    return launch(config_);
+    if (!local_->available()) {
+        appendLog(QStringLiteral("[界面] 未找到 remoteflash_host.exe；请确认它与界面程序一起发布"));
+        setStatusText(QStringLiteral("未找到 remoteflash_host.exe"));
+        wanted_ = false;
+        return false;
+    }
+    broker_ = local_;
+    return startOnBroker();
 }
 
-bool HostProcess::startServiceMode(const Config& c) {
+bool HostProcess::startOnBroker() {
+    const Config& c = config_;
     const bool passwordValid =
         c.permanentPassword.isEmpty() || (c.permanentPassword.size() >= 4 && c.permanentPassword.size() <= 32);
+    const bool validCodecAndChroma =
+        (c.codec == QStringLiteral("hevc") || c.codec == QStringLiteral("h264")) &&
+        (c.chroma == QStringLiteral("420") || c.chroma == QStringLiteral("444") || c.chroma == QStringLiteral("gray"));
     if (c.port <= 0 || c.port > 65535 || c.fps <= 0 || c.fps > 1000 || c.bitrateMbps <= 0 || c.monitor < 0 ||
-        !passwordValid || !validCodecAndChroma(c.codec, c.chroma) || c.tempPasswordMode < 0 || c.tempPasswordMode > 1) {
+        !passwordValid || !validCodecAndChroma || c.tempPasswordMode < 0 || c.tempPasswordMode > 1) {
         appendLog(QStringLiteral("[界面] 参数无效，未启动后台"));
         setStatusText(QStringLiteral("参数无效"));
         return false;
     }
+    if (!broker_ || !broker_->connected()) {
+        appendLog(QStringLiteral("[界面] 后台通道不可用"));
+        setStatusText(QStringLiteral("后台未运行"));
+        return false;
+    }
+
     remoteflash::service::HostConfig sc;
     sc.wanted = true;
     sc.port = c.port;
@@ -329,60 +197,16 @@ bool HostProcess::startServiceMode(const Config& c) {
     sc.forceRelay = c.forceRelay;
     sc.tempPasswordMode = c.tempPasswordMode;
 
-    permanentPassword_ = c.permanentPassword;
-    expectStop_ = false;
     setPassword(QString());
     setRelayState(0);
-    sendServiceCommand(QString::fromStdString(remoteflash::service::serializeStart(sc)));
+    broker_->send(QString::fromStdString(remoteflash::service::serializeStart(sc)));
     if (!c.permanentPassword.isEmpty())
-        sendServiceCommand(QStringLiteral("permanent ") + c.permanentPassword);
-    appendLog(QStringLiteral("[界面] 后台服务已按当前设置启动后台"));
-    setStatusText(QStringLiteral("正在启动后台（服务模式）"));
+        broker_->send(QStringLiteral("permanent ") + c.permanentPassword);
+    appendLog(serviceMode_ ? QStringLiteral("[界面] 后台服务已按当前设置启动后台")
+                           : QStringLiteral("[界面] 启动后台进程"));
+    setStatusText(QStringLiteral("正在启动后台..."));
     setRunning(true);
     return true;
-}
-
-void HostProcess::sendServiceCommand(const QString& line) {
-    service_->send(line);
-}
-
-void HostProcess::handleServiceLine(const QString& line) {
-    static const QString prefix = QStringLiteral("@event service ");
-    if (line.startsWith(prefix)) {
-        handleServiceEvent(line.mid(prefix.size()));
-        return;
-    }
-    handleOutputLine(line);
-}
-
-void HostProcess::handleServiceEvent(const QString& value) {
-    remoteflash::log::debug("control: service event: %s", value.toUtf8().constData());
-    if (value == QStringLiteral("starting")) {
-        setRunning(true);
-        setStatusText(QStringLiteral("正在启动后台（服务模式）"));
-    } else if (value == QStringLiteral("running")) {
-        setRunning(true);
-    } else if (value == QStringLiteral("waiting-session")) {
-        setRunning(true);
-        setStatusText(QStringLiteral("等待用户登录会话"));
-    } else if (value == QStringLiteral("stopped")) {
-        setRunning(false);
-        setPassword(QString());
-        setRelayState(0);
-        setStatusText(QStringLiteral("后台未运行"));
-    } else if (value.startsWith(QStringLiteral("exited"))) {
-        setRunning(false);
-        setStatusText(QStringLiteral("后台异常退出，服务将自动重启"));
-        appendLog(QStringLiteral("[界面] ") + value);
-    } else if (value.startsWith(QStringLiteral("failed"))) {
-        setRunning(false);
-        setStatusText(QStringLiteral("后台启动失败"));
-        appendLog(QStringLiteral("[界面] ") + value);
-    } else if (value == QStringLiteral("error elevation-required")) {
-        requestHostElevation();
-    } else if (value.startsWith(QStringLiteral("error"))) {
-        appendLog(QStringLiteral("[界面] ") + value);
-    }
 }
 
 void HostProcess::requestHostElevation() {
@@ -404,30 +228,60 @@ void HostProcess::requestHostElevation() {
     });
 }
 
-void HostProcess::gracefulStop() {
-    expectStop_ = true;
-    process_.write("quit\n");
-    killTimer_.start(2000);
+void HostProcess::handleBrokerLine(const QString& line) {
+    static const QString prefix = QStringLiteral("@event service ");
+    if (line.startsWith(prefix)) {
+        handleServiceEvent(line.mid(prefix.size()));
+        return;
+    }
+    handleOutputLine(line);
 }
 
-void HostProcess::stop() {
-    wanted_ = false;
-    restartingForConfig_ = false;
-    restartTimer_.stop();
-    if (serviceMode_ && service_->connected()) {
-        appendLog(QStringLiteral("[界面] 停止后台进程"));
-        sendServiceCommand(QStringLiteral("stop"));
-        expectStop_ = true;
+void HostProcess::handleServiceEvent(const QString& value) {
+    remoteflash::log::debug("control: service event: %s", value.toUtf8().constData());
+    if (value == QStringLiteral("starting")) {
+        setRunning(true);
+        setStatusText(QStringLiteral("正在启动后台..."));
+    } else if (value == QStringLiteral("running")) {
+        setRunning(true);
+        if (statusText_ == QStringLiteral("正在启动后台..."))
+            setStatusText(QStringLiteral("后台已启动"));
+    } else if (value == QStringLiteral("waiting-session")) {
+        setRunning(true);
+        setStatusText(QStringLiteral("等待用户登录会话"));
+    } else if (value == QStringLiteral("stopped")) {
         setRunning(false);
         setPassword(QString());
         setRelayState(0);
         setStatusText(QStringLiteral("后台未运行"));
-        return;
+    } else if (value.startsWith(QStringLiteral("exited"))) {
+        setRunning(false);
+        setPassword(QString());
+        setRelayState(0);
+        setStatusText(QStringLiteral("后台异常退出，将自动重启"));
+        appendLog(QStringLiteral("[界面] 后台进程异常退出，代码 ") + value.mid(7));
+    } else if (value.startsWith(QStringLiteral("failed"))) {
+        setRunning(false);
+        setStatusText(QStringLiteral("后台启动失败"));
+        appendLog(QStringLiteral("[界面] ") + value);
+    } else if (value == QStringLiteral("error elevation-required")) {
+        requestHostElevation();
+    } else if (value.startsWith(QStringLiteral("error"))) {
+        appendLog(QStringLiteral("[界面] ") + value);
     }
-    if (process_.state() == QProcess::NotRunning)
+}
+
+void HostProcess::stop() {
+    wanted_ = false;
+    if (broker_)
+        broker_->send(QStringLiteral("stop"));
+    if (!running_)
         return;
     appendLog(QStringLiteral("[界面] 停止后台进程"));
-    gracefulStop();
+    setRunning(false);
+    setPassword(QString());
+    setRelayState(0);
+    setStatusText(QStringLiteral("后台未运行"));
 }
 
 void HostProcess::applyConfig(int port, int fps, int bitrateMbps, const QString& codec, const QString& chroma,
@@ -437,73 +291,38 @@ void HostProcess::applyConfig(int port, int fps, int bitrateMbps, const QString&
         return;
     Config next = makeConfig(port, fps, bitrateMbps, codec, chroma, monitor, adaptive, permanentPassword, relay,
                              relayKey, forceRelay, tempPasswordMode);
-    if (serviceMode_ && service_->connected()) {
-        if (next.sameIgnoringPermanent(config_))
-            return;
-        appendLog(QStringLiteral("[界面] 设置已变更，重启后台"));
-        config_ = next;
-        pendingConfig_ = next;
-        startServiceMode(next);
-        return;
-    }
-    if (process_.state() == QProcess::NotRunning)
-        return;
     if (next.sameIgnoringPermanent(config_))
         return;
     appendLog(QStringLiteral("[界面] 设置已变更，重启后台"));
-    pendingConfig_ = next;
     config_ = next;
-    restartingForConfig_ = true;
-    gracefulStop();
+    startOnBroker();
 }
 
 void HostProcess::rotatePassword() {
-    if (serviceMode_ && service_->connected()) {
-        sendServiceCommand(QStringLiteral("rotate"));
-        return;
-    }
-    if (process_.state() == QProcess::NotRunning)
-        return;
-    process_.write("rotate\n");
+    if (broker_)
+        broker_->send(QStringLiteral("rotate"));
 }
 
 void HostProcess::setPermanentPasswordLive(const QString& password) {
-    permanentPassword_ = password;
     config_.permanentPassword = password;
-    if (serviceMode_ && service_->connected()) {
-        sendServiceCommand(password.isEmpty() ? QStringLiteral("permanent") : QStringLiteral("permanent ") + password);
+    if (!broker_)
         return;
-    }
-    if (process_.state() == QProcess::NotRunning)
-        return;
-    if (password.isEmpty())
-        process_.write("permanent\n");
-    else
-        process_.write("permanent " + password.toUtf8() + "\n");
+    broker_->send(password.isEmpty() ? QStringLiteral("permanent") : QStringLiteral("permanent ") + password);
 }
 
 void HostProcess::setTempPasswordModeLive(int mode) {
-    config_.tempPasswordMode = mode;
     if (mode < 0 || mode > 1)
         return;
-    if (serviceMode_ && service_->connected()) {
-        sendServiceCommand(mode == 1 ? QStringLiteral("tempmode daily") : QStringLiteral("tempmode after-use"));
+    config_.tempPasswordMode = mode;
+    if (!broker_)
         return;
-    }
-    if (process_.state() == QProcess::NotRunning)
-        return;
-    process_.write(mode == 1 ? "tempmode daily\n" : "tempmode after-use\n");
+    broker_->send(mode == 1 ? QStringLiteral("tempmode daily") : QStringLiteral("tempmode after-use"));
 }
 
 void HostProcess::clearLog() {
     logLines_.clear();
     logText_.clear();
     emit logTextChanged();
-}
-
-void HostProcess::readProcessOutput() {
-    while (process_.canReadLine())
-        handleOutputLine(QString::fromUtf8(process_.readLine()).trimmed());
 }
 
 void HostProcess::handleOutputLine(const QString& line) {
