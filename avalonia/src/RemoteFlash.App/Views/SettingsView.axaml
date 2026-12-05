@@ -51,19 +51,12 @@
       <Border Classes="card" IsVisible="{Binding CanShareHost}">
         <StackPanel Spacing="14">
           <TextBlock Text="中继与密码" FontSize="16" FontWeight="SemiBold" />
-          <StackPanel Spacing="6">
-            <TextBlock Text="中继地址" Classes="section" />
-            <TextBox Text="{Binding HostRelay}" PlaceholderText="relay.example.com:47800" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Content="测试中继" Command="{Binding ProbeHostRelayCommand}"
-                      IsEnabled="{Binding !RelayProbeBusy}" />
-              <TextBlock Text="{Binding RelayProbeText}" Classes="muted" VerticalAlignment="Center"
-                         TextWrapping="Wrap" />
-            </StackPanel>
-          </StackPanel>
-          <StackPanel Spacing="6">
-            <TextBlock Text="中继访问密钥" Classes="section" />
-            <TextBox Text="{Binding HostRelayKey}" PasswordChar="●" />
+          <TextBlock Text="{Binding RelayDisplay}" Classes="muted" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="测试中继" Command="{Binding ProbeMasterRelayCommand}"
+                    IsEnabled="{Binding !RelayProbeBusy}" />
+            <TextBlock Text="{Binding RelayProbeText}" Classes="muted" VerticalAlignment="Center"
+                       TextWrapping="Wrap" />
           </StackPanel>
           <CheckBox IsChecked="{Binding HostForceRelay}" Content="强制走中继" />
           <CheckBox IsChecked="{Binding TempPasswordDaily}" Content="临时密码每天轮换" />

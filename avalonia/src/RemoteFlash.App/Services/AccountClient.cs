@@ -56,11 +56,11 @@ public static class AccountApi
     {
         var text = server.Trim().TrimEnd('/');
         if (text.Length == 0)
-            throw new AccountException("请先填写账号服务器");
+            throw new AccountException("请先在「账号」页填写 Master 地址");
 
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Host.Length == 0 ||
             uri.UserInfo.Length != 0 || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
-            throw new AccountException("账号服务器地址无效");
+            throw new AccountException("Master 地址无效");
 
         var loopback = uri.Host is "127.0.0.1" or "::1" or "localhost";
         if (uri.Scheme == Uri.UriSchemeHttp && !loopback)

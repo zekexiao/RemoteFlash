@@ -8,14 +8,34 @@
     <StackPanel MaxWidth="940" Margin="24" Spacing="16">
       <TextBlock Text="账号" Classes="title" />
 
+      <!-- Master / relay: device-ID connections and the account API share one host. -->
+      <Border Classes="card">
+        <StackPanel Spacing="12">
+          <TextBlock Text="Master 地址" FontSize="16" FontWeight="SemiBold" />
+          <TextBlock Text="设备 ID 连接和账号服务都走这一台 master，端口默认 47810。"
+                     Classes="muted" TextWrapping="Wrap" />
+          <StackPanel Spacing="6">
+            <TextBlock Text="地址" Classes="section" />
+            <TextBox Text="{Binding MasterAddress}" PlaceholderText="relay.example.com:47810" />
+          </StackPanel>
+          <StackPanel Spacing="6">
+            <TextBlock Text="中继访问密钥（自建中继且未启用账号时填写）" Classes="section" />
+            <TextBox Text="{Binding MasterKey}" PasswordChar="●" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="测试中继" Command="{Binding ProbeMasterRelayCommand}"
+                    IsEnabled="{Binding !RelayProbeBusy}" />
+            <TextBlock Text="{Binding RelayProbeText}" Classes="muted" VerticalAlignment="Center"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
       <!-- Signed out -->
       <Border Classes="card" IsVisible="{Binding !AccountSignedIn}">
         <StackPanel Spacing="12">
           <TextBlock Text="登录 / 注册" FontSize="16" FontWeight="SemiBold" />
-          <StackPanel Spacing="6">
-            <TextBlock Text="账号服务器" Classes="section" />
-            <TextBox Text="{Binding AccountServer}" PlaceholderText="https://account.example.com" />
-          </StackPanel>
+          <TextBlock Text="{Binding AccountServerDisplay}" Classes="muted" TextWrapping="Wrap" />
           <Grid ColumnDefinitions="*,12,*">
             <StackPanel Grid.Column="0" Spacing="6">
               <TextBlock Text="邮箱" Classes="section" />

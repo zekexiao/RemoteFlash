@@ -72,8 +72,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _host = "127.0.0.1";
     [ObservableProperty] private string _portText = "47800";
     [ObservableProperty] private string _password = "";
-    [ObservableProperty] private string _relay = "";
-    [ObservableProperty] private string _relayKey = "";
+    [ObservableProperty] private string _masterAddress = "";
+    [ObservableProperty] private string _masterKey = "";
     [ObservableProperty] private string _deviceId = "";
     [ObservableProperty] private bool _forceRelay;
     [ObservableProperty] private bool _inSession;
@@ -114,7 +114,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _cursorShape;
 
     // Account control plane.
-    [ObservableProperty] private string _accountServer = "";
     [ObservableProperty] private string _accountEmail = "";
     [ObservableProperty] private string _accountPassword = "";
     [ObservableProperty] private string _accountStatus = "";
@@ -149,8 +148,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _hostChroma = "420";
     [ObservableProperty] private string _hostMonitorText = "0";
     [ObservableProperty] private bool _hostAdaptive = true;
-    [ObservableProperty] private string _hostRelay = "";
-    [ObservableProperty] private string _hostRelayKey = "";
     [ObservableProperty] private bool _hostForceRelay;
     [ObservableProperty] private bool _tempPasswordDaily;
     [ObservableProperty] private string _permanentPassword = "";
@@ -162,6 +159,41 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public string ShareAddress =>
         string.IsNullOrEmpty(LocalAddresses) ? "本机地址未知" : LocalAddresses;
+
+    // MasterAddress is the only relay setting. Device-ID connections use it for
+    // discovery, and the account control plane is served by the same master, so
+    // AccountServer is derived instead of stored (loopback dev uses the admin
+    // port from docker-compose, everything else goes through HTTPS on 443).
+    public string Relay => ControlSettings.NormalizeMasterAddress(MasterAddress);
+
+    public string AccountServer
+    {
+        get
+        {
+            var relay = Relay;
+            if (relay.Length == 0 || !TryParseEndpoint(relay, out var host, out _))
+                return "";
+            var authority = host.Contains(':') ? $"[{host}]" : host;
+            return host is "127.0.0.1" or "::1" or "localhost"
+                ? $"http://{authority}:8081"
+                : $"https://{authority}";
+        }
+    }
+
+    public string AccountServerDisplay =>
+        AccountServer.Length == 0 ? "未设置 Master 地址" : AccountServer;
+
+    public string RelayDisplay => Relay.Length == 0
+        ? "尚未设置 Master 地址（在「账号」页填写）"
+        : $"经由 {Relay}";
+
+    partial void OnMasterAddressChanged(string value)
+    {
+        OnPropertyChanged(nameof(Relay));
+        OnPropertyChanged(nameof(AccountServer));
+        OnPropertyChanged(nameof(AccountServerDisplay));
+        OnPropertyChanged(nameof(RelayDisplay));
+    }
 
     public MainViewModel()
     {
@@ -210,20 +242,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
         HostChroma = ChromaOptions.Contains(Settings.Chroma) ? Settings.Chroma : "420";
         HostMonitorText = Settings.Monitor.ToString(CultureInfo.InvariantCulture);
         HostAdaptive = Settings.Adaptive;
-        HostRelay = Settings.Relay;
-        HostRelayKey = SecretStore.Unprotect(Settings.RelayKeyBlob) ?? "";
+        MasterAddress = Settings.MasterAddress;
+        MasterKey = SecretStore.Unprotect(Settings.MasterKeyBlob) ?? "";
         HostForceRelay = Settings.ForceRelay;
         TempPasswordDaily = Settings.TempPasswordMode == 1;
         Host = Settings.ConnectHost;
         PortText = Settings.ConnectPort;
         DeviceId = Settings.ConnectDeviceId;
-        Relay = Settings.ConnectRelay;
-        RelayKey = SecretStore.Unprotect(Settings.ConnectRelayKeyBlob) ?? "";
         ForceRelay = Settings.ConnectForceRelay;
         RememberPasswords = Settings.RememberPasswords;
         SelectedQuality = Math.Clamp(Settings.DefaultQuality, 0, QualityOptions.Count - 1);
 
-        AccountServer = Settings.AccountServer;
         AccountEmail = Settings.AccountEmail;
         AccountPlan = Settings.AccountPlan;
         _accountToken = SecretStore.Unprotect(Settings.AccountTokenBlob) ?? "";
@@ -266,20 +295,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Settings.Codec = HostCodec;
         Settings.Chroma = HostChroma;
         Settings.Adaptive = HostAdaptive;
-        Settings.Relay = HostRelay;
-        Settings.RelayKeyBlob = SecretStore.Protect(HostRelayKey.Trim()) ?? "";
+        Settings.MasterAddress = MasterAddress.Trim();
+        Settings.MasterKeyBlob = SecretStore.Protect(MasterKey.Trim()) ?? "";
         Settings.ForceRelay = HostForceRelay;
         Settings.TempPasswordMode = TempPasswordDaily ? 1 : 0;
         Settings.ConnectHost = Host;
         Settings.ConnectPort = PortText;
         Settings.ConnectDeviceId = DeviceId;
-        Settings.ConnectRelay = Relay.Trim();
-        Settings.ConnectRelayKeyBlob = SecretStore.Protect(RelayKey.Trim()) ?? "";
         Settings.ConnectForceRelay = ForceRelay;
         Settings.RememberPasswords = RememberPasswords;
         Settings.DefaultQuality = SelectedQuality;
 
-        Settings.AccountServer = AccountServer.Trim();
         Settings.AccountEmail = AccountEmail.Trim();
         Settings.AccountPlan = AccountPlan;
         Settings.AccountTokenBlob = SecretStore.Protect(_accountToken) ?? "";
@@ -384,8 +410,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var query = new List<string>();
         if (!string.IsNullOrWhiteSpace(HostDeviceId))
             query.Add("device_id=" + Uri.EscapeDataString(HostDeviceId.Trim()));
-        if (!string.IsNullOrWhiteSpace(HostRelay))
-            query.Add("relay=" + Uri.EscapeDataString(HostRelay.Trim()));
+        if (!string.IsNullOrWhiteSpace(Relay))
+            query.Add("relay=" + Uri.EscapeDataString(Relay));
         if (!int.TryParse(HostPortText, out var port) || port is < 1 or > 65535)
             port = 47800;
         query.Add("port=" + port.ToString(CultureInfo.InvariantCulture));
@@ -438,7 +464,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 DeviceId = value;
                 break;
             case "relay":
-                Relay = value;
+                MasterAddress = ControlSettings.NormalizeMasterAddress(value);
                 break;
             }
         }
@@ -449,10 +475,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private Task ProbeHostRelayAsync() => ProbeRelayAsync(HostRelay, "共享中继");
-
-    [RelayCommand]
-    private Task ProbeConnectRelayAsync() => ProbeRelayAsync(Relay, "连接中继");
+    private Task ProbeMasterRelayAsync() => ProbeRelayAsync(Relay, "Master");
 
     private async Task ProbeRelayAsync(string target, string label)
     {
@@ -461,12 +484,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var text = target.Trim();
         if (text.Length == 0)
         {
-            RelayProbeText = "请先填写中继地址";
+            RelayProbeText = "请先填写 Master 地址";
             return;
         }
         if (!TryParseEndpoint(text, out var host, out var port))
         {
-            RelayProbeText = "中继地址格式无效";
+            RelayProbeText = "Master 地址格式无效";
             return;
         }
 
@@ -621,23 +644,23 @@ public partial class MainViewModel : ObservableObject, IDisposable
             error = "永久密码需为 4–32 个字符";
             return false;
         }
-        if (HostForceRelay && string.IsNullOrWhiteSpace(HostRelay))
+        if (HostForceRelay && string.IsNullOrWhiteSpace(Relay))
         {
-            error = "强制中继需要填写中继地址";
+            error = "强制中继需要填写 Master 地址";
             return false;
         }
-        if (!string.IsNullOrWhiteSpace(HostRelayKey) && string.IsNullOrWhiteSpace(HostRelay))
+        if (!string.IsNullOrWhiteSpace(MasterKey) && string.IsNullOrWhiteSpace(Relay))
         {
-            error = "填写中继密钥时还需要中继地址";
+            error = "填写中继密钥时还需要 Master 地址";
             return false;
         }
-        if (HostRelay.Any(char.IsWhiteSpace) || HostRelayKey.Any(char.IsWhiteSpace))
+        if (Relay.Any(char.IsWhiteSpace) || MasterKey.Any(char.IsWhiteSpace))
         {
-            error = "中继地址和访问密钥不能包含空格（服务模式按空格分隔参数）";
+            error = "Master 地址和访问密钥不能包含空格（服务模式按空格分隔参数）";
             return false;
         }
-        config = new HostConfig(port, fps, bitrate, HostCodec, HostChroma, monitor, HostAdaptive, HostRelay.Trim(),
-                                HostRelayKey, HostForceRelay, TempPasswordDaily ? 1 : 0);
+        config = new HostConfig(port, fps, bitrate, HostCodec, HostChroma, monitor, HostAdaptive, Relay,
+                                MasterKey.Trim(), HostForceRelay, TempPasswordDaily ? 1 : 0);
         return true;
     }
 
@@ -1350,8 +1373,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Host = host,
             Port = port,
             Password = Password,
-            Relay = Relay.Trim(),
-            RelayKey = RelayKey.Trim(),
+            Relay = Relay,
+            RelayKey = MasterKey.Trim(),
             DeviceId = id,
             ForceRelay = ForceRelay,
             CodecCaps = CodecCaps,
@@ -1611,11 +1634,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!string.IsNullOrEmpty(id))
             DeviceId = id;
         if (!string.IsNullOrEmpty(relay))
-            Relay = relay;
+            MasterAddress = ControlSettings.NormalizeMasterAddress(relay);
+        else if (!string.IsNullOrEmpty(accountServer))
+            MasterAddress = ControlSettings.HostFromAccountUrl(accountServer);
         if (!string.IsNullOrEmpty(relayKey))
-            RelayKey = relayKey;
-        if (!string.IsNullOrEmpty(accountServer))
-            AccountServer = accountServer;
+            MasterKey = relayKey;
         if (!string.IsNullOrEmpty(accountEmail))
             AccountEmail = accountEmail;
         if (!string.IsNullOrEmpty(accountPassword))

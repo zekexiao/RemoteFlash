@@ -93,17 +93,10 @@
           </StackPanel>
           <Expander Header="中继">
             <StackPanel Spacing="12" Margin="0,10,0,0">
-              <StackPanel Spacing="6">
-                <TextBlock Text="中继地址" Classes="section" />
-                <TextBox Text="{Binding Relay}" PlaceholderText="relay.example.com:47800" />
-              </StackPanel>
-              <StackPanel Spacing="6">
-                <TextBlock Text="中继访问密钥" Classes="section" />
-                <TextBox Text="{Binding RelayKey}" PasswordChar="●" />
-              </StackPanel>
+              <TextBlock Text="{Binding RelayDisplay}" Classes="muted" TextWrapping="Wrap" />
               <CheckBox IsChecked="{Binding ForceRelay}" Content="强制走中继" />
               <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Content="测试中继" Command="{Binding ProbeConnectRelayCommand}"
+                <Button Content="测试中继" Command="{Binding ProbeMasterRelayCommand}"
                         IsEnabled="{Binding !RelayProbeBusy}" />
                 <TextBlock Text="{Binding RelayProbeText}" Classes="muted" VerticalAlignment="Center"
                            TextWrapping="Wrap" />
