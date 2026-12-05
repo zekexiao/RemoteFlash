@@ -188,7 +188,7 @@ git push origin main v0.1.1
 
 `bump` 也接受 `major`、`minor` 或显式版本号；项目目前不稳定，常规发布只递增补丁位，功能和协议稳定后再启用次版本号。`bump` 可以重复执行：如果某个文件被手工改花，用当前版本再跑一次即可修复。版本号只接受 `MAJOR.MINOR.PATCH`，预发布版本通过滚动 `alpha` 发布，不单独打标签。
 
-[release 工作流](.github/workflows/release.yml)在标签推送后先校验 CMake、Inno Setup 和 Android 的版本号与标签一致，再用同一份代码构建 Windows 安装包（`remoteflash-0.2.0-setup.exe`）和 arm64 APK（`remoteflash-0.2.0-arm64.apk`），创建 GitHub Release 并附上 SHA-256；中继镜像工作流同时发布对应版本镜像。
+[release 工作流](.github/workflows/release.yml)在标签推送后先校验 CMake、Inno Setup 和 Android 的版本号与标签一致，再用同一份代码构建 Windows 安装包（`remoteflash-0.2.0-setup.exe`）和 arm64 APK（`remoteflash-0.2.0-arm64.apk`），创建 GitHub Release 并附上 SHA-256；中继镜像工作流同时发布对应版本镜像。配置仓库的 Android 签名 secrets 后，滚动 alpha 和正式 APK 共用同一把 keystore 签名；正式构建缺少签名材料会直接失败，配置方法见 [avalonia/README.md](avalonia/README.md#android-发布签名)。
 
 ## 文档
 

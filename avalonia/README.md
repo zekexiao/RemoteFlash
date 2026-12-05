@@ -88,6 +88,54 @@ Android 依赖根目录 `vcpkg_installed/arm64-android` 下的 libsodium/libuv�
 
 最低支持 Android 9.0（API 28）：vcpkg 的 `arm64-android` triplet 按 API 28 构建依赖（libsodium 的 `getrandom`、libuv 的 `pthread_getname_np`），原生库必须用同一 `ANDROID_PLATFORM` 链接，`SupportedOSPlatformVersion` 也随之是 28，否则链接会报 undefined symbol。
 
+## Android 发布签名
+
+`.NET Android` 默认用 debug 密钥签名；它只适合本机调试，不能用于分发，不同 CI 机器上还可能生成不同密钥，导致无法覆盖升级。正式 APK 由 CI 用仓库 secrets 里的固定 keystore 签名。
+
+keystore 只需生成一次，生成后务必备份（丢失后无法给已安装用户推送同签名的更新）：
+
+```bash
+keytool -genkeypair -v -keystore remoteflash.keystore \
+  -alias remoteflash -keyalg RSA -keysize 4096 -validity 10000 \
+  -dname "CN=RemoteFlash"
+base64 -w0 remoteflash.keystore > remoteflash.keystore.b64
+```
+
+Windows 上可以这样转成单行 base64：
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes('remoteflash.keystore')) |
+  Set-Content -NoNewline remoteflash.keystore.b64
+```
+
+在仓库的 Settings → Secrets and variables → Actions 中配置：
+
+| Secret | 内容 |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | keystore 文件的单行 base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | `keytool -alias`，例如 `remoteflash` |
+| `ANDROID_KEY_PASSWORD` | 私钥密码，通常与 keystore 密码相同 |
+| `ANDROID_CERT_SHA256`（可选）| 发布证书的 SHA-256，设置后签名校验步骤会比对 |
+
+`ANDROID_CERT_SHA256` 可留空；要固定证书时，从一次签名构建的 `apksigner verify --print-certs` 输出中取 `Signer #1 certificate SHA-256 digest`。
+
+本地签名构建时把密码经环境变量传入，避免出现在命令行和日志里：
+
+```bash
+export ANDROID_KEYSTORE_PASSWORD=... ANDROID_KEY_PASSWORD=...
+dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
+  -c Release -f net10.0-android36.0 -p:AndroidPackageFormat=apk \
+  -p:AndroidKeyStore=true \
+  -p:AndroidSigningKeyStore="$PWD/remoteflash.keystore" \
+  -p:AndroidSigningKeyAlias=remoteflash \
+  -p:AndroidSigningStorePass=env:ANDROID_KEYSTORE_PASSWORD \
+  -p:AndroidSigningKeyPass=env:ANDROID_KEY_PASSWORD \
+  -o build/android-apk
+```
+
+CI 在 `main` 推送、手动触发和 release 构建中使用这些 secrets；`pull_request` 构建不读取 secret，继续用 debug 签名。带 `version` 的 release 构建缺少 secrets 会直接失败，签名校验步骤也会拒绝 debug 证书。滚动 alpha 与正式版共用同一把密钥，配置签名后需要先卸载旧的 debug 安装包才能覆盖升级。
+
 ## 已验证与未验证
 
 已验证（Windows 本机环回）：
@@ -147,7 +195,7 @@ dotnet run --project avalonia/src/RemoteFlash.Desktop
 - 主机侧账号设备注册：控制中心登录后给本机共享领取设备证书并写入 `account.cert`。
 - 中继探测和分享链接/二维码。
 - 主机到控制端的文件下载、续传和远端目录浏览。
-- 安装包/CI 的 Android 产出需要首次真机/流水线验证；正式发布签名尚未配置。
+- 安装包/CI 的 Android 产出需要首次真机/流水线验证；签名 APK 的安装和覆盖同签名旧版本尚未在真机核对。
 
 已补齐：账号登录/注册、设备列表、票据申请与刷新、吊销断连；Android/桌面密码缓存；Android 软键盘/全键盘/快捷键、远端光标、宽高比约束、沉浸式全屏、画质预设和文件上传。Windows 上 Avalonia 叠加层位于原生视频子窗口之下，远端光标仍需在原生渲染器里补画。
 

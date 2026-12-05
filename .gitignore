@@ -21,6 +21,11 @@ remoteflash_master.state
 avalonia/src/RemoteFlash.Android/lib/
 *.iml
 
+# Android signing material (see avalonia/README.md); keep it out of the repo.
+*.keystore
+*.keystore.b64
+*.jks
+
 hostout.txt
 hosterr.txt
 cliout.txt

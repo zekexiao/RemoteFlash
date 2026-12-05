@@ -48,6 +48,10 @@ jobs:
     uses: ./.github/workflows/build-android.yml
     with:
       version: ${{ needs.verify.outputs.version }}
+    # Reusable workflows do not get repository secrets implicitly. The Android
+    # job needs the keystore secrets to sign the release APK; it fails the build
+    # instead of publishing a debug-signed APK when they are missing.
+    secrets: inherit
 
   publish:
     needs: [verify, windows, android]

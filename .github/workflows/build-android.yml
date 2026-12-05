@@ -12,6 +12,19 @@ on:
         description: Release version x.y.z; empty produces an alpha build
         type: string
         default: ''
+    # Optional so forks and secret-less repositories can still build, but a
+    # release build refuses to produce a debug-signed APK.
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+      ANDROID_CERT_SHA256:
+        required: false
 
 permissions:
   contents: write
@@ -26,6 +39,10 @@ jobs:
     env:
       ANDROID_NDK_VERSION: 28.2.13676358
       VERSION: ${{ inputs.version }}
+      # Pull requests never see the release keystore, even when they come from
+      # a branch in this repository. Everything else signs when the secrets are
+      # present, so the rolling alpha and stable releases share one identity.
+      ANDROID_SIGNING_CONFIGURED: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_BASE64 != '' && 'yes' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -129,14 +146,106 @@ jobs:
           mkdir -p avalonia/src/RemoteFlash.Android/lib/arm64-v8a
           cp build/android-native/libremoteflash_ffi.so avalonia/src/RemoteFlash.Android/lib/arm64-v8a/
 
-      - name: Publish Avalonia APK
+      # Materialize the release keystore only after the native build, so the
+      # secret exists on disk for as short a window as possible. Without the
+      # secrets the build keeps the SDK's debug signing (fine for PRs).
+      - name: Decode release keystore
+        if: env.ANDROID_SIGNING_CONFIGURED == 'yes'
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
+          dir="$RUNNER_TEMP/android-signing"
+          mkdir -p "$dir"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$dir/release.keystore"
+          if [ ! -s "$dir/release.keystore" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 did not decode to a keystore" >&2
+            exit 1
+          fi
+          chmod 600 "$dir/release.keystore"
+          echo "ANDROID_KEYSTORE_FILE=$dir/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Publish Avalonia APK
+        shell: bash
+        env:
+          # env: keeps the passwords out of the process list and build logs;
+          # .NET Android resolves them from the environment of apksigner.
+          # Only populate them when this run is allowed to use the keystore.
+          ANDROID_KEYSTORE_PASSWORD: ${{ env.ANDROID_SIGNING_CONFIGURED == 'yes' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ env.ANDROID_SIGNING_CONFIGURED == 'yes' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ env.ANDROID_SIGNING_CONFIGURED == 'yes' && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          signing=()
+          if [ -n "${ANDROID_KEYSTORE_FILE:-}" ]; then
+            : "${ANDROID_KEY_ALIAS:?ANDROID_KEY_ALIAS is required when the release keystore is configured}"
+            : "${ANDROID_KEYSTORE_PASSWORD:?ANDROID_KEYSTORE_PASSWORD is required when the release keystore is configured}"
+            : "${ANDROID_KEY_PASSWORD:?ANDROID_KEY_PASSWORD is required when the release keystore is configured}"
+            signing+=(
+              -p:AndroidKeyStore=true
+              -p:AndroidSigningKeyStore="$ANDROID_KEYSTORE_FILE"
+              -p:AndroidSigningKeyAlias="$ANDROID_KEY_ALIAS"
+              -p:AndroidSigningStorePass=env:ANDROID_KEYSTORE_PASSWORD
+              -p:AndroidSigningKeyPass=env:ANDROID_KEY_PASSWORD
+            )
+          elif [ -n "$VERSION" ]; then
+            echo "release builds need ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD" >&2
+            exit 1
+          fi
           dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
             -c Release -f net10.0-android36.0 \
             -p:AndroidPackageFormat=apk \
+            "${signing[@]}" \
             -o build/android-apk
+
+      # Catch a silently debug-signed release before it is uploaded. When the
+      # optional pin is set it also proves the certificate did not change.
+      - name: Verify APK signature
+        shell: bash
+        env:
+          ANDROID_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          apksigner=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name 'apksigner' -type f | sort -V | tail -n 1)
+          if [ -z "$apksigner" ]; then
+            echo "apksigner not found in the Android SDK" >&2
+            exit 1
+          fi
+          # publish can leave the unsigned intermediate next to the signed APK,
+          # so prefer the -Signed file and only accept one apksigner can read.
+          candidates=()
+          while IFS= read -r f; do candidates+=("$f"); done < <(find build/android-apk -name '*-Signed.apk' -type f)
+          while IFS= read -r f; do candidates+=("$f"); done < <(find build/android-apk -name '*.apk' -type f)
+          apk=""
+          for candidate in "${candidates[@]}"; do
+            if "$apksigner" verify "$candidate" >/dev/null 2>&1; then
+              apk="$candidate"
+              break
+            fi
+          done
+          if [ -z "$apk" ]; then
+            echo "no signed APK was produced" >&2
+            find build/android-apk -maxdepth 2 -type f >&2 || true
+            exit 1
+          fi
+          echo "APK_PATH=$apk" >> "$GITHUB_ENV"
+          "$apksigner" verify --print-certs "$apk"
+          digest=$("$apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr 'A-F' 'a-f')
+          pin=$(printf '%s' "${ANDROID_CERT_SHA256:-}" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
+          if [ -n "${ANDROID_KEYSTORE_FILE:-}" ]; then
+            if "$apksigner" verify --print-certs "$apk" | grep -q 'CN=Android Debug'; then
+              echo "release build was signed with the debug key" >&2
+              exit 1
+            fi
+            if [ -n "$pin" ] && [ "$digest" != "$pin" ]; then
+              echo "APK certificate $digest does not match ANDROID_CERT_SHA256" >&2
+              exit 1
+            fi
+            echo "Signed with the release key (SHA-256: $digest)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Debug-signed APK: release keystore secrets are not configured" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Package APK
         shell: bash
@@ -150,8 +259,8 @@ jobs:
             out="remoteflash-alpha-${hash}.apk"
             artifact="remoteflash-alpha-android"
           fi
-          apk=$(find build/android-apk -name '*.apk' -type f | head -n 1)
-          if [ -z "$apk" ] || [ ! -f "$apk" ]; then
+          apk="${APK_PATH:?Verify APK signature did not export APK_PATH}"
+          if [ ! -f "$apk" ]; then
             echo "APK was not produced" >&2
             find build/android-apk -maxdepth 2 -type f >&2 || true
             exit 1
