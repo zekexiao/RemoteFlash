@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-android36.0</TargetFramework>
+    <TargetFramework>net11.0-android37.0</TargetFramework>
     <!-- Matches the API level of the native FFI library and of vcpkg's
          arm64-android dependencies (see avalonia/README.md). -->
     <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
@@ -12,7 +12,7 @@
     <ApplicationDisplayVersion>0.1.1</ApplicationDisplayVersion>
     <!-- The only shipped native library is arm64. Override with
          -p:RuntimeIdentifier=android-x64 for an emulator build; do not pass
-         RuntimeIdentifiers as a global property, it breaks the net10.0
+         RuntimeIdentifiers as a global property, it breaks the net11.0
          project references. -->
     <RuntimeIdentifiers Condition="'$(RuntimeIdentifiers)' == ''">android-arm64</RuntimeIdentifiers>
     <AndroidPackageFormat>apk</AndroidPackageFormat>

@@ -4,9 +4,9 @@ RemoteFlash 可从 Windows 或 Android 控制 Windows 电脑。局域网可通�
 
 ## 架构与平台
 
-- **Windows / Android 控制中心**（`avalonia/`）是统一的 Avalonia 12 + .NET 10 客户端：桌面端管理共享、设备、设置和会话，Android 端共用同一套 C# UI。会话在控制中心窗口内打开，共享主机在断开后继续运行。
+- **Windows / Android 控制中心**（`avalonia/`）是统一的 Avalonia 12 + .NET 11 客户端：桌面端管理共享、设备、设置和会话，Android 端共用同一套 C# UI。会话在控制中心窗口内打开，共享主机在断开后继续运行。
 - **Windows 共享主机**（`host/`）使用 DXGI 采集，使用 AMF 或 NVENC 编码 HEVC/H.264。Windows 控制端使用 D3D11VA 解码，Android 控制端使用 MediaCodec 解码。构建和运行见 [avalonia/README.md](avalonia/README.md)。
-- **中继**由 `remoteflash_master`（.NET 10，`relay/master/`）负责发现、注册、配对和管理控制台，`remoteflash_forwarder`（C++，`relay/forwarder/`）转发会话流量。可以部署多个转发服务，master 在可用转发服务之间轮询分配新配对。Windows 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
+- **中继**由 `remoteflash_master`（.NET 11，`relay/master/`）负责发现、注册、配对和管理控制台，`remoteflash_forwarder`（C++，`relay/forwarder/`）转发会话流量。可以部署多个转发服务，master 在可用转发服务之间轮询分配新配对。Windows 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
 - **账号控制面**（可选）随 master 一起运行，提供账号、设备证书、设备列表、共享和会话票据。master 在转发路径上只离线验证 ed25519 签名；只想要账号认证、不需要账号管理的部署也可以用 `--account-pubkey` 验证外部签发的票据，自建单用户部署则可以只用中继访问密钥。
 
 ## 部署中继
@@ -106,7 +106,7 @@ docker compose -f docker-compose.release.yml up -d
 
 ## 构建 Windows 端
 
-准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.24 或更新版本、Ninja、Git、已初始化的 vcpkg 和 .NET 10 SDK。不再需要 Qt/Flutter 工具链。从仓库根目录执行，将示例 vcpkg 路径换成实际路径。
+准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.24 或更新版本、Ninja、Git、已初始化的 vcpkg 和 .NET 11 SDK。不再需要 Qt/Flutter 工具链。从仓库根目录执行，将示例 vcpkg 路径换成实际路径。
 
 ```powershell
 $env:VCPKG_ROOT = 'C:\vcpkg'

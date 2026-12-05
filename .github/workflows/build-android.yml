@@ -50,12 +50,13 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          # .NET 11 for Android requires JDK 21.
+          java-version: '21'
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Install Android SDK components
         shell: bash
@@ -76,7 +77,7 @@ jobs:
             exit 1
           fi
           yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
-          "$sdkmanager" "platforms;android-36" "ndk;${ANDROID_NDK_VERSION}"
+          "$sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;${ANDROID_NDK_VERSION}"
 
       - name: Install .NET Android workload
         run: dotnet workload install android
@@ -194,7 +195,7 @@ jobs:
             exit 1
           fi
           dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
-            -c Release -f net10.0-android36.0 \
+            -c Release -f net11.0-android37.0 \
             -p:AndroidPackageFormat=apk \
             "${signing[@]}" \
             -o build/android-apk

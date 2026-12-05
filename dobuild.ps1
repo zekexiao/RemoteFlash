@@ -184,7 +184,7 @@ try {
         exit 0
     }
     if (-not $script:dotnet) {
-        throw 'dotnet not found; install the .NET 10 SDK or pass -SkipAvalonia'
+        throw 'dotnet not found; install the .NET 11 SDK or pass -SkipAvalonia'
     }
 
     Write-Host 'Publishing the Avalonia desktop client...'

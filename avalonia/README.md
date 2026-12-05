@@ -1,6 +1,6 @@
 # Avalonia 客户端
 
-Windows 和 Android 控制端统一使用 Avalonia 12 + .NET 10，共享同一套 C# UI，复用仓库的 C++ 会话层（`core/` + `session/`）。旧 Qt/Flutter 客户端已移除，桌面端入口是 `remoteflash.exe`。
+Windows 和 Android 控制端统一使用 Avalonia 12 + .NET 11，共享同一套 C# UI，复用仓库的 C++ 会话层（`core/` + `session/`）。旧 Qt/Flutter 客户端已移除，桌面端入口是 `remoteflash.exe`。
 
 ## 目录
 
@@ -62,7 +62,7 @@ dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
 
 `app` 目录不依赖 CMake 的 `bin`，可以直接运行。仓库根目录的 `dobuild.ps1` 会在 CTest 之后执行同样的发布步骤，只改 C++ 时可加 `-SkipAvalonia`；安装包由 `tools/installer/build_installer.ps1` 从 `app` 和 `bin/remoteflash_service.exe` 组装干净的 `stage` 后生成。
 
-需要 .NET 10 SDK（Avalonia 12 的 `net10.0` 资产）和 Windows x64/arm64。桌面端使用 D3D11；没有可用 GPU 时自动回退 WARP。
+需要 .NET 11 SDK（Avalonia 12 的 `net11.0` 资产）和 Windows x64/arm64。桌面端使用 D3D11；没有可用 GPU 时自动回退 WARP。
 
 ## 构建 Android
 
@@ -76,11 +76,11 @@ cmake --build build/android-native
 mkdir -p avalonia/src/RemoteFlash.Android/lib/arm64-v8a
 cp build/android-native/libremoteflash_ffi.so avalonia/src/RemoteFlash.Android/lib/arm64-v8a/
 dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
-  -c Release -f net10.0-android36.0 -p:AndroidPackageFormat=apk \
+  -c Release -f net11.0-android37.0 -p:AndroidPackageFormat=apk \
   -o build/android-apk
 ```
 
-项目默认 `RuntimeIdentifiers=android-arm64`（.NET 6 以后 `AndroidSupportedAbis` 已不再支持）；不要把它作为 `-p:` 全局属性传给 `publish`，那会传播到 `net10.0` 的 `RemoteFlash.App`/`RemoteFlash.Native` 项目并触发 `MSB3030`。要构建 x86_64 模拟器包，先把对应的 `libremoteflash_ffi.so` 放进 `lib/x86_64/`，再用 `-p:RuntimeIdentifier=android-x64` 覆盖。
+项目默认 `RuntimeIdentifiers=android-arm64`（.NET 6 以后 `AndroidSupportedAbis` 已不再支持）；不要把它作为 `-p:` 全局属性传给 `publish`，那会传播到 `net11.0` 的 `RemoteFlash.App`/`RemoteFlash.Native` 项目并触发 `MSB3030`。要构建 x86_64 模拟器包，先把对应的 `libremoteflash_ffi.so` 放进 `lib/x86_64/`，再用 `-p:RuntimeIdentifier=android-x64` 覆盖。
 
 APK 的 `ApplicationVersion`（versionCode）和 `ApplicationDisplayVersion` 由 `tools/version.py` 随发布版本同步。
 
@@ -125,7 +125,7 @@ Windows 上可以这样转成单行 base64：
 ```bash
 export ANDROID_KEYSTORE_PASSWORD=... ANDROID_KEY_PASSWORD=...
 dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
-  -c Release -f net10.0-android36.0 -p:AndroidPackageFormat=apk \
+  -c Release -f net11.0-android37.0 -p:AndroidPackageFormat=apk \
   -p:AndroidKeyStore=true \
   -p:AndroidSigningKeyStore="$PWD/remoteflash.keystore" \
   -p:AndroidSigningKeyAlias=remoteflash \
