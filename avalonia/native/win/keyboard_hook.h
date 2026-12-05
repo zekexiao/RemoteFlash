@@ -10,8 +10,8 @@ struct KeyboardHookImpl;
 }  // namespace remoteflash
 
 // Captures physical keyboard input on its own thread while the session view
-// owns the keyboard. The low-level callback never touches Qt state or the GUI
-// thread, so a busy renderer cannot delay system input. Mapped keys are queued
+// owns the keyboard. The low-level callback never touches Avalonia state or the
+// GUI thread, so a busy renderer cannot delay system input. Mapped keys are queued
 // on the session from the hook thread; injected events are left to Windows so
 // same-desktop loopback does not echo the host's own input.
 class KeyboardHook {
@@ -31,8 +31,9 @@ public:
     // releases anything it still holds on the host.
     void setEnabled(bool enabled);
 
-    // True while the hook is installed. Keys that still reach Qt during that
-    // time are injected (host paste, loopback) and must not be forwarded again.
+    // True while the hook is installed. Keys that still reach Avalonia during
+    // that time are injected (host paste, loopback) and must not be forwarded
+    // again.
     bool active() const;
 
 private:

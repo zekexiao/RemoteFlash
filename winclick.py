@@ -1,6 +1,6 @@
 """PostMessage-driven input injection for the remoteflash control center.
 
-SendInput/mouse_event never reach Qt windows in this environment, but
+SendInput/mouse_event never reach the control-center window in this environment, but
 PostMessage with WM_LBUTTONDOWN/UP and WM_CHAR does - verified working.
 Coordinates are PHYSICAL pixels in the window's client area (the process is
 made DPI-aware first so Win32 reports true geometry).

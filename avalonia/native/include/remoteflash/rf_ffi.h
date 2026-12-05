@@ -1,8 +1,8 @@
-// C ABI shared by the Qt/Flutter clients and the Avalonia client.
+// C ABI shared by the Avalonia Windows and Android heads.
 //
-// The session layer is plain C++ (core/ + session/); every UI stack reaches it
+// The session layer is plain C++ (core/ + session/); both heads reach it
 // through these functions. The Android build exposes them from
-// libremoteflash_jni.so, the Windows build from remoteflash_ffi.dll. Keep both
+// libremoteflash_ffi.so, the Windows build from remoteflash_ffi.dll. Keep both
 // implementations in sync: the Avalonia binding (RemoteFlash.Native) is
 // compiled once and loads whichever library the platform provides.
 //

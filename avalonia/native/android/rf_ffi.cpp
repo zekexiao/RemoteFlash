@@ -1,8 +1,8 @@
-// C ABI for dart:ffi - everything the Flutter UI drives except surface
-// passing (which must cross JNI because a Surface jobject cannot travel
-// through ffi).
+// Android implementation of the shared rf_* C ABI. Everything the managed
+// Avalonia UI drives goes through these functions; the video Surface arrives
+// over JNI because a Java jobject cannot cross a plain C ABI.
 //
-// Memory rule: strings returned by rf_* are malloc'ed; Dart must release
+// Memory rule: strings returned by rf_* are malloc'ed; the caller must release
 // them with rf_free_string.
 
 #include <jni.h>
@@ -247,8 +247,9 @@ __attribute__((visibility("default"))) char* rf_fetch_clipboard(void* h) {
         return nullptr;
     const std::string text =
         update->mode == static_cast<uint8_t>(remoteflash::ClipMode::Clear) ? std::string() : update->utf8;
-    // Dart writes the returned text into the phone clipboard; report Applied
-    // after handing it over (the platform write itself is not observable here).
+    // The Avalonia Android head writes the returned text into the phone
+    // clipboard; report Applied after handing it over (the platform write
+    // itself is not observable here).
     s->client.reportClipboardResult(update->clock, remoteflash::ClipStatus::Applied);
     char* out = static_cast<char*>(std::malloc(text.size() + 1));
     if (out)

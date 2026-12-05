@@ -116,8 +116,8 @@ int wmain(int argc, wchar_t** argv) {
     wc.lpszClassName = L"remoteflash_video_sim";
     RegisterClassExW(&wc);
 
-    HWND hwnd = CreateWindowExW(WS_EX_TOPMOST, L"remoteflash_video_sim", L"remoteflash video sim", WS_POPUP | WS_VISIBLE,
-                                0, 0, width, height, nullptr, nullptr, wc.hInstance, nullptr);
+    HWND hwnd = CreateWindowExW(WS_EX_TOPMOST, L"remoteflash_video_sim", L"remoteflash video sim",
+                                WS_POPUP | WS_VISIBLE, 0, 0, width, height, nullptr, nullptr, wc.hInstance, nullptr);
     if (!hwnd) {
         std::printf("CreateWindow failed\n");
         return 1;
@@ -239,7 +239,8 @@ int wmain(int argc, wchar_t** argv) {
         }
         const auto now = std::chrono::steady_clock::now();
         const float t = std::chrono::duration<float>(now - start).count();
-        if (t >= seconds) break;
+        if (t >= seconds)
+            break;
         elapsed = t;
 
         D3D11_MAPPED_SUBRESOURCE mapped{};

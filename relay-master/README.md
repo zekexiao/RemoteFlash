@@ -26,7 +26,8 @@ dotnet publish relay-master\RemoteflashMaster.csproj -c Release -o .\out
 ```
 
 CMake 构建（`cmake --build --preset win-release`）会调用 `dotnet publish`，把
-`remoteflash_master` 及其依赖发布到 `build/win-release/bin`，与 forwarder 放在一起。
+`remoteflash_master` 及其依赖发布到 `build/win-release/bin/master`，与自包含 Avalonia
+客户端和 forwarder 的运行时分开。
 
 | 参数 | 说明 |
 |---|---|

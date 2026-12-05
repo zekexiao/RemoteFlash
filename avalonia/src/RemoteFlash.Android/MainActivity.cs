@@ -46,8 +46,8 @@ public class MainActivity : AvaloniaMainActivity
         base.OnDestroy();
     }
 
-    // Same policy as the Flutter client: prefer codecs that have a hardware
-    // implementation, and tell the host nothing when none is identified.
+    // Prefer codecs that have a hardware implementation, and tell the host
+    // nothing when none is identified.
     private static int QueryCodecCaps()
     {
         var any = 0;

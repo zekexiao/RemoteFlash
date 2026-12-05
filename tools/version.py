@@ -2,8 +2,9 @@
 """Release version helpers.
 
 The root CMakeLists.txt is the single source of truth. `bump` writes a new
-version into the Inno Setup script, and `check` refuses a tag that disagrees
-with it. The release workflow runs `check` before building anything.
+version into the Inno Setup script and the Android head, and `check` refuses a
+tag that disagrees with it. The release workflow runs `check` before building
+anything.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CMAKE = ROOT / "CMakeLists.txt"
 ISS = ROOT / "packaging" / "windows" / "remoteflash.iss"
+ANDROID = ROOT / "avalonia" / "src" / "RemoteFlash.Android" / "RemoteFlash.Android.csproj"
 
 VERSION = r"\d+\.\d+\.\d+"
 CMAKE_RE = re.compile(rf"^(project\(remoteflash VERSION )({VERSION})", re.MULTILINE)
@@ -23,7 +25,21 @@ ISS_DEFAULT_RE = re.compile(rf'(#define AppVersion ")({VERSION})(")')
 # The installer must derive its numeric file version from AppVersion rather
 # than hardcoding one, so this line is checked structurally, not bumped.
 ISS_INFO_RE = re.compile(r"^VersionInfoVersion=\{#[A-Za-z]+\}\.\d+[ \t]*\r?$", re.MULTILINE)
+ANDROID_VERSION_RE = re.compile(r"(<ApplicationVersion>)(\d+)(</ApplicationVersion>)")
+ANDROID_DISPLAY_RE = re.compile(r"(<ApplicationDisplayVersion>)([^<]*)(</ApplicationDisplayVersion>)")
 TAG_RE = re.compile(rf"^v({VERSION})$")
+
+
+def android_version_code(version: str) -> int:
+    """Map x.y.z to a monotonic Android versionCode.
+
+    Version names here are tiny, so major * 10000 + minor * 100 + patch is
+    easy to read in the manifest while leaving room for 99 minor/patch steps.
+    """
+    major, minor, patch = (int(field) for field in version.split("."))
+    if minor > 99 or patch > 99:
+        raise SystemExit(f"error: version {version} cannot be encoded as an Android versionCode")
+    return major * 10000 + minor * 100 + patch
 
 
 def _read(path: Path) -> str:
@@ -66,6 +82,25 @@ def _check_tag(tag: str) -> list[str]:
     if not info:
         problems.append("remoteflash.iss must derive VersionInfoVersion from {#AppVersion}")
 
+    android = _read(ANDROID)
+    display = ANDROID_DISPLAY_RE.search(android)
+    if not display:
+        problems.append("RemoteFlash.Android.csproj has no ApplicationDisplayVersion")
+    elif display.group(2) != expected:
+        problems.append(
+            f"RemoteFlash.Android.csproj ApplicationDisplayVersion says {display.group(2)}, CMakeLists.txt says {expected}"
+        )
+
+    code = ANDROID_VERSION_RE.search(android)
+    if not code:
+        problems.append("RemoteFlash.Android.csproj has no ApplicationVersion")
+    else:
+        expected_code = android_version_code(expected)
+        if int(code.group(2)) != expected_code:
+            problems.append(
+                f"RemoteFlash.Android.csproj ApplicationVersion is {code.group(2)}, expected {expected_code} for {expected}"
+            )
+
     return problems
 
 
@@ -86,6 +121,8 @@ def _bump(version: str) -> list[str]:
     for path, pattern, rebuild in (
         (CMAKE, CMAKE_RE, lambda m: m.group(1) + version),
         (ISS, ISS_DEFAULT_RE, lambda m: m.group(1) + version + m.group(3)),
+        (ANDROID, ANDROID_DISPLAY_RE, lambda m: m.group(1) + version + m.group(3)),
+        (ANDROID, ANDROID_VERSION_RE, lambda m: m.group(1) + str(android_version_code(version)) + m.group(3)),
     ):
         text = _read(path)
         updated, count = pattern.subn(rebuild, text, count=1)

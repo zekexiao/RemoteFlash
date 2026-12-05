@@ -20,7 +20,7 @@ Qt 控制中心/会话窗口和 Flutter Android 客户端已删除，`avalonia/`
 - [x] 自建中继访问密钥。master 的 `--access-key` 校验 `Register`/`LookupId` 的 HMAC，主机和控制端通过 `--relay-key` 发送；未配置时保持开放。master 持久化设备 ID 与主机身份公钥的绑定，换钥匙会返回 `IdMismatch`。
 - [x] relay token MAC。master 的 `--token-secret`（与 forwarder 的 `--master-secret` 相同）给配对 token 加 HMAC，forwarder 拒绝无 MAC 的 `Bind`，降低随机 token 刷表。
 - [x] 账号控制面 MVP。`relay-master/AccountService.cs` 随 master 提供注册/登录、设备注册码、设备证书、设备列表、共享和会话票据；`--account-dir` 同时启用账号管理和账号认证，也可用 `--account-pubkey` 或 `--account-pubkey-file` 只验证外部签发的票据。Windows 控制中心可登录和注册本机共享，Android 可登录并按设备 ID 申请票据。
-- [x] master 改为 .NET。`relay-master/` 兼容 TFR3、UDP/TCP、访问密钥、账号证书/票据、token MAC 和状态文件；CMake 用 `dotnet publish` 输出到统一 bin 目录，Docker 镜像拆分 .NET master 与 C++ forwarder 构建阶段。原 Go 服务已移除。
+- [x] master 改为 .NET。`relay-master/` 兼容 TFR3、UDP/TCP、访问密钥、账号证书/票据、token MAC 和状态文件；CMake 用 `dotnet publish` 输出到 `bin/master`，Docker 镜像拆分 .NET master 与 C++ forwarder 构建阶段。原 Go 服务已移除。
 - [x] master 管理控制台。`--admin-addr`/`--admin-key` 提供内嵌页面，显示主机/转发服务/配对和 ID 绑定，支持解除绑定；账号页直接调用内置账号控制面的 `/v1/admin/*`，可改套餐、停用账号和删除设备。
 - [x] 控制台审计和失败登录告警。master 记录登录成功/失败、登录封禁、注册和管理员操作，控制台「审计」页读取 `/api/audit`，关键事件写入进程日志；登录失败按邮箱和来源地址在 master 内限速，封禁返回 `429` 和 `Retry-After`。
 - [ ] 控制台指标和实时刷新。在线主机数已有，仍缺少账号/设备增长、带宽和失败登录趋势指标，以及 WebSocket 实时推送；审计和状态目前仍是 5 秒轮询。
@@ -104,7 +104,7 @@ Qt 控制中心/会话窗口和 Flutter Android 客户端已删除，`avalonia/`
 
 ### Android
 
-- [x] Android 设备记录。`device_store.dart` 对齐 Windows 的 `DeviceModel`：key 为 `id:`/`ip:` 加目标，保存名称、分组、备注、Keystore 加密密码、连接时间与时长；主页「最近连接」来自同一列表并可用「添加」提升为设备，设备页只列 managed 设备，支持搜索、分组筛选/重命名/删除、编辑与删除。旧的 `recent_connections` 在首次启动时迁入，之后由 `devices` 文档统一保存。
+- [x] 设备与最近连接记录。Avalonia 共享的 `ManagedDevice`/`RecentConnection` 保存到 `control.json`，Windows 与 Android 共用；密码不写入该文件。
 - [ ] 为 CI 配置正式发布签名，验证签名后的 ARM64 APK 可安装并能覆盖同签名的旧版本。
-- [ ] 评估从 `createSurfaceTexture` 迁移到 `createSurfaceProducer`，在真机上对比解码显示延迟，验证旋转及前后台切换。
+- [ ] 在真机上评估 MediaCodec 输出到 `SurfaceView` 的呈现延迟，对比不同的 Surface 投放方式，验证旋转及前后台切换。
 - [ ] 在 Android 会话界面接入主机光标形状，验证远端光标与本地触控板指示的位置和显示时机。

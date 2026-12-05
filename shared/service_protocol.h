@@ -6,14 +6,14 @@
 #include <vector>
 
 // Contract between remoteflash_service.exe (SYSTEM) and the control center.
-// Deliberately plain C++ with no Qt and no Windows headers so the service, the
-// Qt control center and any future client can share it.
+// Deliberately plain C++ with no UI toolkit and no Windows headers so the
+// service, the Avalonia control center and the portable host can share it.
 //
 // Transport: one byte-mode named-pipe connection per control center instance.
 // Both directions are line based UTF-8 ending in '\n'.
 //
 // The portable control center (no service installed) speaks this same protocol
-// to an in-process broker that owns a QProcess child, so this header is the
+// to an in-process broker that owns a child host process, so this header is the
 // single host-control contract for both modes.
 //
 // client -> service:

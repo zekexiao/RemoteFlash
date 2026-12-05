@@ -12,7 +12,7 @@
 // unit tests: authorization snapshots (caps/allow/revision), the ordered
 // InputOp pipeline with its auth gating, the host's single-activation slot,
 // and the clipboard logical clock. All of it is pure logic - no sockets, no
-// Qt - so "what does this peer allow right now" has exactly one answer
+// UI - so "what does this peer allow right now" has exactly one answer
 // everywhere.
 namespace remoteflash {
 

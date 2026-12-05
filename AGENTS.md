@@ -13,6 +13,7 @@ remoteflash 是远程桌面项目。Windows 主机使用 C++20；Windows 和 And
 | `host/`、`platform/windows/` | `remoteflash_host.exe`。主机编排在 `host/`，DXGI 采集、D3D11 转换和 FFmpeg 编码适配在 `platform/windows/`。网络线程声明在 `host_network_impl.h`。 |
 | `session/`、`core/` | `session/` 是 Windows 与 Android 共用的控制端会话层。`core/` 提供线格式、密码学、可靠重组、授权状态和 libuv 传输，无 UI 依赖；主机与控制端共用 `net_path.h`（路径传输与记录发送）和 `handshake.h`（KeyReply 签名/校验）。 |
 | `service/` | 可选 Windows 系统服务 `remoteflash_service.exe`，管理当前控制台会话里的共享主机。 |
+| `shared/` | 主机与服务共用的无 UI 头文件：命名管道控制协议 `service_protocol.h` 和状态目录解析 `state_dir.h`。 |
 | `relay/` | `remoteflash_forwarder`（C++）负责转发，`common.*` 提供共用 libuv 基础设施。 |
 | `relay-master/` | `remoteflash_master`（.NET 10）负责注册、查找、配对、管理控制台和可选的账号控制面（`AccountService.cs`）；`Store.cs` 用一个 SQLite 文件保存设备 ID 绑定、账号数据和审计。 |
 | `tests/` | CTest 核心测试和独立的 TCP 中继环回测试。 |
@@ -57,7 +58,7 @@ Windows 视频由 `D3D11VideoRenderer` 创建独立设备和交换链，采样 F
 
 ## 构建和验证
 
-Windows 首次配置和部署步骤维护在 [README.md](README.md)。[dobuild.ps1](dobuild.ps1) 构建已有的 `win-release` 目录并运行 CTest，日志写到 `build_log.txt`；构建输出被运行中的进程锁定时，它会先关闭当前用户的 `remoteflash*` 进程，仅当服务二进制仍被锁定时才以 `-IncludeService` 通过 UAC 停止已安装的 `remoteflash` 服务（服务以 LocalSystem 运行）。主机/服务/FFI 由 CMake 构建；Avalonia 由 .NET 10 SDK 构建（`dotnet publish avalonia/src/RemoteFlash.Desktop -c Release`）。master 由 .NET 10 构建（`relay-master/`，CMake 调用 `dotnet publish`）。只构建 forwarder 时可设置 `-DREMOTEFLASH_BUILD_MASTER=OFF`。安装脚本使用 Inno Setup，CI 在 `main` 推送时更新 `alpha` 预发布（Windows 安装包与 arm64 APK 挂在同一处），标签推送时发布 GHCR 中继镜像；[release 工作流](.github/workflows/release.yml) 先校验版本一致再出包。
+Windows 首次配置和部署步骤维护在 [README.md](README.md)。[dobuild.ps1](dobuild.ps1) 配置/构建 `win-release` 目录、运行 CTest，并把 Avalonia 桌面端发布到 `build/win-release/app`（安装包脚本再从 `app` 和 `bin/remoteflash_service.exe` 组装 `stage`），日志写到 `build_log.txt`；构建输出被运行中的进程锁定时，它会先关闭当前用户的 `remoteflash*` 进程，仅当服务二进制仍被锁定时才以 `-IncludeService` 通过 UAC 停止已安装的 `remoteflash` 服务（服务以 LocalSystem 运行）。主机/服务/FFI 由 CMake 构建；Avalonia 由 .NET 10 SDK 构建（`dotnet publish avalonia/src/RemoteFlash.Desktop -c Release`）。master 由 .NET 10 构建（`relay-master/`，CMake 调用 `dotnet publish` 输出到 `bin/master`，避免与自包含 Avalonia 运行时的 hostfxr 混放）。只构建 forwarder 时可设置 `-DREMOTEFLASH_BUILD_MASTER=OFF`。安装脚本使用 Inno Setup，CI 在 `main` 推送时更新 `alpha` 预发布（Windows 安装包与 arm64 APK 挂在同一处），标签推送时发布 GHCR 中继镜像；[release 工作流](.github/workflows/release.yml) 先校验版本一致再出包。
 
 C++ 代码风格由 [.clang-format](.clang-format) 定义，用 `python tools/format.py` 格式化，`python tools/format.py --check` 只做检查。格式 CI 使用同一检查，要求 clang-format 21（`pip install clang-format==21.1.6` 或 `CLANG_FORMAT` 指向同主版本）。
 

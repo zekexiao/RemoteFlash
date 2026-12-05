@@ -1,6 +1,7 @@
 ; RemoteFlash Inno Setup installer script.
-; Packages the portable layout produced in build/win-release/bin (CMake native
-; binaries plus the published Avalonia client).
+; Packages build/win-release/stage, the clean layout assembled by
+; packaging/windows/build_installer.ps1 from the published Avalonia client
+; (build/win-release/app) plus the service binary.
 ;
 ; Usage:
 ;   ISCC.exe /DBuildHash=<shortsha> [/DAppVersion=0.1.0] [/DChannel=alpha|release] [/DOutputBase=...] [/O<outdir>] remoteflash.iss
@@ -20,7 +21,7 @@
   #define Channel "alpha"
 #endif
 #ifndef BinDir
-  #define BinDir SourcePath + "..\..\build\win-release\bin"
+  #define BinDir SourcePath + "..\..\build\win-release\stage"
 #endif
 #ifndef OutputBase
   #define OutputBase "remoteflash-" + Channel + "-" + BuildHash + "-setup"
@@ -61,10 +62,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "installservice"; Description: "Install the background service (remote control at logon, lock screen and UAC prompts)"; Flags: unchecked; Check: IsAdminInstallMode
 
 [Files]
-; The whole portable layout: Avalonia app, C ABI DLL, host/service, ffmpeg/sodium DLLs.
-; Test binaries and relay servers are Linux/Docker concerns and never ship on Windows.
+; The stage directory is assembled from the published client and the service
+; binary, so it contains only files that ship. Keep the exclusions limited to
+; build metadata; test binaries, relay servers and old Qt files never reach it.
 Source: "{#BinDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion; \
-  Excludes: "*.txt,*.log,*.err,*.out,remoteflash_tests.exe,remoteflash_session_probe.exe,remoteflash_video_sim.exe,remoteflash_client.exe,remoteflash_master.exe,remoteflash_master.dll,remoteflash_master.deps.json,remoteflash_master.runtimeconfig.json,remoteflash_master.staticwebassets.endpoints.json,Microsoft.Data.Sqlite.dll,SQLitePCLRaw.*.dll,BouncyCastle.Cryptography.dll,web.config,runtimes\*,remoteflash_forwarder.exe,vc_redist.x64.exe,Qt6*.dll,qml\*,plugins\*,opengl32sw.dll,*.ilk,*.pdb,*.old"
+  Excludes: "*.txt,*.log,*.err,*.out,vc_redist.x64.exe,*.ilk,*.pdb,*.old"
 #if FileExists(BinDir + "\vc_redist.x64.exe")
 Source: "{#BinDir}\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 #endif

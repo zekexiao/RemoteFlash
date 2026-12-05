@@ -36,7 +36,10 @@ try:
     os.remove(state_file)
 except OSError:
     pass
-master = subprocess.Popen([os.path.join(bin_, 'remoteflash_master' + exe),
+master_exe = os.path.join(bin_, 'master', 'remoteflash_master' + exe)
+if not os.path.exists(master_exe):
+    master_exe = os.path.join(bin_, 'remoteflash_master' + exe)
+master = subprocess.Popen([master_exe,
                            '--state-file', state_file, '--admin-addr', ''],
                           stdout=subprocess.DEVNULL)
 fwd = subprocess.Popen([os.path.join(bin_, 'remoteflash_forwarder' + exe), '--master', '127.0.0.1',

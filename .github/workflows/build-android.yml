@@ -64,10 +64,12 @@ jobs:
       - name: Install .NET Android workload
         run: dotnet workload install android
 
+      # Shares the manifest's installed tree with the Windows build; the triplet
+      # lives in its own subdirectory, so the cache keys stay independent.
       - name: Cache Android vcpkg dependencies
         uses: actions/cache@v4
         with:
-          path: mobile/vcpkg_installed
+          path: vcpkg_installed
           key: vcpkg-${{ hashFiles('vcpkg.json') }}-arm64-android-${{ env.ANDROID_NDK_VERSION }}
 
       # libsodium's Android port builds through vcpkg-make and runs autoreconf,
@@ -108,7 +110,7 @@ jobs:
           cd "$VCPKG_CI_ROOT"
           ./vcpkg install libsodium libuv \
             --triplet arm64-android \
-            --x-install-root="$GITHUB_WORKSPACE/mobile/vcpkg_installed" \
+            --x-install-root="$GITHUB_WORKSPACE/vcpkg_installed" \
             --clean-after-build
 
       - name: Build libremoteflash_ffi.so
@@ -131,7 +133,7 @@ jobs:
           dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
             -c Release -f net10.0-android36.0 \
             -p:AndroidPackageFormat=apk \
-            -p:AndroidSupportedAbis=arm64-v8a \
+            -p:RuntimeIdentifiers=android-arm64 \
             -o build/android-apk
 
       - name: Package APK

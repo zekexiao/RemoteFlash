@@ -3,7 +3,7 @@
 // One handle owns a StreamClient, the D3D11VA decode loop and a D3D11 swap
 // chain bound to a child HWND supplied by Avalonia's NativeControlHost. Input,
 // clipboard, stats and host-key prompts mirror the Android implementation in
-// mobile/flutter_app/android/app/src/main/cpp/rf_ffi.cpp.
+// avalonia/native/android/rf_ffi.cpp.
 
 #include "remoteflash/rf_ffi.h"
 

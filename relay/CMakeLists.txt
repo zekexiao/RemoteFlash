@@ -22,10 +22,10 @@ if(WIN32)
 endif()
 
 # The discovery/rendezvous daemon is the .NET service in relay-master/. Publish
-# it into the same output directory as the C++ forwarder so the existing
-# scripts and packaging keep working. Set REMOTEFLASH_BUILD_MASTER=OFF for a
-# C++-only forwarder build (for example the C++ stage of the relay Docker
-# image).
+# it into bin/master rather than next to the forwarder: the Windows client is a
+# self-contained publish whose hostfxr/coreclr must not be picked up by this
+# framework-dependent apphost. Set REMOTEFLASH_BUILD_MASTER=OFF for a C++-only
+# forwarder build (for example the C++ stage of the relay Docker image).
 option(REMOTEFLASH_BUILD_MASTER "Build the .NET master daemon" ON)
 if(REMOTEFLASH_BUILD_MASTER)
   find_program(DOTNET_EXECUTABLE dotnet HINTS "$ENV{USERPROFILE}/.dotnet" "$ENV{DOTNET_ROOT}")
@@ -41,15 +41,19 @@ if(REMOTEFLASH_BUILD_MASTER)
     ${CMAKE_SOURCE_DIR}/relay-master/admin.html
     ${CMAKE_SOURCE_DIR}/global.json
   )
+  set(REMOTEFLASH_MASTER_OUTPUT_DIR ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/master)
   set(REMOTEFLASH_MASTER_OUTPUT
-    ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/remoteflash_master${CMAKE_EXECUTABLE_SUFFIX})
+    ${REMOTEFLASH_MASTER_OUTPUT_DIR}/remoteflash_master${CMAKE_EXECUTABLE_SUFFIX})
   add_custom_command(
     OUTPUT ${REMOTEFLASH_MASTER_OUTPUT}
+    # publish leaves files from an older target framework in place, and the
+    # apphost would then load a stale assembly next to the new deps.json.
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${REMOTEFLASH_MASTER_OUTPUT_DIR}
     COMMAND ${CMAKE_COMMAND} -E env
             DOTNET_CLI_TELEMETRY_OPTOUT=1
             DOTNET_NOLOGO=1
             ${DOTNET_EXECUTABLE} publish RemoteflashMaster.csproj -c Release
-            -o ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} --nologo
+            -o ${REMOTEFLASH_MASTER_OUTPUT_DIR} --nologo
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/relay-master
     DEPENDS ${REMOTEFLASH_MASTER_SOURCES}
     COMMENT "Publishing .NET master (relay-master)"

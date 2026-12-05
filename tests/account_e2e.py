@@ -91,9 +91,12 @@ def main() -> int:
     account_port = 18082
     procs = []
     try:
+        master_exe = os.path.join(bin_dir, "master", "remoteflash_master" + exe)
+        if not os.path.exists(master_exe):
+            master_exe = os.path.join(bin_dir, "remoteflash_master" + exe)
         master = subprocess.Popen(
             [
-                os.path.join(bin_dir, "remoteflash_master" + exe),
+                master_exe,
                 "--port",
                 str(master_port),
                 "--account-dir",

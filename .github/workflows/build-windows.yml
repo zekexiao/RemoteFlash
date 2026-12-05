@@ -96,13 +96,32 @@ jobs:
       - name: Test
         run: ctest --preset win-release --output-on-failure
 
-      # Avalonia publishes next to the native host/ffi/FFmpeg DLLs so the
-      # installer ships one self-contained directory.
+      # Publish to a directory owned by the client build. The project declares
+      # the native runtime as publish items, so this is a complete portable
+      # layout; build_installer.ps1 later assembles the clean stage directory.
       - name: Publish Avalonia client
         shell: pwsh
         run: |
+          Remove-Item -LiteralPath build/win-release/app -Recurse -Force -ErrorAction SilentlyContinue
           dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
-            -c Release -r win-x64 --self-contained true -o build/win-release/bin
+            -c Release -r win-x64 --self-contained true -o build/win-release/app
+
+      - name: Verify published client
+        shell: pwsh
+        run: |
+          $required = @(
+            'remoteflash.exe', 'remoteflash_ffi.dll', 'remoteflash_host.exe',
+            'uv.dll', 'libsodium.dll', 'spdlog.dll', 'fmt.dll', 'libvpl.dll'
+          )
+          $missing = @($required | Where-Object {
+            -not (Test-Path -LiteralPath (Join-Path 'build/win-release/app' $_))
+          })
+          if ($missing.Count -gt 0) {
+            throw "published client is missing: $($missing -join ', ')"
+          }
+          if (-not (Get-ChildItem build/win-release/app -Filter 'avcodec-*.dll')) {
+            throw 'published client is missing avcodec-*.dll'
+          }
 
       - name: Download vc_redist
         shell: pwsh

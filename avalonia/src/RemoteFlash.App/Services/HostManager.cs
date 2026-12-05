@@ -26,7 +26,7 @@ public sealed record HostConfig(
 
 // Portable host owner: launches remoteflash_host.exe with the service protocol
 // arguments, keeps it in a kill-on-close job, parses @event lines and restarts
-// it with the same backoff as the Qt control center (1/2/4/8/16/30 s).
+// it with a 1/2/4/8/16/30 s backoff.
 public sealed class HostManager : IDisposable
 {
     private static readonly int[] Backoffs = [1, 2, 4, 8, 16, 30];

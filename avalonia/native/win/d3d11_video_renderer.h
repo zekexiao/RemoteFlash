@@ -1,8 +1,8 @@
 // Standalone D3D11 NV12/planar presenter for the Avalonia client.
 //
-// The Qt client samples FFmpeg's D3D11VA texture array through QRhi; Avalonia
-// has no GPU rendering interop, so this renderer owns its own device, swap
-// chain and shaders. The child HWND comes from Avalonia's NativeControlHost.
+// Avalonia has no GPU rendering interop, so this renderer owns its own device,
+// swap chain and shaders and samples the FFmpeg D3D11VA texture directly. The
+// child HWND comes from Avalonia's NativeControlHost.
 //
 // Decoding and presentation share one device. D3D11 multithread protection is
 // enabled because FFmpeg decodes on the session's decode thread while the

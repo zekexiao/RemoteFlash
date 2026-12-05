@@ -106,7 +106,7 @@ docker compose -f docker-compose.release.yml up -d
 
 ## 构建 Windows 端
 
-准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.24 或更新版本、Ninja、Git、已初始化的 vcpkg 和 .NET 10 SDK。不再需要 Qt。从仓库根目录执行，将示例 vcpkg 路径换成实际路径。
+准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.24 或更新版本、Ninja、Git、已初始化的 vcpkg 和 .NET 10 SDK。不再需要 Qt/Flutter 工具链。从仓库根目录执行，将示例 vcpkg 路径换成实际路径。
 
 ```powershell
 $env:VCPKG_ROOT = 'C:\vcpkg'
@@ -115,18 +115,20 @@ cmake --build --preset win-release
 ctest --preset win-release
 ```
 
-CMake 会调用 `dotnet publish` 把 master 发布到与 forwarder 相同的 `bin` 目录；只构建 forwarder 时可设置 `-DREMOTEFLASH_BUILD_MASTER=OFF`。
+CMake 会调用 `dotnet publish` 把 master 发布到 `bin/master`，与自包含 Avalonia 客户端的 .NET 运行时分开，避免 apphost 误用客户端目录里的 hostfxr/coreclr；只构建 forwarder 时可设置 `-DREMOTEFLASH_BUILD_MASTER=OFF`。
 
 Avalonia 客户端单独构建：
 
 ```powershell
 dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
-  -c Release -r win-x64 --self-contained true -o build/win-release/bin
+  -c Release -r win-x64 --self-contained true -o build/win-release/app
 ```
 
-[构建预设](CMakePresets.json)使用系统 vcpkg（`VCPKG_ROOT`），vcpkg 依赖见[清单](vcpkg.json)。使用默认 Visual Studio Community 安装路径时，首次配置完成后也可运行 [dobuild.ps1](dobuild.ps1)（`powershell -ExecutionPolicy Bypass -File dobuild.ps1`）构建和测试，日志写入 `build_log.txt`；它会先关闭占用构建输出的 `remoteflash*` 进程，必要时再经 UAC 停止已安装的服务。
+原生 DLL、主机和 FFmpeg 依赖都声明为 publish 项，因此 `app` 目录本身就是完整的便携布局，可以发布到任意目录，不依赖 CMake 的 `bin`。`bin` 保留 CMake 的可执行文件、测试和 `master/`；`app` 只包含客户端运行所需的文件。
 
-从 `build/win-release/bin/` 启动 `remoteflash.exe`。便携分发时保留整个目录，目标机器需安装 x64 Microsoft Visual C++ Redistributable。CI 在 `main` 推送时维护 `alpha` 预发行版（Windows 安装包与 arm64 APK 挂在同一处），`v*` 标签触发正式发布。
+[构建预设](CMakePresets.json)使用系统 vcpkg（`VCPKG_ROOT`），vcpkg 依赖见[清单](vcpkg.json)。首次配置完成后可运行 [dobuild.ps1](dobuild.ps1)（`powershell -ExecutionPolicy Bypass -File dobuild.ps1`）构建、测试并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写入 `build_log.txt`；它会先关闭占用构建输出的 `remoteflash*` 进程，必要时再经 UAC 停止已安装的服务。没有 CMake 缓存时会自动配置；加 `-Configure` 可强制重新配置，加 `-Installer` 可继续生成安装包，只改 C++ 时加 `-SkipAvalonia`。
+
+从 `build/win-release/app/` 启动 `remoteflash.exe`。便携分发时保留整个目录，目标机器需安装 x64 Microsoft Visual C++ Redistributable。CI 在 `main` 推送时维护 `alpha` 预发行版（Windows 安装包与 arm64 APK 挂在同一处），`v*` 标签触发正式发布。
 
 ## 共享和连接
 
@@ -172,7 +174,7 @@ Avalonia 控制端（`avalonia/`）是唯一的 Windows/Android 控制端实现�
 
 ## 版本与发布
 
-版本号以根 [CMakeLists.txt](CMakeLists.txt) 的 `project(remoteflash VERSION x.y.z)` 为唯一来源，Inno Setup 脚本的 `AppVersion` 默认值由脚本同步。发布使用 `vMAJOR.MINOR.PATCH` 标签，打在 `main` 上：
+版本号以根 [CMakeLists.txt](CMakeLists.txt) 的 `project(remoteflash VERSION x.y.z)` 为唯一来源。`tools/version.py` 同步 Inno Setup 的 `AppVersion` 和 Android 的 `ApplicationDisplayVersion`，并把语义版本换算成单调递增的 Android `ApplicationVersion`（versionCode）。发布使用 `vMAJOR.MINOR.PATCH` 标签，打在 `main` 上：
 
 ```bash
 python tools/version.py show             # 当前版本
@@ -184,7 +186,7 @@ git push origin main v0.1.1
 
 `bump` 也接受 `major`、`minor` 或显式版本号；项目目前不稳定，常规发布只递增补丁位，功能和协议稳定后再启用次版本号。`bump` 可以重复执行：如果某个文件被手工改花，用当前版本再跑一次即可修复。版本号只接受 `MAJOR.MINOR.PATCH`，预发布版本通过滚动 `alpha` 发布，不单独打标签。
 
-[release 工作流](.github/workflows/release.yml)在标签推送后先校验三处版本号与标签一致，再用同一份代码构建 Windows 安装包（`remoteflash-0.2.0-setup.exe`）和 arm64 APK（`remoteflash-0.2.0-arm64.apk`），创建 GitHub Release 并附上 SHA-256；中继镜像工作流同时发布对应版本镜像。
+[release 工作流](.github/workflows/release.yml)在标签推送后先校验 CMake、Inno Setup 和 Android 的版本号与标签一致，再用同一份代码构建 Windows 安装包（`remoteflash-0.2.0-setup.exe`）和 arm64 APK（`remoteflash-0.2.0-arm64.apk`），创建 GitHub Release 并附上 SHA-256；中继镜像工作流同时发布对应版本镜像。
 
 ## 文档
 

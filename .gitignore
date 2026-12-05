@@ -17,16 +17,10 @@ relay-data/
 account-data/
 remoteflash_master.state
 
-# Android
-mobile/android/build*/
-mobile/android/.gradle/
-mobile/android/local.properties
-mobile/android/app/build/
+# Android native library copied in by the NDK build (CI and avalonia/README.md).
+avalonia/src/RemoteFlash.Android/lib/
 *.iml
-mobile/android/app/.cxx/
-mobile/android/local.properties
 
-mobile/*.png
 hostout.txt
 hosterr.txt
 cliout.txt

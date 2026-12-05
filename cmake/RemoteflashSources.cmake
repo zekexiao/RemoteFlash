@@ -1,6 +1,6 @@
-# Source lists shared by the desktop build (core/, session/) and the Android
-# NDK build (mobile/flutter_app/android/app/src/main/cpp). Paths are relative
-# to the repository root; callers prefix them with their own root variable.
+# Source lists shared by the desktop build (core/, session/) and the Avalonia
+# Android NDK build (avalonia/native/android). Paths are relative to the
+# repository root; callers prefix them with their own root variable.
 
 set(REMOTEFLASH_CORE_PORTABLE_SOURCES
   core/src/crypto.cpp

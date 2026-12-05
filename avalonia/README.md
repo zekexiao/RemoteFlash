@@ -1,6 +1,6 @@
 # Avalonia 客户端
 
-Windows 和 Android 控制端统一使用 Avalonia 12 + .NET 10，共享同一套 C# UI，复用仓库的 C++ 会话层（`core/` + `session/`）。Qt 和 Flutter 客户端已移除，桌面端入口是 `remoteflash.exe`。
+Windows 和 Android 控制端统一使用 Avalonia 12 + .NET 10，共享同一套 C# UI，复用仓库的 C++ 会话层（`core/` + `session/`）。旧 Qt/Flutter 客户端已移除，桌面端入口是 `remoteflash.exe`。
 
 ## 目录
 
@@ -47,18 +47,20 @@ dotnet build avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj -c Debu
 dotnet run --project avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj
 ```
 
-`RemoteFlash.Desktop.csproj` 会把 `remoteflash_ffi.dll`、`remoteflash_host.exe` 及其 FFmpeg/libsodium/libuv/spdlog DLL 复制到输出目录。若使用其它构建目录：
+`RemoteFlash.Desktop.csproj` 把 `remoteflash_ffi.dll`、`remoteflash_host.exe` 及其 FFmpeg/libsodium/libuv/spdlog DLL 声明为 `None` publish 项，构建和发布都会复制它们；缺少这些文件时构建会直接失败并提示先构建 C++ 目标。若使用其它构建目录：
 
 ```powershell
 dotnet build ... -p:RemoteflashNativeDir=C:\path\to\bin
 ```
 
-发布到安装包目录（与 CMake 的 host/ffi 同目录）：
+发布成完整的便携目录：
 
 ```powershell
 dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
-  -c Release -r win-x64 --self-contained true -o build/win-release/bin
+  -c Release -r win-x64 --self-contained true -o build/win-release/app
 ```
+
+`app` 目录不依赖 CMake 的 `bin`，可以直接运行。仓库根目录的 `dobuild.ps1` 会在 CTest 之后执行同样的发布步骤，只改 C++ 时可加 `-SkipAvalonia`；安装包由 `packaging/windows/build_installer.ps1` 从 `app` 和 `bin/remoteflash_service.exe` 组装干净的 `stage` 后生成。
 
 需要 .NET 10 SDK（Avalonia 12 的 `net10.0` 资产）和 Windows x64/arm64。桌面端使用 D3D11；没有可用 GPU 时自动回退 WARP。
 
@@ -74,10 +76,15 @@ cmake --build build/android-native
 mkdir -p avalonia/src/RemoteFlash.Android/lib/arm64-v8a
 cp build/android-native/libremoteflash_ffi.so avalonia/src/RemoteFlash.Android/lib/arm64-v8a/
 dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
-  -c Release -f net10.0-android36.0 -p:AndroidPackageFormat=apk -o build/android-apk
+  -c Release -f net10.0-android36.0 -p:AndroidPackageFormat=apk \
+  -p:RuntimeIdentifiers=android-arm64 -o build/android-apk
 ```
 
-Android 依赖 `mobile/vcpkg_installed/arm64-android` 下的 libsodium/libuv；CI 会先构建这些静态库。
+项目默认 `RuntimeIdentifiers=android-arm64`；`AndroidSupportedAbis` 在 .NET 6 以后已不再支持。要构建 x86_64 模拟器包，先把对应的 `libremoteflash_ffi.so` 放进 `lib/x86_64/`，再用 `-p:RuntimeIdentifiers=android-x64` 覆盖。
+
+APK 的 `ApplicationVersion`（versionCode）和 `ApplicationDisplayVersion` 由 `tools/version.py` 随发布版本同步。
+
+Android 依赖根目录 `vcpkg_installed/arm64-android` 下的 libsodium/libuv；CI 会先构建这些静态库。它与 Windows 预设共用同一个安装根，按 triplet 分子目录。
 
 ## 已验证与未验证
 
@@ -126,7 +133,7 @@ dotnet run --project avalonia/src/RemoteFlash.Desktop
 
 ## 尚未迁移的功能
 
-Qt/Flutter 删除后，以下能力仍需在 Avalonia 上补齐：
+旧客户端删除后，以下能力仍需在 Avalonia 上补齐：
 
 - Windows 服务模式：控制中心通过命名管道交给 `remoteflash_service.exe` 启动 SYSTEM 主机、UAC 提权、锁屏/UAC 会话。
 - 账号登录、设备证书、票据刷新和吊销处理。

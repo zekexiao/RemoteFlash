@@ -13,7 +13,7 @@ struct ANativeWindow;
 namespace remoteflash {
 
 // Hardware video decoder backed by Android MediaCodec. Output is configured
-// straight onto the ANativeWindow of the Flutter external texture's Surface, so decoded
+// straight onto the ANativeWindow of the Avalonia SurfaceView, so decoded
 // pictures never touch the CPU: the codec renders them into the surface and
 // the compositor picks them up there - zero copies end to end.
 //

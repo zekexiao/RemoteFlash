@@ -42,6 +42,23 @@ if(Python3_Interpreter_FOUND AND TARGET remoteflash_master AND TARGET remoteflas
 endif()
 
 if(DOTNET_EXECUTABLE)
+  # remoteflash_master is a framework-dependent apphost. It may only be
+  # reachable through a PATH shim, and a self-contained client publish in bin
+  # must not be mistaken for its runtime; pass the SDK's runtime root to every
+  # end-to-end test that starts the master.
+  execute_process(COMMAND "${DOTNET_EXECUTABLE}" --list-runtimes
+                  OUTPUT_VARIABLE REMOTEFLASH_DOTNET_RUNTIMES
+                  ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(REMOTEFLASH_DOTNET_RUNTIMES MATCHES "\\[([^]]+)[/\\\\]shared[/\\\\]")
+    set(REMOTEFLASH_DOTNET_ROOT "${CMAKE_MATCH_1}")
+    foreach(_test relay_tcp_e2e account_e2e relay_access_key_e2e admin_e2e)
+      if(TEST ${_test})
+        set_tests_properties(${_test} PROPERTIES
+          ENVIRONMENT "DOTNET_ROOT=${REMOTEFLASH_DOTNET_ROOT}")
+      endif()
+    endforeach()
+  endif()
+
   add_test(NAME relay_master_unit
     COMMAND ${DOTNET_EXECUTABLE} test
             tests/RemoteflashMaster.Tests/RemoteflashMaster.Tests.csproj

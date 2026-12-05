@@ -15,28 +15,80 @@
     <ProjectReference Include="..\RemoteFlash.App\RemoteFlash.App.csproj" />
   </ItemGroup>
 
+  <!-- The native runtime lives in the CMake output. These must be declared as
+       None items with CopyToPublishDirectory: files copied into $(OutDir) by a
+       Build target are not part of the publish item set, so `dotnet publish`
+       used to produce an app containing only remoteflash_ffi.dll whenever the
+       output directory was not the CMake bin directory. The Exists conditions
+       keep the copy task quiet; VerifyRemoteflashNative reports what is missing. -->
   <ItemGroup>
     <None Include="$(RemoteflashNativeDir)\remoteflash_ffi.dll"
           Link="remoteflash_ffi.dll"
           CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
           Condition="Exists('$(RemoteflashNativeDir)\remoteflash_ffi.dll')" />
+    <None Include="$(RemoteflashNativeDir)\remoteflash_host.exe"
+          Link="remoteflash_host.exe"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)\remoteflash_host.exe')" />
+    <None Include="$(RemoteflashNativeDir)\avcodec-*.dll"
+          Link="%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)')" />
+    <None Include="$(RemoteflashNativeDir)\avutil-*.dll"
+          Link="%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)')" />
+    <None Include="$(RemoteflashNativeDir)\fmt.dll"
+          Link="fmt.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)\fmt.dll')" />
+    <None Include="$(RemoteflashNativeDir)\libsodium.dll"
+          Link="libsodium.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)\libsodium.dll')" />
+    <None Include="$(RemoteflashNativeDir)\libvpl.dll"
+          Link="libvpl.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)\libvpl.dll')" />
+    <None Include="$(RemoteflashNativeDir)\spdlog.dll"
+          Link="spdlog.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)\spdlog.dll')" />
+    <None Include="$(RemoteflashNativeDir)\uv.dll"
+          Link="uv.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)\uv.dll')" />
   </ItemGroup>
 
-  <!-- The C ABI DLL links the vcpkg runtime DLLs; copy the small set the
-       client actually loads next to the Avalonia output. -->
-  <Target Name="CopyRemoteflashNativeRuntime" AfterTargets="Build"
-          Condition="Exists('$(RemoteflashNativeDir)')">
+  <!-- Fail with an actionable message instead of producing a directory that
+       looks runnable but throws DllNotFoundException on startup. PrepareForBuild
+       runs before CopyFilesToOutputDirectory, so the error wins over MSB3030. -->
+  <Target Name="VerifyRemoteflashNative" BeforeTargets="PrepareForBuild;Publish">
     <ItemGroup>
-      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\remoteflash_ffi.dll" />
-      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\remoteflash_host.exe" />
-      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\avcodec-*.dll" />
-      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\avutil-*.dll" />
-      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\fmt.dll" />
-      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\libsodium.dll" />
-      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\libvpl.dll" />
-      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\spdlog.dll" />
-      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\uv.dll" />
+      <_RemoteflashAvCodec Include="$(RemoteflashNativeDir)\avcodec-*.dll" />
+      <_RemoteflashAvUtil Include="$(RemoteflashNativeDir)\avutil-*.dll" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\remoteflash_ffi.dll" Condition="!Exists('$(RemoteflashNativeDir)\remoteflash_ffi.dll')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\remoteflash_host.exe" Condition="!Exists('$(RemoteflashNativeDir)\remoteflash_host.exe')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\fmt.dll" Condition="!Exists('$(RemoteflashNativeDir)\fmt.dll')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\libsodium.dll" Condition="!Exists('$(RemoteflashNativeDir)\libsodium.dll')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\libvpl.dll" Condition="!Exists('$(RemoteflashNativeDir)\libvpl.dll')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\spdlog.dll" Condition="!Exists('$(RemoteflashNativeDir)\spdlog.dll')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\uv.dll" Condition="!Exists('$(RemoteflashNativeDir)\uv.dll')" />
     </ItemGroup>
-    <Copy SourceFiles="@(_RemoteflashNativeRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Error Condition="'@(_RemoteflashMissing)' != ''"
+           Text="Native runtime files are missing from '$(RemoteflashNativeDir)': @(_RemoteflashMissing). Build the C++ targets first (cmake --build --preset win-release) or set RemoteflashNativeDir." />
+    <Error Condition="'@(_RemoteflashAvCodec)' == ''"
+           Text="No avcodec-*.dll found in '$(RemoteflashNativeDir)'; build the C++ host/FFI targets first or set RemoteflashNativeDir." />
+    <Error Condition="'@(_RemoteflashAvUtil)' == ''"
+           Text="No avutil-*.dll found in '$(RemoteflashNativeDir)'; build the C++ host/FFI targets first or set RemoteflashNativeDir." />
   </Target>
 </Project>

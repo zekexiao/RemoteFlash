@@ -78,8 +78,11 @@ def main() -> int:
     master_port = 47950
     admin_port = 18086
     procs = []
+    master_exe = os.path.join(bin_dir, "master", "remoteflash_master" + exe)
+    if not os.path.exists(master_exe):
+        master_exe = os.path.join(bin_dir, "remoteflash_master" + exe)
     master_args = [
-        os.path.join(bin_dir, "remoteflash_master" + exe),
+        master_exe,
         "--port",
         str(master_port),
         "--account-dir",

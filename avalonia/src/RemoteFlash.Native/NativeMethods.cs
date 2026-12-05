@@ -5,7 +5,7 @@ namespace RemoteFlash.Native;
 
 // One P/Invoke surface for both native implementations:
 //   Windows -> remoteflash_ffi.dll   (avalonia/native/win)
-//   Android -> libremoteflash_jni.so (mobile/flutter_app/android .../rf_ffi.cpp)
+//   Android -> libremoteflash_ffi.so (avalonia/native/android/rf_ffi.cpp)
 // The resolver tries the platform names in order so the shared assembly does
 // not need a per-platform compile.
 internal static class NativeMethods
@@ -21,7 +21,7 @@ internal static class NativeMethods
     {
         if (name != Library)
             return IntPtr.Zero;
-        foreach (var candidate in new[] { "remoteflash_ffi", "remoteflash_jni", "libremoteflash_jni", "libremoteflash_jni.so" })
+        foreach (var candidate in new[] { "remoteflash_ffi", "libremoteflash_ffi.so" })
         {
             if (NativeLibrary.TryLoad(candidate, assembly, searchPath, out var handle))
                 return handle;

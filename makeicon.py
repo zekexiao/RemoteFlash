@@ -1,6 +1,6 @@
 # Generates a placeholder app icon: dark rounded square with a lightning
 # bolt (the "flash" in remoteflash). Outputs a multi-size .ico for the exe
-# resource and a 256px .png for the Qt tray icon. User will replace later.
+# resource and a 256px .png for the tray icon. User will replace later.
 from PIL import Image, ImageDraw
 
 def render(size):

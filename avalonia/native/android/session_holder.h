@@ -1,11 +1,11 @@
-// Shared session holder for the Android mobile client (Flutter embedding).
-// One holder per connection: the session runs its own
-// libuv network thread, the decode loop here feeds reassembled frames into
-// MediaCodec configured onto the ANativeWindow - compressed bytes in, pixels
-// on screen, nothing ever copied through the CPU.
+// Shared session holder for the Avalonia Android head. One holder per
+// connection: the session runs its own libuv network thread, the decode loop
+// here feeds reassembled frames into MediaCodec configured onto the
+// ANativeWindow - compressed bytes in, pixels on screen, nothing ever copied
+// through the CPU.
 //
-// The struct is binding-agnostic: the JNI shim uses it for surface passing,
-// the FFI layer uses it for everything Dart can drive directly.
+// The JNI shim in rf_ffi.cpp uses it for surface passing and for everything
+// the managed Avalonia layer drives through rf_*.
 #pragma once
 
 #include <android/log.h>
@@ -21,7 +21,7 @@
 #include "remoteflash/clock.h"
 #include "stream_client.h"
 
-#define RF_LOG_TAG "rf_jni"
+#define RF_LOG_TAG "rf_ffi"
 #define RF_LOGI(...) __android_log_print(ANDROID_LOG_INFO, RF_LOG_TAG, __VA_ARGS__)
 
 struct SessionHolder {

@@ -30,7 +30,7 @@ COPY relay ./relay
 RUN cmake -B build \
       -DCMAKE_BUILD_TYPE=Release \
       -DREMOTEFLASH_BUILD_HOST=OFF \
-      -DREMOTEFLASH_BUILD_CLIENT=OFF \
+      -DREMOTEFLASH_BUILD_AVALONIA_FFI=OFF \
       -DREMOTEFLASH_BUILD_TESTS=OFF \
       -DREMOTEFLASH_BUILD_MASTER=OFF \
   && cmake --build build --target remoteflash_forwarder --parallel

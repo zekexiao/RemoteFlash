@@ -18,7 +18,7 @@ elseif(ANDROID_ABI STREQUAL "x86_64")
 else()
   message(FATAL_ERROR "Unsupported Android ABI: ${ANDROID_ABI}")
 endif()
-set(VCPKG_ANDROID "${REMOTEFLASH_ROOT}/mobile/vcpkg_installed/${VCPKG_TRIPLET}")
+set(VCPKG_ANDROID "${REMOTEFLASH_ROOT}/vcpkg_installed/${VCPKG_TRIPLET}")
 add_library(remoteflash_sodium STATIC IMPORTED GLOBAL)
 set_target_properties(remoteflash_sodium PROPERTIES
   IMPORTED_LOCATION "${VCPKG_ANDROID}/lib/libsodium.a"
