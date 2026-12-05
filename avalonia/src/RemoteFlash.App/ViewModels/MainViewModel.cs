@@ -74,6 +74,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _password = "";
     [ObservableProperty] private string _masterAddress = "";
     [ObservableProperty] private string _masterKey = "";
+    [ObservableProperty] private string _masterRegistrationInput = "";
+    [ObservableProperty] private string _masterRegistrationStatus = "";
     [ObservableProperty] private string _deviceId = "";
     [ObservableProperty] private bool _forceRelay;
     [ObservableProperty] private bool _inSession;
@@ -193,6 +195,53 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(AccountServer));
         OnPropertyChanged(nameof(AccountServerDisplay));
         OnPropertyChanged(nameof(RelayDisplay));
+    }
+
+    // Pasting a registration string fills the address/key fields immediately.
+    // It deliberately does not save or probe; the user still confirms through
+    // the normal save path (login, connect or starting a share).
+    partial void OnMasterRegistrationInputChanged(string value)
+    {
+        var text = value.Trim();
+        // A bare hostname is also a valid address, but auto-applying every
+        // keystroke while the user types one would keep overwriting the saved
+        // address. Only fill automatically for a complete-looking string.
+        var complete = text.StartsWith(MasterRegistrationLink.UriPrefix, StringComparison.OrdinalIgnoreCase) ||
+                       text.Contains('#') ||
+                       text.Contains(':');
+        if (complete && MasterRegistrationLink.TryParse(text, out _, out _))
+            ApplyMasterRegistration(text, report: false);
+    }
+
+    public string GetMasterRegistrationLink() =>
+        MasterRegistrationLink.Format(Relay, MasterKey.Trim());
+
+    public bool ApplyMasterRegistration(string text, bool report = true)
+    {
+        if (!MasterRegistrationLink.TryParse(text, out var registration, out var error))
+        {
+            if (report)
+                MasterRegistrationStatus = error;
+            return false;
+        }
+
+        MasterAddress = registration.Address;
+        MasterKey = registration.Key;
+        MasterRegistrationStatus = registration.Key.Length == 0
+            ? $"已填入 Master 地址 {registration.Address}"
+            : $"已填入 {registration.Address} 和访问密钥";
+        return true;
+    }
+
+    [RelayCommand]
+    private void ImportMasterRegistration()
+    {
+        if (string.IsNullOrWhiteSpace(MasterRegistrationInput))
+        {
+            MasterRegistrationStatus = "请先粘贴 Master 注册串";
+            return;
+        }
+        ApplyMasterRegistration(MasterRegistrationInput);
     }
 
     public MainViewModel()

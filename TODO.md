@@ -70,6 +70,7 @@ Qt 控制中心/会话窗口和 Flutter Android 客户端已删除，`avalonia/`
 - [x] 账号控制面客户端。登录/注册、设备列表、票据申请与定时刷新、退出登录、账号停用/设备撤销后的主动断连和账号页。
 - [x] 远端光标、IME/虚拟键盘、密码缓存。Android 增加远端光标叠加、触控/软键盘/全键盘/快捷键、文本差量提交和 Keystore 密码缓存；桌面端密码缓存使用 DPAPI。
 - [x] 分享链接/二维码。共享卡片生成 `remoteflash://connect?...` 链接和二维码并支持复制/粘贴填入；链接不包含访问密码，URI 协议激活和扫码入口仍需后续接入。
+- [x] Master 注册串。账号页可粘贴 `host:port#访问密钥` 或 `remoteflash://master?host=...&port=...&key=...`，自动填入 Master 地址和密钥，也可复制当前配置给其他客户端；导入只填表单，不自动保存或测速。
 - [ ] 窗口级输入验收。当前自动化进程无法向该桌面投递 Win32 输入；需在交互桌面核对 Avalonia 指针/键盘事件、`HTTRANSPARENT` 子窗口路由、失焦 `ReleaseAll` 和 144 Hz 呈现节奏。
 - [ ] Android 真机接线验收。代码已把 `libremoteflash_ffi.so` 打进 Avalonia APK，并按视频宽高比约束 SurfaceView；仍需真机核对 `SurfaceView` 与 Avalonia 渲染层的层级、触摸穿透、软键盘/IME 文字输入、Keystore 密码缓存、后台降帧和网络变化回调。
 

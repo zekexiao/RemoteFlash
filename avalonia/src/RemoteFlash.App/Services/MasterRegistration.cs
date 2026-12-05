@@ -1,0 +1,216 @@
+using System.Globalization;
+using System.Net;
+
+namespace RemoteFlash.App.Services;
+
+// A deployment can hand out one pasteable string that carries the master's
+// relay endpoint and its optional access key. Two forms are accepted:
+//
+//   relay.example.com:47810#access-key
+//   remoteflash://master?host=relay.example.com&port=47810&key=access-key
+//
+// The compact form is the canonical output because it is short enough for a
+// chat message; the URI form mirrors remoteflash://connect links and keeps the
+// key separate from the endpoint when it contains punctuation.
+public sealed record MasterRegistration(string Address, string Key);
+
+public static class MasterRegistrationLink
+{
+    public const string UriPrefix = "remoteflash://master?";
+    public const int DefaultPort = 47810;
+
+    public static string Format(string address, string key)
+    {
+        key = (key ?? "").Trim();
+        if (key.Any(char.IsWhiteSpace))
+            return "";
+        if (!TryParseAddress((address ?? "").Trim(), DefaultPort, out var host, out var port))
+            return "";
+
+        var endpoint = host.Contains(':') ? $"[{host}]:{port}" : $"{host}:{port}";
+        return key.Length == 0 ? endpoint : $"{endpoint}#{key}";
+    }
+
+    public static bool TryParse(string text, out MasterRegistration registration, out string error)
+    {
+        registration = new MasterRegistration("", "");
+        error = "";
+
+        var value = (text ?? "").Trim();
+        if (value.Length == 0)
+        {
+            error = "注册串为空";
+            return false;
+        }
+
+        string? host = null;
+        string? key = null;
+        int? port = null;
+        if (value.StartsWith(UriPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var part in value[UriPrefix.Length..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var pair = part.Split('=', 2);
+                if (pair.Length != 2)
+                {
+                    error = "注册串参数缺少值";
+                    return false;
+                }
+
+                var name = pair[0].Trim();
+                var parameter = Unescape(pair[1]);
+                if (name.Equals("host", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("address", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("relay", StringComparison.OrdinalIgnoreCase))
+                {
+                    host = parameter;
+                }
+                else if (name.Equals("port", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!TryPort(parameter.Trim(), out var parsed))
+                    {
+                        error = "注册串端口无效";
+                        return false;
+                    }
+                    port = parsed;
+                }
+                else if (name.Equals("key", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("hash", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("access_key", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("relay_key", StringComparison.OrdinalIgnoreCase))
+                {
+                    key = parameter;
+                }
+                else
+                {
+                    error = $"注册串包含未知参数 {name}";
+                    return false;
+                }
+            }
+        }
+        else
+        {
+            var hash = value.IndexOf('#');
+            if (hash >= 0)
+            {
+                key = Unescape(value[(hash + 1)..].Trim());
+                value = value[..hash].Trim();
+            }
+            host = value;
+        }
+
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            error = "注册串缺少服务器地址";
+            return false;
+        }
+
+        string parsedHost;
+        int parsedPort;
+        if (port is { } explicitPort)
+        {
+            parsedHost = host.Trim();
+            parsedPort = explicitPort;
+            if (parsedHost.StartsWith('[') && parsedHost.EndsWith(']') && parsedHost.Length > 2)
+                parsedHost = parsedHost[1..^1];
+        }
+        else if (!TryParseAddress(host, DefaultPort, out parsedHost, out parsedPort))
+        {
+            error = "注册串的服务器地址无效";
+            return false;
+        }
+
+        if (!ValidHost(parsedHost))
+        {
+            error = "注册串的服务器地址无效";
+            return false;
+        }
+
+        key ??= "";
+        if (key.Any(char.IsWhiteSpace))
+        {
+            error = "注册串里的访问密钥不能包含空格";
+            return false;
+        }
+
+        var address = parsedHost.Contains(':')
+            ? $"[{parsedHost}]:{parsedPort}"
+            : $"{parsedHost}:{parsedPort}";
+        registration = new MasterRegistration(address, key);
+        return true;
+    }
+
+    // Accepts "host", "host:port", "[v6]", "[v6]:port" and http(s) URLs. The
+    // caller chooses the port that an explicit scheme or missing port implies.
+    private static bool TryParseAddress(string text, int defaultPort, out string host, out int port)
+    {
+        host = "";
+        port = defaultPort;
+        if (text.Length == 0)
+            return false;
+
+        if (Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+            uri.Host.Length > 0 &&
+            string.IsNullOrEmpty(uri.UserInfo) &&
+            string.IsNullOrEmpty(uri.Query) &&
+            string.IsNullOrEmpty(uri.Fragment))
+        {
+            host = uri.DnsSafeHost;
+            port = uri.IsDefaultPort ? defaultPort : uri.Port;
+            return true;
+        }
+
+        if (text.StartsWith('['))
+        {
+            var end = text.IndexOf(']');
+            if (end <= 1)
+                return false;
+            host = text[1..end];
+            var rest = text[(end + 1)..];
+            if (rest.Length == 0)
+                return true;
+            if (rest[0] != ':')
+                return false;
+            return TryPort(rest[1..], out port);
+        }
+
+        var colon = text.LastIndexOf(':');
+        if (colon > 0 && text.IndexOf(':') == colon)
+        {
+            host = text[..colon];
+            return TryPort(text[(colon + 1)..], out port);
+        }
+
+        host = text;
+        return true;
+    }
+
+    private static bool TryPort(string text, out int port) =>
+        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out port) &&
+        port is > 0 and <= 65535;
+
+    private static bool ValidHost(string host)
+    {
+        if (host.Length == 0 ||
+            host.Any(char.IsWhiteSpace) ||
+            host.IndexOfAny(['/', '#', '?']) >= 0)
+            return false;
+        // Unbracketed IPv6 literals also contain ':', so only accept one when
+        // it parses as an address. This rejects accidental "ip:port:key" input
+        // instead of turning it into a bogus bracketed host.
+        return !host.Contains(':') || IPAddress.TryParse(host, out _);
+    }
+
+    private static string Unescape(string value)
+    {
+        try
+        {
+            return Uri.UnescapeDataString(value);
+        }
+        catch (UriFormatException)
+        {
+            return value;
+        }
+    }
+}

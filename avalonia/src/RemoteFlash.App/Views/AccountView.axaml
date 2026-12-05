@@ -15,6 +15,16 @@
           <TextBlock Text="设备 ID 连接和账号服务都走这一台 master，端口默认 47810。"
                      Classes="muted" TextWrapping="Wrap" />
           <StackPanel Spacing="6">
+            <TextBlock Text="注册串（粘贴后自动填入地址和密钥）" Classes="section" />
+            <Grid ColumnDefinitions="*,8,Auto,8,Auto">
+              <TextBox Grid.Column="0" Text="{Binding MasterRegistrationInput}"
+                       PasswordChar="●" PlaceholderText="relay.example.com:47810#访问密钥" />
+              <Button Grid.Column="2" Content="粘贴" Click="PasteMasterRegistration_Click" />
+              <Button Grid.Column="4" Content="填入" Command="{Binding ImportMasterRegistrationCommand}" />
+            </Grid>
+            <TextBlock Text="{Binding MasterRegistrationStatus}" Classes="muted" TextWrapping="Wrap" />
+          </StackPanel>
+          <StackPanel Spacing="6">
             <TextBlock Text="地址" Classes="section" />
             <TextBox Text="{Binding MasterAddress}" PlaceholderText="relay.example.com:47810" />
           </StackPanel>
@@ -25,6 +35,7 @@
           <StackPanel Orientation="Horizontal" Spacing="8">
             <Button Content="测试中继" Command="{Binding ProbeMasterRelayCommand}"
                     IsEnabled="{Binding !RelayProbeBusy}" />
+            <Button Content="复制注册串" Click="CopyMasterRegistration_Click" />
             <TextBlock Text="{Binding RelayProbeText}" Classes="muted" VerticalAlignment="Center"
                        TextWrapping="Wrap" />
           </StackPanel>

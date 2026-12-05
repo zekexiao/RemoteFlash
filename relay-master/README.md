@@ -48,6 +48,8 @@ CMake 构建（`cmake --build --preset win-release`）会调用 `dotnet publish`
 
 `--flag=value` 和 `--flag value` 都可用。
 
+部署完成后可以把 master 的 `host:port` 和 `--access-key` 组合成一条注册串交给用户，例如 `relay.example.com:47810#访问密钥`，或等价的 `remoteflash://master?host=relay.example.com&port=47810&key=访问密钥`。客户端「账号」页粘贴后会同时填入 Master 地址和密钥。
+
 ## 管理后台和账号 API
 
 打开 `http://127.0.0.1:8081/`，输入 `--admin-key`。页面以嵌入资源保存，只把密钥放在
