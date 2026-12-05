@@ -32,7 +32,6 @@ public sealed class ShareDeviceDialog : Window
             // cannot honor.
             ItemsSource = new[] { "control" },
             SelectedIndex = 0,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         _error = new TextBlock
         {

@@ -32,13 +32,11 @@
           <Grid ColumnDefinitions="*,12,*">
             <StackPanel Grid.Column="0" Spacing="6">
               <TextBlock Text="编码器" Classes="section" />
-              <ComboBox ItemsSource="{Binding CodecOptions}" SelectedItem="{Binding HostCodec}"
-                        HorizontalAlignment="Stretch" />
+              <ComboBox ItemsSource="{Binding CodecOptions}" SelectedItem="{Binding HostCodec}" />
             </StackPanel>
             <StackPanel Grid.Column="2" Spacing="6">
               <TextBlock Text="色彩模式" Classes="section" />
-              <ComboBox ItemsSource="{Binding ChromaOptions}" SelectedItem="{Binding HostChroma}"
-                        HorizontalAlignment="Stretch" />
+              <ComboBox ItemsSource="{Binding ChromaOptions}" SelectedItem="{Binding HostChroma}" />
             </StackPanel>
           </Grid>
 
@@ -87,8 +85,7 @@
           <CheckBox IsChecked="{Binding RememberPasswords}" Content="记住连接密码" />
           <StackPanel Spacing="6">
             <TextBlock Text="默认画质" Classes="section" />
-            <ComboBox ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}"
-                      HorizontalAlignment="Stretch" />
+            <ComboBox ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="8">
             <Button Content="清除已信任主机指纹" Command="{Binding ClearKnownHostsCommand}" />
