@@ -9,7 +9,7 @@ Qt 控制中心/会话窗口和 Flutter Android 客户端已删除，`avalonia/`
 - [x] Windows 服务模式。控制中心通过命名管道把 start/stop/rotate/permanent 交给 `remoteflash_service.exe`，处理 `elevation-required` 的 UAC 提权和控制台会话切换；便携模式仍可用。服务模式需要在真机上验收锁屏、UAC 和快速用户切换（见“真机与集成验证”）。
 - [x] 账号控制面客户端。Avalonia 控制中心新增账号页，支持登录/注册、设备列表、按设备 ID 申请票据、按 `expires_at` 定时刷新、退出登录和 401/403/404 主动断连；账号 token 和票据通过平台密钥库加密保存。
 - [x] 主机侧账号设备注册。控制中心登录后可创建注册码并把本机共享领取为设备，写入 `account.cert`/`account.id`；服务模式由 `remoteflash_service.exe` 写入服务状态目录，便携模式写用户目录。账号页支持刷新设备证书、解除绑定和按邮箱分享设备。当前只覆盖控制端票据和本机注册，跨设备自动同步仍需真机验收。
-- [ ] 中继探测和分享链接/二维码。
+- [x] 中继探测和分享链接/二维码。设置页和连接页可测试中继 TCP 连接延迟；共享卡片生成 `remoteflash://connect?...` 链接和二维码，支持复制链接和从剪贴板粘贴填入。尚未注册 URI 协议和扫码入口，链接不包含访问密码。
 - [x] 远端光标、全屏、IME/虚拟键盘、最近连接密码缓存和 Android 文件上传。Android 增加触控/软键盘/全键盘/快捷键、远端光标叠加、画面宽高比约束、沉浸式全屏和文件选择上传；密码经 Keystore（桌面为 DPAPI）加密缓存。
 - [ ] 主机到控制端的文件下载、续传和远端目录浏览；当前只有控制端上传。
 - [x] Android 设备/设置/账号页、Keystore 密码缓存、后台降帧和软键盘。设置页按平台隐藏共享参数，账号页和客户端设置页在 Android 上可用。
@@ -69,7 +69,7 @@ Qt 控制中心/会话窗口和 Flutter Android 客户端已删除，`avalonia/`
 - [x] Windows 服务模式。控制中心通过命名管道交给 `remoteflash_service.exe` 启动 SYSTEM 主机，非提权启动时用 `--service-elevate-start` UAC 助手重发；便携模式仍可用。锁屏、UAC 和快速用户切换仍需真机验收。
 - [x] 账号控制面客户端。登录/注册、设备列表、票据申请与定时刷新、退出登录、账号停用/设备撤销后的主动断连和账号页。
 - [x] 远端光标、IME/虚拟键盘、密码缓存。Android 增加远端光标叠加、触控/软键盘/全键盘/快捷键、文本差量提交和 Keystore 密码缓存；桌面端密码缓存使用 DPAPI。
-- [ ] 分享链接/二维码。
+- [x] 分享链接/二维码。共享卡片生成 `remoteflash://connect?...` 链接和二维码并支持复制/粘贴填入；链接不包含访问密码，URI 协议激活和扫码入口仍需后续接入。
 - [ ] 窗口级输入验收。当前自动化进程无法向该桌面投递 Win32 输入；需在交互桌面核对 Avalonia 指针/键盘事件、`HTTRANSPARENT` 子窗口路由、失焦 `ReleaseAll` 和 144 Hz 呈现节奏。
 - [ ] Android 真机接线验收。代码已把 `libremoteflash_ffi.so` 打进 Avalonia APK，并按视频宽高比约束 SurfaceView；仍需真机核对 `SurfaceView` 与 Avalonia 渲染层的层级、触摸穿透、软键盘/IME 文字输入、Keystore 密码缓存、后台降帧和网络变化回调。
 

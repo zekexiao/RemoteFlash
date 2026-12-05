@@ -24,6 +24,24 @@ public partial class HomeView : UserControl
     private async void CopyFingerprint_Click(object? sender, RoutedEventArgs e) =>
         await CopyAsync(Vm?.HostFingerprint);
 
+    private async void CopyShareLink_Click(object? sender, RoutedEventArgs e) =>
+        await CopyAsync(Vm?.ShareLink);
+
+    private async void PasteShareLink_Click(object? sender, RoutedEventArgs e)
+    {
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null)
+            return;
+        var text = await clipboard.TryGetTextAsync();
+        if (string.IsNullOrEmpty(text))
+        {
+            Vm?.ReportStatus("本机剪贴板没有文本");
+            return;
+        }
+        if (Vm is null || !Vm.ApplyShareLink(text))
+            Vm?.ReportStatus("剪贴板不是 RemoteFlash 分享链接");
+    }
+
     private async Task CopyAsync(string? text)
     {
         if (string.IsNullOrEmpty(text))

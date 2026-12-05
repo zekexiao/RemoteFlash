@@ -1,11 +1,14 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using QRCoder;
 using RemoteFlash.App.Services;
 using RemoteFlash.Native;
 
@@ -114,6 +117,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _shareError = "";
     [ObservableProperty] private int _relayState;
     [ObservableProperty] private string _localAddresses = "";
+    [ObservableProperty] private string _shareLink = "";
+    [ObservableProperty] private Bitmap? _shareQr;
+    [ObservableProperty] private string _relayProbeText = "";
+    [ObservableProperty] private bool _relayProbeBusy;
 
     // Host configuration.
     [ObservableProperty] private string _hostPortText = "47800";
@@ -350,6 +357,182 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ShareError = "";
         Hosting.SetPermanentPassword(PermanentPassword);
         HostStatus = PermanentPassword.Length == 0 ? "已清除永久密码" : "永久密码已更新";
+    }
+
+    [RelayCommand]
+    private void BuildShareLink()
+    {
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(HostDeviceId))
+            query.Add("device_id=" + Uri.EscapeDataString(HostDeviceId.Trim()));
+        if (!string.IsNullOrWhiteSpace(HostRelay))
+            query.Add("relay=" + Uri.EscapeDataString(HostRelay.Trim()));
+        if (!int.TryParse(HostPortText, out var port) || port is < 1 or > 65535)
+            port = 47800;
+        query.Add("port=" + port.ToString(CultureInfo.InvariantCulture));
+
+        if (query.Count == 1)
+        {
+            // No device ID or relay: share the LAN address so the other side
+            // can connect by IP. The first address is the same one the host
+            // card shows.
+            var host = LocalAddresses.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+            if (host.Length == 0)
+            {
+                ShareLink = "";
+                ShareQr?.Dispose();
+                ShareQr = null;
+                HostStatus = "未获取到本机地址，无法生成直连链接";
+                return;
+            }
+            query.Insert(0, "host=" + Uri.EscapeDataString(host));
+        }
+
+        ShareLink = "remoteflash://connect?" + string.Join("&", query);
+        ShareQr?.Dispose();
+        ShareQr = CreateQr(ShareLink);
+        HostStatus = "分享链接已生成（不包含访问密码）";
+    }
+
+    public bool ApplyShareLink(string link)
+    {
+        const string prefix = "remoteflash://connect?";
+        link = link.Trim();
+        if (!link.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        foreach (var part in link[prefix.Length..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=', 2);
+            if (pair.Length != 2)
+                continue;
+            var value = Uri.UnescapeDataString(pair[1]);
+            switch (pair[0])
+            {
+            case "host":
+                Host = value;
+                break;
+            case "port":
+                PortText = value;
+                break;
+            case "device_id":
+                DeviceId = value;
+                break;
+            case "relay":
+                Relay = value;
+                break;
+            }
+        }
+
+        SelectedTabIndex = 0;
+        Status = "已填入分享链接，请补充访问密码";
+        return true;
+    }
+
+    [RelayCommand]
+    private Task ProbeHostRelayAsync() => ProbeRelayAsync(HostRelay, "共享中继");
+
+    [RelayCommand]
+    private Task ProbeConnectRelayAsync() => ProbeRelayAsync(Relay, "连接中继");
+
+    private async Task ProbeRelayAsync(string target, string label)
+    {
+        if (RelayProbeBusy)
+            return;
+        var text = target.Trim();
+        if (text.Length == 0)
+        {
+            RelayProbeText = "请先填写中继地址";
+            return;
+        }
+        if (!TryParseEndpoint(text, out var host, out var port))
+        {
+            RelayProbeText = "中继地址格式无效";
+            return;
+        }
+
+        RelayProbeBusy = true;
+        RelayProbeText = $"正在测试 {host}:{port}...";
+        try
+        {
+            var addresses = await Dns.GetHostAddressesAsync(host);
+            if (addresses.Length == 0)
+            {
+                RelayProbeText = "无法解析中继地址";
+                return;
+            }
+
+            Exception? lastError = null;
+            foreach (var address in addresses)
+            {
+                var stopwatch = Stopwatch.StartNew();
+                try
+                {
+                    using var client = new TcpClient(address.AddressFamily);
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    await client.ConnectAsync(address, port, cts.Token);
+                    stopwatch.Stop();
+                    RelayProbeText = $"{label} {host}:{port} · {stopwatch.ElapsedMilliseconds} ms";
+                    return;
+                }
+                catch (Exception error) when (error is SocketException or OperationCanceledException)
+                {
+                    lastError = error;
+                }
+            }
+
+            RelayProbeText = lastError is OperationCanceledException
+                ? $"{label} {host}:{port} · 连接超时"
+                : $"{label} {host}:{port} · {lastError?.Message ?? "无法连接"}";
+        }
+        catch (Exception error)
+        {
+            RelayProbeText = $"{label} {host}:{port} · {error.Message}";
+        }
+        finally
+        {
+            RelayProbeBusy = false;
+        }
+    }
+
+    private static bool TryParseEndpoint(string text, out string host, out int port)
+    {
+        host = text;
+        port = 47810;
+        if (text.StartsWith('['))
+        {
+            var end = text.IndexOf(']');
+            if (end <= 1)
+                return false;
+            host = text[1..end];
+            if (end + 1 < text.Length && text[end + 1] == ':')
+                return int.TryParse(text[(end + 2)..], out port) && port is > 0 and <= 65535;
+            return true;
+        }
+
+        var colon = text.LastIndexOf(':');
+        if (colon > 0 && text.IndexOf(':') == colon)
+        {
+            host = text[..colon];
+            return int.TryParse(text[(colon + 1)..], out port) && port is > 0 and <= 65535;
+        }
+        return true;
+    }
+
+    private static Bitmap? CreateQr(string text)
+    {
+        try
+        {
+            using var generator = new QRCodeGenerator();
+            using var data = generator.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
+            var png = new PngByteQRCode(data).GetGraphic(8);
+            using var stream = new MemoryStream(png);
+            return new Bitmap(stream);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     [RelayCommand]
@@ -1477,6 +1660,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _statsTimer.Stop();
         _cursorTimer.Stop();
         _accountTimer.Stop();
+        ShareQr?.Dispose();
+        ShareQr = null;
         Hosting.HostEvent -= OnHostEvent;
         Hosting.LogReceived -= OnHostLog;
         Hosting.Dispose();

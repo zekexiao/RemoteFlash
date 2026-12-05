@@ -46,6 +46,20 @@
               <Button Grid.Row="2" Grid.Column="2" Content="复制" Click="CopyFingerprint_Click" />
             </Grid>
             <TextBlock Text="{Binding LocalAddresses}" Classes="muted" TextWrapping="Wrap" />
+
+            <Expander Header="分享连接">
+              <StackPanel Spacing="10" Margin="0,10,0,0">
+                <TextBlock Text="链接只包含设备 ID、中继和端口，不包含访问密码；请另外发送临时密码。"
+                           Classes="muted" TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Content="生成分享链接" Command="{Binding BuildShareLinkCommand}" />
+                  <Button Content="复制链接" Click="CopyShareLink_Click" />
+                </StackPanel>
+                <SelectableTextBlock Text="{Binding ShareLink}" FontFamily="Consolas" FontSize="11"
+                                     TextWrapping="Wrap" IsVisible="{Binding ShareLink, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Image Source="{Binding ShareQr}" Width="180" Height="180" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Expander>
           </StackPanel>
 
           <StackPanel Spacing="10" IsVisible="{Binding !ShareRunning}">
@@ -100,13 +114,22 @@
                 <TextBox Text="{Binding RelayKey}" PasswordChar="●" PlaceholderText="未配置可留空" />
               </StackPanel>
               <CheckBox IsChecked="{Binding ForceRelay}" Content="强制走中继（禁用 UDP 直连）" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="测试中继" Command="{Binding ProbeConnectRelayCommand}"
+                        IsEnabled="{Binding !RelayProbeBusy}" />
+                <TextBlock Text="{Binding RelayProbeText}" Classes="muted" VerticalAlignment="Center"
+                           TextWrapping="Wrap" />
+              </StackPanel>
             </StackPanel>
           </Expander>
           <TextBlock Text="{Binding Error}" Classes="error" />
           <TextBlock Text="{Binding Status}" Classes="muted" />
-          <Button Content="连接" Command="{Binding ConnectCommand}" Classes="primary"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                  IsEnabled="{Binding !IsBusy}" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="连接" Command="{Binding ConnectCommand}" Classes="primary"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    IsEnabled="{Binding !IsBusy}" />
+            <Button Content="粘贴分享链接" Click="PasteShareLink_Click" />
+          </StackPanel>
         </StackPanel>
       </Border>
 
