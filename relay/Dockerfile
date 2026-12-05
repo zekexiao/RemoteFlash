@@ -1,16 +1,16 @@
 # remoteflash relay image: .NET master + C++ forwarder.
 #
 # One image carries both binaries; compose (or the command line) picks the
-# role. The master is a framework-dependent .NET 11 app with no native apphost,
+# role. The master is a framework-dependent .NET 10 app with no native apphost,
 # built for the target architecture so the bundled SQLite native library
 # matches. The forwarder needs libuv and libsodium.
 #
 # Build context is the repository root:
 #   docker build -f relay/Dockerfile -t remoteflash-relay .
 
-FROM mcr.microsoft.com/dotnet/sdk:11.0 AS masterbuild
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS masterbuild
 WORKDIR /src
-COPY relay-master/RemoteflashMaster.csproj relay-master/global.json ./
+COPY global.json relay-master/RemoteflashMaster.csproj ./
 RUN dotnet restore RemoteflashMaster.csproj
 COPY relay-master/admin.html relay-master/*.cs ./
 COPY relay-master/Properties ./Properties
@@ -35,7 +35,7 @@ RUN cmake -B build \
       -DREMOTEFLASH_BUILD_MASTER=OFF \
   && cmake --build build --target remoteflash_forwarder --parallel
 
-FROM mcr.microsoft.com/dotnet/aspnet:11.0
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
 RUN apt-get update \
   && apt-get install -y --no-install-recommends libuv1 libsodium23 ca-certificates \
   && rm -rf /var/lib/apt/lists/*

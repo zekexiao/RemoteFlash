@@ -9,7 +9,7 @@ forwarder 完全兼容；数据库 schema 和密钥文件格式沿用旧实现�
 
 ## 运行
 
-需要 .NET 11 SDK（构建）或 ASP.NET Core 11 运行时（运行已发布的程序）。
+需要 .NET 10 SDK（构建）或 ASP.NET Core 10 运行时（运行已发布的程序）。
 
 ```powershell
 dotnet run --project relay-master -- --port 47810 --db .\relay-data\relay.db `

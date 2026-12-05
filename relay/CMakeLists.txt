@@ -28,9 +28,9 @@ endif()
 # image).
 option(REMOTEFLASH_BUILD_MASTER "Build the .NET master daemon" ON)
 if(REMOTEFLASH_BUILD_MASTER)
-  find_program(DOTNET_EXECUTABLE dotnet HINTS "$ENV{DOTNET_ROOT}")
+  find_program(DOTNET_EXECUTABLE dotnet HINTS "$ENV{USERPROFILE}/.dotnet" "$ENV{DOTNET_ROOT}")
   if(NOT DOTNET_EXECUTABLE)
-    message(FATAL_ERROR "The .NET 11 SDK is required to build remoteflash_master; install dotnet or set REMOTEFLASH_BUILD_MASTER=OFF")
+    message(FATAL_ERROR "The .NET 10 SDK is required to build remoteflash_master; install dotnet or set REMOTEFLASH_BUILD_MASTER=OFF")
   endif()
   file(GLOB REMOTEFLASH_MASTER_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/relay-master/*.cs
@@ -39,7 +39,7 @@ if(REMOTEFLASH_BUILD_MASTER)
   list(APPEND REMOTEFLASH_MASTER_SOURCES
     ${CMAKE_SOURCE_DIR}/relay-master/RemoteflashMaster.csproj
     ${CMAKE_SOURCE_DIR}/relay-master/admin.html
-    ${CMAKE_SOURCE_DIR}/relay-master/global.json
+    ${CMAKE_SOURCE_DIR}/global.json
   )
   set(REMOTEFLASH_MASTER_OUTPUT
     ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/remoteflash_master${CMAKE_EXECUTABLE_SUFFIX})
