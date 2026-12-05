@@ -71,7 +71,7 @@ dotnet workload install android
 # 先生成原生库
 cmake -S avalonia/native/android -B build/android-native \
   -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=Release
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DCMAKE_BUILD_TYPE=Release
 cmake --build build/android-native
 mkdir -p avalonia/src/RemoteFlash.Android/lib/arm64-v8a
 cp build/android-native/libremoteflash_ffi.so avalonia/src/RemoteFlash.Android/lib/arm64-v8a/
@@ -85,6 +85,8 @@ dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
 APK 的 `ApplicationVersion`（versionCode）和 `ApplicationDisplayVersion` 由 `tools/version.py` 随发布版本同步。
 
 Android 依赖根目录 `vcpkg_installed/arm64-android` 下的 libsodium/libuv；CI 会先构建这些静态库。它与 Windows 预设共用同一个安装根，按 triplet 分子目录。
+
+最低支持 Android 9.0（API 28）：vcpkg 的 `arm64-android` triplet 按 API 28 构建依赖（libsodium 的 `getrandom`、libuv 的 `pthread_getname_np`），原生库必须用同一 `ANDROID_PLATFORM` 链接，`SupportedOSPlatformVersion` 也随之是 28，否则链接会报 undefined symbol。
 
 ## 已验证与未验证
 
