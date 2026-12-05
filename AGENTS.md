@@ -10,10 +10,8 @@ remoteflash 是远程桌面项目。Windows 主机使用 C++20；Windows 和 And
 | 目录 | 职责 |
 |---|---|
 | `avalonia/` | 唯一的控制端实现。`src/RemoteFlash.App` 是共享 Avalonia UI/控制中心，`RemoteFlash.Desktop` 是 Win32 视频宿主/单实例/托盘，`RemoteFlash.Android` 是 SurfaceView + 生命周期接线。`native/win` 提供 `remoteflash_ffi.dll`（会话、D3D11 解码/呈现、键盘钩子），`native/android` 提供 `libremoteflash_ffi.so`（MediaCodec）。 |
-| `host/`、`platform/windows/` | `remoteflash_host.exe`。主机编排在 `host/`，DXGI 采集、D3D11 转换和 FFmpeg 编码适配在 `platform/windows/`。网络线程声明在 `host_network_impl.h`。 |
+| `host/` | `remoteflash_host.exe` 和可选的 `remoteflash_service.exe`。主机编排在 `host/`，DXGI 采集、D3D11 转换和 FFmpeg 编码适配在 `host/media/`，Windows 服务在 `host/service/`，主机与服务共用的无 UI 头文件（命名管道控制协议 `service_protocol.h`、状态目录解析 `state_dir.h`）在 `host/common/`。网络线程声明在 `host_network_impl.h`。 |
 | `session/`、`core/` | `session/` 是 Windows 与 Android 共用的控制端会话层。`core/` 提供线格式、密码学、可靠重组、授权状态和 libuv 传输，无 UI 依赖；主机与控制端共用 `net_path.h`（路径传输与记录发送）和 `handshake.h`（KeyReply 签名/校验）。 |
-| `service/` | 可选 Windows 系统服务 `remoteflash_service.exe`，管理当前控制台会话里的共享主机。 |
-| `shared/` | 主机与服务共用的无 UI 头文件：命名管道控制协议 `service_protocol.h` 和状态目录解析 `state_dir.h`。 |
 | `relay-forwarder/` | `remoteflash_forwarder`（C++）负责转发，`common.*` 提供共用 libuv 基础设施。 |
 | `relay-master/` | `remoteflash_master`（.NET 10）负责注册、查找、配对、管理控制台和可选的账号控制面（`AccountService.cs`）；`Store.cs` 用一个 SQLite 文件保存设备 ID 绑定、账号数据和审计。 |
 | `tests/` | CTest 核心测试和独立的 TCP 中继环回测试。 |
@@ -43,7 +41,7 @@ Windows 视频由 `D3D11VideoRenderer` 创建独立设备和交换链，采样 F
 
 ## Windows 服务和凭据
 
-- 服务本身可以随 Windows 启动。共享主机在控制中心发起共享并经过提权授权后启动，以复制的 SYSTEM 令牌运行在当前控制台会话。控制中心保持普通权限，服务通过 `shared/service_protocol.h` 定义的本地命名管道代理命令和状态。Avalonia 的 `HostManager` 优先连接该管道；非提权 `start` 返回 `elevation-required` 后，用 `--service-elevate-start` 一次性 UAC 助手重发，正常控制中心连接保持打开。管道限制交互客户端的会话归属。控制台会话变化时服务会断开旧会话客户端，最后一个客户端断开会停止共享。锁屏、UAC 和用户切换的真机验收见 [TODO](TODO.md)。
+- 服务本身可以随 Windows 启动。共享主机在控制中心发起共享并经过提权授权后启动，以复制的 SYSTEM 令牌运行在当前控制台会话。控制中心保持普通权限，服务通过 `host/common/service_protocol.h` 定义的本地命名管道代理命令和状态。Avalonia 的 `HostManager` 优先连接该管道；非提权 `start` 返回 `elevation-required` 后，用 `--service-elevate-start` 一次性 UAC 助手重发，正常控制中心连接保持打开。管道限制交互客户端的会话归属。控制台会话变化时服务会断开旧会话客户端，最后一个客户端断开会停止共享。锁屏、UAC 和用户切换的真机验收见 [TODO](TODO.md)。
 - Windows 采集重建前在采集线程调用 `followInputDesktopNow()`；网络线程通过节流的 `followInputDesktop()` 跟随输入桌面，再处理光标和输入工作。
 - 安装仅在目标文件缺失时迁移 `device.id`、`identity.key` 和 `password.dat`。服务状态默认放在 `C:\ProgramData\remoteflash`，运行中的服务把收到的永久密码以机器范围 DPAPI 保存到 `permanent.dat`。便携模式使用用户目录和用户范围 DPAPI。在 SYSTEM 主机中，文件接收器以控制台用户身份解析 Downloads 并创建上传文件，后续写入沿用已打开的句柄。
 - 桌面会话密码经 `--password-stdin` 交给子进程，永久密码经本地控制通道传入共享主机。临时密码默认在首次接受使用该密码的 `SessionOpen` 后轮换，也可选择按日轮换。身份固定和密码处理语义见 `host/passwords.cpp` 与 `core/include/remoteflash/crypto.h`。

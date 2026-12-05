@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace RemoteFlash.App.Services;
 
-// Mirrors shared/service_protocol.h. The service parses one
+// Mirrors host/common/service_protocol.h. The service parses one
 // newline-delimited "start ..." command, so every value has to stay on one
 // token: a whitespace-containing relay address or key would silently shift the
 // remaining fields. SerializeStart returns null instead of producing a line the

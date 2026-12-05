@@ -137,7 +137,7 @@ jobs:
         shell: pwsh
         run: |-
           $hash = git rev-parse --short HEAD
-          $setup = & packaging\windows\build_installer.ps1 -Hash $hash -Channel $env:CHANNEL -Version $env:VERSION
+          $setup = & tools\installer\build_installer.ps1 -Hash $hash -Channel $env:CHANNEL -Version $env:VERSION
           if (-not (Test-Path $setup)) { throw "installer was not produced: $setup" }
           if ($env:CHANNEL -eq 'alpha') {
             $artifact = "remoteflash-alpha-$hash"

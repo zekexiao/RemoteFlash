@@ -1,12 +1,12 @@
 ; RemoteFlash Inno Setup installer script.
 ; Packages build/win-release/stage, the clean layout assembled by
-; packaging/windows/build_installer.ps1 from the published Avalonia client
+; tools/installer/build_installer.ps1 from the published Avalonia client
 ; (build/win-release/app) plus the service binary.
 ;
 ; Usage:
 ;   ISCC.exe /DBuildHash=<shortsha> [/DAppVersion=0.1.0] [/DChannel=alpha|release] [/DOutputBase=...] [/O<outdir>] remoteflash.iss
 ;
-; CI drives these defines through packaging/windows/build_installer.ps1. Alpha
+; CI drives these defines through tools/installer/build_installer.ps1. Alpha
 ; builds are named remoteflash-alpha-<hash>-setup.exe; release builds are named
 ; remoteflash-<version>-setup.exe.
 

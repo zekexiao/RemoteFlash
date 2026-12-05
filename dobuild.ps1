@@ -203,7 +203,7 @@ try {
 
     if ($Installer) {
         Write-Host 'Building the Windows installer...'
-        $setup = & (Join-Path $PSScriptRoot 'packaging\windows\build_installer.ps1') -Channel $Channel -Version $Version
+        $setup = & (Join-Path $PSScriptRoot 'tools\installer\build_installer.ps1') -Channel $Channel -Version $Version
         if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
         }

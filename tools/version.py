@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CMAKE = ROOT / "CMakeLists.txt"
-ISS = ROOT / "packaging" / "windows" / "remoteflash.iss"
+ISS = ROOT / "tools" / "installer" / "remoteflash.iss"
 ANDROID = ROOT / "avalonia" / "src" / "RemoteFlash.Android" / "RemoteFlash.Android.csproj"
 
 VERSION = r"\d+\.\d+\.\d+"

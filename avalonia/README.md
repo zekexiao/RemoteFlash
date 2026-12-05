@@ -60,7 +60,7 @@ dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
   -c Release -r win-x64 --self-contained true -o build/win-release/app
 ```
 
-`app` 目录不依赖 CMake 的 `bin`，可以直接运行。仓库根目录的 `dobuild.ps1` 会在 CTest 之后执行同样的发布步骤，只改 C++ 时可加 `-SkipAvalonia`；安装包由 `packaging/windows/build_installer.ps1` 从 `app` 和 `bin/remoteflash_service.exe` 组装干净的 `stage` 后生成。
+`app` 目录不依赖 CMake 的 `bin`，可以直接运行。仓库根目录的 `dobuild.ps1` 会在 CTest 之后执行同样的发布步骤，只改 C++ 时可加 `-SkipAvalonia`；安装包由 `tools/installer/build_installer.ps1` 从 `app` 和 `bin/remoteflash_service.exe` 组装干净的 `stage` 后生成。
 
 需要 .NET 10 SDK（Avalonia 12 的 `net10.0` 资产）和 Windows x64/arm64。桌面端使用 D3D11；没有可用 GPU 时自动回退 WARP。
 

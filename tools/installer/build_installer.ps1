@@ -3,7 +3,7 @@
 # native service to exist in build/win-release/bin. Assembles a clean
 # build/win-release/stage directory first so a previous build cannot leak old
 # files (for example the removed Qt client) into the installer.
-# Usage: powershell -File packaging/windows/build_installer.ps1 [-Hash abc1234] [-Version 0.1.0] [-Channel alpha|release]
+# Usage: powershell -File tools/installer/build_installer.ps1 [-Hash abc1234] [-Version 0.1.0] [-Channel alpha|release]
 # Prints the installer path on success so CI can attach it as an artifact.
 param(
   [string]$Hash = "",

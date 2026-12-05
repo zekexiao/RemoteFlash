@@ -22,8 +22,8 @@
 #include "host_network.h"
 #include "input_inject.h"
 #include "passwords.h"
-#include "platform/media.h"
-#include "platform/windows/windows_media.h"
+#include "media/media.h"
+#include "media/windows_media.h"
 #include "remoteflash/known_hosts.h"
 #include "state_dir.h"
 
