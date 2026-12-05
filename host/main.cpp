@@ -67,6 +67,10 @@ struct Options {
     std::string id;
     std::string stateDir;
     bool forceRelay = false;
+    // Developer console mode launches a non-SYSTEM host inside an already
+    // restricted state directory; the host must not harden it again or the
+    // invoking user loses write access to identity.key.
+    bool noHardenState = false;
 };
 
 bool parseArgs(int argc, char** argv, Options& o) {
@@ -112,6 +116,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
             o.adaptive = false;
         else if (a == "--force-relay")
             o.forceRelay = true;
+        else if (a == "--no-harden-state")
+            o.noHardenState = true;
         else
             return false;
     }
@@ -606,7 +612,7 @@ int main(int argc, char** argv) {
             "usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] "
             "[--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] "
             "[--relay host[:port]] [--relay-key key] [--account-cert file] [--state-dir dir] [--force-relay] "
-            "[--no-adaptive]\n");
+            "[--no-adaptive] [--no-harden-state]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -616,7 +622,8 @@ int main(int argc, char** argv) {
         // service has already restricted to SYSTEM + Administrators. The host
         // runs as SYSTEM, so it must not rely on a per-user %APPDATA%.
         remoteflash::state::setDir(opt.stateDir);
-        remoteflash::state::hardenAcl(remoteflash::state::dir());
+        if (!opt.noHardenState)
+            remoteflash::state::hardenAcl(remoteflash::state::dir());
         logDir = std::filesystem::path(opt.stateDir) / "logs";
     }
     remoteflash::log::init("host", logDir);

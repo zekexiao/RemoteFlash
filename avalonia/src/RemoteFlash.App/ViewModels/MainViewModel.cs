@@ -141,7 +141,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         LoadSettingsIntoFields();
         LocalAddresses = GetLocalAddresses();
 
-        HostStatus = Hosting.Available ? "后台未运行" : "未找到 remoteflash_host.exe（请与界面一起发布）";
+        HostStatus = Hosting.Available
+            ? HostManager.ServiceInstalled
+                ? HostManager.ServiceRunning ? "后台服务已就绪" : "后台服务已安装（未运行）"
+                : "后台未运行"
+            : "未找到 remoteflash_host.exe（请与界面一起发布）";
         Hosting.HostEvent += OnHostEvent;
         Hosting.LogReceived += OnHostLog;
         Hosting.RunningChanged += running => Dispatcher.UIThread.Post(() =>
@@ -405,6 +409,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             error = "填写中继密钥时还需要中继地址";
             return false;
         }
+        if (HostRelay.Any(char.IsWhiteSpace) || HostRelayKey.Any(char.IsWhiteSpace))
+        {
+            error = "中继地址和访问密钥不能包含空格（服务模式按空格分隔参数）";
+            return false;
+        }
         config = new HostConfig(port, fps, bitrate, HostCodec, HostChroma, monitor, HostAdaptive, HostRelay.Trim(),
                                 HostRelayKey, HostForceRelay, TempPasswordDaily ? 1 : 0);
         return true;
@@ -475,6 +484,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
             ShareError = "";
             HostStatus = "后台已启动";
         }
+        else if (value == "elevated")
+        {
+            ShareError = "";
+            if (!ShareRunning)
+                HostStatus = "已获得管理员授权，正在启动后台...";
+        }
+        else if (value == "waiting-session")
+        {
+            ShareRunning = true;
+            ShareError = "";
+            HostStatus = "等待控制台用户登录后才能启动共享";
+        }
         else if (value == "stopped")
         {
             ShareRunning = false;
@@ -498,7 +519,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         else if (value.StartsWith("error ", StringComparison.Ordinal))
         {
-            ShareError = value[6..];
+            var error = value[6..];
+            ShareError = error switch
+            {
+                "elevation-required" => "需要管理员授权才能启动系统服务，请在 UAC 提示中允许",
+                "invalid-start" => "服务拒绝了共享参数，请检查设置",
+                "invalid-password" => "永久密码需为 4–32 个字符",
+                _ => error,
+            };
+            if (error == "elevation-required")
+                HostStatus = "等待管理员授权...";
         }
     }
 

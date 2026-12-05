@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -24,23 +26,49 @@ public sealed record HostConfig(
         TempPasswordMode == other.TempPasswordMode;
 }
 
-// Portable host owner: launches remoteflash_host.exe with the service protocol
-// arguments, keeps it in a kill-on-close job, parses @event lines and restarts
-// it with a 1/2/4/8/16/30 s backoff.
+public enum HostMode
+{
+    Portable,
+    Service,
+}
+
+// Owns the shared host. When RemoteFlash is installed as a Windows service the
+// control center drives that service over its named pipe, so the host runs as
+// SYSTEM in the active console session (lock screen, UAC, fast user switching).
+// Otherwise it launches remoteflash_host.exe as a portable child. Both modes
+// surface the same events and log lines; only the transport differs.
+//
+// Starting the SYSTEM host is privileged. The service rejects a non-elevated
+// "start" with "@event service error elevation-required"; this class then runs
+// the same executable as an elevated helper, which reconnects and re-sends the
+// start line. The normal connection stays open, so the host remains wanted
+// after the helper exits.
 public sealed class HostManager : IDisposable
 {
     private static readonly int[] Backoffs = [1, 2, 4, 8, 16, 30];
+    private const int ServiceConnectTimeoutMs = 600;
+    private const int ServiceConnectAttempts = 5;
 
     private readonly object _gate = new();
     private readonly IntPtr _job;
     private Process? _process;
+    private ServicePipe? _service;
     private HostConfig? _config;
     private string _permanent = "";
     private bool _wanted;
     private bool _expectStop;
     private bool _disposed;
+    private volatile bool _running;
     private int _backoffIndex;
     private int _generation;
+    private HostMode _mode = HostMode.Portable;
+
+    // Service connection identity. Detach/stop increments it so a late
+    // Closed callback from an old pipe cannot tear down the replacement.
+    private long _serviceConnectionId;
+    private int _reconnectToken;
+    private bool _serviceReconnectPending;
+    private bool _elevationPending;
 
     public HostManager()
     {
@@ -51,11 +79,25 @@ public sealed class HostManager : IDisposable
     public event Action<string, string>? HostEvent; // event name, value
     public event Action<string>? LogReceived;
 
-    public bool Running { get; private set; }
+    public bool Running => _running;
     public string? LastError { get; private set; }
 
     public string? ExecutablePath => ResolveExecutable();
-    public bool Available => ExecutablePath is not null;
+    public bool Available => ExecutablePath is not null || ServiceInstalled;
+
+    public static bool ServiceInstalled => OperatingSystem.IsWindows() && WindowsServiceInfo.IsInstalled();
+    public static bool ServiceRunning => OperatingSystem.IsWindows() && WindowsServiceInfo.IsRunning();
+
+    public HostMode Mode
+    {
+        get
+        {
+            lock (_gate)
+                return _mode;
+        }
+    }
+
+    public bool IsServiceMode => Mode == HostMode.Service;
 
     public static string? ResolveExecutable()
     {
@@ -81,8 +123,8 @@ public sealed class HostManager : IDisposable
         return null;
     }
 
-    // Starts or reconfigures. Returns false when the executable is missing or
-    // could not be launched; details are in LastError.
+    // Starts or reconfigures. Returns false when neither the service nor the
+    // portable executable can be used; details are in LastError.
     public bool Start(HostConfig config, string permanentPassword)
     {
         lock (_gate)
@@ -94,46 +136,86 @@ public sealed class HostManager : IDisposable
             _permanent = permanentPassword ?? "";
             _wanted = true;
             _backoffIndex = 0;
+            _expectStop = false;
+            LastError = null;
 
-            var running = _process is { HasExited: false };
-            if (running && previous is not null && previous.SameHostArgs(config))
+            if (_service is not null || (_process is null && OperatingSystem.IsWindows()))
             {
-                ApplyPermanentLocked();
-                return true;
+                if (_process is not null)
+                    StopProcessLocked();
+                if (TryUseServiceLocked())
+                    return true;
+                _mode = HostMode.Portable;
             }
-            if (running)
-                StopProcessLocked();
-            return LaunchLocked();
+
+            return StartPortableLocked(config, previous);
         }
+    }
+
+    private bool StartPortableLocked(HostConfig config, HostConfig? previous)
+    {
+        var running = _process is { HasExited: false };
+        if (running && previous is not null && previous.SameHostArgs(config))
+        {
+            ApplyPermanentLocked();
+            SetRunning(true);
+            return true;
+        }
+        if (running)
+            StopProcessLocked();
+        return LaunchLocked();
     }
 
     public void Stop()
     {
+        ServicePipe? service;
         lock (_gate)
         {
             _wanted = false;
             ++_generation;
+            ++_reconnectToken;
+            _serviceReconnectPending = false;
+            _expectStop = true;
+            service = _service;
+            _service = null;
+            ++_serviceConnectionId;
             StopProcessLocked();
-            SetRunning(false);
         }
+        if (service is not null)
+        {
+            service.TryWriteLine("stop");
+            service.Dispose();
+        }
+        SetRunning(false);
+        LastError = null;
     }
 
     public void RotatePassword()
     {
-        WriteLineLocked("rotate");
+        if (TryServiceCommand("rotate"))
+            return;
+        lock (_gate)
+            WriteLineLocked("rotate");
     }
 
     public void SetPermanentPassword(string password)
     {
+        password ??= "";
         lock (_gate)
-        {
-            _permanent = password ?? "";
+            _permanent = password;
+
+        if (TryServiceCommand(password.Length == 0 ? "permanent" : "permanent " + password))
+            return;
+
+        lock (_gate)
             ApplyPermanentLocked();
-        }
     }
 
     public void SetTempPasswordMode(int mode)
     {
+        if (TryServiceCommand(mode == 1 ? "tempmode daily" : "tempmode after-use"))
+            return;
+
         lock (_gate)
         {
             if (_config is not null)
@@ -142,20 +224,374 @@ public sealed class HostManager : IDisposable
         }
     }
 
-    private bool SameArgs(HostConfig config) =>
-        _config is not null && _config.SameHostArgs(config);
-
-    private void ApplyPermanentLocked()
+    private bool TryServiceCommand(string line)
     {
-        WriteLineLocked(_permanent.Length == 0 ? "permanent" : "permanent " + _permanent);
+        ServicePipe? service;
+        lock (_gate)
+            service = _service;
+        return service is not null && service.TryWriteLine(line);
     }
+
+    private bool TryUseServiceLocked()
+    {
+        var pipe = _service;
+        if (pipe is null)
+        {
+            pipe = ConnectService();
+            if (pipe is null)
+                return false;
+            AdoptServiceLocked(pipe);
+        }
+
+        if (!SendStartLocked(pipe))
+        {
+            DetachServiceLocked(pipe);
+            return false;
+        }
+
+        _mode = HostMode.Service;
+        _serviceReconnectPending = false;
+        // The service persists the machine-DPAPI copy and forwards it to the
+        // SYSTEM host over stdin. An empty value is left alone so a previously
+        // configured permanent password is not cleared on every start.
+        if (!string.IsNullOrEmpty(_permanent))
+            pipe.TryWriteLine("permanent " + _permanent);
+        return true;
+    }
+
+    private static ServicePipe? ConnectService()
+    {
+        var installed = ServiceInstalled;
+        if (installed && !ServiceRunning)
+        {
+            var started = WindowsServiceInfo.TryStart();
+            if (started)
+            {
+                // SCM reports SERVICE_START_PENDING as "running"; this loop
+                // covers a service that is still transitioning to RUNNING.
+                for (var i = 0; i < 10 && !ServiceRunning; ++i)
+                    Thread.Sleep(100);
+            }
+            // A non-elevated caller cannot start the service. Do not spend the
+            // retry budget on a pipe that will never appear; one attempt still
+            // covers the SCM finishing an automatic start.
+            if (!ServiceRunning)
+                installed = false;
+        }
+
+        var attempts = installed ? ServiceConnectAttempts : 1;
+        for (var i = 0; i < attempts; ++i)
+        {
+            var pipe = ServicePipe.TryConnect(installed ? 300 : ServiceConnectTimeoutMs);
+            if (pipe is not null)
+                return pipe;
+            if (!installed)
+                return null;
+            Thread.Sleep(150);
+        }
+        return null;
+    }
+
+    private long AdoptServiceLocked(ServicePipe pipe)
+    {
+        var connectionId = ++_serviceConnectionId;
+        _service = pipe;
+        _mode = HostMode.Service;
+        pipe.LineReceived += OnServiceLine;
+        pipe.Closed += error => OnServiceClosed(connectionId, error);
+        pipe.StartReading();
+        return connectionId;
+    }
+
+    private void DetachServiceLocked(ServicePipe pipe)
+    {
+        ++_serviceConnectionId;
+        if (ReferenceEquals(_service, pipe))
+            _service = null;
+        pipe.Dispose();
+    }
+
+    private bool SendStartLocked(ServicePipe pipe)
+    {
+        if (_config is null)
+            return false;
+        var line = ServiceProtocol.SerializeStart(_config);
+        if (line is null)
+        {
+            LastError = "共享参数包含服务模式不支持的空格或换行";
+            return false;
+        }
+        return pipe.TryWriteLine(line);
+    }
+
+    private void OnServiceClosed(long connectionId, Exception? error)
+    {
+        ServicePipe? pipe;
+        bool reconnect;
+        int token;
+        lock (_gate)
+        {
+            if (connectionId != _serviceConnectionId || _service is null)
+                return;
+            pipe = _service;
+            _service = null;
+            ++_serviceConnectionId;
+            reconnect = _wanted && !_disposed;
+            token = _reconnectToken;
+            _serviceReconnectPending = reconnect;
+        }
+
+        pipe.Dispose();
+        SetRunning(false);
+        if (reconnect)
+            _ = ReconnectServiceAsync(token);
+    }
+
+    private async Task ReconnectServiceAsync(int token)
+    {
+        while (true)
+        {
+            int delay;
+            lock (_gate)
+            {
+                if (!ShouldReconnect(token))
+                    return;
+                delay = Backoffs[Math.Min(_backoffIndex, Backoffs.Length - 1)];
+                _backoffIndex = Math.Min(_backoffIndex + 1, Backoffs.Length - 1);
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(delay)).ConfigureAwait(false);
+
+            ServicePipe? pipe;
+            lock (_gate)
+            {
+                if (!ShouldReconnect(token))
+                    return;
+                _serviceReconnectPending = false;
+                pipe = ConnectService();
+                if (pipe is null)
+                {
+                    _serviceReconnectPending = true;
+                    continue;
+                }
+                AdoptServiceLocked(pipe);
+            }
+
+            bool sent;
+            lock (_gate)
+                sent = _service is not null && SendStartLocked(_service);
+
+            if (!sent)
+            {
+                lock (_gate)
+                {
+                    if (_service is { } failed)
+                        DetachServiceLocked(failed);
+                    _serviceReconnectPending = true;
+                }
+                continue;
+            }
+
+            lock (_gate)
+            {
+                _backoffIndex = 0;
+                _mode = HostMode.Service;
+                if (!string.IsNullOrEmpty(_permanent) && _service is { } active)
+                    active.TryWriteLine("permanent " + _permanent);
+            }
+            return;
+        }
+    }
+
+    private bool ShouldReconnect(int token) =>
+        !_disposed && _wanted && token == _reconnectToken && _serviceReconnectPending;
+
+    private void OnServiceLine(string line)
+    {
+        if (line.Length == 0)
+            return;
+
+        if (line.StartsWith("@event ", StringComparison.Ordinal))
+        {
+            var body = line[7..];
+            var split = body.IndexOf(' ');
+            var name = split < 0 ? body : body[..split];
+            var value = split < 0 ? "" : body[(split + 1)..];
+            HandleServiceEvent(name, value);
+            return;
+        }
+
+        if (line.StartsWith("access password:", StringComparison.Ordinal))
+            return;
+        LogReceived?.Invoke(line);
+    }
+
+    private void HandleServiceEvent(string name, string value)
+    {
+        if (name != "service")
+        {
+            HostEvent?.Invoke(name, value);
+            return;
+        }
+
+        switch (value)
+        {
+        case "starting":
+        case "running":
+        case "waiting-session":
+            SetRunning(true);
+            break;
+        case "stopped":
+            SetRunning(false);
+            break;
+        default:
+            if (value.StartsWith("exited ", StringComparison.Ordinal) ||
+                value.StartsWith("failed ", StringComparison.Ordinal))
+            {
+                if (value.StartsWith("failed ", StringComparison.Ordinal))
+                    LastError = value[7..];
+                SetRunning(false);
+            }
+            else if (value.StartsWith("error ", StringComparison.Ordinal))
+            {
+                var error = value[6..];
+                LastError = error;
+                if (string.Equals(error, "elevation-required", StringComparison.Ordinal))
+                {
+                    SetRunning(false);
+                    lock (_gate)
+                        BeginElevationLocked();
+                }
+            }
+            break;
+        }
+
+        HostEvent?.Invoke("service", value);
+    }
+
+    private void BeginElevationLocked()
+    {
+        if (_elevationPending || _disposed || !OperatingSystem.IsWindows() || _config is not { } config)
+            return;
+        _elevationPending = true;
+        _ = Task.Run(() => ElevateStartAsync(config));
+    }
+
+    private async Task ElevateStartAsync(HostConfig config)
+    {
+        string? startFile = null;
+        string? resultFile = null;
+        try
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "remoteflash-elevate");
+            Directory.CreateDirectory(directory);
+            startFile = Path.Combine(directory, $"{Guid.NewGuid():N}.start");
+            resultFile = startFile + ".result";
+            var line = ServiceProtocol.SerializeStart(config);
+            if (line is null)
+            {
+                LastError = "共享参数包含服务模式不支持的空格或换行";
+                HostEvent?.Invoke("service", "error 共享参数包含服务模式不支持的空格或换行");
+                return;
+            }
+            File.WriteAllText(startFile, line, new UTF8Encoding(false));
+
+            var process = Process.Start(BuildElevationStartInfo(startFile, resultFile));
+            if (process is null)
+                throw new InvalidOperationException("无法启动管理员助手");
+
+            using (process)
+            {
+                await process.WaitForExitAsync().ConfigureAwait(false);
+                var result = File.Exists(resultFile)
+                    ? File.ReadAllText(resultFile).Trim()
+                    : process.ExitCode == 0 ? "ok" : $"error 管理员助手退出码 {process.ExitCode}";
+                if (!result.StartsWith("ok", StringComparison.Ordinal))
+                {
+                    var message = result.StartsWith("error ", StringComparison.Ordinal) ? result[6..] : result;
+                    LastError = message;
+                    HostEvent?.Invoke("service", "error " + message);
+                }
+                else
+                {
+                    // The service's own "starting"/"running" events carry the
+                    // real host state. Just clear the UAC error; a host that
+                    // was already running produces no further event.
+                    LastError = null;
+                    HostEvent?.Invoke("service", "elevated");
+                }
+            }
+        }
+        catch (Win32Exception error) when (error.NativeErrorCode == 1223)
+        {
+            LastError = "已取消管理员授权";
+            HostEvent?.Invoke("service", "error 已取消管理员授权，无法启动服务模式");
+        }
+        catch (Exception error)
+        {
+            LastError = error.Message;
+            HostEvent?.Invoke("service", "error " + error.Message);
+        }
+        finally
+        {
+            TryDelete(startFile);
+            TryDelete(resultFile);
+            lock (_gate)
+                _elevationPending = false;
+        }
+    }
+
+    private static ProcessStartInfo BuildElevationStartInfo(string startFile, string resultFile)
+    {
+        var processPath = Environment.ProcessPath;
+        var entryAssembly = Assembly.GetEntryAssembly()?.Location;
+        var isDotnet = processPath is not null &&
+                       string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet",
+                           StringComparison.OrdinalIgnoreCase);
+        var arguments = isDotnet
+            ? $"{Quote(entryAssembly ?? throw new InvalidOperationException("无法确定程序集路径"))} " +
+              $"{ServiceProtocol.ElevatedStartSwitch} {Quote(startFile)} {Quote(resultFile)}"
+            : $"{ServiceProtocol.ElevatedStartSwitch} {Quote(startFile)} {Quote(resultFile)}";
+
+        return new ProcessStartInfo
+        {
+            FileName = processPath ?? throw new InvalidOperationException("无法确定程序路径"),
+            Arguments = arguments,
+            UseShellExecute = true,
+            Verb = "runas",
+            WindowStyle = ProcessWindowStyle.Hidden,
+        };
+    }
+
+    private static string Quote(string value) => "\"" + value.Replace("\"", "\\\"") + "\"";
+
+    private static void TryDelete(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return;
+        try
+        {
+            File.Delete(path);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private void ApplyPermanentLocked() => WriteLineLocked(_permanent.Length == 0 ? "permanent" : "permanent " + _permanent);
 
     private bool LaunchLocked()
     {
+        _mode = HostMode.Portable;
         var exe = ResolveExecutable();
         if (exe is null || _config is null)
         {
-            LastError = "未找到 remoteflash_host.exe";
+            LastError = ServiceInstalled
+                ? "后台服务未运行，且未找到便携主机；请以管理员身份启动 RemoteFlash 服务"
+                : "未找到 remoteflash_host.exe";
             SetRunning(false);
             return false;
         }
@@ -355,9 +791,12 @@ public sealed class HostManager : IDisposable
 
     private void SetRunning(bool running)
     {
-        if (Running == running)
-            return;
-        Running = running;
+        lock (_gate)
+        {
+            if (_running == running)
+                return;
+            _running = running;
+        }
         RunningChanged?.Invoke(running);
     }
 
@@ -400,6 +839,7 @@ public sealed class HostManager : IDisposable
 
     public void Dispose()
     {
+        ServicePipe? service;
         lock (_gate)
         {
             if (_disposed)
@@ -407,8 +847,14 @@ public sealed class HostManager : IDisposable
             _disposed = true;
             _wanted = false;
             ++_generation;
+            ++_reconnectToken;
+            _serviceReconnectPending = false;
+            service = _service;
+            _service = null;
+            ++_serviceConnectionId;
             StopProcessLocked();
         }
+        service?.Dispose();
         if (_job != IntPtr.Zero)
             CloseHandle(_job);
     }
@@ -462,4 +908,3 @@ public sealed class HostManager : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);
 }
-

@@ -1,0 +1,27 @@
+using System.Globalization;
+
+namespace RemoteFlash.App.Services;
+
+// Mirrors shared/service_protocol.h. The service parses one
+// newline-delimited "start ..." command, so every value has to stay on one
+// token: a whitespace-containing relay address or key would silently shift the
+// remaining fields. SerializeStart returns null instead of producing a line the
+// service would reject.
+public static class ServiceProtocol
+{
+    public const string ServiceName = "remoteflash";
+    public const string PipeName = "remoteflash-service";
+    public const string ElevatedStartSwitch = "--service-elevate-start";
+
+    public static string? SerializeStart(HostConfig config)
+    {
+        if (HasWhitespace(config.Codec) || HasWhitespace(config.Chroma) || HasWhitespace(config.Relay) ||
+            HasWhitespace(config.RelayKey))
+            return null;
+
+        return string.Create(CultureInfo.InvariantCulture,
+            $"start port={config.Port} fps={config.Fps} bitrate={config.BitrateMbps} codec={config.Codec} chroma={config.Chroma} monitor={config.Monitor} adaptive={(config.Adaptive ? 1 : 0)} relay={config.Relay} relayKey={config.RelayKey} forceRelay={(config.ForceRelay ? 1 : 0)} tempmode={config.TempPasswordMode}");
+    }
+
+    private static bool HasWhitespace(string value) => value.Any(char.IsWhiteSpace);
+}

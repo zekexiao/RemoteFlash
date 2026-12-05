@@ -75,7 +75,7 @@
             <Button Content="应用永久密码" Command="{Binding ApplyPermanentPasswordCommand}" />
             <Button Content="轮换临时密码" Command="{Binding RotatePasswordCommand}" />
           </StackPanel>
-          <TextBlock Text="永久密码只在本进程内保留，不写入设置文件。"
+          <TextBlock Text="永久密码由后台主机保存；服务模式使用机器范围 DPAPI，便携模式使用当前用户目录，不会写入 control.json。"
                      Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
       </Border>

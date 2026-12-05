@@ -43,7 +43,7 @@ Windows 视频由 `D3D11VideoRenderer` 创建独立设备和交换链，采样 F
 
 ## Windows 服务和凭据
 
-- 服务本身可以随 Windows 启动。共享主机在控制中心发起共享并经过提权授权后启动，以复制的 SYSTEM 令牌运行在当前控制台会话。控制中心保持普通权限，服务通过 `shared/service_protocol.h` 定义的本地命名管道代理命令和状态。管道限制交互客户端的会话归属。控制台会话变化时服务会断开旧会话客户端，最后一个客户端断开会停止共享。锁屏、UAC 和用户切换的真机验收见 [TODO](TODO.md)。
+- 服务本身可以随 Windows 启动。共享主机在控制中心发起共享并经过提权授权后启动，以复制的 SYSTEM 令牌运行在当前控制台会话。控制中心保持普通权限，服务通过 `shared/service_protocol.h` 定义的本地命名管道代理命令和状态。Avalonia 的 `HostManager` 优先连接该管道；非提权 `start` 返回 `elevation-required` 后，用 `--service-elevate-start` 一次性 UAC 助手重发，正常控制中心连接保持打开。管道限制交互客户端的会话归属。控制台会话变化时服务会断开旧会话客户端，最后一个客户端断开会停止共享。锁屏、UAC 和用户切换的真机验收见 [TODO](TODO.md)。
 - Windows 采集重建前在采集线程调用 `followInputDesktopNow()`；网络线程通过节流的 `followInputDesktop()` 跟随输入桌面，再处理光标和输入工作。
 - 安装仅在目标文件缺失时迁移 `device.id`、`identity.key` 和 `password.dat`。服务状态默认放在 `C:\ProgramData\remoteflash`，运行中的服务把收到的永久密码以机器范围 DPAPI 保存到 `permanent.dat`。便携模式使用用户目录和用户范围 DPAPI。在 SYSTEM 主机中，文件接收器以控制台用户身份解析 Downloads 并创建上传文件，后续写入沿用已打开的句柄。
 - 桌面会话密码经 `--password-stdin` 交给子进程，永久密码经本地控制通道传入共享主机。临时密码默认在首次接受使用该密码的 `SessionOpen` 后轮换，也可选择按日轮换。身份固定和密码处理语义见 `host/passwords.cpp` 与 `core/include/remoteflash/crypto.h`。

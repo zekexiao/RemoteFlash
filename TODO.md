@@ -6,7 +6,7 @@
 
 Qt 控制中心/会话窗口和 Flutter Android 客户端已删除，`avalonia/` 是唯一控制端。已从旧实现迁移：共享启动/停止、设备/最近连接、设置、临时/永久密码、后台日志、单实例、托盘、D3D11 视频、HID 输入、键盘钩子、剪贴板文本和统计。仍需补齐：
 
-- [ ] Windows 服务模式。控制中心通过命名管道把 start/stop/rotate/permanent 交给 `remoteflash_service.exe`，处理 `elevation-required` 的 UAC 提权和控制台会话切换；便携模式已可用。
+- [x] Windows 服务模式。控制中心通过命名管道把 start/stop/rotate/permanent 交给 `remoteflash_service.exe`，处理 `elevation-required` 的 UAC 提权和控制台会话切换；便携模式仍可用。服务模式需要在真机上验收锁屏、UAC 和快速用户切换（见“真机与集成验证”）。
 - [x] 账号控制面客户端。Avalonia 控制中心新增账号页，支持登录/注册、设备列表、按设备 ID 申请票据、按 `expires_at` 定时刷新、退出登录和 401/403/404 主动断连；账号 token 和票据通过平台密钥库加密保存。
 - [ ] 主机侧账号设备注册。控制中心登录后给本机共享领取设备证书并写入 `account.cert`/`account.id` 仍需提权助手；当前只覆盖控制端票据。
 - [ ] 中继探测和分享链接/二维码。
@@ -66,7 +66,7 @@ Qt 控制中心/会话窗口和 Flutter Android 客户端已删除，`avalonia/`
 - [x] 控制中心与共享。设备/最近连接、设置、临时/永久密码、后台日志、异常退出退避重启、主机关闭时随控制中心退出；单实例和托盘。
 - [x] 会话功能。HID 输入、低级键盘钩子、手动+自动剪贴板同步、文件上传、全屏、主机指纹确认、每秒统计。
 - [x] 本机环回验证。共享 + 自动连接、D3D11VA 解码、NV12 呈现、输入到达主机、1440p/144 Hz 压测（客户端最高 143 fps）。
-- [ ] Windows 服务模式。控制中心通过命名管道交给 `remoteflash_service.exe` 启动 SYSTEM 主机、UAC 提权和锁屏/UAC 会话；便携模式已可用。
+- [x] Windows 服务模式。控制中心通过命名管道交给 `remoteflash_service.exe` 启动 SYSTEM 主机，非提权启动时用 `--service-elevate-start` UAC 助手重发；便携模式仍可用。锁屏、UAC 和快速用户切换仍需真机验收。
 - [x] 账号控制面客户端。登录/注册、设备列表、票据申请与定时刷新、退出登录、账号停用/设备撤销后的主动断连和账号页。
 - [x] 远端光标、IME/虚拟键盘、密码缓存。Android 增加远端光标叠加、触控/软键盘/全键盘/快捷键、文本差量提交和 Keystore 密码缓存；桌面端密码缓存使用 DPAPI。
 - [ ] 分享链接/二维码。

@@ -113,7 +113,9 @@ BOOL WINAPI consoleCtrl(DWORD) {
 int runConsole(const std::string& stateDir) {
     SetConsoleCtrlHandler(consoleCtrl, TRUE);
     remoteflash::state::setDir(stateDir.empty() ? kDefaultStateDir : stateDir);
-    remoteflash::state::hardenAcl(remoteflash::state::dir());
+    // Console mode is a developer harness: keep the state directory writable
+    // by the invoking user so the host it launches can create identity.key.
+    // The installed service hardens the same directory in ServiceRuntime.
     remoteflash::log::init("service", std::filesystem::path(remoteflash::state::dir()) / "logs");
     g_runtime = std::make_unique<ServiceRuntime>();
     // Console mode is a developer harness: no SCM, no SYSTEM token. Host

@@ -51,6 +51,8 @@
           <StackPanel Spacing="10" IsVisible="{Binding !ShareRunning}">
             <TextBlock Text="使用「设置」页里的端口、帧率、编码和密码启动后台主机。启动后会显示临时密码和设备 ID。"
                        Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="安装 RemoteFlash 后台服务后，共享主机以 SYSTEM 运行在活动控制台会话中，首次启动需要在 UAC 提示中授权；未安装或服务未运行时使用便携主机。"
+                       Classes="muted" TextWrapping="Wrap" />
             <Button Content="开始共享" Command="{Binding StartShareCommand}" Classes="primary"
                     HorizontalAlignment="Left" />
           </StackPanel>

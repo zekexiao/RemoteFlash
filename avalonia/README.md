@@ -141,6 +141,7 @@ CI 在 `main` 推送、手动触发和 release 构建中使用这些 secrets；`
 已验证（Windows 本机环回）：
 
 - 控制中心启动/停止共享、临时密码、设备 ID、指纹、本地地址、后台日志。
+- 服务模式管道：`remoteflash_service.exe --console` 的连接快照、`permanent`/`start`/`stop` 命令、非提权 `elevation-required` 回复、`HostManager` 通过服务启动/停止主机，以及控制中心自动连接后的解码/呈现（console 模式，非 SYSTEM 令牌）。
 - 永久密码经 stdin 应用，临时密码轮换；主机异常退出后自动重启。
 - 控制中心自动连接共享主机：D3D11VA 解码、NV12 呈现、窗口缩放后交换链重建、统计刷新。
 - 输入链路：`rf_key_hid`、`rf_mouse_move/button` 经可靠/实时通道到达主机并执行。
@@ -153,6 +154,7 @@ CI 在 `main` 推送、手动触发和 release 构建中使用这些 secrets；`
 未验证（本机没有 Android 真机，且注入进程无法向该桌面投递 Win32 输入）：
 
 - Avalonia 指针/键盘事件到 `SessionView` 处理器的实际路由（主机侧输入已单独验证）。
+- 服务模式下的真实 UAC 提示、锁屏/安全桌面和快速用户切换；console 模式只覆盖了管道和主机生命周期。
 - `WH_KEYBOARD_LL` 钩子在真实交互桌面上的 Win/Alt+Tab 行为。
 - Android 的 `SurfaceView` 层级、触摸事件穿透、宽高比布局、软键盘/IME 输入、Keystore 密码缓存和文件选择器。
 - Android MediaCodec 的 4:4:4 探测结果与实际解码；HEVC 4:4:4 仍回退 4:2:0。
@@ -191,12 +193,11 @@ dotnet run --project avalonia/src/RemoteFlash.Desktop
 
 旧客户端删除后，以下能力仍需在 Avalonia 上补齐：
 
-- Windows 服务模式：控制中心通过命名管道交给 `remoteflash_service.exe` 启动 SYSTEM 主机、UAC 提权、锁屏/UAC 会话。
 - 主机侧账号设备注册：控制中心登录后给本机共享领取设备证书并写入 `account.cert`。
 - 中继探测和分享链接/二维码。
 - 主机到控制端的文件下载、续传和远端目录浏览。
 - 安装包/CI 的 Android 产出需要首次真机/流水线验证；签名 APK 的安装和覆盖同签名旧版本尚未在真机核对。
 
-已补齐：账号登录/注册、设备列表、票据申请与刷新、吊销断连；Android/桌面密码缓存；Android 软键盘/全键盘/快捷键、远端光标、宽高比约束、沉浸式全屏、画质预设和文件上传。Windows 上 Avalonia 叠加层位于原生视频子窗口之下，远端光标仍需在原生渲染器里补画。
+已补齐：账号登录/注册、设备列表、票据申请与刷新、吊销断连；Windows 服务模式（管道 + UAC 助手 + 便携回退）；Android/桌面密码缓存；Android 软键盘/全键盘/快捷键、远端光标、宽高比约束、沉浸式全屏、画质预设和文件上传。Windows 上 Avalonia 叠加层位于原生视频子窗口之下，远端光标仍需在原生渲染器里补画。
 
 Avalonia 不能把控件画在外来的子 HWND 上，所以统计信息放在视频区域外；远端光标和视频内浮层需要在原生呈现器里绘制。这些都可以在现有 `SessionController`/`HostManager` 上继续加，不需要改协议层。`TODO.md` 里列了下一步。

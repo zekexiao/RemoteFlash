@@ -169,7 +169,8 @@ bool ServiceRuntime::start(std::string& error) {
         error = "state directory unavailable";
         return false;
     }
-    remoteflash::state::hardenAcl(stateDir_);
+    if (systemMode_)
+        remoteflash::state::hardenAcl(stateDir_);
 
     wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!wake_) {
@@ -560,10 +561,12 @@ void ServiceRuntime::handleCommand(const std::string& line, bool elevated) {
             broadcast("@event service error invalid-start");
             return;
         }
-        if (!hostPi_.hProcess && !elevated) {
+        if (!hostPi_.hProcess && !elevated && systemMode_) {
             // Starting the SYSTEM capture host is the privileged action; the
             // control center reacts to this by asking for UAC and re-sending
-            // the same command from an elevated helper process.
+            // the same command from an elevated helper process. Console mode
+            // is a developer harness (no SYSTEM token), so it stays usable
+            // without elevation.
             remoteflash::log::info("service: rejecting unprivileged host start\n");
             broadcast("@event service error elevation-required");
             return;
@@ -860,7 +863,10 @@ bool ServiceRuntime::launchHost(std::string& error) {
         environment = nullptr;
 
     std::wstring cmdline = L"\"" + exe + L"\"";
-    for (const std::string& arg : hostArgs(cfg_, stateDir_))
+    std::vector<std::string> args = hostArgs(cfg_, stateDir_);
+    if (!systemMode_)
+        args.emplace_back("--no-harden-state");
+    for (const std::string& arg : args)
         cmdline += L" \"" + widen(arg) + L"\"";
 
     STARTUPINFOEXW si{};

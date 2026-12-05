@@ -14,6 +14,11 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        // A UAC helper re-runs this executable with the start line. It must not
+        // touch the single-instance mutex or create a second Avalonia app.
+        if (ServiceElevationHelper.TryRun(args))
+            return;
+
         if (!SingleInstance.TryAcquire())
         {
             for (var i = 0; i < 10 && !SingleInstance.SignalExisting(); ++i)
