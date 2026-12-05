@@ -111,4 +111,4 @@ Qt 控制中心/会话窗口和 Flutter Android 客户端已删除，`avalonia/`
 - [x] CI 发布签名接线。Android 工作流从仓库 secrets 解码 keystore 签名 APK，正式构建缺少签名材料时失败，并用 `apksigner` 拒绝 debug 证书；配置方法见 [avalonia/README.md](avalonia/README.md#android-发布签名)。
 - [ ] 配置仓库的 Android 签名 secrets，验证签名后的 ARM64 APK 可安装并能覆盖同签名的旧版本。
 - [ ] 在真机上评估 MediaCodec 输出到 `SurfaceView` 的呈现延迟，对比不同的 Surface 投放方式，验证旋转及前后台切换。
-- [x] 在 Android 会话界面接入主机光标形状。`rf_cursor` 以显示帧率轮询，`CursorOverlay` 按协议形状绘制；Windows 的原生子 HWND 会遮挡 Avalonia 叠加层，仍需在原生渲染器里补画。
+- [x] 在 Android 会话界面接入主机光标形状。`rf_cursor` 以显示帧率轮询，`CursorOverlay` 按协议形状绘制；Windows 使用独立的 click-through owner 窗口绘制远端光标，仍需在真机上核对 DPI、多显示器定位和焦点穿透。

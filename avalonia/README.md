@@ -158,7 +158,7 @@ CI 在 `main` 推送、手动触发和 release 构建中使用这些 secrets；`
 - `WH_KEYBOARD_LL` 钩子在真实交互桌面上的 Win/Alt+Tab 行为。
 - Android 的 `SurfaceView` 层级、触摸事件穿透、宽高比布局、软键盘/IME 输入、Keystore 密码缓存和文件选择器。
 - Android MediaCodec 的 4:4:4 探测结果与实际解码；HEVC 4:4:4 仍回退 4:2:0。
-- Windows 上原生视频子 HWND 会遮挡 Avalonia 光标叠加层，远端光标仍需在 D3D11 渲染器中补画。
+- Windows 远端光标由独立的 click-through owner 窗口绘制，需真机核对 DPI、多显示器定位、焦点穿透和全屏切换。
 - AMD/NVIDIA/Intel 的 NV12 SRV 兼容性和长时间稳定性。
 
 ## 自动化钩子
@@ -196,6 +196,6 @@ dotnet run --project avalonia/src/RemoteFlash.Desktop
 - 主机到控制端的文件下载、续传和远端目录浏览。
 - 安装包/CI 的 Android 产出需要首次真机/流水线验证；签名 APK 的安装和覆盖同签名旧版本尚未在真机核对。
 
-已补齐：账号登录/注册、设备列表、票据申请与刷新、吊销断连、本机共享注册（`account.cert`/`account.id`）、设备证书刷新、解除绑定和按邮箱分享设备；中继 TCP 探测、分享链接/二维码生成与复制/粘贴；Windows 服务模式（管道 + UAC 助手 + 便携回退）；Android/桌面密码缓存；Android 软键盘/全键盘/快捷键、远端光标、宽高比约束、沉浸式全屏、画质预设和文件上传。Windows 上 Avalonia 叠加层位于原生视频子窗口之下，远端光标仍需在原生渲染器里补画。
+已补齐：账号登录/注册、设备列表、票据申请与刷新、吊销断连、本机共享注册（`account.cert`/`account.id`）、设备证书刷新、解除绑定和按邮箱分享设备；中继 TCP 探测、分享链接/二维码生成与复制/粘贴；Windows 服务模式（管道 + UAC 助手 + 便携回退）；Android/桌面密码缓存；Android 软键盘/全键盘/快捷键、远端光标、宽高比约束、沉浸式全屏、画质预设和文件上传。Windows 远端光标使用独立的 click-through owner 窗口，真机仍需核对 DPI/多显示器定位。
 
-Avalonia 不能把控件画在外来的子 HWND 上，所以统计信息放在视频区域外；远端光标和视频内浮层需要在原生呈现器里绘制。这些都可以在现有 `SessionController`/`HostManager` 上继续加，不需要改协议层。`TODO.md` 里列了下一步。
+Avalonia 不能把控件画在外来的子 HWND 上，所以统计信息放在视频区域外；Android 的远端光标在 Avalonia 叠加层，Windows 使用独立的 click-through owner 窗口。这些都可以在现有 `SessionController`/`HostManager` 上继续加，不需要改协议层。`TODO.md` 里列了下一步。

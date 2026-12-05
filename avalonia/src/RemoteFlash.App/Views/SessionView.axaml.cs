@@ -32,6 +32,7 @@ public partial class SessionView : UserControl
     private string _pendingImeText = "";
     private bool _suppressIme;
     private Func<SessionController, Control>? _pendingVideo;
+    private ICursorOverlay? _cursorOverlay;
 
     public SessionView()
     {
@@ -58,7 +59,14 @@ public partial class SessionView : UserControl
         {
             _window.Deactivated += OnWindowDeactivated;
             _window.Activated += OnWindowActivated;
+            _window.PropertyChanged += OnWindowPropertyChanged;
             _windowActive = _window.IsActive;
+            if (PlatformFeatures.CursorOverlayFactory is { } createOverlay)
+            {
+                _cursorOverlay = createOverlay(_window);
+                RemoteCursor.IsVisible = false;
+                Dispatcher.UIThread.Post(UpdateCursor, DispatcherPriority.Loaded);
+            }
         }
         if (Vm is { } model)
             model.PropertyChanged += OnViewModelPropertyChanged;
@@ -90,7 +98,11 @@ public partial class SessionView : UserControl
         {
             _window.Deactivated -= OnWindowDeactivated;
             _window.Activated -= OnWindowActivated;
+            _window.PropertyChanged -= OnWindowPropertyChanged;
         }
+        _cursorOverlay?.Dispose();
+        _cursorOverlay = null;
+        RemoteCursor.IsVisible = true;
         if (Vm is { } model)
             model.PropertyChanged -= OnViewModelPropertyChanged;
         RemoteCursor.SizeChanged -= OnCursorSizeChanged;
@@ -117,8 +129,44 @@ public partial class SessionView : UserControl
     {
         if (Vm is not { } vm)
             return;
+        if (_cursorOverlay is not null)
+        {
+            if (!_windowActive || _window is not { IsVisible: true } || _window.WindowState == WindowState.Minimized ||
+                !VideoArea.IsAttachedToVisualTree() || VideoArea.Bounds.Width < 1 || VideoArea.Bounds.Height < 1)
+            {
+                _cursorOverlay.Hide();
+                return;
+            }
+
+            var topLevel = TopLevel.GetTopLevel(this);
+            var scaling = topLevel?.RenderScaling ?? 1;
+            var bounds = VideoArea.Bounds;
+            var topLeft = VideoArea.PointToScreen(bounds.TopLeft);
+            var bottomRight = VideoArea.PointToScreen(bounds.BottomRight);
+            _cursorOverlay.Update(
+                vm.CursorX,
+                vm.CursorY,
+                vm.CursorVisible,
+                vm.CursorShape,
+                vm.VideoWidth > 0 ? vm.VideoWidth : vm.Session.Stats.VideoWidth,
+                vm.VideoHeight > 0 ? vm.VideoHeight : vm.Session.Stats.VideoHeight,
+                new Rect(topLeft.X, topLeft.Y, bottomRight.X - topLeft.X, bottomRight.Y - topLeft.Y),
+                scaling);
+            return;
+        }
+
         RemoteCursor.Update(vm.CursorX, vm.CursorY, vm.CursorVisible, vm.CursorShape,
             vm.VideoWidth, vm.VideoHeight);
+    }
+
+    private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != Visual.IsVisibleProperty && e.Property != Window.WindowStateProperty)
+            return;
+        if (_window is not { IsVisible: true } || _window.WindowState == WindowState.Minimized)
+            _cursorOverlay?.Hide();
+        else
+            UpdateCursor();
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
@@ -127,12 +175,14 @@ public partial class SessionView : UserControl
         _heldUsages.Clear();
         SetKeyboardCapture(false);
         Vm?.Session.ReleaseAll();
+        _cursorOverlay?.Hide();
     }
 
     private void OnWindowActivated(object? sender, EventArgs e)
     {
         _windowActive = true;
         UpdateKeyboardCapture();
+        UpdateCursor();
     }
 
     private async void OnClipboardTick(object? sender, EventArgs e)
