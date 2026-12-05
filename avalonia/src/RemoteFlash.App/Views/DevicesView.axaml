@@ -6,17 +6,14 @@
              x:DataType="vm:MainViewModel">
   <ScrollViewer>
     <StackPanel MaxWidth="940" Margin="24" Spacing="16">
-      <StackPanel Spacing="4">
-        <TextBlock Text="设备" Classes="title" />
-        <TextBlock Text="保存常用设备 ID，连接时不用再输入。" Classes="muted" />
-      </StackPanel>
+      <TextBlock Text="设备" Classes="title" />
 
       <Border Classes="card">
         <StackPanel Spacing="12">
           <TextBlock Text="添加设备" FontSize="16" FontWeight="SemiBold" />
           <Grid ColumnDefinitions="*,12,*">
             <StackPanel Grid.Column="0" Spacing="6">
-              <TextBlock Text="设备 ID（9 位数字）" Classes="section" />
+              <TextBlock Text="设备 ID" Classes="section" />
               <TextBox Text="{Binding NewDeviceId}" PlaceholderText="123456789" />
             </StackPanel>
             <StackPanel Grid.Column="2" Spacing="6">

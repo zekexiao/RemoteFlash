@@ -56,6 +56,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public bool CanShareHost => OperatingSystem.IsWindows();
     public bool CanSendFile => true;
     public bool IsAndroid => OperatingSystem.IsAndroid();
+
+    // The desktop sidebar is a 216px menu; phones collapse it to an icon rail
+    // so the shared Android layout still leaves a usable page width.
+    public double SidebarWidth => IsAndroid ? 72 : 216;
     public bool ShowHostRegistration => CanShareHost && AccountSignedIn;
 
     // Test-only: accept the first-contact fingerprint without a human.
@@ -83,6 +87,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _promptTarget = "";
     [ObservableProperty] private string _promptFingerprint = "";
     [ObservableProperty] private int _selectedTabIndex;
+
+    // The sidebar switches content views by index; expose one bool per page so
+    // the XAML can toggle visibility without an int converter.
+    public bool IsHomeTab => SelectedTabIndex == 0;
+    public bool IsDevicesTab => SelectedTabIndex == 1;
+    public bool IsSettingsTab => SelectedTabIndex == 2;
+    public bool IsAccountTab => SelectedTabIndex == 3;
+
+    partial void OnSelectedTabIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsHomeTab));
+        OnPropertyChanged(nameof(IsDevicesTab));
+        OnPropertyChanged(nameof(IsSettingsTab));
+        OnPropertyChanged(nameof(IsAccountTab));
+    }
 
     // Session presentation and quality.
     [ObservableProperty] private int _selectedQuality = 1;

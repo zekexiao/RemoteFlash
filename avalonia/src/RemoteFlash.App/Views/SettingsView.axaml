@@ -5,10 +5,7 @@
              x:DataType="vm:MainViewModel">
   <ScrollViewer>
     <StackPanel MaxWidth="940" Margin="24" Spacing="16">
-      <StackPanel Spacing="4">
-        <TextBlock Text="设置" Classes="title" />
-        <TextBlock Text="这些参数用于本机共享；修改后会在共享运行时重启后台主机。" Classes="muted" />
-      </StackPanel>
+      <TextBlock Text="设置" Classes="title" />
 
       <Border Classes="card" IsVisible="{Binding CanShareHost}">
         <StackPanel Spacing="14">
@@ -57,7 +54,7 @@
         <StackPanel Spacing="14">
           <TextBlock Text="中继与密码" FontSize="16" FontWeight="SemiBold" />
           <StackPanel Spacing="6">
-            <TextBlock Text="中继 / master 地址" Classes="section" />
+            <TextBlock Text="中继地址" Classes="section" />
             <TextBox Text="{Binding HostRelay}" PlaceholderText="relay.example.com:47800" />
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Button Content="测试中继" Command="{Binding ProbeHostRelayCommand}"
@@ -68,29 +65,26 @@
           </StackPanel>
           <StackPanel Spacing="6">
             <TextBlock Text="中继访问密钥" Classes="section" />
-            <TextBox Text="{Binding HostRelayKey}" PasswordChar="●" PlaceholderText="未配置可留空" />
+            <TextBox Text="{Binding HostRelayKey}" PasswordChar="●" />
           </StackPanel>
           <CheckBox IsChecked="{Binding HostForceRelay}" Content="强制走中继" />
-          <CheckBox IsChecked="{Binding TempPasswordDaily}" Content="临时密码每天轮换（默认首次使用后轮换）" />
+          <CheckBox IsChecked="{Binding TempPasswordDaily}" Content="临时密码每天轮换" />
 
           <StackPanel Spacing="6">
-            <TextBlock Text="永久密码（4–32 个字符，留空表示清除）" Classes="section" />
-            <TextBox Text="{Binding PermanentPassword}" PasswordChar="●" PlaceholderText="可选" />
+            <TextBlock Text="永久密码" Classes="section" />
+            <TextBox Text="{Binding PermanentPassword}" PasswordChar="●" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="8">
             <Button Content="应用永久密码" Command="{Binding ApplyPermanentPasswordCommand}" />
             <Button Content="轮换临时密码" Command="{Binding RotatePasswordCommand}" />
           </StackPanel>
-          <TextBlock Text="永久密码由后台主机保存；服务模式使用机器范围 DPAPI，便携模式使用当前用户目录，不会写入 control.json。"
-                     Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
       </Border>
 
       <Border Classes="card">
         <StackPanel Spacing="14">
           <TextBlock Text="客户端" FontSize="16" FontWeight="SemiBold" />
-          <CheckBox IsChecked="{Binding RememberPasswords}"
-                    Content="记住连接密码（使用平台密钥库加密，不上传）" />
+          <CheckBox IsChecked="{Binding RememberPasswords}" Content="记住连接密码" />
           <StackPanel Spacing="6">
             <TextBlock Text="默认画质" Classes="section" />
             <ComboBox ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}"

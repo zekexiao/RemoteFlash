@@ -22,7 +22,7 @@ public sealed class ShareDeviceDialog : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = new SolidColorBrush(Color.Parse("#141A1B"));
+        Background = new SolidColorBrush(Color.Parse("#FFFFFF"));
 
         _email = new TextBox { PlaceholderText = "对方账号邮箱" };
         _permission = new ComboBox
@@ -36,7 +36,7 @@ public sealed class ShareDeviceDialog : Window
         };
         _error = new TextBlock
         {
-            Foreground = new SolidColorBrush(Color.Parse("#E06C75")),
+            Foreground = new SolidColorBrush(Color.Parse("#E5484D")),
             TextWrapping = TextWrapping.Wrap,
         };
 
@@ -70,12 +70,12 @@ public sealed class ShareDeviceDialog : Window
                     Text = "分享设备",
                     FontSize = 18,
                     FontWeight = FontWeight.SemiBold,
-                    Foreground = Brushes.White,
+                    Foreground = new SolidColorBrush(Color.Parse("#1F2329")),
                 },
                 new TextBlock
                 {
                     Text = $"设备 {deviceId}",
-                    Foreground = new SolidColorBrush(Color.Parse("#8FA3A0")),
+                    Foreground = new SolidColorBrush(Color.Parse("#6B7280")),
                 },
                 new StackPanel
                 {

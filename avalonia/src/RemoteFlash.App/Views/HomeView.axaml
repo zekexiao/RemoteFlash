@@ -6,10 +6,7 @@
              x:DataType="vm:MainViewModel">
   <ScrollViewer>
     <StackPanel MaxWidth="940" Margin="24" Spacing="16">
-      <StackPanel Spacing="4">
-        <TextBlock Text="控制中心" Classes="title" />
-        <TextBlock Text="共享本机，或连接到另一台设备。" Classes="muted" />
-      </StackPanel>
+      <TextBlock Text="控制中心" Classes="title" />
 
       <!-- Sharing (Windows only) -->
       <Border Classes="card" IsVisible="{Binding CanShareHost}">
@@ -49,8 +46,6 @@
 
             <Expander Header="分享连接">
               <StackPanel Spacing="10" Margin="0,10,0,0">
-                <TextBlock Text="链接只包含设备 ID、中继和端口，不包含访问密码；请另外发送临时密码。"
-                           Classes="muted" TextWrapping="Wrap" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Content="生成分享链接" Command="{Binding BuildShareLinkCommand}" />
                   <Button Content="复制链接" Click="CopyShareLink_Click" />
@@ -62,17 +57,10 @@
             </Expander>
           </StackPanel>
 
-          <StackPanel Spacing="10" IsVisible="{Binding !ShareRunning}">
-            <TextBlock Text="使用「设置」页里的端口、帧率、编码和密码启动后台主机。启动后会显示临时密码和设备 ID。"
-                       Classes="muted" TextWrapping="Wrap" />
-            <TextBlock Text="安装 RemoteFlash 后台服务后，共享主机以 SYSTEM 运行在活动控制台会话中，首次启动需要在 UAC 提示中授权；未安装或服务未运行时使用便携主机。"
-                       Classes="muted" TextWrapping="Wrap" />
-            <Button Content="开始共享" Command="{Binding StartShareCommand}" Classes="primary"
-                    HorizontalAlignment="Left" />
-          </StackPanel>
+          <Button Content="开始共享" Command="{Binding StartShareCommand}" Classes="primary"
+                  HorizontalAlignment="Left" IsVisible="{Binding !ShareRunning}" />
 
           <TextBlock Text="{Binding ShareError}" Classes="error" />
-          <TextBlock Text="{Binding HostStatus}" Classes="muted" IsVisible="{Binding !ShareRunning}" />
 
           <Expander Header="后台日志">
             <TextBox Text="{Binding HostLog}" IsReadOnly="True" AcceptsReturn="True" MinHeight="160"
@@ -100,20 +88,20 @@
             </StackPanel>
           </Grid>
           <StackPanel Spacing="6">
-            <TextBlock Text="设备 ID（可选，走中继）" Classes="section" />
-            <TextBox Text="{Binding DeviceId}" PlaceholderText="留空表示按地址直连" />
+            <TextBlock Text="设备 ID" Classes="section" />
+            <TextBox Text="{Binding DeviceId}" />
           </StackPanel>
           <Expander Header="中继">
             <StackPanel Spacing="12" Margin="0,10,0,0">
               <StackPanel Spacing="6">
-                <TextBlock Text="中继 / master 地址" Classes="section" />
+                <TextBlock Text="中继地址" Classes="section" />
                 <TextBox Text="{Binding Relay}" PlaceholderText="relay.example.com:47800" />
               </StackPanel>
               <StackPanel Spacing="6">
                 <TextBlock Text="中继访问密钥" Classes="section" />
-                <TextBox Text="{Binding RelayKey}" PasswordChar="●" PlaceholderText="未配置可留空" />
+                <TextBox Text="{Binding RelayKey}" PasswordChar="●" />
               </StackPanel>
-              <CheckBox IsChecked="{Binding ForceRelay}" Content="强制走中继（禁用 UDP 直连）" />
+              <CheckBox IsChecked="{Binding ForceRelay}" Content="强制走中继" />
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button Content="测试中继" Command="{Binding ProbeConnectRelayCommand}"
                         IsEnabled="{Binding !RelayProbeBusy}" />
@@ -123,7 +111,6 @@
             </StackPanel>
           </Expander>
           <TextBlock Text="{Binding Error}" Classes="error" />
-          <TextBlock Text="{Binding Status}" Classes="muted" />
           <StackPanel Orientation="Horizontal" Spacing="8">
             <Button Content="连接" Command="{Binding ConnectCommand}" Classes="primary"
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"

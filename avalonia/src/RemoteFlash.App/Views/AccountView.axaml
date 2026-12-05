@@ -6,11 +6,7 @@
              x:DataType="vm:MainViewModel">
   <ScrollViewer>
     <StackPanel MaxWidth="940" Margin="24" Spacing="16">
-      <StackPanel Spacing="4">
-        <TextBlock Text="账号" Classes="title" />
-        <TextBlock Text="登录账号服务器后，可按设备 ID 申请短期会话票据。账号和票据会使用平台密钥库加密保存。"
-                   Classes="muted" TextWrapping="Wrap" />
-      </StackPanel>
+      <TextBlock Text="账号" Classes="title" />
 
       <!-- Signed out -->
       <Border Classes="card" IsVisible="{Binding !AccountSignedIn}">
@@ -36,8 +32,6 @@
             <Button Content="创建账号" Command="{Binding SignupAccountCommand}"
                     IsEnabled="{Binding !AccountBusy}" />
           </StackPanel>
-          <TextBlock Text="登录密码只用于账号控制面，不会写入设置文件；会话票据使用 Android Keystore 加密缓存。"
-                     Classes="muted" TextWrapping="Wrap" />
           <TextBlock Text="{Binding AccountStatus}" Classes="error" />
         </StackPanel>
       </Border>
@@ -68,8 +62,6 @@
       <Border Classes="card" IsVisible="{Binding ShowHostRegistration}">
         <StackPanel Spacing="12">
           <TextBlock Text="本机共享注册" FontSize="16" FontWeight="SemiBold" />
-          <TextBlock Text="把本机共享的主机身份注册到当前账号，写入 account.cert 和 account.id；服务已运行时通过服务状态目录写入。"
-                     Classes="muted" TextWrapping="Wrap" />
           <TextBlock Text="{Binding AccountHostRegistrationText}" Classes="muted" TextWrapping="Wrap" />
           <StackPanel Spacing="6">
             <TextBlock Text="设备名称" Classes="section" />

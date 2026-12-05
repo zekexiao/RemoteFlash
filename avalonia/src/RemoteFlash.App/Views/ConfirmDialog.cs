@@ -16,7 +16,7 @@ public sealed class ConfirmDialog : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = new SolidColorBrush(Color.Parse("#141A1B"));
+        Background = new SolidColorBrush(Color.Parse("#FFFFFF"));
 
         var cancel = new Button { Content = "取消", HorizontalContentAlignment = HorizontalAlignment.Center };
         cancel.Click += (_, _) => Close(false);
@@ -39,13 +39,13 @@ public sealed class ConfirmDialog : Window
                     Text = title,
                     FontSize = 18,
                     FontWeight = FontWeight.SemiBold,
-                    Foreground = Brushes.White,
+                    Foreground = new SolidColorBrush(Color.Parse("#1F2329")),
                 },
                 new TextBlock
                 {
                     Text = message,
                     TextWrapping = TextWrapping.Wrap,
-                    Foreground = new SolidColorBrush(Color.Parse("#8FA3A0")),
+                    Foreground = new SolidColorBrush(Color.Parse("#6B7280")),
                 },
                 new StackPanel
                 {
