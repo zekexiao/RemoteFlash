@@ -29,7 +29,8 @@ internal static class Program
         }
 
         // Credentials in control.json are DPAPI-protected on the desktop head;
-        // Android installs its Keystore implementation in MainActivity.
+        // Android installs its Keystore implementation in
+        // RemoteFlashApplication, before the shared view model is built.
         SecretStore.Current = new DpapiSecretStore();
         // The native video surface covers Avalonia controls; host the remote
         // pointer in a click-through owner window above it.

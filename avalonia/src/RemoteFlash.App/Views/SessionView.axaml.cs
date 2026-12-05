@@ -71,7 +71,11 @@ public partial class SessionView : UserControl
         if (Vm is { } model)
             model.PropertyChanged += OnViewModelPropertyChanged;
         RemoteCursor.SizeChanged += OnCursorSizeChanged;
-        _clipboardTimer.Start();
+        // Android reads and writes the clipboard only from the explicit
+        // buttons; a background poll would upload the phone clipboard without
+        // the user asking and raise the system privacy toast on every tick.
+        if (!OperatingSystem.IsAndroid())
+            _clipboardTimer.Start();
     }
 
     private void CreateVideoHost()
@@ -117,6 +121,19 @@ public partial class SessionView : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainViewModel.InSession))
+        {
+            // A failed or timed-out connection ends the session without
+            // deactivating the window, and CloseSessionAsync turns the native
+            // hook off directly. Keep the cached state in step so the next
+            // session re-arms it, and re-evaluate right away when a session
+            // starts while the video already has focus.
+            if (Vm is { InSession: false })
+                _keyboardCapture = false;
+            else
+                UpdateKeyboardCapture();
+            return;
+        }
         if (e.PropertyName is nameof(MainViewModel.CursorX) or nameof(MainViewModel.CursorY) or
             nameof(MainViewModel.CursorVisible) or nameof(MainViewModel.CursorShape) or
             nameof(MainViewModel.VideoWidth) or nameof(MainViewModel.VideoHeight))
@@ -187,7 +204,7 @@ public partial class SessionView : UserControl
 
     private async void OnClipboardTick(object? sender, EventArgs e)
     {
-        if (_clipboardBusy)
+        if (_clipboardBusy || OperatingSystem.IsAndroid())
             return;
         if (Vm is not { InSession: true } vm)
         {

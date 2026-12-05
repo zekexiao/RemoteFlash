@@ -121,6 +121,14 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else
             return false;
     }
+    // The portable control center passes the deployment access key through the
+    // environment so it never appears in a process command line (WMI, Task
+    // Manager). An explicit --relay-key still wins; the service and the tests
+    // keep using it.
+    if (o.relayKey.empty()) {
+        if (const char* env = std::getenv("REMOTEFLASH_HOST_RELAY_KEY"))
+            o.relayKey = env;
+    }
     if (!o.password.empty()) {
         if (o.password.size() != 6)
             return false;

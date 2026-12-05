@@ -25,9 +25,9 @@ public class MainActivity : AvaloniaMainActivity
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
-        // The shared view model loads control.json while the base activity
-        // boots, so install the Keystore protector first.
-        SecretStore.Current = new AndroidSecretStore();
+        // The Keystore protector is installed in RemoteFlashApplication, which
+        // runs before this activity and before the shared view model reads
+        // control.json.
         PlatformFeatures.Fullscreen = SetFullscreen;
         PlatformFeatures.ShowSoftKeyboard = ShowSoftKeyboard;
         PlatformFeatures.HideSoftKeyboard = HideSoftKeyboard;
@@ -59,15 +59,16 @@ public class MainActivity : AvaloniaMainActivity
     }
 
     // Prefer codecs that have a hardware implementation, and tell the host
-    // nothing when none is identified. 4:4:4 is advertised only when the
-    // decoder exposes both a High 4:4:4 profile and a 4:4:4 colour format;
-    // guessing here would make the host select a stream this device cannot
-    // render.
+    // nothing when none is identified. kCodecCapChroma444 is deliberately not
+    // advertised: the host applies that bit independently of the codec, so a
+    // device that can decode H.264 High 4:4:4 would still be sent HEVC Main
+    // 4:4:4 whenever the host is configured for HEVC, and MediaCodec has no
+    // stable binding to request that profile. Keeping 4:4:4 on Android needs a
+    // per-codec capability in the protocol.
     private static int QueryCodecCaps()
     {
         var any = 0;
         var hardware = 0;
-        var chroma444 = false;
         var list = new MediaCodecList(MediaCodecListKind.RegularCodecs);
         foreach (var info in list.GetCodecInfos() ?? [])
         {
@@ -88,36 +89,10 @@ public class MainActivity : AvaloniaMainActivity
                 // the app's minimum is API 28.
                 if (OperatingSystem.IsAndroidVersionAtLeast(29) && info.IsHardwareAccelerated)
                     hardware |= bit;
-                if (!chroma444 && Supports444(info, type!))
-                    chroma444 = true;
             }
         }
 
-        var caps = hardware != 0 ? hardware : any;
-        return chroma444 ? caps | 4 : caps; // kCodecCapChroma444
-    }
-
-    private static bool Supports444(MediaCodecInfo info, string type)
-    {
-        try
-        {
-            if (info.GetCapabilitiesForType(type) is not { } caps)
-                return false;
-            var color = caps.ColorFormats?.Any(format =>
-                (MediaCodecCapabilities)format is MediaCodecCapabilities.Formatyuv444flexible
-                    or MediaCodecCapabilities.Formatyuv444interleaved) == true;
-            if (!color)
-                return false;
-            // Android exposes the H.264 4:4:4 profile; it has no binding for
-            // the HEVC Main 4:4:4 profile, so keep HEVC at 4:2:0.
-            return type.Equals("video/avc", StringComparison.OrdinalIgnoreCase) &&
-                   caps.ProfileLevels?.Any(level =>
-                       (MediaCodecProfileType)level.Profile == MediaCodecProfileType.Avcprofilehigh444) == true;
-        }
-        catch (Java.Lang.Exception)
-        {
-            return false;
-        }
+        return hardware != 0 ? hardware : any;
     }
 
 #pragma warning disable CA1422 // Android 15 deprecates SetDecorFitsSystemWindows; the legacy path covers API 28-29.

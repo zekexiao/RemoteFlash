@@ -345,7 +345,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Settings.Chroma = HostChroma;
         Settings.Adaptive = HostAdaptive;
         Settings.MasterAddress = MasterAddress.Trim();
-        Settings.MasterKeyBlob = SecretStore.Protect(MasterKey.Trim()) ?? "";
+        if (SecretStore.Available)
+            Settings.MasterKeyBlob = SecretStore.Protect(MasterKey.Trim()) ?? "";
         Settings.ForceRelay = HostForceRelay;
         Settings.TempPasswordMode = TempPasswordDaily ? 1 : 0;
         Settings.ConnectHost = Host;
@@ -357,14 +358,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         Settings.AccountEmail = AccountEmail.Trim();
         Settings.AccountPlan = AccountPlan;
-        Settings.AccountTokenBlob = SecretStore.Protect(_accountToken) ?? "";
-        Settings.AccountTicketBlob = _cachedTicket is { Length: > 0 }
-            ? SecretStore.Protect(Convert.ToBase64String(_cachedTicket)) ?? ""
-            : "";
+        // Without a protector the in-memory secrets cannot be re-encrypted, and
+        // writing "" would destroy the still-valid ciphertext on disk. An empty
+        // plaintext still clears its blob (logout, revoked account).
+        if (SecretStore.Available)
+        {
+            Settings.AccountTokenBlob = SecretStore.Protect(_accountToken) ?? "";
+            Settings.AccountTicketBlob = _cachedTicket is { Length: > 0 }
+                ? SecretStore.Protect(Convert.ToBase64String(_cachedTicket)) ?? ""
+                : "";
+        }
         Settings.AccountTicketDevice = _cachedTicketDevice;
         Settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
         Settings.AccountDeviceId = _accountDeviceId;
-        Settings.AccountDeviceRefreshBlob = SecretStore.Protect(_accountDeviceRefreshToken) ?? "";
+        if (SecretStore.Available)
+            Settings.AccountDeviceRefreshBlob = SecretStore.Protect(_accountDeviceRefreshToken) ?? "";
         Settings.AccountDeviceCertExpiresAt = _accountDeviceCertExpiresAt;
         Settings.AccountHostName = AccountHostName.Trim();
 
@@ -857,6 +865,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Settings.PasswordBlobs.Remove(target);
             return;
         }
+        // Without a protector the password cannot be stored at all; leave any
+        // existing ciphertext alone instead of dropping it.
+        if (!SecretStore.Available)
+            return;
         var blob = SecretStore.Protect(password);
         if (blob is null)
             Settings.PasswordBlobs.Remove(target);
@@ -914,14 +926,42 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task RefreshAccountTicketAsync(bool notify)
     {
-        if (!InSession || !_accountTicketInUse || !AccountSignedIn || _activeProfile is not { } profile)
+        if (!InSession || !_accountTicketInUse || _activeProfile is not { } profile)
             return;
+        if (!AccountSignedIn)
+        {
+            // The token was cleared by another account call; an account-ticket
+            // session must not keep running without a refreshable ticket.
+            Error = "账号已停用或登录已失效，远控会话已结束";
+            await CloseSessionAsync(true);
+            return;
+        }
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (_cachedTicketExpiresAt > 0 && _cachedTicketExpiresAt - now > 300)
             return;
         var ticket = await GetAccountTicketAsync(profile.DeviceId, true);
         if (notify)
             AccountStatus = ticket is null ? "会话票据刷新失败，稍后重试" : "会话票据已刷新";
+    }
+
+    // A definitive 401/403/404 from a call that carries the account token means
+    // the account is gone: drop the token and end an account-ticket session
+    // instead of leaving it running without a refreshable ticket. Calls that
+    // authenticate with something else (enrollment code, device refresh token)
+    // must not go through here.
+    private async Task HandleAccountAuthFailureAsync(AccountException error)
+    {
+        AccountStatus = error.Message;
+        if (!error.IsAuthorizationFailure)
+            return;
+        AccountSignedIn = false;
+        _accountToken = "";
+        SaveSettings();
+        if (InSession && _accountTicketInUse)
+        {
+            Error = "账号已停用或登录已失效，远控会话已结束";
+            await CloseSessionAsync(true);
+        }
     }
 
     [RelayCommand]
@@ -1034,13 +1074,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (AccountException error)
         {
-            AccountStatus = error.Message;
-            if (error.IsAuthorizationFailure)
-            {
-                AccountSignedIn = false;
-                _accountToken = "";
-                SaveSettings();
-            }
+            await HandleAccountAuthFailureAsync(error);
         }
     }
 
@@ -1224,7 +1258,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (AccountException error)
         {
-            AccountStatus = error.Message;
+            await HandleAccountAuthFailureAsync(error);
         }
     }
 

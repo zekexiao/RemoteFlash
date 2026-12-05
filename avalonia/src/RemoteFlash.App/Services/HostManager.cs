@@ -879,8 +879,6 @@ public sealed class HostManager : IDisposable
         if (!string.IsNullOrWhiteSpace(_config.Relay))
         {
             Add("--relay", _config.Relay);
-            if (!string.IsNullOrWhiteSpace(_config.RelayKey))
-                Add("--relay-key", _config.RelayKey);
             if (_config.ForceRelay)
                 args.Add("--force-relay");
         }
@@ -907,6 +905,15 @@ public sealed class HostManager : IDisposable
         var stateRoot = Environment.GetEnvironmentVariable("REMOTEFLASH_HOST_APPDATA");
         if (!string.IsNullOrEmpty(stateRoot))
             psi.Environment["APPDATA"] = stateRoot;
+
+        // The relay access key is a deployment secret. Hand it to the host
+        // through the environment instead of the command line, where any
+        // process on the machine could read it; an inherited value must not
+        // leak into a host that has no key configured.
+        if (!string.IsNullOrWhiteSpace(_config.RelayKey))
+            psi.Environment["REMOTEFLASH_HOST_RELAY_KEY"] = _config.RelayKey;
+        else
+            psi.Environment.Remove("REMOTEFLASH_HOST_RELAY_KEY");
 
         try
         {

@@ -66,6 +66,12 @@ struct WinSession {
     void startDecoder() {
         if (!started || !renderer || !decoder)
             return;
+        // stop() drops the decoder's device reference, and attachWindow() is
+        // the only other place that hands one over. A session that reconnects
+        // while the video window stays attached never passes through
+        // attachWindow(), so re-apply the device here; otherwise the decode
+        // loop would drop every frame for lack of a device.
+        decoder->setDevice(renderer->device());
         decoder->start([this] {
             auto frame = decoder->frames.take();
             if (!frame || !renderer)

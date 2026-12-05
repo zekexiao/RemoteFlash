@@ -29,7 +29,7 @@ REMOTEFLASH_ADMIN_KEY="${REMOTEFLASH_ADMIN_KEY:?请提供控制台管理密钥}"
 
 Compose 要求显式设置 `REMOTEFLASH_FORWARDER_SECRET` 和 `REMOTEFLASH_ADMIN_KEY`，缺少其中任一个会直接报错退出。默认用 `--account-dir /data/account` 启用内置账号控制面，此时账号证书优先于访问密钥，`REMOTEFLASH_ACCESS_KEY` 只对关闭账号模式的部署有意义；只用访问密钥时从 [Compose](docker-compose.yml) 的 master 命令里删除该参数。手动部署时，给 master 的 `--forwarder-secret` 和每个 forwarder 的 `--master-secret` 设置相同密钥；该密钥同时用于转发服务注册和 relay token 的 HMAC，设置后 forwarder 会拒绝没有 master 签名 token 的 `Bind`。
 
-`REMOTEFLASH_ACCESS_KEY` 是自建中继的访问密钥：master 通过 `--access-key` 校验 `Register`/`LookupId` 的 HMAC，主机和控制端通过 `--relay-key` 发送。留空时保持开放，适合开发或公共中继。设备连接仍然使用共享主机的访问密码，端到端加密不变。启用密钥或账号模式后，master、主机、Windows 控制端和 Android 需要一起升级；旧客户端不会携带认证尾部，会被拒绝。master 会把设备 ID 绑定到主机的长期身份公钥；重装主机导致公钥变化时，在 master 上运行 `--forget-id <9位ID>` 或让主机换一个 ID。
+`REMOTEFLASH_ACCESS_KEY` 是自建中继的访问密钥：master 通过 `--access-key` 校验 `Register`/`LookupId` 的 HMAC，主机和控制端通过 `--relay-key` 发送；Windows 控制中心以便携模式启动主机时改用环境变量 `REMOTEFLASH_HOST_RELAY_KEY` 传递，密钥不进进程命令行。留空时保持开放，适合开发或公共中继。设备连接仍然使用共享主机的访问密码，端到端加密不变。启用密钥或账号模式后，master、主机、Windows 控制端和 Android 需要一起升级；旧客户端不会携带认证尾部，会被拒绝。master 会把设备 ID 绑定到主机的长期身份公钥；重装主机导致公钥变化时，在 master 上运行 `--forget-id <9位ID>` 或让主机换一个 ID。
 
 | 用途 | 公网端口 |
 |---|---|

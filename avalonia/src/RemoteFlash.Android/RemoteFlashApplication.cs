@@ -3,6 +3,7 @@ using Android.Runtime;
 using Avalonia;
 using Avalonia.Android;
 using RemoteFlash.App;
+using RemoteFlash.App.Services;
 // The alias must not be "App": inside namespace RemoteFlash.Android the simple
 // name App already resolves to the RemoteFlash.App namespace.
 using RfApp = RemoteFlash.App.App;
@@ -22,6 +23,13 @@ public class RemoteFlashApplication : AvaloniaAndroidApplication<RfApp>
 
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
     {
+        // The shared view model is constructed while this Application starts
+        // (SetupWithLifetime -> OnFrameworkInitializationCompleted), before any
+        // activity exists, and it decrypts control.json right there. The
+        // Keystore protector therefore has to be in place here; installing it
+        // in an activity would leave every stored secret unreadable and get
+        // the ciphertext overwritten with empty strings on the next save.
+        SecretStore.Current = new AndroidSecretStore();
         VideoHostFactory.Create = session => new AndroidVideoHost(session);
         return base.CustomizeAppBuilder(builder);
     }
