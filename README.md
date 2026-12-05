@@ -108,6 +108,8 @@ docker compose -f docker-compose.release.yml up -d
 
 准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.24 或更新版本、Ninja、Git、已初始化的 vcpkg 和 .NET 11 SDK。不再需要 Qt/Flutter 工具链。从仓库根目录执行，将示例 vcpkg 路径换成实际路径。
 
+.NET 11 SDK 只要 `dotnet` 在 PATH 上即可（scoop、官方安装程序和 CI 的 setup-dotnet 都满足）；不在 PATH 时设置 `DOTNET_ROOT`，CMake 才会回退到 `%USERPROFILE%\.dotnet`。不要固定 `MSBuildSDKsPath`：它会让 MSBuild 用一个 SDK 的 targets 加载另一个 SDK 的任务程序集（`MSB4062`），SDK 升级后同样失效，`dobuild.ps1` 以及 master 的 publish 和测试都会主动忽略这个变量。
+
 ```powershell
 $env:VCPKG_ROOT = 'C:\vcpkg'
 cmake --preset win-release
@@ -126,7 +128,7 @@ dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
 
 原生 DLL、主机和 FFmpeg 依赖都声明为 publish 项，因此 `app` 目录本身就是完整的便携布局，可以发布到任意目录，不依赖 CMake 的 `bin`。`bin` 保留 CMake 的可执行文件、测试和 `master/`；`app` 只包含客户端运行所需的文件。
 
-[构建预设](CMakePresets.json)使用系统 vcpkg（`VCPKG_ROOT`），vcpkg 依赖见[清单](vcpkg.json)。首次配置完成后可运行 [dobuild.ps1](dobuild.ps1)（`powershell -ExecutionPolicy Bypass -File dobuild.ps1`）构建、测试并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写入 `build_log.txt`；它会先关闭占用构建输出的 `remoteflash*` 进程，必要时再经 UAC 停止已安装的服务。没有 CMake 缓存时会自动配置；加 `-Configure` 可强制重新配置，加 `-Installer` 可继续生成安装包，只改 C++ 时加 `-SkipAvalonia`。
+[构建预设](CMakePresets.json)使用系统 vcpkg（`VCPKG_ROOT`），vcpkg 依赖见[清单](vcpkg.json)。首次配置完成后可运行 [dobuild.ps1](dobuild.ps1)（`powershell -ExecutionPolicy Bypass -File dobuild.ps1`）构建、测试并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写入 `build_log.txt`；它会先关闭占用构建输出的当前用户 `remoteflash*` 进程，这一步不需要提权。已安装的服务以 LocalSystem 运行，只能由管理员停止，脚本默认不去动它：服务二进制被锁时构建直接失败并提示先手动停服务，加 `-Elevate` 才会经 UAC 停止服务。没有 CMake 缓存时会自动配置；加 `-Configure` 可强制重新配置，加 `-Installer` 可继续生成安装包，只改 C++ 时加 `-SkipAvalonia`。
 
 从 `build/win-release/app/` 启动 `remoteflash.exe`。便携分发时保留整个目录，目标机器需安装 x64 Microsoft Visual C++ Redistributable。CI 在 `main` 推送时维护 `alpha` 预发行版（Windows 安装包与 arm64 APK 挂在同一处），`v*` 标签触发正式发布。
 

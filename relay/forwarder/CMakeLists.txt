@@ -28,10 +28,7 @@ endif()
 # forwarder build (for example the C++ stage of the relay Docker image).
 option(REMOTEFLASH_BUILD_MASTER "Build the .NET master daemon" ON)
 if(REMOTEFLASH_BUILD_MASTER)
-  find_program(DOTNET_EXECUTABLE dotnet HINTS "$ENV{USERPROFILE}/.dotnet" "$ENV{DOTNET_ROOT}")
-  if(NOT DOTNET_EXECUTABLE)
-    message(FATAL_ERROR "The .NET 11 SDK is required to build remoteflash_master; install dotnet or set REMOTEFLASH_BUILD_MASTER=OFF")
-  endif()
+  include(${CMAKE_SOURCE_DIR}/cmake/RemoteflashDotnet.cmake)
   file(GLOB REMOTEFLASH_MASTER_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/relay/master/*.cs
     ${CMAKE_SOURCE_DIR}/relay/master/Properties/*.cs
@@ -49,7 +46,7 @@ if(REMOTEFLASH_BUILD_MASTER)
     # publish leaves files from an older target framework in place, and the
     # apphost would then load a stale assembly next to the new deps.json.
     COMMAND ${CMAKE_COMMAND} -E rm -rf ${REMOTEFLASH_MASTER_OUTPUT_DIR}
-    COMMAND ${CMAKE_COMMAND} -E env
+    COMMAND ${REMOTEFLASH_DOTNET_ENV}
             DOTNET_CLI_TELEMETRY_OPTOUT=1
             DOTNET_NOLOGO=1
             ${DOTNET_EXECUTABLE} publish RemoteflashMaster.csproj -c Release

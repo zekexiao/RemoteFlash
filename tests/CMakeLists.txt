@@ -60,7 +60,7 @@ if(DOTNET_EXECUTABLE)
   endif()
 
   add_test(NAME relay_master_unit
-    COMMAND ${DOTNET_EXECUTABLE} test
+    COMMAND ${REMOTEFLASH_DOTNET_ENV} ${DOTNET_EXECUTABLE} test
             tests/RemoteflashMaster.Tests/RemoteflashMaster.Tests.csproj
             -c Release --nologo
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/relay/master)

@@ -8,10 +8,11 @@ Imports the Visual Studio x64 environment (auto-detecting the installation
 when the default path is absent), then runs cmake, ctest and the Avalonia
 desktop publish. A running remoteflash binary is locked by the loader, so a
 build that fails with LNK1104 or LNK1168 is retried after closing the
-processes; the installed service is stopped through UAC only when its own
-binary is still locked. A locked publish output (MSB3021/MSB3027) is handled
-the same way. Output is written to build_log.txt next to this script. Exits
-with the first failing command's exit code.
+processes owned by the current user; that never needs elevation. The installed
+service runs as LocalSystem and can only be stopped by an administrator, so it
+is left alone unless -Elevate is passed. A locked publish output
+(MSB3021/MSB3027) is handled the same way. Output is written to build_log.txt
+next to this script. Exits with the first failing command's exit code.
 #>
 [CmdletBinding()]
 param(
@@ -22,6 +23,9 @@ param(
     [switch]$Configure,
     # Build the Inno Setup installer after publishing.
     [switch]$Installer,
+    # Allow a UAC prompt to stop the installed service when its binary is
+    # locked. Off by default: stop the service yourself instead.
+    [switch]$Elevate,
     [string]$Channel = 'alpha',
     [string]$Version = ''
 )
@@ -29,6 +33,14 @@ param(
 $ErrorActionPreference = 'Stop'
 # PowerShell 7.3+ turns native stderr into terminating errors under the stop preference.
 $PSNativeCommandUseErrorActionPreference = $false
+
+# A pinned MSBuildSDKsPath makes MSBuild load one SDK's targets with another
+# SDK's task assemblies (MSB4062), and it breaks again as soon as the SDK is
+# updated. dotnet resolves its own SDK, so drop the variable for this build.
+if (Test-Path env:MSBuildSDKsPath) {
+    Write-Host "Ignoring the pinned MSBuildSDKsPath ($env:MSBuildSDKsPath); dotnet resolves its own SDK."
+    $env:MSBuildSDKsPath = $null
+}
 
 # vcvars64.bat lives under different Visual Studio editions/versions. Fall
 # back to vswhere so the script also works on CI images and newer VS installs.
@@ -148,6 +160,10 @@ try {
         $code = Invoke-Build $logPath
     }
     if ($code -ne 0 -and (Test-LockedBinary $logPath)) {
+        if (-not $Elevate) {
+            Write-Host 'A remoteflash binary owned by the installed service is still locked. Stop the remoteflash service and run again, or pass -Elevate to stop it through UAC.'
+            exit $code
+        }
         Write-Host 'The service binary is still locked; stopping the service...'
         & $script:stopScript -IncludeService
         if ($LASTEXITCODE -ne 0) {
@@ -159,11 +175,18 @@ try {
         exit $code
     }
 
-    # Locate the SDK for the Avalonia publish. It installs to
-    # %USERPROFILE%\.dotnet without always putting it on PATH.
+    # Locate the SDK for the Avalonia publish. `dotnet` on PATH wins (scoop, the
+    # .NET installer and CI all put it there); DOTNET_ROOT and an older per-user
+    # install under %USERPROFILE%\.dotnet are only fallbacks.
     $dotnetCommand = Get-Command dotnet -ErrorAction SilentlyContinue
     if ($dotnetCommand) {
         $script:dotnet = $dotnetCommand.Source
+    }
+    if (-not $script:dotnet -and $env:DOTNET_ROOT) {
+        $candidate = Join-Path $env:DOTNET_ROOT 'dotnet.exe'
+        if (Test-Path -LiteralPath $candidate) {
+            $script:dotnet = $candidate
+        }
     }
     if (-not $script:dotnet) {
         $candidate = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
