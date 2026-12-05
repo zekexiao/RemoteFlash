@@ -46,6 +46,29 @@ public sealed class ControlSettings
     public string ConnectHost { get; set; } = "127.0.0.1";
     public string ConnectPort { get; set; } = "47800";
     public string ConnectDeviceId { get; set; } = "";
+    public string ConnectRelay { get; set; } = "";
+    public string ConnectRelayKeyBlob { get; set; } = "";
+    public bool ConnectForceRelay { get; set; }
+    public int DefaultQuality { get; set; } = 1;
+    public bool RememberPasswords { get; set; } = true;
+
+    // Optional account control plane. The token and cached session ticket are
+    // stored as keystore blobs, never as plaintext.
+    public bool AccountEnabled { get; set; }
+    public string AccountServer { get; set; } = "";
+    public string AccountEmail { get; set; } = "";
+    public string AccountPlan { get; set; } = "";
+    public string AccountTokenBlob { get; set; } = "";
+    public string AccountTicketBlob { get; set; } = "";
+    public string AccountTicketDevice { get; set; } = "";
+    public long AccountTicketExpiresAt { get; set; }
+
+    // Encrypted access passwords keyed by connection target ("123456789" for
+    // a device ID, "host:port" for an address). Empty entries are removed.
+    public Dictionary<string, string> PasswordBlobs { get; set; } = [];
+
+    // The host-side relay key is a deployment secret; keep it encrypted too.
+    public string RelayKeyBlob { get; set; } = "";
 
     public List<ManagedDevice> Devices { get; set; } = [];
     public List<RecentConnection> Recents { get; set; } = [];
@@ -61,7 +84,12 @@ public sealed class ControlSettings
             {
                 var loaded = JsonSerializer.Deserialize<ControlSettings>(File.ReadAllText(FilePath), JsonOptions);
                 if (loaded is not null)
+                {
+                    loaded.PasswordBlobs ??= [];
+                    loaded.Devices ??= [];
+                    loaded.Recents ??= [];
                     return loaded;
+                }
             }
         }
         catch (IOException)

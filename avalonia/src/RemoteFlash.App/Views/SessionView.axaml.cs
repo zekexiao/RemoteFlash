@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -6,6 +7,8 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using RemoteFlash.App.Controls;
+using RemoteFlash.App.Services;
 using RemoteFlash.App.ViewModels;
 using RemoteFlash.Native;
 
@@ -15,18 +18,26 @@ public partial class SessionView : UserControl
 {
     private readonly HashSet<int> _heldUsages = new();
     private readonly DispatcherTimer _clipboardTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly DispatcherTimer _imeTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     private Window? _window;
     private bool _windowActive;
     private bool _keyboardCapture;
     private bool _clipboardBusy;
     private bool _wasInSession;
+    private bool _imeOn;
+    private bool _fullScreen;
     private string _lastRemoteClipboard = "";
     private string _lastSentClipboard = "";
+    private string _typedSoFar = "";
+    private string _pendingImeText = "";
+    private bool _suppressIme;
+    private Func<SessionController, Control>? _pendingVideo;
 
     public SessionView()
     {
         InitializeComponent();
         _clipboardTimer.Tick += OnClipboardTick;
+        _imeTimer.Tick += (_, _) => FlushIme();
     }
 
     private MainViewModel? Vm => DataContext as MainViewModel;
@@ -34,8 +45,14 @@ public partial class SessionView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (VideoSlot.Content is null && VideoHostFactory.Create is { } create && Vm is { } vm)
-            VideoSlot.Content = create(vm.Session);
+        if (VideoSlot.Content is null && VideoHostFactory.Create is { } create && Vm is { })
+        {
+            // Creating the native child window during the first layout pass can
+            // run before the top-level HWND exists (notably for headless
+            // auto-connect). Defer until the window has been shown.
+            _pendingVideo = create;
+            Dispatcher.UIThread.Post(CreateVideoHost, DispatcherPriority.Loaded);
+        }
         _window = TopLevel.GetTopLevel(this) as Window;
         if (_window is not null)
         {
@@ -43,24 +60,65 @@ public partial class SessionView : UserControl
             _window.Activated += OnWindowActivated;
             _windowActive = _window.IsActive;
         }
+        if (Vm is { } model)
+            model.PropertyChanged += OnViewModelPropertyChanged;
+        RemoteCursor.SizeChanged += OnCursorSizeChanged;
         _clipboardTimer.Start();
+    }
+
+    private void CreateVideoHost()
+    {
+        if (_pendingVideo is not { } create || VideoSlot.Content is not null || Vm is not { } vm)
+            return;
+        _pendingVideo = null;
+        VideoSlot.Content = create(vm.Session);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        _pendingVideo = null;
+        if (_fullScreen)
+        {
+            _fullScreen = false;
+            PlatformFeatures.SetFullscreen(false);
+        }
+        PlatformFeatures.HideSoftKeyboard?.Invoke();
         _clipboardTimer.Stop();
+        _imeTimer.Stop();
         SetKeyboardCapture(false);
         if (_window is not null)
         {
             _window.Deactivated -= OnWindowDeactivated;
             _window.Activated -= OnWindowActivated;
         }
+        if (Vm is { } model)
+            model.PropertyChanged -= OnViewModelPropertyChanged;
+        RemoteCursor.SizeChanged -= OnCursorSizeChanged;
         _window = null;
         if (VideoSlot.Content is IDisposable disposable)
             disposable.Dispose();
         VideoSlot.Content = null;
         _heldUsages.Clear();
+        CloseIme();
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.CursorX) or nameof(MainViewModel.CursorY) or
+            nameof(MainViewModel.CursorVisible) or nameof(MainViewModel.CursorShape) or
+            nameof(MainViewModel.VideoWidth) or nameof(MainViewModel.VideoHeight))
+            UpdateCursor();
+    }
+
+    private void OnCursorSizeChanged(object? sender, SizeChangedEventArgs e) => UpdateCursor();
+
+    private void UpdateCursor()
+    {
+        if (Vm is not { } vm)
+            return;
+        RemoteCursor.Update(vm.CursorX, vm.CursorY, vm.CursorVisible, vm.CursorShape,
+            vm.VideoWidth, vm.VideoHeight);
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
@@ -135,7 +193,7 @@ public partial class SessionView : UserControl
 
     private void UpdateKeyboardCapture()
     {
-        var want = Vm?.InSession == true && _windowActive && VideoArea.IsFocused;
+        var want = Vm?.InSession == true && _windowActive && VideoArea.IsFocused && !_imeOn;
         SetKeyboardCapture(want);
     }
 
@@ -152,8 +210,8 @@ public partial class SessionView : UserControl
         var vm = Vm;
         if (vm is null)
             return null;
-        var videoWidth = vm.Session.Stats.VideoWidth;
-        var videoHeight = vm.Session.Stats.VideoHeight;
+        var videoWidth = vm.VideoWidth > 0 ? vm.VideoWidth : vm.Session.Stats.VideoWidth;
+        var videoHeight = vm.VideoHeight > 0 ? vm.VideoHeight : vm.Session.Stats.VideoHeight;
         if (videoWidth <= 0 || videoHeight <= 0)
             return null;
 
@@ -257,9 +315,9 @@ public partial class SessionView : UserControl
 
     private void VideoArea_TextInput(object? sender, TextInputEventArgs e)
     {
-        // Soft keyboards do not produce physical key events; committed text is
-        // how the host receives input from a phone or tablet.
-        if (!OperatingSystem.IsAndroid())
+        // Soft keyboards on Android normally drive the hidden TextBox; keep
+        // this path for platforms whose IME delivers TextInput directly.
+        if (!OperatingSystem.IsAndroid() || _imeOn)
             return;
         if (Vm is { } vm && !string.IsNullOrEmpty(e.Text))
             vm.Session.PostText(e.Text);
@@ -276,11 +334,110 @@ public partial class SessionView : UserControl
 
     private void FullScreen_Click(object? sender, RoutedEventArgs e)
     {
+        if (OperatingSystem.IsAndroid())
+        {
+            _fullScreen = !_fullScreen;
+            PlatformFeatures.SetFullscreen(_fullScreen);
+            return;
+        }
         if (_window is null)
             return;
         _window.WindowState = _window.WindowState == WindowState.FullScreen
             ? WindowState.Normal
             : WindowState.FullScreen;
+    }
+
+    private void Keyboard_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_imeOn)
+        {
+            CloseIme();
+            return;
+        }
+        OpenIme();
+    }
+
+    private void FullKeyboard_Click(object? sender, RoutedEventArgs e)
+    {
+        ShowKeyboardPanel(shortcuts: false);
+        VideoArea.Focus();
+    }
+
+    private void Shortcuts_Click(object? sender, RoutedEventArgs e)
+    {
+        ShowKeyboardPanel(shortcuts: true);
+        VideoArea.Focus();
+    }
+
+    private void OpenIme()
+    {
+        if (Vm is not { } vm)
+            return;
+        _imeOn = true;
+        _typedSoFar = "";
+        _pendingImeText = "";
+        _suppressIme = true;
+        ImeBox.Text = "";
+        _suppressIme = false;
+        KeyboardPanel.IsVisible = false;
+        SetKeyboardCapture(false);
+        // Requesting focus from the UI thread after the click is what actually
+        // raises the Android IME.
+        Dispatcher.UIThread.Post(() =>
+        {
+            ImeBox.Focus();
+            PlatformFeatures.ShowSoftKeyboard?.Invoke();
+            Vm?.ReportStatus("手机键盘已打开");
+        }, DispatcherPriority.Input);
+        _ = vm;
+    }
+
+    private void CloseIme()
+    {
+        // Send whatever the IME has committed so far, then reset the mirror.
+        FlushIme();
+        _imeOn = false;
+        _typedSoFar = "";
+        _pendingImeText = "";
+        _suppressIme = true;
+        ImeBox.Text = "";
+        _suppressIme = false;
+        ImeBox.Clear();
+        PlatformFeatures.HideSoftKeyboard?.Invoke();
+        VideoArea.Focus();
+        UpdateKeyboardCapture();
+    }
+
+    private void ShowKeyboardPanel(bool shortcuts)
+    {
+        CloseIme();
+        if (Vm is { } vm)
+            KeyboardPanel.Session = vm.Session;
+        KeyboardPanel.ShowShortcuts = shortcuts;
+        KeyboardPanel.IsVisible = true;
+    }
+
+    private void ImeBox_TextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_suppressIme || !_imeOn)
+            return;
+        // Debounce composition updates so only the settled revision is sent;
+        // this keeps intermediate pinyin/preview text off the host while the
+        // IME is still composing.
+        _pendingImeText = ImeBox.Text ?? "";
+        _imeTimer.Stop();
+        _imeTimer.Start();
+    }
+
+    private void FlushIme()
+    {
+        _imeTimer.Stop();
+        if (!_imeOn || Vm is not { } vm)
+            return;
+        var edit = TextSync.BuildEdit(_typedSoFar, _pendingImeText);
+        foreach (var chunk in TextSync.Chunk(edit))
+            vm.Session.PostText(chunk);
+        _typedSoFar = _pendingImeText;
     }
 
     private async void SendFile_Click(object? sender, RoutedEventArgs e)
@@ -302,8 +459,16 @@ public partial class SessionView : UserControl
             var path = files[0].TryGetLocalPath();
             if (string.IsNullOrEmpty(path))
             {
-                vm.ReportStatus("无法读取本地文件路径");
-                return;
+                // Android pickers return content:// URIs; copy through the
+                // provider into the app cache so the native sender can open a
+                // real filesystem path.
+                var cache = Path.Combine(Path.GetTempPath(), "remoteflash-upload");
+                Directory.CreateDirectory(cache);
+                var name = string.IsNullOrWhiteSpace(files[0].Name) ? $"upload-{Guid.NewGuid():N}" : files[0].Name;
+                path = Path.Combine(cache, name);
+                await using (var source = await files[0].OpenReadAsync())
+                await using (var target = File.Create(path))
+                    await source.CopyToAsync(target);
             }
             vm.Session.SendFile(path);
             vm.ReportStatus("已加入发送队列");
@@ -322,8 +487,15 @@ public partial class SessionView : UserControl
 
     private async void Disconnect_Click(object? sender, RoutedEventArgs e)
     {
-        if (Vm is { } vm)
-            await vm.DisconnectCommand.ExecuteAsync(null);
+        if (Vm is not { } vm)
+            return;
+        // Avalonia's Android lifetime has no separate dialog windows; the
+        // session page disconnects directly there and keeps the desktop
+        // confirmation for the windowed head.
+        if (!OperatingSystem.IsAndroid() && _window is not null &&
+            !await ConfirmDialog.ShowAsync(_window, "断开连接？", "当前远程会话仍在运行，断开后将返回主页。"))
+            return;
+        await vm.DisconnectCommand.ExecuteAsync(null);
     }
 
     private async void CopyClipboard_Click(object? sender, RoutedEventArgs e)

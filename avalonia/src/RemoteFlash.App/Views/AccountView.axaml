@@ -1,0 +1,91 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RemoteFlash.App.ViewModels"
+             xmlns:services="using:RemoteFlash.App.Services"
+             x:Class="RemoteFlash.App.Views.AccountView"
+             x:DataType="vm:MainViewModel">
+  <ScrollViewer>
+    <StackPanel MaxWidth="940" Margin="24" Spacing="16">
+      <StackPanel Spacing="4">
+        <TextBlock Text="账号" Classes="title" />
+        <TextBlock Text="登录账号服务器后，可按设备 ID 申请短期会话票据。账号和票据会使用平台密钥库加密保存。"
+                   Classes="muted" TextWrapping="Wrap" />
+      </StackPanel>
+
+      <!-- Signed out -->
+      <Border Classes="card" IsVisible="{Binding !AccountSignedIn}">
+        <StackPanel Spacing="12">
+          <TextBlock Text="登录 / 注册" FontSize="16" FontWeight="SemiBold" />
+          <StackPanel Spacing="6">
+            <TextBlock Text="账号服务器" Classes="section" />
+            <TextBox Text="{Binding AccountServer}" PlaceholderText="https://account.example.com" />
+          </StackPanel>
+          <Grid ColumnDefinitions="*,12,*">
+            <StackPanel Grid.Column="0" Spacing="6">
+              <TextBlock Text="邮箱" Classes="section" />
+              <TextBox Text="{Binding AccountEmail}" PlaceholderText="you@example.com" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Spacing="6">
+              <TextBlock Text="密码" Classes="section" />
+              <TextBox Text="{Binding AccountPassword}" PasswordChar="●" PlaceholderText="至少 8 个字符" />
+            </StackPanel>
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Content="登录" Command="{Binding LoginAccountCommand}" Classes="primary"
+                    IsEnabled="{Binding !AccountBusy}" />
+            <Button Content="创建账号" Command="{Binding SignupAccountCommand}"
+                    IsEnabled="{Binding !AccountBusy}" />
+          </StackPanel>
+          <TextBlock Text="登录密码只用于账号控制面，不会写入设置文件；会话票据使用 Android Keystore 加密缓存。"
+                     Classes="muted" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding AccountStatus}" Classes="error" />
+        </StackPanel>
+      </Border>
+
+      <!-- Signed in -->
+      <Border Classes="card" IsVisible="{Binding AccountSignedIn}">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Spacing="4">
+              <TextBlock Text="已登录" FontSize="16" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding AccountEmail}" />
+              <TextBlock Text="{Binding AccountPlan}" Classes="muted" />
+              <TextBlock Text="{Binding AccountServer}" Classes="muted" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                        VerticalAlignment="Top">
+              <Button Content="刷新设备" Command="{Binding RefreshAccountDevicesCommand}"
+                      IsEnabled="{Binding !AccountBusy}" />
+              <Button Content="退出登录" Command="{Binding LogoutAccountCommand}"
+                      IsEnabled="{Binding !AccountBusy}" />
+            </StackPanel>
+          </Grid>
+          <TextBlock Text="{Binding AccountStatus}" Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
+      <!-- Account devices -->
+      <Border Classes="card" IsVisible="{Binding AccountSignedIn}">
+        <StackPanel Spacing="10">
+          <TextBlock Text="账号设备" FontSize="16" FontWeight="SemiBold" />
+          <ItemsControl ItemsSource="{Binding AccountDevices}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="services:AccountDevice">
+                <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,6" ColumnSpacing="10">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                               IsVisible="{Binding Name, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <TextBlock Text="{Binding DeviceId}" FontFamily="Consolas" />
+                    <TextBlock Text="{Binding Plan}" Classes="muted" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Content="连接" Click="ConnectDevice_Click" />
+                  <Button Grid.Column="2" Content="清除密码" Click="ForgetPassword_Click" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

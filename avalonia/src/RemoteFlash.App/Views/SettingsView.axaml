@@ -10,7 +10,7 @@
         <TextBlock Text="这些参数用于本机共享；修改后会在共享运行时重启后台主机。" Classes="muted" />
       </StackPanel>
 
-      <Border Classes="card">
+      <Border Classes="card" IsVisible="{Binding CanShareHost}">
         <StackPanel Spacing="14">
           <TextBlock Text="共享参数" FontSize="16" FontWeight="SemiBold" />
           <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,12,Auto" RowSpacing="0">
@@ -53,7 +53,7 @@
         </StackPanel>
       </Border>
 
-      <Border Classes="card">
+      <Border Classes="card" IsVisible="{Binding CanShareHost}">
         <StackPanel Spacing="14">
           <TextBlock Text="中继与密码" FontSize="16" FontWeight="SemiBold" />
           <StackPanel Spacing="6">
@@ -75,7 +75,26 @@
             <Button Content="应用永久密码" Command="{Binding ApplyPermanentPasswordCommand}" />
             <Button Content="轮换临时密码" Command="{Binding RotatePasswordCommand}" />
           </StackPanel>
-          <TextBlock Text="永久密码只在本进程内保留，不写入设置文件。" Classes="muted" TextWrapping="Wrap" />
+          <TextBlock Text="永久密码只在本进程内保留，不写入设置文件。"
+                     Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <TextBlock Text="客户端" FontSize="16" FontWeight="SemiBold" />
+          <CheckBox IsChecked="{Binding RememberPasswords}"
+                    Content="记住连接密码（使用平台密钥库加密，不上传）" />
+          <StackPanel Spacing="6">
+            <TextBlock Text="默认画质" Classes="section" />
+            <ComboBox ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}"
+                      HorizontalAlignment="Stretch" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="清除已信任主机指纹" Command="{Binding ClearKnownHostsCommand}" />
+            <Button Content="清除已保存密码" Command="{Binding ClearSavedPasswordsCommand}" />
+          </StackPanel>
+          <TextBlock Text="{Binding Status}" Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
       </Border>
     </StackPanel>

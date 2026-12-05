@@ -9,6 +9,7 @@ public sealed class SessionController : IDisposable
 {
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly long[] _counters = new long[22];
+    private readonly long[] _cursorCounters = new long[4];
     private readonly long[] _fileCounters = new long[3];
     private IntPtr _handle;
     private bool _disposed;
@@ -152,6 +153,20 @@ public sealed class SessionController : IDisposable
     public bool Connected => (ReadState() & 1) != 0;
     public int FailReason => (ReadState() >> 8) & 0xff;
 
+    // Cursor position is polled separately from the rate counters so the
+    // overlay can follow the remote pointer without disturbing fps sampling.
+    public CursorSnapshot? RefreshCursor()
+    {
+        var handle = _handle;
+        if (handle == IntPtr.Zero || _disposed || NativeMethods.rf_cursor(handle, _cursorCounters) == 0)
+            return null;
+        return new CursorSnapshot(
+            _cursorCounters[0] / 65535.0,
+            _cursorCounters[1] / 65535.0,
+            _cursorCounters[2] != 0,
+            (int)_cursorCounters[3]);
+    }
+
     public HostKeyPrompt? ReadHostKeyPrompt()
     {
         var handle = _handle;
@@ -189,6 +204,18 @@ public sealed class SessionController : IDisposable
 
     public void KeyHid(int page, int usage, bool down) =>
         Guard(h => NativeMethods.rf_key_hid(h, page, usage, down ? 1 : 0));
+
+    // Set-1 scan code (extended keys carry 0xE0 in the high byte), used by the
+    // Android virtual keyboard and shortcut panels.
+    public void KeyScan(int scan, bool down) =>
+        Guard(h => NativeMethods.rf_key(h, scan, down ? 1 : 0));
+
+    public void SetAccountTicket(byte[] ticket)
+    {
+        if (ticket.Length == 0)
+            return;
+        Guard(h => NativeMethods.rf_set_account_ticket(h, ticket, ticket.Length));
+    }
 
     public void PostText(string text)
     {

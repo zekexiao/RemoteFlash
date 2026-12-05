@@ -20,7 +20,7 @@ remoteflash 是远程桌面项目。Windows 主机使用 C++20；Windows 和 And
 
 控制中心按用户单实例运行（命名 Mutex + 命名管道转交激活），关闭窗口时隐藏到托盘，托盘“退出”才结束进程。`MainViewModel` 持有共享主机、设置、设备历史和当前客户端会话；连接成功后在同一个窗口切到会话页，断开后回到控制中心，共享主机继续运行。
 
-便携模式由 `HostManager` 启动 `remoteflash_host.exe`，继承 kill-on-close Job，解析 `@event password/device-id/host-fingerprint/relay/state`，异常退出按 1/2/4/8/16/30 秒退避重启；永久密码和轮换命令走主机 stdin。设置与设备历史保存在 `%LOCALAPPDATA%\remoteflash\avalonia\control.json`，密码不落盘。
+便携模式由 `HostManager` 启动 `remoteflash_host.exe`，继承 kill-on-close Job，解析 `@event password/device-id/host-fingerprint/relay/state`，异常退出按 1/2/4/8/16/30 秒退避重启；永久密码和轮换命令走主机 stdin。设置与设备历史保存在 `%LOCALAPPDATA%\remoteflash\avalonia\control.json`；连接密码可选缓存，Android 用 Keystore、Windows 用 DPAPI 加密后只写 blob，账号 token 和会话票据同样处理。
 
 Windows 视频由 `D3D11VideoRenderer` 创建独立设备和交换链，采样 FFmpeg D3D11VA 的 NV12 纹理数组切片；软件 4:2:0/4:4:4 上传三个 R8 平面。Avalonia 无法在外部子 HWND 上叠加控件，统计信息放在视频区域外。
 
@@ -53,8 +53,8 @@ Windows 视频由 `D3D11VideoRenderer` 创建独立设备和交换链，采样 F
 
 - Android 的 `rf_state` 使用 `activated` 表示连接就绪。Avalonia 的 `SessionViewModel` 轮询就绪后再显示会话页。`rf_start` 在 `.NET` 线程池执行，停止和表面切换在 UI 线程，原生解码线程独立持有 `ANativeWindow` 引用并按代次更新。
 - MediaCodec 需要在输入队列等待超时后继续排空输出，静止画面的最后一帧也应显示。退到后台时客户端降低媒体配置，前台恢复预设并请求关键帧。
-- Avalonia 的文本输入通过 `rf_post_text`（退格、回车和 Tab 转为 `Edit`）发送。Android 剪贴板通过用户触发的动作进行读写，回执语义以 `avalonia/src/RemoteFlash.Android` 和 `native/android/rf_ffi.cpp` 为准。
-- 持久化最近连接密码使用 Android Keystore 管理的 AES-GCM 密钥（迁移中）。原生诊断使用 Android logcat，避免依赖 `stderr`。
+- Avalonia 的文本输入通过 `rf_post_text`（退格、回车和 Tab 转为 `Edit`）发送。Android 用一个隐藏 `TextBox` 聚焦输入法，`TextSync` 对已提交文本做差量并按 140 ms 去抖，避免把组合中的中间文本当成最终输入。Android 剪贴板通过用户触发的动作进行读写，回执语义以 `avalonia/src/RemoteFlash.Android` 和 `native/android/rf_ffi.cpp` 为准。
+- 持久化最近连接密码、账号 token 和会话票据使用 Android Keystore 管理的 AES-GCM 密钥（桌面端 DPAPI）。账号页通过 `AccountApi` 登录、列出设备并按票据有效期刷新；401/403/404 会主动结束会话。远端光标由 `rf_cursor` 以显示帧率轮询并绘制在 Avalonia 叠加层。原生诊断使用 Android logcat，避免依赖 `stderr`。
 
 ## 构建和验证
 

@@ -98,12 +98,17 @@ Android 依赖根目录 `vcpkg_installed/arm64-android` 下的 libsodium/libuv�
 - 输入链路：`rf_key_hid`、`rf_mouse_move/button` 经可靠/实时通道到达主机并执行。
 - 单实例激活、关闭到托盘、托盘退出；控制中心退出后主机进程结束。
 - 1440p / 144 Hz 档：客户端解码/呈现中位 116–122 fps，最高 143 fps；同一轮主机采集/编码中位 113–123 fps（详见会话统计）。
+- 账号 API 客户端：对 master 账号面完成注册、登录、设备列表和退出登录环回验证。
+- 连接密码缓存：DPAPI blob 写入 `control.json` 并能在下次连接前解密。
+- Android APK 发布：`libremoteflash_ffi.so` 打进 ARM64 APK，`rf_cursor` 等新增导出可加载。
 
-未验证（本机没有 Android workload/真机，且注入进程无法向该桌面投递 Win32 输入）：
+未验证（本机没有 Android 真机，且注入进程无法向该桌面投递 Win32 输入）：
 
 - Avalonia 指针/键盘事件到 `SessionView` 处理器的实际路由（主机侧输入已单独验证）。
 - `WH_KEYBOARD_LL` 钩子在真实交互桌面上的 Win/Alt+Tab 行为。
-- Android 的 `SurfaceView` 层级、触摸事件穿透、按视频宽高比布局和软键盘/IME 输入。
+- Android 的 `SurfaceView` 层级、触摸事件穿透、宽高比布局、软键盘/IME 输入、Keystore 密码缓存和文件选择器。
+- Android MediaCodec 的 4:4:4 探测结果与实际解码；HEVC 4:4:4 仍回退 4:2:0。
+- Windows 上原生视频子 HWND 会遮挡 Avalonia 光标叠加层，远端光标仍需在 D3D11 渲染器中补画。
 - AMD/NVIDIA/Intel 的 NV12 SRV 兼容性和长时间稳定性。
 
 ## 自动化钩子
@@ -113,7 +118,8 @@ Android 依赖根目录 `vcpkg_installed/arm64-android` 下的 libsodium/libuv�
 | 变量 | 作用 |
 |---|---|
 | `REMOTEFLASH_HOST` / `REMOTEFLASH_PORT` / `REMOTEFLASH_PASSWORD` | 预填并自动连接。 |
-| `REMOTEFLASH_DEVICE_ID` / `REMOTEFLASH_RELAY` | 设备 ID / 中继模式。 |
+| `REMOTEFLASH_DEVICE_ID` / `REMOTEFLASH_RELAY` / `REMOTEFLASH_RELAY_KEY` | 设备 ID / 中继模式 / 中继访问密钥。 |
+| `REMOTEFLASH_ACCOUNT_SERVER` / `REMOTEFLASH_ACCOUNT_EMAIL` / `REMOTEFLASH_ACCOUNT_PASSWORD` | 预填账号服务器和登录表单；自动连接前不会自动登录。 |
 | `REMOTEFLASH_STATE_DIR` | 覆盖 `control.json`、`known_hosts` 所在目录。 |
 | `REMOTEFLASH_HOST_APPDATA` | 覆盖共享主机的 `%APPDATA%`（主机身份和密码）。 |
 | `REMOTEFLASH_HOST_EXE` | 指定 `remoteflash_host.exe` 路径。 |
@@ -138,10 +144,11 @@ dotnet run --project avalonia/src/RemoteFlash.Desktop
 旧客户端删除后，以下能力仍需在 Avalonia 上补齐：
 
 - Windows 服务模式：控制中心通过命名管道交给 `remoteflash_service.exe` 启动 SYSTEM 主机、UAC 提权、锁屏/UAC 会话。
-- 账号登录、设备证书、票据刷新和吊销处理。
+- 主机侧账号设备注册：控制中心登录后给本机共享领取设备证书并写入 `account.cert`。
 - 中继探测和分享链接/二维码。
-- 远端光标形状、虚拟键盘/IME 组合、最近连接密码缓存。
-- Android Keystore 密码缓存、设备/设置/账号页。
-- 安装包/CI 的 Android 产出需要首次真机/流水线验证。
+- 主机到控制端的文件下载、续传和远端目录浏览。
+- 安装包/CI 的 Android 产出需要首次真机/流水线验证；正式发布签名尚未配置。
+
+已补齐：账号登录/注册、设备列表、票据申请与刷新、吊销断连；Android/桌面密码缓存；Android 软键盘/全键盘/快捷键、远端光标、宽高比约束、沉浸式全屏、画质预设和文件上传。Windows 上 Avalonia 叠加层位于原生视频子窗口之下，远端光标仍需在原生渲染器里补画。
 
 Avalonia 不能把控件画在外来的子 HWND 上，所以统计信息放在视频区域外；远端光标和视频内浮层需要在原生呈现器里绘制。这些都可以在现有 `SessionController`/`HostManager` 上继续加，不需要改协议层。`TODO.md` 里列了下一步。

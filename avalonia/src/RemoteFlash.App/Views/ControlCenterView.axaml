@@ -14,5 +14,8 @@
     <TabItem Header="设置">
       <views:SettingsView />
     </TabItem>
+    <TabItem Header="账号">
+      <views:AccountView />
+    </TabItem>
   </TabControl>
 </UserControl>

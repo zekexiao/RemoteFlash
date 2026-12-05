@@ -21,6 +21,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private readonly DispatcherTimer _stateTimer;
     private readonly DispatcherTimer _statsTimer;
+    private readonly DispatcherTimer _cursorTimer;
+    private readonly DispatcherTimer _accountTimer;
     private readonly List<string> _logLines = [];
     private readonly object _logLock = new();
     private DateTime _deadline = DateTime.MaxValue;
@@ -29,17 +31,25 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private string? _autoAcceptedFingerprint;
     private bool _inputSelfTestStarted;
     private ConnectionProfile? _activeProfile;
+    private string _accountToken = "";
+    private byte[]? _cachedTicket;
+    private string _cachedTicketDevice = "";
+    private long _cachedTicketExpiresAt;
+    private bool _accountTicketInUse;
 
     public SessionController Session { get; } = new();
     public HostManager Hosting { get; } = new();
     public ControlSettings Settings { get; }
     public ObservableCollection<ManagedDevice> Devices { get; } = [];
     public ObservableCollection<RecentConnection> Recents { get; } = [];
+    public ObservableCollection<AccountDevice> AccountDevices { get; } = [];
 
     public IReadOnlyList<string> CodecOptions { get; } = ["hevc", "h264"];
     public IReadOnlyList<string> ChromaOptions { get; } = ["420", "444", "gray"];
+    public IReadOnlyList<string> QualityOptions { get; } = ["省流", "均衡", "原画"];
     public bool CanShareHost => OperatingSystem.IsWindows();
-    public bool CanSendFile => OperatingSystem.IsWindows();
+    public bool CanSendFile => true;
+    public bool IsAndroid => OperatingSystem.IsAndroid();
 
     // Test-only: accept the first-contact fingerprint without a human.
     public bool AutoAcceptFingerprint { get; private set; }
@@ -66,6 +76,26 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _promptTarget = "";
     [ObservableProperty] private string _promptFingerprint = "";
     [ObservableProperty] private int _selectedTabIndex;
+
+    // Session presentation and quality.
+    [ObservableProperty] private int _selectedQuality = 1;
+    [ObservableProperty] private int _videoWidth;
+    [ObservableProperty] private int _videoHeight;
+    [ObservableProperty] private double _videoAspect = 16.0 / 9.0;
+    [ObservableProperty] private double _cursorX = 0.5;
+    [ObservableProperty] private double _cursorY = 0.5;
+    [ObservableProperty] private bool _cursorVisible;
+    [ObservableProperty] private int _cursorShape;
+
+    // Account control plane.
+    [ObservableProperty] private string _accountServer = "";
+    [ObservableProperty] private string _accountEmail = "";
+    [ObservableProperty] private string _accountPassword = "";
+    [ObservableProperty] private string _accountStatus = "";
+    [ObservableProperty] private string _accountPlan = "";
+    [ObservableProperty] private bool _accountBusy;
+    [ObservableProperty] private bool _accountSignedIn;
+    [ObservableProperty] private bool _rememberPasswords = true;
 
     // Host/share state.
     [ObservableProperty] private bool _shareRunning;
@@ -128,6 +158,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _stateTimer.Tick += (_, _) => PollState();
         _statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _statsTimer.Tick += (_, _) => PollStats();
+        _cursorTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        _cursorTimer.Tick += (_, _) => PollCursor();
+        _accountTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _accountTimer.Tick += async (_, _) => await RefreshAccountTicketAsync(notify: true);
     }
 
     private void LoadSettingsIntoFields()
@@ -140,11 +174,39 @@ public partial class MainViewModel : ObservableObject, IDisposable
         HostMonitorText = Settings.Monitor.ToString(CultureInfo.InvariantCulture);
         HostAdaptive = Settings.Adaptive;
         HostRelay = Settings.Relay;
+        HostRelayKey = SecretStore.Unprotect(Settings.RelayKeyBlob) ?? "";
         HostForceRelay = Settings.ForceRelay;
         TempPasswordDaily = Settings.TempPasswordMode == 1;
         Host = Settings.ConnectHost;
         PortText = Settings.ConnectPort;
         DeviceId = Settings.ConnectDeviceId;
+        Relay = Settings.ConnectRelay;
+        RelayKey = SecretStore.Unprotect(Settings.ConnectRelayKeyBlob) ?? "";
+        ForceRelay = Settings.ConnectForceRelay;
+        RememberPasswords = Settings.RememberPasswords;
+        SelectedQuality = Math.Clamp(Settings.DefaultQuality, 0, QualityOptions.Count - 1);
+
+        AccountServer = Settings.AccountServer;
+        AccountEmail = Settings.AccountEmail;
+        AccountPlan = Settings.AccountPlan;
+        _accountToken = SecretStore.Unprotect(Settings.AccountTokenBlob) ?? "";
+        AccountSignedIn = _accountToken.Length > 0;
+        var ticketText = SecretStore.Unprotect(Settings.AccountTicketBlob);
+        if (!string.IsNullOrEmpty(ticketText))
+        {
+            try
+            {
+                _cachedTicket = Convert.FromBase64String(ticketText);
+            }
+            catch (FormatException)
+            {
+                _cachedTicket = null;
+            }
+        }
+        _cachedTicketDevice = Settings.AccountTicketDevice;
+        _cachedTicketExpiresAt = Settings.AccountTicketExpiresAt;
+        if (AccountSignedIn)
+            AccountStatus = $"已登录 {AccountEmail}" + (AccountPlan.Length > 0 ? $" · {AccountPlan}" : "");
     }
 
     private void SaveSettings()
@@ -161,14 +223,53 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Settings.Chroma = HostChroma;
         Settings.Adaptive = HostAdaptive;
         Settings.Relay = HostRelay;
+        Settings.RelayKeyBlob = SecretStore.Protect(HostRelayKey.Trim()) ?? "";
         Settings.ForceRelay = HostForceRelay;
         Settings.TempPasswordMode = TempPasswordDaily ? 1 : 0;
         Settings.ConnectHost = Host;
         Settings.ConnectPort = PortText;
         Settings.ConnectDeviceId = DeviceId;
+        Settings.ConnectRelay = Relay.Trim();
+        Settings.ConnectRelayKeyBlob = SecretStore.Protect(RelayKey.Trim()) ?? "";
+        Settings.ConnectForceRelay = ForceRelay;
+        Settings.RememberPasswords = RememberPasswords;
+        Settings.DefaultQuality = SelectedQuality;
+
+        Settings.AccountServer = AccountServer.Trim();
+        Settings.AccountEmail = AccountEmail.Trim();
+        Settings.AccountPlan = AccountPlan;
+        Settings.AccountTokenBlob = SecretStore.Protect(_accountToken) ?? "";
+        Settings.AccountTicketBlob = _cachedTicket is { Length: > 0 }
+            ? SecretStore.Protect(Convert.ToBase64String(_cachedTicket)) ?? ""
+            : "";
+        Settings.AccountTicketDevice = _cachedTicketDevice;
+        Settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
+
         Settings.Devices = Devices.ToList();
         Settings.Recents = Recents.ToList();
         Settings.Save();
+    }
+
+    private static readonly (int BitrateMbps, int Fps)[] QualityPresets = [(2, 30), (8, 60), (0, 0)];
+
+    partial void OnRememberPasswordsChanged(bool value)
+    {
+        Settings.RememberPasswords = value;
+        if (!value)
+        {
+            Settings.PasswordBlobs.Clear();
+            Settings.Save();
+        }
+    }
+
+    partial void OnSelectedQualityChanged(int value)
+    {
+        Settings.DefaultQuality = Math.Clamp(value, 0, QualityPresets.Length - 1);
+        if (InSession)
+        {
+            var preset = QualityPresets[Settings.DefaultQuality];
+            Session.SetConfig(preset.BitrateMbps, preset.Fps);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -416,6 +517,232 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     // ------------------------------------------------------------------
+    // Credentials and account control plane
+    // ------------------------------------------------------------------
+
+    private static string TargetKey(ConnectionProfile profile) =>
+        !string.IsNullOrEmpty(profile.DeviceId) ? profile.DeviceId : $"{profile.Host}:{profile.Port}";
+
+    private string? CachedPassword(string target) =>
+        SecretStore.Unprotect(Settings.PasswordBlobs.GetValueOrDefault(target));
+
+    private void CachePassword(string target, string password)
+    {
+        if (!RememberPasswords || string.IsNullOrEmpty(password))
+        {
+            Settings.PasswordBlobs.Remove(target);
+            return;
+        }
+        var blob = SecretStore.Protect(password);
+        if (blob is null)
+            Settings.PasswordBlobs.Remove(target);
+        else
+            Settings.PasswordBlobs[target] = blob;
+    }
+
+    private bool CachedTicketValid(string deviceId) =>
+        _cachedTicket is { Length: > 0 } &&
+        string.Equals(_cachedTicketDevice, deviceId, StringComparison.Ordinal) &&
+        _cachedTicketExpiresAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 30;
+
+    private async Task<byte[]?> GetAccountTicketAsync(string deviceId, bool force)
+    {
+        if (!AccountSignedIn || _accountToken.Length == 0 || AccountServer.Trim().Length == 0 ||
+            deviceId.Length != 9)
+            return null;
+        if (!force && CachedTicketValid(deviceId))
+            return _cachedTicket;
+
+        try
+        {
+            var ticket = await AccountApi.TicketAsync(AccountServer, _accountToken, deviceId);
+            _cachedTicket = ticket.Bytes;
+            _cachedTicketDevice = deviceId;
+            _cachedTicketExpiresAt = ticket.ExpiresAt;
+            Session.SetAccountTicket(ticket.Bytes);
+            SaveSettings();
+            return ticket.Bytes;
+        }
+        catch (AccountException error) when (error.IsAuthorizationFailure)
+        {
+            _accountToken = "";
+            _cachedTicket = null;
+            _cachedTicketDevice = "";
+            _cachedTicketExpiresAt = 0;
+            AccountSignedIn = false;
+            AccountPlan = "";
+            AccountStatus = "账号已停用或登录已失效，请重新登录";
+            SaveSettings();
+            if (InSession && _accountTicketInUse)
+            {
+                Error = "账号已停用或登录已失效，远控会话已结束";
+                await CloseSessionAsync(true);
+            }
+            return null;
+        }
+        catch (Exception)
+        {
+            // The account server can be temporarily unreachable; a still-valid
+            // cached ticket is enough to keep an established session alive.
+            return CachedTicketValid(deviceId) ? _cachedTicket : null;
+        }
+    }
+
+    private async Task RefreshAccountTicketAsync(bool notify)
+    {
+        if (!InSession || !_accountTicketInUse || !AccountSignedIn || _activeProfile is not { } profile)
+            return;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (_cachedTicketExpiresAt > 0 && _cachedTicketExpiresAt - now > 300)
+            return;
+        var ticket = await GetAccountTicketAsync(profile.DeviceId, true);
+        if (notify)
+            AccountStatus = ticket is null ? "会话票据刷新失败，稍后重试" : "会话票据已刷新";
+    }
+
+    [RelayCommand]
+    private async Task LoginAccountAsync()
+    {
+        if (AccountBusy)
+            return;
+        AccountBusy = true;
+        AccountStatus = "正在登录...";
+        try
+        {
+            var login = await AccountApi.LoginAsync(AccountServer, AccountEmail, AccountPassword);
+            _accountToken = login.Token;
+            AccountEmail = login.Email;
+            AccountPlan = login.Plan;
+            AccountSignedIn = true;
+            AccountStatus = $"已登录 {login.Email} · {login.Plan}";
+            SaveSettings();
+            await RefreshAccountDevicesAsync();
+        }
+        catch (AccountException error)
+        {
+            AccountStatus = error.Message;
+        }
+        finally
+        {
+            AccountPassword = "";
+            AccountBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task SignupAccountAsync()
+    {
+        if (AccountBusy)
+            return;
+        AccountBusy = true;
+        AccountStatus = "正在创建账号...";
+        try
+        {
+            var login = await AccountApi.SignupAsync(AccountServer, AccountEmail, AccountPassword);
+            _accountToken = login.Token;
+            AccountEmail = login.Email;
+            AccountPlan = login.Plan;
+            AccountSignedIn = true;
+            AccountStatus = $"账号已创建并登录 {login.Email} · {login.Plan}";
+            SaveSettings();
+            await RefreshAccountDevicesAsync();
+        }
+        catch (AccountException error)
+        {
+            AccountStatus = error.Message;
+        }
+        finally
+        {
+            AccountPassword = "";
+            AccountBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task LogoutAccountAsync()
+    {
+        if (AccountBusy)
+            return;
+        AccountBusy = true;
+        try
+        {
+            try
+            {
+                await AccountApi.LogoutAsync(AccountServer, _accountToken);
+            }
+            catch (AccountException)
+            {
+                // Local state is cleared even when the server is unreachable.
+            }
+            _accountToken = "";
+            _cachedTicket = null;
+            _cachedTicketDevice = "";
+            _cachedTicketExpiresAt = 0;
+            AccountSignedIn = false;
+            AccountPlan = "";
+            AccountDevices.Clear();
+            AccountStatus = "已退出登录";
+            SaveSettings();
+            if (InSession && _accountTicketInUse)
+            {
+                Error = "账号已退出，远控会话已结束";
+                await CloseSessionAsync(true);
+            }
+        }
+        finally
+        {
+            AccountBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task RefreshAccountDevicesAsync()
+    {
+        if (!AccountSignedIn)
+            return;
+        try
+        {
+            var devices = await AccountApi.DevicesAsync(AccountServer, _accountToken);
+            AccountDevices.Clear();
+            foreach (var device in devices)
+                AccountDevices.Add(device);
+            AccountStatus = devices.Count == 0 ? "账号下还没有注册设备" : $"账号设备已刷新（{devices.Count}）";
+        }
+        catch (AccountException error)
+        {
+            AccountStatus = error.Message;
+            if (error.IsAuthorizationFailure)
+            {
+                AccountSignedIn = false;
+                _accountToken = "";
+                SaveSettings();
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void ConnectAccountDevice(AccountDevice? device)
+    {
+        if (device is null)
+            return;
+        DeviceId = device.DeviceId;
+        Host = "";
+        Password = CachedPassword(device.DeviceId) ?? "";
+        SelectedTabIndex = 0;
+        Status = "输入访问密码后点击连接";
+    }
+
+    [RelayCommand]
+    private void ForgetAccountDevicePassword(AccountDevice? device)
+    {
+        if (device is null)
+            return;
+        Settings.PasswordBlobs.Remove(device.DeviceId);
+        SaveSettings();
+        AccountStatus = $"已清除设备 {device.DeviceId} 的缓存密码";
+    }
+
+    // ------------------------------------------------------------------
     // Devices and recent connections
     // ------------------------------------------------------------------
 
@@ -452,6 +779,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (device is null)
             return;
         Devices.Remove(device);
+        Settings.PasswordBlobs.Remove(device.Id);
         SaveSettings();
     }
 
@@ -462,7 +790,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         DeviceId = device.Id;
         Host = "";
-        Password = "";
+        Password = CachedPassword(device.Id) ?? "";
         SelectedTabIndex = 0;
         Status = "输入访问密码后点击连接";
     }
@@ -475,7 +803,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Host = recent.Host;
         PortText = recent.Port.ToString(CultureInfo.InvariantCulture);
         DeviceId = recent.DeviceId;
-        Password = "";
+        var target = !string.IsNullOrEmpty(recent.DeviceId)
+            ? recent.DeviceId
+            : $"{recent.Host}:{recent.Port}";
+        Password = CachedPassword(target) ?? "";
         SelectedTabIndex = 0;
         Status = "输入访问密码后点击连接";
     }
@@ -485,6 +816,34 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         Recents.Clear();
         SaveSettings();
+    }
+
+    [RelayCommand]
+    private void ClearKnownHosts()
+    {
+        try
+        {
+            var path = Path.Combine(SessionController.StateDirectory, "known_hosts");
+            if (File.Exists(path))
+                File.Delete(path);
+            Status = "已清除已信任主机指纹，下次直连会重新确认";
+        }
+        catch (IOException)
+        {
+            Status = "无法清除 known_hosts";
+        }
+        catch (UnauthorizedAccessException)
+        {
+            Status = "无法清除 known_hosts";
+        }
+    }
+
+    [RelayCommand]
+    private void ClearSavedPasswords()
+    {
+        Settings.PasswordBlobs.Clear();
+        SaveSettings();
+        Status = "已清除所有缓存密码";
     }
 
     private void RecordRecent(ConnectionProfile profile)
@@ -536,6 +895,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         IsBusy = true;
         Status = "正在启动...";
+        byte[]? accountTicket = null;
+        if (AccountSignedIn && id.Length > 0)
+        {
+            Status = "正在申请会话票据...";
+            accountTicket = await GetAccountTicketAsync(id, false);
+            if (accountTicket is null)
+            {
+                IsBusy = false;
+                Status = "未连接";
+                Error = "无法从账号服务器获取会话票据，请检查登录状态或网络";
+                return;
+            }
+        }
+
         var profile = new ConnectionProfile
         {
             Host = host,
@@ -546,6 +919,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             DeviceId = id,
             ForceRelay = ForceRelay,
             CodecCaps = CodecCaps,
+            AccountTicket = accountTicket,
         };
         _activeProfile = profile;
         SaveSettings();
@@ -563,12 +937,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _connected = false;
         _closing = false;
         _autoAcceptedFingerprint = null;
+        _accountTicketInUse = accountTicket is not null;
         TargetText = id.Length > 0 ? $"设备 {id}" : $"{host}:{port}";
         Status = "正在握手...";
         _deadline = DateTime.UtcNow.AddSeconds(25);
-        Session.SetConfig(0, 0);
+        CachePassword(TargetKey(profile), Password);
+        SaveSettings();
+        var preset = QualityPresets[Math.Clamp(SelectedQuality, 0, QualityPresets.Length - 1)];
+        Session.SetConfig(preset.BitrateMbps, preset.Fps);
         _stateTimer.Start();
         _statsTimer.Start();
+        _cursorTimer.Start();
+        if (_accountTicketInUse)
+            _accountTimer.Start();
     }
 
     [RelayCommand]
@@ -609,7 +990,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         else
         {
-            Session.SetConfig(0, 0);
+            var preset = QualityPresets[Math.Clamp(SelectedQuality, 0, QualityPresets.Length - 1)];
+            Session.SetConfig(preset.BitrateMbps, preset.Fps);
             Session.RequestKeyFrame();
         }
     }
@@ -680,11 +1062,29 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void PollCursor()
+    {
+        if (!InSession)
+            return;
+        if (Session.RefreshCursor() is not { } cursor)
+            return;
+        CursorX = cursor.X;
+        CursorY = cursor.Y;
+        CursorVisible = cursor.Visible;
+        CursorShape = cursor.Shape;
+    }
+
     private void PollStats()
     {
         if (!InSession || !Session.Refresh())
             return;
         var s = Session.Stats;
+        if (s.VideoWidth > 0 && s.VideoHeight > 0)
+        {
+            VideoWidth = s.VideoWidth;
+            VideoHeight = s.VideoHeight;
+            VideoAspect = (double)s.VideoWidth / s.VideoHeight;
+        }
         var rtt = s.RttMs < 0 ? "-" : s.RttMs.ToString("F1", CultureInfo.InvariantCulture);
         var lossPercent = (s.PathLossPermille / 10.0).ToString("F1", CultureInfo.InvariantCulture);
         if (Environment.GetEnvironmentVariable("REMOTEFLASH_STATS_STDOUT") == "1")
@@ -724,10 +1124,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _closing = true;
         _stateTimer.Stop();
         _statsTimer.Stop();
+        _cursorTimer.Stop();
+        _accountTimer.Stop();
         InSession = false;
         IsBusy = false;
         PromptVisible = false;
         _connected = false;
+        _accountTicketInUse = false;
+        CursorVisible = false;
         StatsText = "";
         Session.SetKeyboardCapture(false);
         Session.ReleaseAll();
@@ -756,6 +1160,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var password = Environment.GetEnvironmentVariable("REMOTEFLASH_PASSWORD");
         var id = Environment.GetEnvironmentVariable("REMOTEFLASH_DEVICE_ID");
         var relay = Environment.GetEnvironmentVariable("REMOTEFLASH_RELAY");
+        var relayKey = Environment.GetEnvironmentVariable("REMOTEFLASH_RELAY_KEY");
+        var accountServer = Environment.GetEnvironmentVariable("REMOTEFLASH_ACCOUNT_SERVER");
+        var accountEmail = Environment.GetEnvironmentVariable("REMOTEFLASH_ACCOUNT_EMAIL");
+        var accountPassword = Environment.GetEnvironmentVariable("REMOTEFLASH_ACCOUNT_PASSWORD");
         if (string.IsNullOrEmpty(host) && string.IsNullOrEmpty(id))
             return false;
         if (!string.IsNullOrEmpty(host))
@@ -768,6 +1176,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
             DeviceId = id;
         if (!string.IsNullOrEmpty(relay))
             Relay = relay;
+        if (!string.IsNullOrEmpty(relayKey))
+            RelayKey = relayKey;
+        if (!string.IsNullOrEmpty(accountServer))
+            AccountServer = accountServer;
+        if (!string.IsNullOrEmpty(accountEmail))
+            AccountEmail = accountEmail;
+        if (!string.IsNullOrEmpty(accountPassword))
+            AccountPassword = accountPassword;
         AutoAcceptFingerprint = Environment.GetEnvironmentVariable("REMOTEFLASH_ACCEPT_FINGERPRINT") == "1";
         return !string.IsNullOrEmpty(password);
     }
@@ -825,6 +1241,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         _stateTimer.Stop();
         _statsTimer.Stop();
+        _cursorTimer.Stop();
+        _accountTimer.Stop();
         Hosting.HostEvent -= OnHostEvent;
         Hosting.LogReceived -= OnHostLog;
         Hosting.Dispose();

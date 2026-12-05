@@ -1,0 +1,265 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+
+namespace RemoteFlash.App.Services;
+
+public sealed class AccountException : Exception
+{
+    public AccountException(string message, int status = 0, string code = "")
+        : base(message)
+    {
+        Status = status;
+        Code = code;
+    }
+
+    public int Status { get; }
+    public string Code { get; }
+
+    // A revoked/expired account is definitive; a network failure is not.
+    public bool IsAuthorizationFailure => Status is 401 or 403 or 404;
+}
+
+public sealed record AccountLogin(string Token, string Email, string Plan);
+
+public sealed record AccountDevice(string DeviceId, string Name, bool Owner, string Permission, string? Plan);
+
+public sealed record AccountTicket(byte[] Bytes, long ExpiresAt);
+
+// Minimal client for the master's account control plane. The same endpoints
+// are documented in relay-master/README.md; requests are intentionally plain
+// JSON so the Android client stays independent of any generated SDK.
+public static class AccountApi
+{
+    private static readonly HttpClient Http = CreateClient();
+
+    private static HttpClient CreateClient()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        };
+        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+    }
+
+    private static Uri Endpoint(string server, string path)
+    {
+        var text = server.Trim().TrimEnd('/');
+        if (text.Length == 0)
+            throw new AccountException("请先填写账号服务器");
+
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Host.Length == 0 ||
+            uri.UserInfo.Length != 0 || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+            throw new AccountException("账号服务器地址无效");
+
+        var loopback = uri.Host is "127.0.0.1" or "::1" or "localhost";
+        if (uri.Scheme == Uri.UriSchemeHttp && !loopback)
+            throw new AccountException("账号服务器必须使用 HTTPS");
+        if (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)
+            throw new AccountException("账号服务器必须使用 HTTPS");
+
+        return new Uri(uri, path);
+    }
+
+    private static async Task<JsonDocument> RequestAsync(
+        string server,
+        HttpMethod method,
+        string path,
+        object? body = null,
+        string? token = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(method, Endpoint(server, path));
+        if (token is { Length: > 0 })
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (body is not null)
+            request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new AccountException("账号服务器超时");
+        }
+        catch (HttpRequestException)
+        {
+            throw new AccountException("无法连接账号服务器");
+        }
+
+        using (response)
+        {
+            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            JsonDocument document;
+            try
+            {
+                document = text.Length == 0
+                    ? JsonDocument.Parse("{}")
+                    : JsonDocument.Parse(text);
+            }
+            catch (JsonException)
+            {
+                document = JsonDocument.Parse("{}");
+            }
+
+            if ((int)response.StatusCode is < 200 or >= 300)
+            {
+                var root = document.RootElement;
+                var message = root.ValueKind == JsonValueKind.Object ? String(root, "message") : "";
+                var code = root.ValueKind == JsonValueKind.Object ? String(root, "error") : "";
+                document.Dispose();
+                throw new AccountException(
+                    message.Length > 0 ? message : $"账号服务器返回 HTTP {(int)response.StatusCode}",
+                    (int)response.StatusCode,
+                    code);
+            }
+
+            return document;
+        }
+    }
+
+    private static string String(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? ""
+            : "";
+
+    private static long Number(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value))
+            return 0;
+        return value.ValueKind switch
+        {
+            JsonValueKind.Number when value.TryGetInt64(out var number) => number,
+            JsonValueKind.String when long.TryParse(value.GetString(), out var number) => number,
+            _ => 0,
+        };
+    }
+
+    public static async Task<AccountLogin> LoginAsync(
+        string server,
+        string email,
+        string password,
+        CancellationToken cancellationToken = default)
+    {
+        using var document = await RequestAsync(
+            server,
+            HttpMethod.Post,
+            "/v1/login",
+            new { email = email.Trim(), password },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var root = document.RootElement;
+        var token = String(root, "token");
+        if (token.Length == 0)
+            throw new AccountException("账号服务器没有返回登录凭据");
+        var user = root.TryGetProperty("user", out var value) ? value : default;
+        return new AccountLogin(
+            token,
+            user.ValueKind == JsonValueKind.Object ? String(user, "email") : email.Trim(),
+            user.ValueKind == JsonValueKind.Object ? String(user, "plan") : "free");
+    }
+
+    public static async Task<AccountLogin> SignupAsync(
+        string server,
+        string email,
+        string password,
+        CancellationToken cancellationToken = default)
+    {
+        using var document = await RequestAsync(
+            server,
+            HttpMethod.Post,
+            "/v1/signup",
+            new { email = email.Trim(), password },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var root = document.RootElement;
+        var token = String(root, "token");
+        if (token.Length == 0)
+            throw new AccountException("账号服务器没有返回登录凭据");
+        var user = root.TryGetProperty("user", out var value) ? value : default;
+        return new AccountLogin(
+            token,
+            user.ValueKind == JsonValueKind.Object ? String(user, "email") : email.Trim(),
+            user.ValueKind == JsonValueKind.Object ? String(user, "plan") : "free");
+    }
+
+    public static async Task LogoutAsync(
+        string server,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        if (token.Length == 0)
+            return;
+        using var _ = await RequestAsync(
+            server,
+            HttpMethod.Post,
+            "/v1/logout",
+            new { },
+            token,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<IReadOnlyList<AccountDevice>> DevicesAsync(
+        string server,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var document = await RequestAsync(
+            server,
+            HttpMethod.Get,
+            "/v1/devices",
+            token: token,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!document.RootElement.TryGetProperty("devices", out var list) || list.ValueKind != JsonValueKind.Array)
+            return [];
+        var devices = new List<AccountDevice>();
+        foreach (var item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+                continue;
+            var id = String(item, "device_id");
+            if (id.Length == 0)
+                continue;
+            devices.Add(new AccountDevice(
+                id,
+                String(item, "name"),
+                item.TryGetProperty("owner", out var owner) && owner.ValueKind == JsonValueKind.True,
+                String(item, "permission"),
+                item.TryGetProperty("plan", out var plan) && plan.ValueKind == JsonValueKind.String
+                    ? plan.GetString()
+                    : null));
+        }
+        return devices;
+    }
+
+    public static async Task<AccountTicket> TicketAsync(
+        string server,
+        string token,
+        string deviceId,
+        CancellationToken cancellationToken = default)
+    {
+        using var document = await RequestAsync(
+            server,
+            HttpMethod.Post,
+            $"/v1/devices/{Uri.EscapeDataString(deviceId)}/ticket",
+            new { },
+            token,
+            cancellationToken).ConfigureAwait(false);
+        var root = document.RootElement;
+        var encoded = String(root, "ticket");
+        if (encoded.Length == 0)
+            throw new AccountException("账号服务器没有返回会话票据");
+        try
+        {
+            return new AccountTicket(Convert.FromBase64String(encoded), Number(root, "expires_at"));
+        }
+        catch (FormatException)
+        {
+            throw new AccountException("账号服务器返回的会话票据无效");
+        }
+    }
+}

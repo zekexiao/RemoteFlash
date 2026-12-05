@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using RemoteFlash.App;
+using RemoteFlash.App.Services;
 using RemoteFlash.App.Views;
 using RfApp = RemoteFlash.App.App;
 
@@ -20,6 +21,9 @@ internal static class Program
             return;
         }
 
+        // Credentials in control.json are DPAPI-protected on the desktop head;
+        // Android installs its Keystore implementation in MainActivity.
+        SecretStore.Current = new DpapiSecretStore();
         // The native session writes decoded NV12 frames into a child HWND that
         // Avalonia's NativeControlHost places behind the shared UI.
         VideoHostFactory.Create = session => new DesktopVideoHost(session);

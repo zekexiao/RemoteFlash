@@ -91,6 +91,12 @@ RF_API void rf_free_string(char* p);
 //   20 pathLossPermille  21 jitterUs
 RF_API int rf_fill_stats(void* h, int64_t* out);
 
+// Remote cursor snapshot: x, y (0..65535 over the video), visible, shape.
+// Kept separate from rf_fill_stats so the UI can poll the cursor at display
+// rate without draining the per-second rate counters. Returns 0 for a null
+// handle and 1 when out was filled.
+RF_API int rf_cursor(void* h, int64_t* out);
+
 // Low bit = activated, high byte = SessionFail reason.
 RF_API int rf_state(void* h);
 

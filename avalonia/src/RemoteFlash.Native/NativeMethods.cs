@@ -79,6 +79,9 @@ internal static class NativeMethods
     internal static extern void rf_key_hid(IntPtr handle, int page, int usage, int down);
 
     [DllImport(Library)]
+    internal static extern void rf_key(IntPtr handle, int scan, int down);
+
+    [DllImport(Library)]
     internal static extern void rf_release_all(IntPtr handle);
 
     [DllImport(Library)]
@@ -110,6 +113,9 @@ internal static class NativeMethods
 
     [DllImport(Library)]
     internal static extern int rf_fill_stats(IntPtr handle, [Out] long[] counters);
+
+    [DllImport(Library)]
+    internal static extern int rf_cursor(IntPtr handle, [Out] long[] counters);
 
     [DllImport(Library)]
     internal static extern int rf_state(IntPtr handle);

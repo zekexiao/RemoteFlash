@@ -298,6 +298,18 @@ __attribute__((visibility("default"))) int rf_fill_stats(void* h, int64_t* out) 
     return 1;
 }
 
+__attribute__((visibility("default"))) int rf_cursor(void* h, int64_t* out) {
+    auto s = acquireSession(h);
+    if (!s || !out)
+        return 0;
+    auto& st = s->client.stats;
+    out[0] = st.cursorX.load();
+    out[1] = st.cursorY.load();
+    out[2] = st.cursorVisible.load() ? 1 : 0;
+    out[3] = st.cursorShape.load();
+    return 1;
+}
+
 // The platform reports an interface/route change (Wi-Fi to cellular, VPN up,
 // network lost). The session re-probes its paths and switches to the best
 // surviving one instead of waiting out the heartbeat window.

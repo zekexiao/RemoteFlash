@@ -366,6 +366,18 @@ RF_API int rf_fill_stats(void* h, int64_t* out) {
     return 1;
 }
 
+RF_API int rf_cursor(void* h, int64_t* out) {
+    auto* s = acquireSession(h);
+    if (!s || !out)
+        return 0;
+    auto& st = s->client.stats;
+    out[0] = st.cursorX.load();
+    out[1] = st.cursorY.load();
+    out[2] = st.cursorVisible.load() ? 1 : 0;
+    out[3] = st.cursorShape.load();
+    return 1;
+}
+
 RF_API int rf_state(void* h) {
     auto* s = acquireSession(h);
     if (!s)

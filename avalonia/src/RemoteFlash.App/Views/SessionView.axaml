@@ -1,9 +1,10 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RemoteFlash.App.ViewModels"
+             xmlns:controls="using:RemoteFlash.App.Controls"
              x:Class="RemoteFlash.App.Views.SessionView"
              x:DataType="vm:MainViewModel">
-  <Grid RowDefinitions="Auto,*,Auto">
+  <Grid RowDefinitions="Auto,*,Auto,Auto">
     <Border Grid.Row="0" Padding="16,10"
             BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="*,Auto">
@@ -12,6 +13,11 @@
           <TextBlock Text="{Binding Status}" Classes="muted" VerticalAlignment="Center" />
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+          <Button Content="键盘" Click="Keyboard_Click" IsVisible="{Binding IsAndroid}" />
+          <Button Content="全键盘" Click="FullKeyboard_Click" IsVisible="{Binding IsAndroid}" />
+          <Button Content="快捷键" Click="Shortcuts_Click" IsVisible="{Binding IsAndroid}" />
+          <ComboBox ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}"
+                    MinWidth="96" VerticalAlignment="Center" />
           <Button Content="全屏" Click="FullScreen_Click" />
           <Button Content="发送文件" Click="SendFile_Click" IsVisible="{Binding CanSendFile}" />
           <Button Content="关键帧" Click="RequestKeyFrame_Click" />
@@ -21,8 +27,9 @@
       </Grid>
     </Border>
 
-    <!-- The native video surface fills this border. The child window is
-         click-through on Windows, so these handlers receive the input. -->
+    <!-- The native video surface fills the picture rect; the rest is the
+         letterbox the input mapper assumes. The cursor overlay is drawn by
+         Avalonia above the native surface and never receives pointer events. -->
     <Border Grid.Row="1" Name="VideoArea" Background="Black" ClipToBounds="True" Focusable="True"
             PointerMoved="VideoArea_PointerMoved"
             PointerPressed="VideoArea_PointerPressed"
@@ -33,13 +40,27 @@
             GotFocus="VideoArea_GotFocus"
             TextInput="VideoArea_TextInput"
             LostFocus="VideoArea_LostFocus">
-      <!-- The native video surface fills this border. Avalonia cannot draw over
-           a foreign child HWND, so the stats text lives in the bottom bar. -->
-      <ContentControl Name="VideoSlot"
-                      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+      <Grid>
+        <controls:VideoAspectPanel AspectRatio="{Binding VideoAspect}">
+          <ContentControl Name="VideoSlot"
+                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+        </controls:VideoAspectPanel>
+        <controls:CursorOverlay Name="RemoteCursor" IsHitTestVisible="False" />
+
+        <!-- A 1x1 offscreen TextBox is how Avalonia's Android backend raises
+             the soft keyboard. Its committed text is diffed against the last
+             snapshot and sent as one ordered edit stream. -->
+        <TextBox Name="ImeBox" Width="1" Height="1" Opacity="0.01"
+                 IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top"
+                 TextChanged="ImeBox_TextChanged" />
+      </Grid>
     </Border>
 
-    <StackPanel Grid.Row="2" Margin="16,8" Spacing="8">
+    <!-- On-screen PC keyboard / shortcuts panel. Living in its own row keeps
+         the video viewport above it instead of covering the picture. -->
+    <controls:VirtualKeyboardView Grid.Row="2" Name="KeyboardPanel" IsVisible="False" />
+
+    <StackPanel Grid.Row="3" Margin="16,8" Spacing="8">
       <TextBlock Text="{Binding StatsText}" FontFamily="Consolas" FontSize="11"
                  Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
       <TextBlock Text="{Binding FileProgressText}" FontSize="11"
