@@ -53,11 +53,11 @@ public class MainActivity : AvaloniaMainActivity
         var any = 0;
         var hardware = 0;
         var list = new MediaCodecList(MediaCodecListKind.RegularCodecs);
-        foreach (var info in list.GetCodecInfos())
+        foreach (var info in list.GetCodecInfos() ?? [])
         {
             if (info.IsEncoder)
                 continue;
-            foreach (var type in info.SupportedTypes)
+            foreach (var type in info.GetSupportedTypes() ?? [])
             {
                 var bit = type?.ToLowerInvariant() switch
                 {
@@ -68,7 +68,9 @@ public class MainActivity : AvaloniaMainActivity
                 if (bit == 0)
                     continue;
                 any |= bit;
-                if (info.IsHardwareAccelerated)
+                // MediaCodecInfo.IsHardwareAccelerated was added in API 29;
+                // the app's minimum is API 28.
+                if (OperatingSystem.IsAndroidVersionAtLeast(29) && info.IsHardwareAccelerated)
                     hardware |= bit;
             }
         }

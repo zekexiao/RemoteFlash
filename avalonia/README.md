@@ -77,10 +77,10 @@ mkdir -p avalonia/src/RemoteFlash.Android/lib/arm64-v8a
 cp build/android-native/libremoteflash_ffi.so avalonia/src/RemoteFlash.Android/lib/arm64-v8a/
 dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
   -c Release -f net10.0-android36.0 -p:AndroidPackageFormat=apk \
-  -p:RuntimeIdentifiers=android-arm64 -o build/android-apk
+  -o build/android-apk
 ```
 
-项目默认 `RuntimeIdentifiers=android-arm64`；`AndroidSupportedAbis` 在 .NET 6 以后已不再支持。要构建 x86_64 模拟器包，先把对应的 `libremoteflash_ffi.so` 放进 `lib/x86_64/`，再用 `-p:RuntimeIdentifiers=android-x64` 覆盖。
+项目默认 `RuntimeIdentifiers=android-arm64`（.NET 6 以后 `AndroidSupportedAbis` 已不再支持）；不要把它作为 `-p:` 全局属性传给 `publish`，那会传播到 `net10.0` 的 `RemoteFlash.App`/`RemoteFlash.Native` 项目并触发 `MSB3030`。要构建 x86_64 模拟器包，先把对应的 `libremoteflash_ffi.so` 放进 `lib/x86_64/`，再用 `-p:RuntimeIdentifier=android-x64` 覆盖。
 
 APK 的 `ApplicationVersion`（versionCode）和 `ApplicationDisplayVersion` 由 `tools/version.py` 随发布版本同步。
 

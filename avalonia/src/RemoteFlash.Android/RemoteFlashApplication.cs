@@ -3,7 +3,9 @@ using Android.Runtime;
 using Avalonia;
 using Avalonia.Android;
 using RemoteFlash.App;
-using App = RemoteFlash.App.App;
+// The alias must not be "App": inside namespace RemoteFlash.Android the simple
+// name App already resolves to the RemoteFlash.App namespace.
+using RfApp = RemoteFlash.App.App;
 
 namespace RemoteFlash.Android;
 
@@ -11,7 +13,7 @@ namespace RemoteFlash.Android;
 // subclass. The video host factory must be registered before the first
 // activity creates its view tree.
 [Application]
-public class RemoteFlashApplication : AvaloniaAndroidApplication<App>
+public class RemoteFlashApplication : AvaloniaAndroidApplication<RfApp>
 {
     protected RemoteFlashApplication(nint javaReference, JniHandleOwnership transfer)
         : base(javaReference, transfer)

@@ -54,7 +54,7 @@ public sealed class AndroidVideoHost : NativeControlHost, IDisposable
         var surface = holder.Surface;
         // JNIEnv is valid on this (UI) thread; the native side converts the
         // Surface to its own ANativeWindow reference.
-        _session.AttachAndroidSurface(Android.Runtime.JNIEnv.Handle, surface?.Handle ?? IntPtr.Zero);
+        _session.AttachAndroidSurface(global::Android.Runtime.JNIEnv.Handle, surface?.Handle ?? IntPtr.Zero);
     }
 
     private void Detach() => _session.AttachAndroidSurface(IntPtr.Zero, IntPtr.Zero);

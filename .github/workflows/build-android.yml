@@ -136,7 +136,6 @@ jobs:
           dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
             -c Release -f net10.0-android36.0 \
             -p:AndroidPackageFormat=apk \
-            -p:RuntimeIdentifiers=android-arm64 \
             -o build/android-apk
 
       - name: Package APK
