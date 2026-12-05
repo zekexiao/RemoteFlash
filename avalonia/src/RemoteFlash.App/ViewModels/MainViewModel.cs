@@ -36,6 +36,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private string _cachedTicketDevice = "";
     private long _cachedTicketExpiresAt;
     private bool _accountTicketInUse;
+    private string _accountDeviceId = "";
+    private string _accountDeviceRefreshToken = "";
+    private long _accountDeviceCertExpiresAt;
 
     public SessionController Session { get; } = new();
     public HostManager Hosting { get; } = new();
@@ -50,6 +53,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public bool CanShareHost => OperatingSystem.IsWindows();
     public bool CanSendFile => true;
     public bool IsAndroid => OperatingSystem.IsAndroid();
+    public bool ShowHostRegistration => CanShareHost && AccountSignedIn;
 
     // Test-only: accept the first-contact fingerprint without a human.
     public bool AutoAcceptFingerprint { get; private set; }
@@ -96,6 +100,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _accountBusy;
     [ObservableProperty] private bool _accountSignedIn;
     [ObservableProperty] private bool _rememberPasswords = true;
+    [ObservableProperty] private string _accountHostName = Environment.MachineName;
+    [ObservableProperty] private string _accountHostRegistrationText = "本机尚未注册到账号";
+    [ObservableProperty] private bool _accountHostBusy;
 
     // Host/share state.
     [ObservableProperty] private bool _shareRunning;
@@ -209,6 +216,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         _cachedTicketDevice = Settings.AccountTicketDevice;
         _cachedTicketExpiresAt = Settings.AccountTicketExpiresAt;
+        _accountDeviceId = Settings.AccountDeviceId;
+        _accountDeviceRefreshToken = SecretStore.Unprotect(Settings.AccountDeviceRefreshBlob) ?? "";
+        _accountDeviceCertExpiresAt = Settings.AccountDeviceCertExpiresAt;
+        AccountHostName = string.IsNullOrWhiteSpace(Settings.AccountHostName)
+            ? Environment.MachineName
+            : Settings.AccountHostName;
+        UpdateAccountHostRegistrationText();
         if (AccountSignedIn)
             AccountStatus = $"已登录 {AccountEmail}" + (AccountPlan.Length > 0 ? $" · {AccountPlan}" : "");
     }
@@ -248,6 +262,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             : "";
         Settings.AccountTicketDevice = _cachedTicketDevice;
         Settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
+        Settings.AccountDeviceId = _accountDeviceId;
+        Settings.AccountDeviceRefreshBlob = SecretStore.Protect(_accountDeviceRefreshToken) ?? "";
+        Settings.AccountDeviceCertExpiresAt = _accountDeviceCertExpiresAt;
+        Settings.AccountHostName = AccountHostName.Trim();
 
         Settings.Devices = Devices.ToList();
         Settings.Recents = Recents.ToList();
@@ -265,6 +283,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Settings.Save();
         }
     }
+
+    partial void OnAccountSignedInChanged(bool value) => OnPropertyChanged(nameof(ShowHostRegistration));
 
     partial void OnSelectedQualityChanged(int value)
     {
@@ -747,6 +767,190 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 _accountToken = "";
                 SaveSettings();
             }
+        }
+    }
+
+    private void UpdateAccountHostRegistrationText()
+    {
+        if (_accountDeviceId.Length == 0)
+        {
+            AccountHostRegistrationText = "本机尚未注册到账号";
+            return;
+        }
+        var expiry = _accountDeviceCertExpiresAt > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(_accountDeviceCertExpiresAt).LocalDateTime.ToString("g", CultureInfo.CurrentCulture)
+            : "未知";
+        AccountHostRegistrationText = $"设备 {_accountDeviceId} · 证书有效期至 {expiry}";
+    }
+
+    [RelayCommand]
+    private async Task RegisterHostAsync()
+    {
+        if (AccountHostBusy)
+            return;
+        if (!AccountSignedIn || _accountToken.Length == 0)
+        {
+            AccountStatus = "请先登录账号";
+            return;
+        }
+        if (_accountDeviceId.Length > 0)
+        {
+            AccountStatus = "本机已注册到账号，请使用「刷新设备证书」或先解除绑定";
+            return;
+        }
+        var name = AccountHostName.Trim();
+        if (name.Length is 0 or > 64)
+        {
+            AccountStatus = "设备名称需为 1–64 个字符";
+            return;
+        }
+
+        AccountHostBusy = true;
+        try
+        {
+            AccountStatus = "正在读取主机身份...";
+            var hostKey = await Hosting.ReadHostPublicKeyAsync();
+            if (hostKey is null)
+            {
+                AccountStatus = Hosting.LastError ?? "无法读取主机身份，请先开始共享一次";
+                return;
+            }
+
+            AccountStatus = "正在创建设备注册码...";
+            var enrollment = await AccountApi.CreateEnrollmentAsync(AccountServer, _accountToken, name);
+            AccountStatus = "正在领取设备证书...";
+            var claim = await AccountApi.ClaimAsync(AccountServer, enrollment.Code, hostKey, _accountDeviceId);
+            if (!await Hosting.WriteAccountCertificateAsync(claim.Cert, claim.DeviceId))
+            {
+                AccountStatus = Hosting.LastError ?? "写入设备证书失败";
+                return;
+            }
+
+            _accountDeviceId = claim.DeviceId;
+            _accountDeviceRefreshToken = claim.RefreshToken;
+            _accountDeviceCertExpiresAt = claim.CertExpiresAt;
+            SaveSettings();
+            UpdateAccountHostRegistrationText();
+            await RefreshAccountDevicesAsync();
+            AccountStatus = $"本机已注册为设备 {claim.DeviceId}";
+            if (ShareRunning)
+            {
+                HostStatus = Hosting.Restart()
+                    ? "设备证书已更新，正在重启共享..."
+                    : "设备证书已写入，下次启动共享生效";
+            }
+        }
+        catch (AccountException error)
+        {
+            AccountStatus = error.Message;
+        }
+        finally
+        {
+            AccountHostBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task RefreshHostCertificateAsync()
+    {
+        if (AccountHostBusy)
+            return;
+        if (!AccountSignedIn || _accountDeviceId.Length == 0 || _accountDeviceRefreshToken.Length == 0)
+        {
+            AccountStatus = "本机尚未注册到账号";
+            return;
+        }
+
+        AccountHostBusy = true;
+        try
+        {
+            var hostKey = await Hosting.ReadHostPublicKeyAsync();
+            if (hostKey is null)
+            {
+                AccountStatus = Hosting.LastError ?? "无法读取主机身份";
+                return;
+            }
+
+            AccountStatus = "正在刷新设备证书...";
+            var refreshed = await AccountApi.RefreshCertAsync(
+                AccountServer, _accountDeviceId, _accountDeviceRefreshToken, hostKey);
+            if (!await Hosting.WriteAccountCertificateAsync(refreshed.Cert, refreshed.DeviceId))
+            {
+                AccountStatus = Hosting.LastError ?? "写入设备证书失败";
+                return;
+            }
+
+            _accountDeviceId = refreshed.DeviceId;
+            _accountDeviceCertExpiresAt = refreshed.CertExpiresAt;
+            SaveSettings();
+            UpdateAccountHostRegistrationText();
+            AccountStatus = "设备证书已刷新";
+            if (ShareRunning)
+            {
+                HostStatus = Hosting.Restart()
+                    ? "设备证书已刷新，正在重启共享..."
+                    : "设备证书已刷新，下次启动共享生效";
+            }
+        }
+        catch (AccountException error)
+        {
+            AccountStatus = error.Message;
+        }
+        finally
+        {
+            AccountHostBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ClearHostRegistrationAsync()
+    {
+        if (AccountHostBusy)
+            return;
+
+        AccountHostBusy = true;
+        try
+        {
+            if (!await Hosting.ClearAccountCertificateAsync())
+            {
+                AccountStatus = Hosting.LastError ?? "解除账号绑定失败";
+                return;
+            }
+
+            _accountDeviceId = "";
+            _accountDeviceRefreshToken = "";
+            _accountDeviceCertExpiresAt = 0;
+            SaveSettings();
+            UpdateAccountHostRegistrationText();
+            AccountStatus = "已解除本机账号绑定";
+            if (ShareRunning)
+            {
+                HostStatus = Hosting.Restart()
+                    ? "已解除账号绑定，正在重启共享..."
+                    : "已解除账号绑定，下次启动共享生效";
+            }
+        }
+        finally
+        {
+            AccountHostBusy = false;
+        }
+    }
+
+    public async Task ShareAccountDeviceAsync(AccountDevice device, string email, string permission)
+    {
+        if (!AccountSignedIn)
+        {
+            AccountStatus = "请先登录账号";
+            return;
+        }
+        try
+        {
+            await AccountApi.ShareDeviceAsync(AccountServer, _accountToken, device.DeviceId, email, permission);
+            AccountStatus = $"已分享设备 {device.DeviceId} 给 {email}";
+        }
+        catch (AccountException error)
+        {
+            AccountStatus = error.Message;
         }
     }
 

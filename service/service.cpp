@@ -14,6 +14,7 @@
 
 #include "remoteflash/clock.h"
 #include "remoteflash/log.h"
+#include "remoteflash/relay_protocol.h"
 #include "state_dir.h"
 
 namespace remoteflash::service {
@@ -57,6 +58,53 @@ std::string trimLine(std::string line) {
     while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
         line.pop_back();
     return line;
+}
+
+std::string base64Encode(const uint8_t* data, size_t size) {
+    DWORD length = 0;
+    if (!CryptBinaryToStringA(data, static_cast<DWORD>(size), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr,
+                              &length))
+        return {};
+    std::string text(length, '\0');
+    if (!CryptBinaryToStringA(data, static_cast<DWORD>(size), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, text.data(),
+                              &length))
+        return {};
+    text.resize(length);
+    while (!text.empty() && (text.back() == '\0' || text.back() == '\r' || text.back() == '\n'))
+        text.pop_back();
+    return text;
+}
+
+bool base64Decode(const std::string& text, std::vector<uint8_t>& out) {
+    DWORD length = 0;
+    if (!CryptStringToBinaryA(text.c_str(), static_cast<DWORD>(text.size()), CRYPT_STRING_BASE64, nullptr, &length,
+                              nullptr, nullptr) ||
+        length == 0)
+        return false;
+    out.resize(length);
+    if (!CryptStringToBinaryA(text.c_str(), static_cast<DWORD>(text.size()), CRYPT_STRING_BASE64, out.data(), &length,
+                              nullptr, nullptr))
+        return false;
+    out.resize(length);
+    return true;
+}
+
+bool writeFileAtomic(const std::string& path, const void* data, size_t size) {
+    const std::string temp = path + ".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out)
+            return false;
+        out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+        out.close();
+        if (!out)
+            return false;
+    }
+    if (!MoveFileExA(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileA(temp.c_str());
+        return false;
+    }
+    return true;
 }
 
 // Named-pipe instances must be opened overlapped: a synchronous handle
@@ -555,6 +603,58 @@ void ServiceRuntime::closeAllClients() {
 void ServiceRuntime::handleCommand(const std::string& line, bool elevated) {
     if (line.empty())
         return;
+    if (line == "account-pubkey") {
+        // The control center needs the host's ed25519 public key to claim an
+        // account enrollment. The service owns the state directory, so it can
+        // read identity.key even when the client cannot.
+        const std::string path = stateDir_ + "\\identity.key";
+        std::ifstream in(path, std::ios::binary);
+        uint8_t key[remoteflash::relay::kIdentityKeySize]{};
+        if (!in.read(reinterpret_cast<char*>(key), sizeof(key))) {
+            broadcast("@event service error account-identity-missing");
+            return;
+        }
+        const std::string encoded = base64Encode(key, sizeof(key));
+        if (encoded.empty()) {
+            broadcast("@event service error account-identity-missing");
+            return;
+        }
+        broadcast("@event service account-pubkey " + encoded);
+        return;
+    }
+    if (line.rfind("account-cert ", 0) == 0) {
+        const std::string body = line.substr(std::strlen("account-cert "));
+        const size_t split = body.find(' ');
+        if (split == std::string::npos) {
+            broadcast("@event service error account-cert-invalid");
+            return;
+        }
+        const std::string encoded = body.substr(0, split);
+        const std::string deviceId = trimLine(body.substr(split + 1));
+        std::vector<uint8_t> cert;
+        if (deviceId.size() != remoteflash::relay::kIdSize || !remoteflash::relay::validId(deviceId.c_str()) ||
+            !base64Decode(encoded, cert) || cert.size() != remoteflash::relay::kDeviceCertSize) {
+            broadcast("@event service error account-cert-invalid");
+            return;
+        }
+        if (!writeFileAtomic(stateDir_ + "\\account.cert", cert.data(), cert.size()) ||
+            !writeFileAtomic(stateDir_ + "\\account.id", deviceId.data(), deviceId.size())) {
+            broadcast("@event service error account-write-failed");
+            return;
+        }
+        broadcast("@event service account-cert ok");
+        return;
+    }
+    if (line == "account-clear") {
+        DeleteFileA((stateDir_ + "\\account.cert").c_str());
+        DeleteFileA((stateDir_ + "\\account.id").c_str());
+        broadcast("@event service account-clear ok");
+        return;
+    }
+    if (line == "restart") {
+        restartHostForAccountChange();
+        return;
+    }
     if (line == "start" || line.rfind("start ", 0) == 0) {
         HostConfig next;
         if (!parseStart(line, next)) {
@@ -969,6 +1069,17 @@ void ServiceRuntime::stopHost(bool graceful) {
         WaitForSingleObject(hostPi_.hProcess, 1000);
     }
     reapHost();
+}
+
+void ServiceRuntime::restartHostForAccountChange() {
+    // account.cert is read once at host startup. The service already owns the
+    // privileged host, so relaunching it needs no new elevation consent.
+    if (!hostPi_.hProcess)
+        return;
+    stopHost(true);
+    hostRunning_ = false;
+    nextRestartUs_ = remoteflash::nowUs();
+    broadcast("@event service starting");
 }
 
 void ServiceRuntime::reconcile() {

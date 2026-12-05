@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -26,6 +27,12 @@ public sealed record AccountLogin(string Token, string Email, string Plan);
 public sealed record AccountDevice(string DeviceId, string Name, bool Owner, string Permission, string? Plan);
 
 public sealed record AccountTicket(byte[] Bytes, long ExpiresAt);
+
+public sealed record AccountEnrollment(string Code, int ExpiresIn);
+
+public sealed record AccountClaim(string DeviceId, byte[] Cert, string RefreshToken, string Plan, long CertExpiresAt);
+
+public sealed record AccountCertRefresh(string DeviceId, byte[] Cert, string Plan, long CertExpiresAt);
 
 // Minimal client for the master's account control plane. The same endpoints
 // are documented in relay-master/README.md; requests are intentionally plain
@@ -262,4 +269,129 @@ public static class AccountApi
             throw new AccountException("账号服务器返回的会话票据无效");
         }
     }
+
+    public static async Task<AccountEnrollment> CreateEnrollmentAsync(
+        string server,
+        string token,
+        string name,
+        CancellationToken cancellationToken = default)
+    {
+        using var document = await RequestAsync(
+            server,
+            HttpMethod.Post,
+            "/v1/enrollments",
+            new { name = name.Trim() },
+            token,
+            cancellationToken).ConfigureAwait(false);
+        var code = String(document.RootElement, "code");
+        if (code.Length == 0)
+            throw new AccountException("账号服务器没有返回设备注册码");
+        return new AccountEnrollment(code, (int)Number(document.RootElement, "expires_in"));
+    }
+
+    public static async Task<AccountClaim> ClaimAsync(
+        string server,
+        string code,
+        byte[] hostKey,
+        string wantedDeviceId,
+        CancellationToken cancellationToken = default)
+    {
+        using var document = await RequestAsync(
+            server,
+            HttpMethod.Post,
+            "/v1/claim",
+            new
+            {
+                code = code.Trim(),
+                host_key = Convert.ToBase64String(hostKey),
+                device_id = wantedDeviceId.Trim(),
+            },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var root = document.RootElement;
+        var deviceId = RequiredDeviceId(root);
+        var cert = DecodeCert(root);
+        var refreshToken = String(root, "refresh_token");
+        if (refreshToken.Length == 0)
+            throw new AccountException("账号服务器没有返回设备刷新凭据");
+        return new AccountClaim(deviceId, cert, refreshToken, String(root, "plan"), CertExpiresAt(cert));
+    }
+
+    public static async Task<AccountCertRefresh> RefreshCertAsync(
+        string server,
+        string deviceId,
+        string refreshToken,
+        byte[] hostKey,
+        CancellationToken cancellationToken = default)
+    {
+        using var document = await RequestAsync(
+            server,
+            HttpMethod.Post,
+            "/v1/devices/refresh",
+            new
+            {
+                device_id = deviceId,
+                refresh_token = refreshToken,
+                host_key = Convert.ToBase64String(hostKey),
+            },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var root = document.RootElement;
+        var cert = DecodeCert(root);
+        var returnedId = String(root, "device_id");
+        return new AccountCertRefresh(
+            ValidDeviceId(returnedId) ? returnedId : deviceId,
+            cert,
+            String(root, "plan"),
+            CertExpiresAt(cert));
+    }
+
+    public static async Task ShareDeviceAsync(
+        string server,
+        string token,
+        string deviceId,
+        string email,
+        string permission,
+        CancellationToken cancellationToken = default)
+    {
+        using var _ = await RequestAsync(
+            server,
+            HttpMethod.Post,
+            $"/v1/devices/{Uri.EscapeDataString(deviceId)}/share",
+            new { email = email.Trim(), permission },
+            token,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string RequiredDeviceId(JsonElement root)
+    {
+        var deviceId = String(root, "device_id");
+        if (!ValidDeviceId(deviceId))
+            throw new AccountException("账号服务器返回的设备 ID 无效");
+        return deviceId;
+    }
+
+    private static bool ValidDeviceId(string value) =>
+        value.Length == 9 && value.All(char.IsAsciiDigit);
+
+    private static byte[] DecodeCert(JsonElement root)
+    {
+        var encoded = String(root, "cert");
+        if (encoded.Length == 0)
+            throw new AccountException("账号服务器没有返回设备证书");
+        byte[] cert;
+        try
+        {
+            cert = Convert.FromBase64String(encoded);
+        }
+        catch (FormatException)
+        {
+            throw new AccountException("账号服务器返回的设备证书无效");
+        }
+        // relay_protocol.h: DeviceCertSize = 1 + 9 + 32 + 16 + 8 + 8 + 2 + 64.
+        if (cert.Length != 140)
+            throw new AccountException("账号服务器返回的设备证书长度不正确");
+        return cert;
+    }
+
+    private static long CertExpiresAt(byte[] cert) =>
+        (long)BinaryPrimitives.ReadUInt64LittleEndian(cert.AsSpan(1 + 9 + 32 + 16 + 8));
 }

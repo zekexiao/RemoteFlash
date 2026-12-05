@@ -83,6 +83,7 @@ private:
 
     void handleCommand(const std::string& line, bool elevated);
     void handleHostLine(const std::string& line);
+    void restartHostForAccountChange();
 
     void reconcile();
     bool hasClients();

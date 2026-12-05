@@ -64,6 +64,29 @@
         </StackPanel>
       </Border>
 
+      <!-- Local host enrollment -->
+      <Border Classes="card" IsVisible="{Binding ShowHostRegistration}">
+        <StackPanel Spacing="12">
+          <TextBlock Text="本机共享注册" FontSize="16" FontWeight="SemiBold" />
+          <TextBlock Text="把本机共享的主机身份注册到当前账号，写入 account.cert 和 account.id；服务已运行时通过服务状态目录写入。"
+                     Classes="muted" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding AccountHostRegistrationText}" Classes="muted" TextWrapping="Wrap" />
+          <StackPanel Spacing="6">
+            <TextBlock Text="设备名称" Classes="section" />
+            <TextBox Text="{Binding AccountHostName}" PlaceholderText="例如：办公室电脑" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="注册本机" Command="{Binding RegisterHostCommand}"
+                    IsEnabled="{Binding !AccountHostBusy}" Classes="primary" />
+            <Button Content="刷新设备证书" Command="{Binding RefreshHostCertificateCommand}"
+                    IsEnabled="{Binding !AccountHostBusy}" />
+            <Button Content="解除绑定" Command="{Binding ClearHostRegistrationCommand}"
+                    IsEnabled="{Binding !AccountHostBusy}" />
+          </StackPanel>
+          <TextBlock Text="{Binding AccountStatus}" Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
       <!-- Account devices -->
       <Border Classes="card" IsVisible="{Binding AccountSignedIn}">
         <StackPanel Spacing="10">
@@ -71,7 +94,7 @@
           <ItemsControl ItemsSource="{Binding AccountDevices}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="services:AccountDevice">
-                <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,6" ColumnSpacing="10">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,6" ColumnSpacing="10">
                   <StackPanel Spacing="2">
                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
                                IsVisible="{Binding Name, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -79,7 +102,8 @@
                     <TextBlock Text="{Binding Plan}" Classes="muted" />
                   </StackPanel>
                   <Button Grid.Column="1" Content="连接" Click="ConnectDevice_Click" />
-                  <Button Grid.Column="2" Content="清除密码" Click="ForgetPassword_Click" />
+                  <Button Grid.Column="2" Content="分享" Click="ShareDevice_Click" />
+                  <Button Grid.Column="3" Content="清除密码" Click="ForgetPassword_Click" />
                 </Grid>
               </DataTemplate>
             </ItemsControl.ItemTemplate>

@@ -25,4 +25,15 @@ public partial class AccountView : UserControl
         if (sender is Button { DataContext: AccountDevice device })
             Vm?.ForgetAccountDevicePasswordCommand.Execute(device);
     }
+
+    private async void ShareDevice_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: AccountDevice device } || Vm is not { } vm)
+            return;
+        if (TopLevel.GetTopLevel(this) is not Window window)
+            return;
+        var result = await ShareDeviceDialog.ShowAsync(window, device.DeviceId);
+        if (result is not null)
+            await vm.ShareAccountDeviceAsync(device, result.Email, result.Permission);
+    }
 }

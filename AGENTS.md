@@ -54,7 +54,7 @@ Windows 视频由 `D3D11VideoRenderer` 创建独立设备和交换链，采样 F
 - Android 的 `rf_state` 使用 `activated` 表示连接就绪。Avalonia 的 `SessionViewModel` 轮询就绪后再显示会话页。`rf_start` 在 `.NET` 线程池执行，停止和表面切换在 UI 线程，原生解码线程独立持有 `ANativeWindow` 引用并按代次更新。
 - MediaCodec 需要在输入队列等待超时后继续排空输出，静止画面的最后一帧也应显示。退到后台时客户端降低媒体配置，前台恢复预设并请求关键帧。
 - Avalonia 的文本输入通过 `rf_post_text`（退格、回车和 Tab 转为 `Edit`）发送。Android 用一个隐藏 `TextBox` 聚焦输入法，`TextSync` 对已提交文本做差量并按 140 ms 去抖，避免把组合中的中间文本当成最终输入。Android 剪贴板通过用户触发的动作进行读写，回执语义以 `avalonia/src/RemoteFlash.Android` 和 `native/android/rf_ffi.cpp` 为准。
-- 持久化最近连接密码、账号 token 和会话票据使用 Android Keystore 管理的 AES-GCM 密钥（桌面端 DPAPI）。账号页通过 `AccountApi` 登录、列出设备并按票据有效期刷新；401/403/404 会主动结束会话。远端光标由 `rf_cursor` 以显示帧率轮询并绘制在 Avalonia 叠加层。原生诊断使用 Android logcat，避免依赖 `stderr`。
+- 持久化最近连接密码、账号 token 和会话票据使用 Android Keystore 管理的 AES-GCM 密钥（桌面端 DPAPI）。账号页通过 `AccountApi` 登录、列出设备、按票据有效期刷新、注册本机共享（`account.cert`/`account.id`）、刷新设备证书、解除绑定和按邮箱分享；401/403/404 会主动结束会话。服务模式下注册读写通过 `remoteflash_service.exe` 的 `account-pubkey`/`account-cert`/`account-clear`/`restart` 命令完成，便携模式直接写主机状态目录。远端光标由 `rf_cursor` 以显示帧率轮询并绘制在 Avalonia 叠加层。原生诊断使用 Android logcat，避免依赖 `stderr`。
 
 ## 构建和验证
 

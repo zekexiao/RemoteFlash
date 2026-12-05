@@ -63,6 +63,13 @@ public sealed class ControlSettings
     public string AccountTicketDevice { get; set; } = "";
     public long AccountTicketExpiresAt { get; set; }
 
+    // Host-side device enrollment (account.cert/account.id). The refresh token
+    // is a device credential and is stored encrypted like the account token.
+    public string AccountDeviceId { get; set; } = "";
+    public string AccountDeviceRefreshBlob { get; set; } = "";
+    public long AccountDeviceCertExpiresAt { get; set; }
+    public string AccountHostName { get; set; } = "";
+
     // Encrypted access passwords keyed by connection target ("123456789" for
     // a device ID, "host:port" for an address). Empty entries are removed.
     public Dictionary<string, string> PasswordBlobs { get; set; } = [];

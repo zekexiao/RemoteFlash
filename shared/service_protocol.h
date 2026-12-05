@@ -23,11 +23,16 @@
 //   rotate
 //   permanent <password>          (bare "permanent" clears it)
 //   tempmode after-use|daily
+//   account-pubkey                 (replies with the host ed25519 public key)
+//   account-cert <base64> <id>     (writes account.cert/account.id)
+//   account-clear                  (removes the account enrollment)
+//   restart                        (stops and relaunches the host)
 //
 // service -> client:
 //   every host stdout line verbatim (ordinary log lines and @event lines), plus
 //   @event service starting|running|waiting-session|stopped|exited <code>|
-//           failed <reason>|error <text>
+//           failed <reason>|error <text>|account-pubkey <base64>|
+//           account-cert ok|account-clear ok
 //
 // A start that would launch the host is refused for a non-elevated sender
 // (`error elevation-required`); the control center answers with a UAC helper.

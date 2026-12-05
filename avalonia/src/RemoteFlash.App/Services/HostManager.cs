@@ -232,6 +232,271 @@ public sealed class HostManager : IDisposable
         return service is not null && service.TryWriteLine(line);
     }
 
+    // ------------------------------------------------------------------
+    // Host-side account enrollment (account.cert / account.id)
+    // ------------------------------------------------------------------
+
+    // State directory used by a portable host. The service owns a machine-wide
+    // directory instead and is driven through the pipe.
+    public static string PortableStateDirectory
+    {
+        get
+        {
+            var root = Environment.GetEnvironmentVariable("REMOTEFLASH_HOST_APPDATA");
+            if (string.IsNullOrEmpty(root))
+                root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (string.IsNullOrEmpty(root))
+                root = Path.GetTempPath();
+            return Path.Combine(root, "remoteflash");
+        }
+    }
+
+    // Returns the host ed25519 public key (32 bytes), or null with LastError.
+    public async Task<byte[]?> ReadHostPublicKeyAsync()
+    {
+        if (UseServiceForAccount())
+        {
+            var result = await RunServiceAccountCommandAsync(
+                "account-pubkey",
+                value => value.StartsWith("account-pubkey ", StringComparison.Ordinal) ||
+                         value.StartsWith("error ", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            if (result is not null)
+            {
+                if (!result.StartsWith("account-pubkey ", StringComparison.Ordinal))
+                {
+                    LastError = result[6..];
+                    return null;
+                }
+                try
+                {
+                    var key = Convert.FromBase64String(result["account-pubkey ".Length..]);
+                    if (key.Length == 32)
+                        return key;
+                }
+                catch (FormatException)
+                {
+                }
+                LastError = "后台服务返回的主机公钥无效";
+                return null;
+            }
+            if (!PortableAccountFallbackAllowed())
+            {
+                LastError = "后台服务未运行，无法读取服务状态目录；请先启动服务或开始共享";
+                return null;
+            }
+        }
+
+        return ReadPortablePublicKey();
+    }
+
+    public async Task<bool> WriteAccountCertificateAsync(byte[] cert, string deviceId)
+    {
+        if (cert.Length != 140 || deviceId.Length != 9 || !deviceId.All(char.IsAsciiDigit))
+        {
+            LastError = "设备证书或设备 ID 无效";
+            return false;
+        }
+
+        if (UseServiceForAccount())
+        {
+            var result = await RunServiceAccountCommandAsync(
+                $"account-cert {Convert.ToBase64String(cert)} {deviceId}",
+                value => value == "account-cert ok" || value.StartsWith("error ", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            if (result is not null)
+            {
+                if (result == "account-cert ok")
+                    return true;
+                LastError = result[6..];
+                return false;
+            }
+            if (!PortableAccountFallbackAllowed())
+            {
+                LastError = "后台服务未运行，无法写入服务状态目录；请先启动服务或开始共享";
+                return false;
+            }
+        }
+
+        return WritePortableAccountCertificate(cert, deviceId);
+    }
+
+    public async Task<bool> ClearAccountCertificateAsync()
+    {
+        if (UseServiceForAccount())
+        {
+            var result = await RunServiceAccountCommandAsync(
+                "account-clear",
+                value => value == "account-clear ok" || value.StartsWith("error ", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            if (result is not null)
+            {
+                if (result == "account-clear ok")
+                    return true;
+                LastError = result[6..];
+                return false;
+            }
+            if (!PortableAccountFallbackAllowed())
+            {
+                LastError = "后台服务未运行，无法写入服务状态目录；请先启动服务或开始共享";
+                return false;
+            }
+        }
+
+        return ClearPortableAccountCertificate();
+    }
+
+    // Restarts the host so it reloads account.cert. Service mode asks the
+    // service to stop/relaunch; portable mode stops and starts the child.
+    public bool Restart()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _config is null)
+                return false;
+            if (_service is { } service)
+                return service.TryWriteLine("restart");
+            if (_process is not null)
+            {
+                StopProcessLocked();
+                return LaunchLocked();
+            }
+            return false;
+        }
+    }
+
+    private bool UseServiceForAccount()
+    {
+        lock (_gate)
+        {
+            if (_service is not null)
+                return true;
+            if (_process is not null)
+                return false;
+        }
+        return OperatingSystem.IsWindows() && ServiceInstalled;
+    }
+
+    // A portable host is the only safe target when no service owns the state
+    // directory. If the service is installed but unreachable, writing
+    // %APPDATA%\remoteflash would register a different host than the next
+    // service start will use, so report the failure instead.
+    private bool PortableAccountFallbackAllowed()
+    {
+        lock (_gate)
+        {
+            if (_service is not null)
+                return false;
+            if (_process is not null)
+                return true;
+        }
+        return !(OperatingSystem.IsWindows() && ServiceInstalled);
+    }
+
+    private static async Task<string?> RunServiceAccountCommandAsync(
+        string command,
+        Func<string, bool> done,
+        TimeSpan timeout)
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+
+        var pipe = await Task.Run(ConnectService).ConfigureAwait(false);
+        if (pipe is null)
+            return null;
+
+        using (pipe)
+        {
+            var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            pipe.LineReceived += line =>
+            {
+                if (!line.StartsWith("@event service ", StringComparison.Ordinal))
+                    return;
+                var value = line["@event service ".Length..];
+                if (done(value))
+                    completion.TrySetResult(value);
+            };
+            pipe.StartReading();
+            if (!pipe.TryWriteLine(command))
+                return null;
+            var completed = await Task.WhenAny(completion.Task, Task.Delay(timeout)).ConfigureAwait(false);
+            return completed == completion.Task ? await completion.Task.ConfigureAwait(false) : null;
+        }
+    }
+
+    private byte[]? ReadPortablePublicKey()
+    {
+        var path = Path.Combine(PortableStateDirectory, "identity.key");
+        try
+        {
+            var bytes = File.ReadAllBytes(path);
+            if (bytes.Length != 96)
+            {
+                LastError = "主机身份文件格式无效";
+                return null;
+            }
+            return bytes.AsSpan(0, 32).ToArray();
+        }
+        catch (FileNotFoundException)
+        {
+            LastError = "尚未生成主机身份，请先开始共享一次";
+            return null;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            LastError = "尚未生成主机身份，请先开始共享一次";
+            return null;
+        }
+        catch (IOException error)
+        {
+            LastError = error.Message;
+            return null;
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            LastError = error.Message;
+            return null;
+        }
+    }
+
+    private bool WritePortableAccountCertificate(byte[] cert, string deviceId)
+    {
+        try
+        {
+            var directory = PortableStateDirectory;
+            Directory.CreateDirectory(directory);
+            var certPath = Path.Combine(directory, "account.cert");
+            var temp = certPath + ".tmp";
+            File.WriteAllBytes(temp, cert);
+            File.Move(temp, certPath, true);
+            File.WriteAllText(Path.Combine(directory, "account.id"), deviceId, new UTF8Encoding(false));
+            LastError = null;
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            LastError = error.Message;
+            return false;
+        }
+    }
+
+    private bool ClearPortableAccountCertificate()
+    {
+        try
+        {
+            var directory = PortableStateDirectory;
+            File.Delete(Path.Combine(directory, "account.cert"));
+            File.Delete(Path.Combine(directory, "account.id"));
+            LastError = null;
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            LastError = error.Message;
+            return false;
+        }
+    }
+
     private bool TryUseServiceLocked()
     {
         var pipe = _service;
