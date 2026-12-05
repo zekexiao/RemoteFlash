@@ -24,8 +24,8 @@ option(REMOTEFLASH_BUILD_AVALONIA_FFI "Build the Avalonia C ABI library (Windows
 
 # The C++ forwarder only needs the header-only relay protocol, so it builds
 # without the core library and its libsodium dependency - that is what makes
-# the small Docker image possible. The .NET master lives in relay-master/ and
-# is published by relay-forwarder/CMakeLists.txt.
+# the small Docker image possible. The .NET master lives in relay/master/ and
+# is published by relay/forwarder/CMakeLists.txt.
 if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_TESTS OR REMOTEFLASH_BUILD_AVALONIA_FFI)
   add_subdirectory(core)
   add_subdirectory(session)
@@ -46,7 +46,7 @@ endif()
 if(REMOTEFLASH_BUILD_HOST)
   add_subdirectory(host)
 endif()
-add_subdirectory(relay-forwarder)
+add_subdirectory(relay/forwarder)
 if(REMOTEFLASH_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)

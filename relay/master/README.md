@@ -12,7 +12,7 @@ forwarder 完全兼容；数据库 schema 和密钥文件格式沿用旧实现�
 需要 .NET 10 SDK（构建）或 ASP.NET Core 10 运行时（运行已发布的程序）。
 
 ```powershell
-dotnet run --project relay-master -- --port 47810 --db .\relay-data\relay.db `
+dotnet run --project relay\master -- --port 47810 --db .\relay-data\relay.db `
   --forwarder-secret "$env:REMOTEFLASH_FORWARDER_SECRET" `
   --account-dir .\relay-data\account `
   --admin-addr 127.0.0.1:8081 --admin-key "$env:REMOTEFLASH_ADMIN_KEY"
@@ -21,7 +21,7 @@ dotnet run --project relay-master -- --port 47810 --db .\relay-data\relay.db `
 发布：
 
 ```powershell
-dotnet publish relay-master\RemoteflashMaster.csproj -c Release -o .\out
+dotnet publish relay\master\RemoteflashMaster.csproj -c Release -o .\out
 .\out\remoteflash_master.exe --state-file .\relay-data\master.state
 ```
 
@@ -85,8 +85,8 @@ master 相同，旧文本状态文件会导入并改名为 `<path>.pre-sqlite`�
 ## 构建和测试
 
 ```powershell
-dotnet build relay-master\RemoteflashMaster.csproj -c Release
-dotnet test relay-master\tests\RemoteflashMaster.Tests\RemoteflashMaster.Tests.csproj -c Release
+dotnet build relay\master\RemoteflashMaster.csproj -c Release
+dotnet test relay\master\tests\RemoteflashMaster.Tests\RemoteflashMaster.Tests.csproj -c Release
 ```
 
 单元测试覆盖固定字节长度、AccessKey/账号认证、token 与 `ForwarderHello` MAC、
@@ -108,10 +108,10 @@ python tests\admin_e2e.py <publish-dir>
 
 ## Docker
 
-`relay-forwarder/Dockerfile` 在一个镜像里同时构建 .NET master 和 C++ forwarder：
+`relay/forwarder/Dockerfile` 在一个镜像里同时构建 .NET master 和 C++ forwarder：
 
 ```bash
-docker build -f relay-forwarder/Dockerfile -t remoteflash-relay .
+docker build -f relay/forwarder/Dockerfile -t remoteflash-relay .
 docker run --rm -p 47810:47810/udp -p 47812:47812/udp -p 8081:8081 \
   -v relay-data:/data \
   remoteflash-relay \
@@ -119,7 +119,7 @@ docker run --rm -p 47810:47810/udp -p 47812:47812/udp -p 8081:8081 \
   --admin-addr 0.0.0.0:8081 --admin-key change-me
 ```
 
-生产部署使用仓库根目录的 [Compose](../docker-compose.yml)；镜像内的
+生产部署使用仓库根目录的 [Compose](../../docker-compose.yml)；镜像内的
 `remoteflash_master` 是启动 `dotnet /app/remoteflash_master.dll` 的包装脚本。
 
 ## 实现说明

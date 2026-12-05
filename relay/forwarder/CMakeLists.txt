@@ -15,13 +15,13 @@ endif()
 
 # Shared kernel: libuv socket glue used by the forwarder.
 add_library(remoteflash_relay_common STATIC common.h common.cpp)
-target_include_directories(remoteflash_relay_common PUBLIC ../core/include ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(remoteflash_relay_common PUBLIC ${CMAKE_SOURCE_DIR}/core/include ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(remoteflash_relay_common PUBLIC remoteflash_libuv unofficial-sodium::sodium)
 if(WIN32)
   target_link_libraries(remoteflash_relay_common PUBLIC ws2_32)
 endif()
 
-# The discovery/rendezvous daemon is the .NET service in relay-master/. Publish
+# The discovery/rendezvous daemon is the .NET service in relay/master/. Publish
 # it into bin/master rather than next to the forwarder: the Windows client is a
 # self-contained publish whose hostfxr/coreclr must not be picked up by this
 # framework-dependent apphost. Set REMOTEFLASH_BUILD_MASTER=OFF for a C++-only
@@ -33,12 +33,12 @@ if(REMOTEFLASH_BUILD_MASTER)
     message(FATAL_ERROR "The .NET 10 SDK is required to build remoteflash_master; install dotnet or set REMOTEFLASH_BUILD_MASTER=OFF")
   endif()
   file(GLOB REMOTEFLASH_MASTER_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_SOURCE_DIR}/relay-master/*.cs
-    ${CMAKE_SOURCE_DIR}/relay-master/Properties/*.cs
+    ${CMAKE_SOURCE_DIR}/relay/master/*.cs
+    ${CMAKE_SOURCE_DIR}/relay/master/Properties/*.cs
   )
   list(APPEND REMOTEFLASH_MASTER_SOURCES
-    ${CMAKE_SOURCE_DIR}/relay-master/RemoteflashMaster.csproj
-    ${CMAKE_SOURCE_DIR}/relay-master/admin.html
+    ${CMAKE_SOURCE_DIR}/relay/master/RemoteflashMaster.csproj
+    ${CMAKE_SOURCE_DIR}/relay/master/admin.html
     ${CMAKE_SOURCE_DIR}/global.json
   )
   set(REMOTEFLASH_MASTER_OUTPUT_DIR ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/master)
@@ -54,9 +54,9 @@ if(REMOTEFLASH_BUILD_MASTER)
             DOTNET_NOLOGO=1
             ${DOTNET_EXECUTABLE} publish RemoteflashMaster.csproj -c Release
             -o ${REMOTEFLASH_MASTER_OUTPUT_DIR} --nologo
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/relay-master
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/relay/master
     DEPENDS ${REMOTEFLASH_MASTER_SOURCES}
-    COMMENT "Publishing .NET master (relay-master)"
+    COMMENT "Publishing .NET master (relay/master)"
     VERBATIM
   )
   add_custom_target(remoteflash_master ALL DEPENDS ${REMOTEFLASH_MASTER_OUTPUT})

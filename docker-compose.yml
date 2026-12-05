@@ -15,7 +15,7 @@ services:
   master:
     build:
       context: .
-      dockerfile: relay-forwarder/Dockerfile
+      dockerfile: relay/forwarder/Dockerfile
     # REMOTEFLASH_FORWARDER_SECRET authenticates forwarder registration: without it any
     # machine that can reach the master may join the forwarding pool.
     # --account-dir enables the built-in account control plane and account
@@ -43,7 +43,7 @@ services:
   forwarder1:
     build:
       context: .
-      dockerfile: relay-forwarder/Dockerfile
+      dockerfile: relay/forwarder/Dockerfile
     command:
       - remoteflash_forwarder
       - --master
@@ -64,7 +64,7 @@ services:
   forwarder2:
     build:
       context: .
-      dockerfile: relay-forwarder/Dockerfile
+      dockerfile: relay/forwarder/Dockerfile
     command:
       - remoteflash_forwarder
       - --master

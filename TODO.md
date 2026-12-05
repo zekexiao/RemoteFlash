@@ -21,8 +21,8 @@ Qt 控制中心/会话窗口和 Flutter Android 客户端已删除，`avalonia/`
 
 - [x] 自建中继访问密钥。master 的 `--access-key` 校验 `Register`/`LookupId` 的 HMAC，主机和控制端通过 `--relay-key` 发送；未配置时保持开放。master 持久化设备 ID 与主机身份公钥的绑定，换钥匙会返回 `IdMismatch`。
 - [x] relay token MAC。master 的 `--token-secret`（与 forwarder 的 `--master-secret` 相同）给配对 token 加 HMAC，forwarder 拒绝无 MAC 的 `Bind`，降低随机 token 刷表。
-- [x] 账号控制面 MVP。`relay-master/AccountService.cs` 随 master 提供注册/登录、设备注册码、设备证书、设备列表、共享和会话票据；`--account-dir` 同时启用账号管理和账号认证，也可用 `--account-pubkey` 或 `--account-pubkey-file` 只验证外部签发的票据。Windows 控制中心可登录和注册本机共享，Android 可登录并按设备 ID 申请票据。
-- [x] master 改为 .NET。`relay-master/` 兼容 TFR3、UDP/TCP、访问密钥、账号证书/票据、token MAC 和状态文件；CMake 用 `dotnet publish` 输出到 `bin/master`，Docker 镜像拆分 .NET master 与 C++ forwarder 构建阶段。原 Go 服务已移除。
+- [x] 账号控制面 MVP。`relay/master/AccountService.cs` 随 master 提供注册/登录、设备注册码、设备证书、设备列表、共享和会话票据；`--account-dir` 同时启用账号管理和账号认证，也可用 `--account-pubkey` 或 `--account-pubkey-file` 只验证外部签发的票据。Windows 控制中心可登录和注册本机共享，Android 可登录并按设备 ID 申请票据。
+- [x] master 改为 .NET。`relay/master/` 兼容 TFR3、UDP/TCP、访问密钥、账号证书/票据、token MAC 和状态文件；CMake 用 `dotnet publish` 输出到 `bin/master`，Docker 镜像拆分 .NET master 与 C++ forwarder 构建阶段。原 Go 服务已移除。
 - [x] master 管理控制台。`--admin-addr`/`--admin-key` 提供内嵌页面，显示主机/转发服务/配对和 ID 绑定，支持解除绑定；账号页直接调用内置账号控制面的 `/v1/admin/*`，可改套餐、停用账号和删除设备。
 - [x] 控制台审计和失败登录告警。master 记录登录成功/失败、登录封禁、注册和管理员操作，控制台「审计」页读取 `/api/audit`，关键事件写入进程日志；登录失败按邮箱和来源地址在 master 内限速，封禁返回 `429` 和 `Retry-After`。
 - [ ] 控制台指标和实时刷新。在线主机数已有，仍缺少账号/设备增长、带宽和失败登录趋势指标，以及 WebSocket 实时推送；审计和状态目前仍是 5 秒轮询。
@@ -30,7 +30,7 @@ Qt 控制中心/会话窗口和 Flutter Android 客户端已删除，`avalonia/`
 - [x] 长会话票据刷新与主动断连（控制端侧）。控制中心每 15 秒检查票据有效期，临近过期时向账号面刷新并通过 `rf_set_account_ticket` 更新原生会话；最近一张票据用平台密钥库加密缓存，账号服务器暂时不可达时冷启动仍可使用未过期的票据。账号停用、设备删除/撤销或登录失效（401/403/404）时控制端主动结束会话，网络错误只稍后重试，退出登录会调用 `/v1/logout` 使 token 失效。中继数据面不经 master，恶意改造的客户端仍可维持已建立的 P2P 流；master 继续拦截新的注册和 Lookup。
 - [x] 服务模式下的账号注册。控制中心通过服务管道读取 `identity.key` 公钥并写入 `account.cert`/`account.id`，服务以 SYSTEM 权限写入 `C:\ProgramData\remoteflash`，不需要额外提权助手；证书刷新后会重启服务主机以加载新证书。
 - [ ] 订阅计费与配额。当前只有 free/pro 两档内存权益，尚未接支付 webhook、设备数/并发的服务端计量和 forwarder 按租户限速。
-- [ ] 多实例账号存储。账号、设备 ID 绑定和管理审计已经迁到单文件 SQLite（`relay-master/Store.cs`，首次启动导入旧的 `account.json` 和文本状态文件）；master 仍是单写者，多实例部署需要共享数据库或选主。
+- [ ] 多实例账号存储。账号、设备 ID 绑定和管理审计已经迁到单文件 SQLite（`relay/master/Store.cs`，首次启动导入旧的 `account.json` 和文本状态文件）；master 仍是单写者，多实例部署需要共享数据库或选主。
 
 ### 连接与输入
 

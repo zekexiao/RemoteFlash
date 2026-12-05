@@ -6,14 +6,14 @@
 # matches. The forwarder needs libuv and libsodium.
 #
 # Build context is the repository root:
-#   docker build -f relay-forwarder/Dockerfile -t remoteflash-relay .
+#   docker build -f relay/forwarder/Dockerfile -t remoteflash-relay .
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS masterbuild
 WORKDIR /src
-COPY global.json relay-master/RemoteflashMaster.csproj ./
+COPY global.json relay/master/RemoteflashMaster.csproj ./
 RUN dotnet restore RemoteflashMaster.csproj
-COPY relay-master/admin.html relay-master/*.cs ./
-COPY relay-master/Properties ./Properties
+COPY relay/master/admin.html relay/master/admin.css relay/master/admin.js relay/master/*.cs ./
+COPY relay/master/Properties ./Properties
 RUN dotnet publish RemoteflashMaster.csproj -c Release -o /out --no-restore -p:UseAppHost=false
 
 FROM debian:bookworm-slim AS cppbuild
@@ -25,7 +25,7 @@ WORKDIR /src
 COPY CMakeLists.txt ./
 COPY cmake/RemoteflashLibuv.cmake ./cmake/
 COPY core/include ./core/include
-COPY relay-forwarder ./relay-forwarder
+COPY relay/forwarder ./relay/forwarder
 
 RUN cmake -B build \
       -DCMAKE_BUILD_TYPE=Release \

@@ -35,7 +35,7 @@ public sealed record AccountClaim(string DeviceId, byte[] Cert, string RefreshTo
 public sealed record AccountCertRefresh(string DeviceId, byte[] Cert, string Plan, long CertExpiresAt);
 
 // Minimal client for the master's account control plane. The same endpoints
-// are documented in relay-master/README.md; requests are intentionally plain
+// are documented in relay/master/README.md; requests are intentionally plain
 // JSON so the Android client stays independent of any generated SDK.
 public static class AccountApi
 {

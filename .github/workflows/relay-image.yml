@@ -6,8 +6,8 @@ on:
     tags: ['v*']
   pull_request:
     paths:
-      - 'relay-forwarder/**'
-      - 'relay-master/**'
+      - 'relay/forwarder/**'
+      - 'relay/master/**'
       - 'core/include/**'
       - 'cmake/RemoteflashLibuv.cmake'
       - 'CMakeLists.txt'
@@ -67,7 +67,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: relay-forwarder/Dockerfile
+          file: relay/forwarder/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
@@ -87,7 +87,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: relay-forwarder/Dockerfile
+          file: relay/forwarder/Dockerfile
           platforms: linux/amd64
           load: true
           tags: remoteflash-relay:smoke

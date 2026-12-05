@@ -12,8 +12,7 @@ remoteflash 是远程桌面项目。Windows 主机使用 C++20；Windows 和 And
 | `avalonia/` | 唯一的控制端实现。`src/RemoteFlash.App` 是共享 Avalonia UI/控制中心，`RemoteFlash.Desktop` 是 Win32 视频宿主/单实例/托盘，`RemoteFlash.Android` 是 SurfaceView + 生命周期接线。`native/win` 提供 `remoteflash_ffi.dll`（会话、D3D11 解码/呈现、键盘钩子），`native/android` 提供 `libremoteflash_ffi.so`（MediaCodec）。 |
 | `host/` | `remoteflash_host.exe` 和可选的 `remoteflash_service.exe`。主机编排在 `host/`，DXGI 采集、D3D11 转换和 FFmpeg 编码适配在 `host/media/`，Windows 服务在 `host/service/`，主机与服务共用的无 UI 头文件（命名管道控制协议 `service_protocol.h`、状态目录解析 `state_dir.h`）在 `host/common/`。网络线程声明在 `host_network_impl.h`。 |
 | `session/`、`core/` | `session/` 是 Windows 与 Android 共用的控制端会话层。`core/` 提供线格式、密码学、可靠重组、授权状态和 libuv 传输，无 UI 依赖；主机与控制端共用 `net_path.h`（路径传输与记录发送）和 `handshake.h`（KeyReply 签名/校验）。 |
-| `relay-forwarder/` | `remoteflash_forwarder`（C++）负责转发，`common.*` 提供共用 libuv 基础设施。 |
-| `relay-master/` | `remoteflash_master`（.NET 10）负责注册、查找、配对、管理控制台和可选的账号控制面（`AccountService.cs`）；`Store.cs` 用一个 SQLite 文件保存设备 ID 绑定、账号数据和审计。 |
+| `relay/` | `remoteflash_master`（.NET 10，`master/`）负责注册、查找、配对、管理控制台和可选的账号控制面（`AccountService.cs`）；`Store.cs` 用一个 SQLite 文件保存设备 ID 绑定、账号数据和审计。`remoteflash_forwarder`（C++，`forwarder/`）负责转发，`common.*` 提供共用 libuv 基础设施。 |
 | `tests/` | CTest 核心测试和独立的 TCP 中继环回测试。 |
 
 控制中心按用户单实例运行（命名 Mutex + 命名管道转交激活），关闭窗口时隐藏到托盘，托盘“退出”才结束进程。`MainViewModel` 持有共享主机、设置、设备历史和当前客户端会话；连接成功后在同一个窗口切到会话页，断开后回到控制中心，共享主机继续运行。
@@ -25,7 +24,7 @@ Windows 视频由 `D3D11VideoRenderer` 创建独立设备和交换链，采样 F
 ## 协议和网络约定
 
 - 协议变更同时覆盖 Windows 主机、共享控制端会话层及 Android FFI、master 和 forwarder。会话协议 v5 用 X-Wing（ML-KEM-768 + X25519）做后量子密钥交换，单包上限 1200 字节（IPv6 最小 MTU 与 WireGuard 隧道内都装得下），带密钥的 `Hello` 和带签名的 `KeyReply`（含主机 ed25519 公钥）切成两片 `HandshakePart` 发送，稳态 `Hello` 不带密钥。设备 ID 模式用 master 下发的公钥或本地 pin 校验签名；按 IP 直连没有 master，首次连接显示指纹并由用户确认后写入 `known_hosts`，确认前不派生会话密钥、不发加密流量，之后强制验签，未签名或指纹变化的 `KeyReply` 一律拒绝。基础设施魔数仍是 `TFR3`，TCP 使用长度分帧。
-- `Register`/`LookupId` 可带 `AccessKey` 或 `Account` 认证尾部：前者是自建中继的部署级 HMAC 密钥，后者是账号控制面签发的设备证书/会话票据。配置密钥或账号公钥后 master 拒绝无凭据请求；未配置时保持开放。配对 token 可带 master 的 HMAC，forwarder 用 `--master-secret` 校验。改动这些长度时同步更新固定字节测试、`relay-master/AccountService.cs` 和 Compose 文档。
+- `Register`/`LookupId` 可带 `AccessKey` 或 `Account` 认证尾部：前者是自建中继的部署级 HMAC 密钥，后者是账号控制面签发的设备证书/会话票据。配置密钥或账号公钥后 master 拒绝无凭据请求；未配置时保持开放。配对 token 可带 master 的 HMAC，forwarder 用 `--master-secret` 校验。改动这些长度时同步更新固定字节测试、`relay/master/AccountService.cs` 和 Compose 文档。
 - 设备 ID 连接通过 master 查找，可使用 UDP 转发和 TCP 中继。按 IP 连接使用 UDP 直连。中继/直连/TCP 候选的测量、切换和平台网络变化处理见 `session/stream_net.cpp` 与 `host/host_network.cpp`。
 - `UvSocket` 承载 UDP 及网络线程的任务，TCP 端点使用 `TcpConn`。网络回调与共享会话状态按线程归属；客户端 DNS 和建连留在网络线程，中继的 libuv 事件循环独立于端点。Windows 上的 `UdpSocket` 等待使用 `WSAPoll`，避免对接收设置 `SO_RCVTIMEO`。
 - 授权状态以会话为边界。离散输入、IME 编辑和指定版本粘贴使用有序 `InputOp`，实时指针移动走 `PointerMove`。文件进度以 `FileResult` 的写入结果计算，可靠分片 ACK 只确认重组。
@@ -56,7 +55,7 @@ Windows 视频由 `D3D11VideoRenderer` 创建独立设备和交换链，采样 F
 
 ## 构建和验证
 
-Windows 首次配置和部署步骤维护在 [README.md](README.md)。[dobuild.ps1](dobuild.ps1) 配置/构建 `win-release` 目录、运行 CTest，并把 Avalonia 桌面端发布到 `build/win-release/app`（安装包脚本再从 `app` 和 `bin/remoteflash_service.exe` 组装 `stage`），日志写到 `build_log.txt`；构建输出被运行中的进程锁定时，它会先关闭当前用户的 `remoteflash*` 进程，仅当服务二进制仍被锁定时才以 `-IncludeService` 通过 UAC 停止已安装的 `remoteflash` 服务（服务以 LocalSystem 运行）。主机/服务/FFI 由 CMake 构建；Avalonia 由 .NET 10 SDK 构建（`dotnet publish avalonia/src/RemoteFlash.Desktop -c Release`）。master 由 .NET 10 构建（`relay-master/`，CMake 调用 `dotnet publish` 输出到 `bin/master`，避免与自包含 Avalonia 运行时的 hostfxr 混放）。只构建 forwarder 时可设置 `-DREMOTEFLASH_BUILD_MASTER=OFF`。安装脚本使用 Inno Setup，CI 在 `main` 推送时更新 `alpha` 预发布（Windows 安装包与 arm64 APK 挂在同一处），标签推送时发布 GHCR 中继镜像；[release 工作流](.github/workflows/release.yml) 先校验版本一致再出包。
+Windows 首次配置和部署步骤维护在 [README.md](README.md)。[dobuild.ps1](dobuild.ps1) 配置/构建 `win-release` 目录、运行 CTest，并把 Avalonia 桌面端发布到 `build/win-release/app`（安装包脚本再从 `app` 和 `bin/remoteflash_service.exe` 组装 `stage`），日志写到 `build_log.txt`；构建输出被运行中的进程锁定时，它会先关闭当前用户的 `remoteflash*` 进程，仅当服务二进制仍被锁定时才以 `-IncludeService` 通过 UAC 停止已安装的 `remoteflash` 服务（服务以 LocalSystem 运行）。主机/服务/FFI 由 CMake 构建；Avalonia 由 .NET 10 SDK 构建（`dotnet publish avalonia/src/RemoteFlash.Desktop -c Release`）。master 由 .NET 10 构建（`relay/master/`，CMake 调用 `dotnet publish` 输出到 `bin/master`，避免与自包含 Avalonia 运行时的 hostfxr 混放）。只构建 forwarder 时可设置 `-DREMOTEFLASH_BUILD_MASTER=OFF`。安装脚本使用 Inno Setup，CI 在 `main` 推送时更新 `alpha` 预发布（Windows 安装包与 arm64 APK 挂在同一处），标签推送时发布 GHCR 中继镜像；[release 工作流](.github/workflows/release.yml) 先校验版本一致再出包。
 
 C++ 代码风格由 [.clang-format](.clang-format) 定义，用 `python tools/format.py` 格式化，`python tools/format.py --check` 只做检查。格式 CI 使用同一检查，要求 clang-format 21（`pip install clang-format==21.1.6` 或 `CLANG_FORMAT` 指向同主版本）。
 
