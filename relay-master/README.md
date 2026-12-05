@@ -108,10 +108,10 @@ python tests\admin_e2e.py <publish-dir>
 
 ## Docker
 
-`relay/Dockerfile` 在一个镜像里同时构建 .NET master 和 C++ forwarder：
+`relay-forwarder/Dockerfile` 在一个镜像里同时构建 .NET master 和 C++ forwarder：
 
 ```bash
-docker build -f relay/Dockerfile -t remoteflash-relay .
+docker build -f relay-forwarder/Dockerfile -t remoteflash-relay .
 docker run --rm -p 47810:47810/udp -p 47812:47812/udp -p 8081:8081 \
   -v relay-data:/data \
   remoteflash-relay \

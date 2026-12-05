@@ -6,7 +6,7 @@
 # matches. The forwarder needs libuv and libsodium.
 #
 # Build context is the repository root:
-#   docker build -f relay/Dockerfile -t remoteflash-relay .
+#   docker build -f relay-forwarder/Dockerfile -t remoteflash-relay .
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS masterbuild
 WORKDIR /src
@@ -25,7 +25,7 @@ WORKDIR /src
 COPY CMakeLists.txt ./
 COPY cmake/RemoteflashLibuv.cmake ./cmake/
 COPY core/include ./core/include
-COPY relay ./relay
+COPY relay-forwarder ./relay-forwarder
 
 RUN cmake -B build \
       -DCMAKE_BUILD_TYPE=Release \

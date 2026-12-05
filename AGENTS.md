@@ -14,7 +14,7 @@ remoteflash 是远程桌面项目。Windows 主机使用 C++20；Windows 和 And
 | `session/`、`core/` | `session/` 是 Windows 与 Android 共用的控制端会话层。`core/` 提供线格式、密码学、可靠重组、授权状态和 libuv 传输，无 UI 依赖；主机与控制端共用 `net_path.h`（路径传输与记录发送）和 `handshake.h`（KeyReply 签名/校验）。 |
 | `service/` | 可选 Windows 系统服务 `remoteflash_service.exe`，管理当前控制台会话里的共享主机。 |
 | `shared/` | 主机与服务共用的无 UI 头文件：命名管道控制协议 `service_protocol.h` 和状态目录解析 `state_dir.h`。 |
-| `relay/` | `remoteflash_forwarder`（C++）负责转发，`common.*` 提供共用 libuv 基础设施。 |
+| `relay-forwarder/` | `remoteflash_forwarder`（C++）负责转发，`common.*` 提供共用 libuv 基础设施。 |
 | `relay-master/` | `remoteflash_master`（.NET 10）负责注册、查找、配对、管理控制台和可选的账号控制面（`AccountService.cs`）；`Store.cs` 用一个 SQLite 文件保存设备 ID 绑定、账号数据和审计。 |
 | `tests/` | CTest 核心测试和独立的 TCP 中继环回测试。 |
 
