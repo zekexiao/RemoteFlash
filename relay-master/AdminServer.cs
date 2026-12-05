@@ -15,7 +15,9 @@ namespace Remoteflash.Master;
 
 public sealed class AdminServer
 {
-    private static readonly byte[] AdminPage = LoadAdminPage();
+    private static readonly byte[] AdminPage = LoadResource("admin.html");
+    private static readonly byte[] AdminCss = LoadResource("admin.css");
+    private static readonly byte[] AdminJs = LoadResource("admin.js");
 
     private readonly Master _master;
     private readonly Config _config;
@@ -27,13 +29,13 @@ public sealed class AdminServer
         _config = master.Config;
     }
 
-    private static byte[] LoadAdminPage()
+    private static byte[] LoadResource(string name)
     {
         var assembly = typeof(AdminServer).Assembly;
-        using Stream? stream = assembly.GetManifestResourceStream("admin.html");
+        using Stream? stream = assembly.GetManifestResourceStream(name);
         if (stream is null)
         {
-            throw new InvalidOperationException("admin.html is missing from the assembly");
+            throw new InvalidOperationException($"{name} is missing from the assembly");
         }
         using var memory = new MemoryStream();
         stream.CopyTo(memory);
@@ -94,15 +96,22 @@ public sealed class AdminServer
         context.Response.Headers["X-Frame-Options"] = "DENY";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
         context.Response.Headers["Content-Security-Policy"] =
-            "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
+            "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; " +
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
         string path = context.Request.Path.Value ?? "/";
-        if (path == "/")
+        if (path == "/" || path == "/admin.css" || path == "/admin.js")
         {
+            (byte[] content, string type) = path switch
+            {
+                "/admin.css" => (AdminCss, "text/css; charset=utf-8"),
+                "/admin.js" => (AdminJs, "text/javascript; charset=utf-8"),
+                _ => (AdminPage, "text/html; charset=utf-8"),
+            };
             context.Response.StatusCode = 200;
-            context.Response.ContentType = "text/html; charset=utf-8";
+            context.Response.ContentType = type;
             context.Response.Headers.CacheControl = "no-store";
-            await context.Response.Body.WriteAsync(AdminPage).ConfigureAwait(false);
+            await context.Response.Body.WriteAsync(content).ConfigureAwait(false);
             return;
         }
         if (path == "/api/status")
@@ -166,7 +175,12 @@ public sealed class AdminServer
                 await WriteTextAsync(context, 405, "method not allowed\n").ConfigureAwait(false);
                 return;
             }
-            await WriteJsonAsync(context, 200, new { events = _master.Audit.Recent(100) }).ConfigureAwait(false);
+            int limit = 100;
+            if (int.TryParse(context.Request.Query["limit"], out int requested))
+            {
+                limit = Math.Clamp(requested, 1, 500);
+            }
+            await WriteJsonAsync(context, 200, new { events = _master.Audit.Recent(limit) }).ConfigureAwait(false);
             return;
         }
 
@@ -652,6 +666,12 @@ public sealed class AdminServer
                             detail = "status " + parts[0] + "=" + status;
                             break;
                         }
+                        case "password":
+                        {
+                            account.SetPassword(parts[0], JsonString(body.RootElement, "password"));
+                            detail = "reset-password " + parts[0];
+                            break;
+                        }
                         default:
                             context.Response.StatusCode = 404;
                             return;
@@ -697,6 +717,37 @@ public sealed class AdminServer
                     Kind = "admin",
                     Actor = "admin",
                     Detail = "delete-device " + deviceId,
+                    Remote = HttpAudit.RequestHost(context),
+                });
+                await WriteJsonAsync(context, 200, new { ok = true }).ConfigureAwait(false);
+                return;
+            }
+        }
+
+        if (path.StartsWith("/v1/admin/shares/", StringComparison.Ordinal))
+        {
+            string[] parts = path["/v1/admin/shares/".Length..].Split('/');
+            if (parts.Length == 2 && HttpMethods.IsDelete(context.Request.Method) &&
+                Protocol.ValidId(parts[0]) && AccountService.ValidUserId(parts[1]))
+            {
+                if (!await RequireAdminAsync(context))
+                {
+                    return;
+                }
+                try
+                {
+                    account.RemoveShare(parts[0], parts[1]);
+                }
+                catch (AccountException error)
+                {
+                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
+                    return;
+                }
+                _master.Audit.Record(new AuditEvent
+                {
+                    Kind = "admin",
+                    Actor = "admin",
+                    Detail = "remove-share " + parts[0] + "/" + parts[1],
                     Remote = HttpAudit.RequestHost(context),
                 });
                 await WriteJsonAsync(context, 200, new { ok = true }).ConfigureAwait(false);

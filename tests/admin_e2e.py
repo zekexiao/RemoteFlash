@@ -109,7 +109,15 @@ def main() -> int:
         auth = {"Authorization": "Bearer admin-test"}
         with urllib.request.urlopen(admin + "/", timeout=10) as response:
             page = response.read().decode("utf-8")
-        assert "remoteflash 控制台" in page and "/api/status" in page
+            csp = response.headers.get("Content-Security-Policy", "")
+        assert "remoteflash 控制台" in page and "/admin.js" in page and "/admin.css" in page
+        assert "script-src 'self'" in csp and "unsafe-inline" not in csp, csp
+        with urllib.request.urlopen(admin + "/admin.js", timeout=10) as response:
+            assert response.status == 200
+            assert "javascript" in response.headers.get("Content-Type", "")
+        with urllib.request.urlopen(admin + "/admin.css", timeout=10) as response:
+            assert response.status == 200
+            assert "text/css" in response.headers.get("Content-Type", "")
         status, body = request(admin + "/api/status", header=auth)
         assert status == 200 and "uptimeSeconds" in body, (status, body)
         assert body["hostsUdp"] == [] and body["hostsTcp"] == [], body
@@ -170,6 +178,31 @@ def main() -> int:
         status, body = request(admin + "/v1/admin/users", header=auth)
         assert next(u for u in body["users"] if u["id"] == user_id)["plan"] == "pro", body
 
+        # Shares can be listed and revoked from the admin console.
+        status, body = request(admin + "/v1/signup", "POST",
+                               {"email": "grantee@example.com", "password": "password123"})
+        assert status == 201, (status, body)
+        grantee_id = body["user"]["id"]
+        status, _ = request(admin + f"/v1/devices/{ID.decode()}/share", "POST",
+                            {"email": "grantee@example.com", "permission": "view"},
+                            {"Authorization": "Bearer " + token})
+        assert status == 200, status
+        status, body = request(admin + "/v1/admin/users", header=auth)
+        share = next(s for s in body["shares"] if s["device_id"] == ID.decode())
+        assert share["user_id"] == grantee_id and share["permission"] == "view", share
+        assert share["email"] == "grantee@example.com", share
+        status, _ = request(admin + f"/v1/admin/shares/{ID.decode()}/{grantee_id}", "DELETE", header=auth)
+        assert status == 200, status
+        status, body = request(admin + "/v1/admin/users", header=auth)
+        assert not body["shares"], body
+
+        # An admin password reset succeeds; the old session is revoked.
+        status, _ = request(admin + f"/v1/admin/users/{user_id}/password", "POST",
+                            {"password": "new-password-123"}, auth)
+        assert status == 200, status
+        status, _ = request(admin + "/v1/me", header={"Authorization": "Bearer " + token})
+        assert status == 401, status
+
         # Wrong passwords are throttled by the master, not left to a proxy.
         for _ in range(5):
             status, _ = request(admin + "/v1/login", "POST",
@@ -204,6 +237,9 @@ def main() -> int:
         assert {"login_blocked", "admin"} <= kinds, kinds
         details = " ".join(event["detail"] for event in body["events"])
         assert f"plan {user_id}=pro" in details, details
+        assert f"reset-password {user_id}" in details, details
+        status, body = request(admin + "/api/audit?limit=1", header=auth)
+        assert status == 200 and len(body["events"]) == 1, body
         status, _ = request(admin + "/api/audit")
         assert status == 401, status
 

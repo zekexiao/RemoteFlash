@@ -151,6 +151,7 @@ public sealed class AccountAdminSnapshot
 {
     [JsonPropertyName("users")] public List<Dictionary<string, object?>> Users { get; set; } = [];
     [JsonPropertyName("devices")] public List<Dictionary<string, object?>> Devices { get; set; } = [];
+    [JsonPropertyName("shares")] public List<Dictionary<string, object?>> Shares { get; set; } = [];
 }
 
 public sealed class AccountException(int status, string code, string message) : Exception(message)
@@ -861,6 +862,19 @@ public sealed partial class AccountService
         }
     }
 
+    /// <summary>Revokes one share grant. Used by the admin console.</summary>
+    public void RemoveShare(string deviceId, string userId)
+    {
+        lock (_gate)
+        {
+            if (!_data.Shares.Remove(ShareKey(deviceId, userId)))
+            {
+                throw new AccountException(404, "not_found", "共享不存在");
+            }
+            SaveLocked();
+        }
+    }
+
     public void SetPlan(string userId, string plan)
     {
         if (!Plans.ContainsKey(plan))
@@ -905,6 +919,39 @@ public sealed partial class AccountService
                 {
                     _data.Sessions.Remove(hash);
                 }
+            }
+            SaveLocked();
+        }
+    }
+
+    /// <summary>
+    /// Sets a new password and revokes every session for the account, so a
+    /// stolen token cannot outlive an admin-initiated reset.
+    /// </summary>
+    public void SetPassword(string userId, string password)
+    {
+        int passwordRunes = password.EnumerateRunes().Count();
+        if (passwordRunes < MinPasswordLength || passwordRunes > MaxPasswordLength)
+        {
+            throw new AccountException(400, "weak_password", "密码至少 8 位");
+        }
+        byte[] salt = RandomNumberGenerator.GetBytes(16);
+        byte[] digest = Pbkdf2Sha256(Encoding.UTF8.GetBytes(password), salt, _iterations);
+        lock (_gate)
+        {
+            if (!_data.Users.TryGetValue(userId, out AccountUser? user))
+            {
+                throw new AccountException(404, "not_found", "账号不存在");
+            }
+            user.PasswordSalt = salt;
+            user.PasswordHash = digest;
+            user.PasswordIterations = _iterations;
+            foreach (string hash in _data.Sessions
+                         .Where(entry => entry.Value.UserId == userId)
+                         .Select(entry => entry.Key)
+                         .ToList())
+            {
+                _data.Sessions.Remove(hash);
             }
             SaveLocked();
         }
@@ -958,9 +1005,29 @@ public sealed partial class AccountService
                     ["last_seen"] = device.LastSeen,
                 });
             }
+            var shares = new List<Dictionary<string, object?>>(_data.Shares.Count);
+            foreach (var (key, permission) in _data.Shares)
+            {
+                int slash = key.IndexOf('/');
+                if (slash <= 0)
+                {
+                    continue;
+                }
+                string deviceId = key[..slash];
+                string userId = key[(slash + 1)..];
+                shares.Add(new Dictionary<string, object?>
+                {
+                    ["device_id"] = deviceId,
+                    ["user_id"] = userId,
+                    ["email"] = _data.Users.TryGetValue(userId, out AccountUser? grantee) ? grantee.Email : "",
+                    ["permission"] = permission,
+                });
+            }
             users.Sort((left, right) => ((long)left["created_at"]!).CompareTo((long)right["created_at"]!));
             devices.Sort((left, right) => ((long)left["created_at"]!).CompareTo((long)right["created_at"]!));
-            return new AccountAdminSnapshot { Users = users, Devices = devices };
+            shares.Sort((left, right) => string.CompareOrdinal(
+                (string)left["device_id"]!, (string)right["device_id"]!));
+            return new AccountAdminSnapshot { Users = users, Devices = devices, Shares = shares };
         }
     }
 

@@ -25,6 +25,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="admin.html" LogicalName="admin.html" />
+    <EmbeddedResource Include="admin.css" LogicalName="admin.css" />
+    <EmbeddedResource Include="admin.js" LogicalName="admin.js" />
   </ItemGroup>
 
 </Project>

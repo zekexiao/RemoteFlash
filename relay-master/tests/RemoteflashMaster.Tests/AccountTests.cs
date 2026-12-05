@@ -114,6 +114,15 @@ public sealed class AccountTests : IDisposable
             AccountAdminSnapshot snapshot = service.AdminSnapshot();
             Assert.Equal(2, snapshot.Users.Count);
             Assert.Single(snapshot.Devices);
+            Dictionary<string, object?> sharedRow = Assert.Single(snapshot.Shares);
+            Assert.Equal(claim.DeviceId, sharedRow["device_id"]);
+            Assert.Equal(guest.Id, sharedRow["user_id"]);
+            Assert.Equal("guest@example.com", sharedRow["email"]);
+            Assert.Equal("view", sharedRow["permission"]);
+
+            service.RemoveShare(claim.DeviceId, guest.Id);
+            Assert.Empty(service.DevicesFor(guest.Id));
+            Assert.Throws<AccountException>(() => service.RemoveShare(claim.DeviceId, guest.Id));
 
             service.SetPlan(owner.Id, "pro");
             (AccountUser planUser, bool planOk) = service.UserForToken(token);
@@ -133,12 +142,20 @@ public sealed class AccountTests : IDisposable
             service.Logout(token);
             Assert.False(service.UserForToken(token).Ok);
 
+            // An admin password reset also revokes existing sessions.
+            Assert.Throws<AccountException>(() => service.SetPassword(owner.Id, "short"));
+            (AccountUser relogin, string resetToken) = service.Login("owner@example.com", "password123");
+            service.SetPassword(relogin.Id, "new-password-123");
+            Assert.False(service.UserForToken(resetToken).Ok);
+            Assert.Throws<AccountException>(() => service.Login("owner@example.com", "password123"));
+            service.Login("owner@example.com", "new-password-123");
+
             // State survives a restart, and the key file is reused.
             store.Dispose();
             using Store reopened = Store.Open(Path.Combine(dir, "relay.db"))!;
             var restarted = new AccountService(dir, 3600, reopened);
             Assert.Equal(publicKey, restarted.PublicKey);
-            restarted.Login("owner@example.com", "password123");
+            restarted.Login("owner@example.com", "new-password-123");
             Assert.Equal(2, restarted.AdminSnapshot().Users.Count);
         }
         finally

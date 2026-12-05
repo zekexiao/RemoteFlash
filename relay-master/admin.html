@@ -4,359 +4,218 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>remoteflash 控制台</title>
-<style>
-  :root {
-    --page: #fafafa; --card: #fff; --ink: #171717; --muted: #737373;
-    --line: #e5e5e5; --accent: #0070f3; --danger: #d92d20; --ok: #067647;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--page); color: var(--ink);
-         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
-  header { display: flex; align-items: center; gap: 16px; padding: 18px 26px;
-           background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
-  header h1 { font-size: 16px; margin: 0; font-weight: 650; }
-  header .spacer { flex: 1; }
-  header input { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px;
-                 font-family: ui-monospace, Consolas, monospace; width: 220px; }
-  header button, .btn { height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px;
-                 background: #fff; color: var(--ink); cursor: pointer; }
-  header button:hover, .btn:hover { background: #f5f5f5; }
-  header button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
-  main { max-width: 1180px; margin: 0 auto; padding: 22px 26px 60px; }
-  nav { display: flex; gap: 6px; margin-bottom: 16px; }
-  nav button { border: 0; background: transparent; padding: 8px 12px; border-radius: 7px; cursor: pointer;
-               color: var(--muted); font-size: 14px; }
-  nav button.active { background: #ececec; color: var(--ink); font-weight: 600; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
-  .card .label { color: var(--muted); font-size: 12px; }
-  .card .value { font-size: 26px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
-  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
-            padding: 16px; margin-bottom: 14px; }
-  section h2 { font-size: 14px; margin: 0 0 12px; font-weight: 650; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid #f0f0f0; vertical-align: top; }
-  th { color: var(--muted); font-weight: 500; font-size: 12px; }
-  tr:last-child td { border-bottom: 0; }
-  code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
-  .muted { color: var(--muted); }
-  .ok { color: var(--ok); }
-  .bad { color: var(--danger); }
-  .pill { display: inline-block; padding: 1px 7px; border-radius: 999px; background: #f2f2f2;
-          font-size: 11px; color: #555; }
-  .pill.account { background: #e8f1ff; color: #0059c9; }
-  .actions { display: flex; gap: 6px; flex-wrap: wrap; }
-  .actions button { height: 28px; padding: 0 9px; font-size: 12px; }
-  .toast { position: fixed; right: 20px; bottom: 20px; background: var(--ink); color: #fff;
-           padding: 10px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
-  .toast.show { opacity: 1; }
-  .empty { color: var(--muted); padding: 10px 0; }
-  @media (max-width: 700px) { header input { width: 130px; } main { padding: 16px; } }
-</style>
+<link rel="stylesheet" href="/admin.css">
 </head>
 <body>
-<header>
-  <h1>remoteflash 控制台</h1>
-  <span class="spacer"></span>
-  <input id="adminKey" type="password" placeholder="管理密钥" autocomplete="current-password">
-  <button class="primary" onclick="saveKey()">连接</button>
-</header>
-<main>
-  <nav>
-    <button id="tab-overview" class="active" onclick="showTab('overview')">概览</button>
-    <button id="tab-relay" onclick="showTab('relay')">中继</button>
-    <button id="tab-accounts" onclick="showTab('accounts')">账号</button>
-    <button id="tab-audit" onclick="showTab('audit')">审计</button>
-  </nav>
+<div id="login" class="login">
+  <form id="loginForm" class="login-card" autocomplete="off">
+    <div class="login-mark">rf</div>
+    <h1>remoteflash 控制台</h1>
+    <p class="login-hint">输入 master 的管理密钥。密钥只保存在当前浏览器；回环地址未设置密钥时可留空。</p>
+    <label class="field">
+      <span>管理密钥</span>
+      <input id="adminKey" type="password" autocomplete="current-password" placeholder="--admin-key">
+    </label>
+    <label class="check">
+      <input id="rememberKey" type="checkbox">
+      <span>记住此浏览器</span>
+    </label>
+    <button id="loginBtn" class="btn primary block" type="submit">连接</button>
+    <div id="loginError" class="form-error" role="alert"></div>
+  </form>
+</div>
 
-  <div id="view-overview">
-    <div class="cards">
-      <div class="card"><div class="label">运行时间</div><div class="value" id="uptime">—</div></div>
-      <div class="card"><div class="label">在线主机</div><div class="value" id="hostCount">—</div></div>
-      <div class="card"><div class="label">可用转发服务</div><div class="value" id="fwdCount">—</div></div>
-      <div class="card"><div class="label">累计配对</div><div class="value" id="pairs">—</div></div>
-      <div class="card"><div class="label">ID 绑定</div><div class="value" id="bindings">—</div></div>
+<div id="shell" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">rf</span>
+      <h1>remoteflash 控制台</h1>
     </div>
-    <section>
-      <h2>说明</h2>
-      <p class="muted" style="margin:0">
-        中继数据面只做发现和配对，不接触视频内容。account 标签页由 master 内置的账号控制面提供；
-        管理密钥只保存在本机浏览器 localStorage，不会写入日志。
-      </p>
+    <div class="topbar-meta">
+      <span id="connState" class="conn">已连接</span>
+      <button id="refreshBtn" class="btn ghost" type="button">刷新</button>
+      <button id="logoutBtn" class="btn ghost" type="button">退出</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="overview" role="tab" aria-selected="true">概览</button>
+      <button class="tab" data-tab="relay" role="tab" aria-selected="false">中继</button>
+      <button class="tab" data-tab="accounts" role="tab" aria-selected="false">账号</button>
+      <button class="tab" data-tab="audit" role="tab" aria-selected="false">审计</button>
+    </nav>
+
+    <section id="view-overview" class="view" role="tabpanel">
+      <div class="cards">
+        <div class="card"><div class="label">运行时间</div><div class="value" id="uptime">—</div></div>
+        <div class="card"><div class="label">在线主机</div><div class="value" id="hostCount">—</div></div>
+        <div class="card"><div class="label">可用转发服务</div><div class="value" id="fwdCount">—</div></div>
+        <div class="card"><div class="label">累计配对</div><div class="value" id="pairs">—</div></div>
+        <div class="card"><div class="label">ID 绑定</div><div class="value" id="bindings">—</div></div>
+      </div>
+
+      <div id="accountOverview" class="cards subcards" hidden>
+        <div class="card"><div class="label">账号</div><div class="value" id="statUsers">—</div></div>
+        <div class="card"><div class="label">账号设备</div><div class="value" id="statDevices">—</div></div>
+        <div class="card"><div class="label">设备共享</div><div class="value" id="statShares">—</div></div>
+        <div class="card"><div class="label">在线账号设备</div><div class="value" id="statOnline">—</div></div>
+      </div>
+
+      <div class="panel note-panel">
+        <h2>说明</h2>
+        <p class="muted">
+          中继数据面只做发现和配对，不接触视频内容。账号页由 master 内置的账号控制面提供；
+          管理密钥只保存在本机浏览器，不会写入日志。
+        </p>
+      </div>
     </section>
+
+    <section id="view-relay" class="view" role="tabpanel" hidden>
+      <div class="toolbar">
+        <label class="search">
+          <span class="sr-only">搜索主机</span>
+          <input id="relaySearch" type="search" placeholder="搜索设备 ID、地址或公钥…">
+        </label>
+        <span class="toolbar-text muted" id="relaySummary">—</span>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>UDP 主机</h2><span class="count" id="hostCountUdp">0</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>设备 ID</th><th>来源</th><th>最近心跳</th><th>身份</th><th>权益</th><th></th></tr></thead>
+            <tbody id="hostsUdp"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>TCP 主机</h2><span class="count" id="hostCountTcp">0</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>设备 ID</th><th>来源</th><th>最近心跳</th><th>身份</th><th>权益</th><th></th></tr></thead>
+            <tbody id="hostsTcp"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>UDP 转发服务</h2><span class="count" id="fwdCountUdp">0</span></div>
+        <div class="table-wrap">
+          <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="fwdUdp"></tbody></table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>TCP 转发服务</h2><span class="count" id="fwdCountTcp">0</span></div>
+        <div class="table-wrap">
+          <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="fwdTcp"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-accounts" class="view" role="tabpanel" hidden>
+      <div id="accountUnavailable" class="panel empty-panel" hidden>
+        <h2>账号控制面未启用</h2>
+        <p class="muted">启动 master 时添加 <code>--account-dir</code> 才会提供账号与设备管理。</p>
+      </div>
+
+      <div id="accountContent" hidden>
+        <div class="cards subcards">
+          <div class="card"><div class="label">账号</div><div class="value" id="accUsers">—</div></div>
+          <div class="card"><div class="label">设备</div><div class="value" id="accDevices">—</div></div>
+          <div class="card"><div class="label">共享</div><div class="value" id="accShares">—</div></div>
+          <div class="card"><div class="label">在线设备</div><div class="value" id="accOnline">—</div></div>
+        </div>
+
+        <div class="toolbar">
+          <label class="search">
+            <span class="sr-only">搜索账号</span>
+            <input id="accountSearch" type="search" placeholder="搜索邮箱、设备 ID 或名称…">
+          </label>
+          <select id="planFilter" aria-label="套餐筛选">
+            <option value="">全部套餐</option>
+            <option value="free">free</option>
+            <option value="pro">pro</option>
+          </select>
+          <select id="statusFilter" aria-label="状态筛选">
+            <option value="">全部状态</option>
+            <option value="active">正常</option>
+            <option value="disabled">停用</option>
+          </select>
+          <select id="accountSort" aria-label="排序">
+            <option value="created">按注册时间</option>
+            <option value="email">按邮箱</option>
+            <option value="plan">按套餐</option>
+            <option value="devices">按设备数</option>
+          </select>
+          <span class="toolbar-text muted" id="accountSummary">—</span>
+        </div>
+
+        <div class="panel">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>邮箱</th><th>套餐</th><th>状态</th><th>设备</th><th class="right">操作</th></tr></thead>
+              <tbody id="accountRows"></tbody>
+            </table>
+          </div>
+          <div class="pager" id="accountPager" hidden>
+            <button class="btn small" type="button" data-page="account" data-dir="-1">上一页</button>
+            <span id="accountPageLabel">—</span>
+            <button class="btn small" type="button" data-page="account" data-dir="1">下一页</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-audit" class="view" role="tabpanel" hidden>
+      <div class="toolbar">
+        <label class="search">
+          <span class="sr-only">搜索审计</span>
+          <input id="auditSearch" type="search" placeholder="搜索主体、详情或来源…">
+        </label>
+        <select id="auditKind" aria-label="事件类型">
+          <option value="">全部事件</option>
+          <option value="login_ok">登录成功</option>
+          <option value="login_fail">登录失败</option>
+          <option value="login_blocked">登录封禁</option>
+          <option value="signup">注册</option>
+          <option value="admin">管理员操作</option>
+        </select>
+        <span class="toolbar-text muted" id="auditSummary">—</span>
+      </div>
+
+      <div class="panel">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>时间</th><th>类型</th><th>主体</th><th>详情</th><th>来源</th></tr></thead>
+            <tbody id="auditRows"></tbody>
+          </table>
+        </div>
+        <div class="pager" id="auditPager" hidden>
+          <button class="btn small" type="button" data-page="audit" data-dir="-1">上一页</button>
+          <span id="auditPageLabel">—</span>
+          <button class="btn small" type="button" data-page="audit" data-dir="1">下一页</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="modal" class="modal" hidden>
+  <div class="modal-backdrop" data-close="modal"></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-head">
+      <h2 id="modalTitle"></h2>
+      <button id="modalClose" class="icon-btn" type="button" aria-label="关闭" data-close="modal">×</button>
+    </div>
+    <div id="modalBody" class="modal-body"></div>
+    <div id="modalFooter" class="modal-footer"></div>
   </div>
+</div>
 
-  <div id="view-relay" style="display:none">
-    <section>
-      <h2>UDP 主机</h2>
-      <table><thead><tr><th>设备 ID</th><th>来源</th><th>最近心跳</th><th>身份</th><th>权益</th><th></th></tr></thead>
-        <tbody id="hostsUdp"></tbody></table>
-    </section>
-    <section>
-      <h2>TCP 主机</h2>
-      <table><thead><tr><th>设备 ID</th><th>来源</th><th>最近心跳</th><th>身份</th><th>权益</th><th></th></tr></thead>
-        <tbody id="hostsTcp"></tbody></table>
-    </section>
-    <section>
-      <h2>UDP 转发服务</h2>
-      <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="fwdUdp"></tbody></table>
-    </section>
-    <section>
-      <h2>TCP 转发服务</h2>
-      <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="fwdTcp"></tbody></table>
-    </section>
-  </div>
-
-  <div id="view-accounts" style="display:none">
-    <section>
-      <h2>账号与设备</h2>
-      <div id="accountUnavailable" class="empty" style="display:none">未启用内置账号控制面（--account-dir）。</div>
-      <table id="accountTable" style="display:none">
-        <thead><tr><th>邮箱</th><th>套餐</th><th>状态</th><th>设备</th><th>操作</th></tr></thead>
-        <tbody id="accountRows"></tbody>
-      </table>
-    </section>
-  </div>
-
-  <div id="view-audit" style="display:none">
-    <section>
-      <h2>安全审计</h2>
-      <p class="muted" style="margin:0 0 12px">
-        最近 100 条登录、失败登录、封禁和管理员操作，保存在 master 的 SQLite 数据库（最多保留 2048 条）；关键事件同时写入进程日志。
-      </p>
-      <table>
-        <thead><tr><th>时间</th><th>类型</th><th>主体</th><th>详情</th><th>来源</th></tr></thead>
-        <tbody id="auditRows"></tbody>
-      </table>
-    </section>
-  </div>
-</main>
-<div id="toast" class="toast"></div>
-
-<script>
-let adminKey = localStorage.getItem('rfAdminKey') || '';
-let statusData = null;
-let accountData = null;
-let currentTab = 'overview';
-
-document.getElementById('adminKey').value = adminKey;
-
-function headers(extra) {
-  const h = Object.assign({'Content-Type': 'application/json'}, extra || {});
-  if (adminKey) h['Authorization'] = 'Bearer ' + adminKey;
-  return h;
-}
-function saveKey() {
-  adminKey = document.getElementById('adminKey').value.trim();
-  localStorage.setItem('rfAdminKey', adminKey);
-  loadAll(true);
-}
-function showTab(name) {
-  currentTab = name;
-  for (const t of ['overview', 'relay', 'accounts', 'audit']) {
-    document.getElementById('tab-' + t).classList.toggle('active', t === name);
-    document.getElementById('view-' + t).style.display = t === name ? '' : 'none';
-  }
-  if (name === 'accounts') loadAccounts();
-  if (name === 'audit') loadAudit();
-}
-function toast(text) {
-  const el = document.getElementById('toast');
-  el.textContent = text;
-  el.classList.add('show');
-  clearTimeout(el._timer);
-  el._timer = setTimeout(() => el.classList.remove('show'), 2200);
-}
-function esc(value) {
-  return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  }[c]));
-}
-function ago(seconds) {
-  if (seconds < 0) return '—';
-  if (seconds < 60) return seconds + ' 秒前';
-  if (seconds < 3600) return Math.floor(seconds / 60) + ' 分钟前';
-  return Math.floor(seconds / 3600) + ' 小时前';
-}
-function duration(seconds) {
-  const d = Math.floor(seconds / 86400), h = Math.floor(seconds % 86400 / 3600), m = Math.floor(seconds % 3600 / 60);
-  if (d) return d + ' 天 ' + h + ' 小时';
-  if (h) return h + ' 小时 ' + m + ' 分';
-  return m + ' 分';
-}
-
-async function api(path, opts) {
-  const response = await fetch(path, Object.assign({headers: headers()}, opts || {}));
-  if (!response.ok) {
-    let text = '';
-    try { text = (await response.json()).message || ''; } catch (_) {}
-    throw new Error(text || ('HTTP ' + response.status));
-  }
-  return response.status === 204 ? {} : response.json();
-}
-
-async function loadStatus() {
-  try {
-    statusData = await api('/api/status');
-    const hosts = statusData.hostsUdp.length + statusData.hostsTcp.length;
-    const fwds = statusData.forwardersUdp.length + statusData.forwardersTcp.length;
-    document.getElementById('uptime').textContent = duration(statusData.uptimeSeconds);
-    document.getElementById('hostCount').textContent = hosts;
-    document.getElementById('fwdCount').textContent = fwds;
-    document.getElementById('pairs').textContent = statusData.pairs;
-    document.getElementById('bindings').textContent = statusData.bindings;
-    renderRelay();
-  } catch (error) {
-    if (String(error.message).includes('401')) toast('管理密钥无效');
-  }
-}
-
-function hostRow(host, transport) {
-  return `<tr>
-    <td class="mono">${esc(host.id)}</td>
-    <td class="mono">${esc(host.endpoint)}</td>
-    <td>${ago(host.lastSeenSeconds)}</td>
-    <td><span class="pill ${host.account ? 'account' : ''}">${host.account ? '账号' : '密钥'}</span>
-        <span class="mono muted">${esc(host.key)}</span></td>
-    <td class="muted">${host.maxBitrateMbps ? host.maxBitrateMbps + ' Mb/s' : '—'}</td>
-    <td class="actions"><button onclick="forgetId('${esc(host.id)}')">解除绑定</button></td>
-  </tr>`;
-}
-function forwarderRow(fwd) {
-  return `<tr><td class="mono">${esc(fwd.endpoint)}</td><td>${ago(fwd.lastSeenSeconds)}</td></tr>`;
-}
-function renderRelay() {
-  if (!statusData) return;
-  const empty = (cols) => `<tr><td colspan="${cols}" class="empty">暂无</td></tr>`;
-  document.getElementById('hostsUdp').innerHTML = statusData.hostsUdp.length ? statusData.hostsUdp.map(h => hostRow(h, 'udp')).join('') : empty(6);
-  document.getElementById('hostsTcp').innerHTML = statusData.hostsTcp.length ? statusData.hostsTcp.map(h => hostRow(h, 'tcp')).join('') : empty(6);
-  document.getElementById('fwdUdp').innerHTML = statusData.forwardersUdp.length ? statusData.forwardersUdp.map(forwarderRow).join('') : empty(2);
-  document.getElementById('fwdTcp').innerHTML = statusData.forwardersTcp.length ? statusData.forwardersTcp.map(forwarderRow).join('') : empty(2);
-}
-
-async function forgetId(id) {
-  if (!confirm('解除设备 ' + id + ' 的身份绑定？主机下次注册时会重新绑定当前公钥。')) return;
-  try {
-    await api('/api/forget-id', {method: 'POST', body: JSON.stringify({id})});
-    toast('已解除 ' + id);
-    loadStatus();
-  } catch (error) { toast(error.message); }
-}
-
-async function loadAccounts() {
-  const table = document.getElementById('accountTable');
-  const unavailable = document.getElementById('accountUnavailable');
-  if (statusData && !statusData.accountConfigured) {
-    table.style.display = 'none';
-    unavailable.style.display = '';
-    return;
-  }
-  unavailable.style.display = 'none';
-  table.style.display = '';
-  try {
-    accountData = await api('/v1/admin/users');
-    renderAccounts();
-  } catch (error) {
-    document.getElementById('accountRows').innerHTML = `<tr><td colspan="5" class="bad">${esc(error.message)}</td></tr>`;
-  }
-}
-
-function renderAccounts() {
-  const users = (accountData && accountData.users) || [];
-  const devices = (accountData && accountData.devices) || [];
-  const rows = users.map(user => {
-    const owned = devices.filter(d => d.user_id === user.id);
-    const deviceText = owned.length
-      ? owned.map(d => `<div class="mono">${esc(d.device_id)} <span class="muted">${esc(d.name || '')}</span>
-          <button class="btn" style="height:22px;padding:0 6px;font-size:11px"
-            onclick="deleteDevice('${esc(d.device_id)}')">删除</button></div>`).join('')
-      : '<span class="muted">无</span>';
-    const active = user.status !== 'disabled';
-    return `<tr>
-      <td>${esc(user.email)}</td>
-      <td class="mono">${esc(user.plan)}</td>
-      <td class="${active ? 'ok' : 'bad'}">${active ? '正常' : '停用'}</td>
-      <td>${deviceText}</td>
-      <td class="actions">
-        <button onclick="setPlan('${esc(user.id)}','free')">free</button>
-        <button onclick="setPlan('${esc(user.id)}','pro')">pro</button>
-        <button onclick="setStatus('${esc(user.id)}','${active ? 'disabled' : 'active'}')">${active ? '停用' : '启用'}</button>
-      </td>
-    </tr>`;
-  }).join('');
-  document.getElementById('accountRows').innerHTML = rows || '<tr><td colspan="5" class="empty">暂无账号</td></tr>';
-}
-
-async function setPlan(id, plan) {
-  try {
-    await api('/v1/admin/users/' + id + '/plan', {method: 'POST', body: JSON.stringify({plan})});
-    toast('套餐已更新');
-    loadAccounts();
-  } catch (error) { toast(error.message); }
-}
-async function setStatus(id, status) {
-  try {
-    await api('/v1/admin/users/' + id + '/status', {method: 'POST', body: JSON.stringify({status})});
-    toast('账号状态已更新');
-    loadAccounts();
-  } catch (error) { toast(error.message); }
-}
-async function deleteDevice(id) {
-  if (!confirm('删除设备 ' + id + '？')) return;
-  try {
-    await api('/v1/admin/devices/' + id, {method: 'DELETE'});
-    toast('设备已删除');
-    loadAccounts();
-  } catch (error) { toast(error.message); }
-}
-
-async function loadAudit() {
-  try {
-    const data = await api('/api/audit');
-    renderAudit(data.events || []);
-  } catch (error) {
-    document.getElementById('auditRows').innerHTML =
-      `<tr><td colspan="5" class="bad">${esc(error.message)}</td></tr>`;
-  }
-}
-
-const auditKinds = {
-  login_ok: ['登录成功', 'ok'],
-  login_fail: ['登录失败', 'bad'],
-  login_blocked: ['登录封禁', 'bad'],
-  signup: ['注册', ''],
-  admin: ['管理员操作', '']
-};
-
-function renderAudit(events) {
-  const rows = events.map(event => {
-    const meta = auditKinds[event.kind] || [event.kind, ''];
-    const when = event.time ? new Date(event.time * 1000).toLocaleString() : '—';
-    return `<tr>
-      <td class="muted">${esc(when)}</td>
-      <td class="${meta[1]}">${esc(meta[0])}</td>
-      <td>${esc(event.actor)}</td>
-      <td>${esc(event.detail)}</td>
-      <td class="mono">${esc(event.remote)}</td>
-    </tr>`;
-  }).join('');
-  document.getElementById('auditRows').innerHTML = rows || '<tr><td colspan="5" class="empty">暂无事件</td></tr>';
-}
-
-function loadAll(showToast) {
-  loadStatus().then(() => {
-    if (currentTab === 'accounts') loadAccounts();
-    if (currentTab === 'audit') loadAudit();
-    if (showToast) toast('已连接');
-  });
-}
-
-loadStatus();
-setInterval(() => {
-  if (document.hidden) return;
-  loadStatus();
-  if (currentTab === 'audit') loadAudit();
-}, 5000);
-</script>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/admin.js"></script>
 </body>
 </html>

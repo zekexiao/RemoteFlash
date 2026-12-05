@@ -52,14 +52,18 @@ CMake 构建（`cmake --build --preset win-release`）会调用 `dotnet publish`
 
 ## 管理后台和账号 API
 
-打开 `http://127.0.0.1:8081/`，输入 `--admin-key`。页面以嵌入资源保存，只把密钥放在
-浏览器 `localStorage`。中继管理接口：
+打开 `http://127.0.0.1:8081/`，输入 `--admin-key`。页面把 HTML、`admin.css` 和
+`admin.js` 作为独立嵌入资源提供，CSP 不再允许内联脚本或样式；密钥默认只放在
+会话存储，勾选「记住此浏览器」后才写入 `localStorage`。中继管理接口：
 
 - `GET /api/status` — 运行时间、计数、UDP/TCP 主机和 forwarder。
-- `GET /api/audit` — 最近的登录、封禁和管理操作（SQLite，最多保留 2048 条）。
+- `GET /api/audit?limit=100` — 最近的登录、封禁和管理操作（SQLite，最多保留 2048 条；
+  `limit` 可取 1–500）。
 - `POST /api/forget-id` — `{ "id": "123456789" }`。
-- `GET /v1/admin/users`、`POST /v1/admin/users/{id}/plan|status`、
-  `DELETE /v1/admin/devices/{id}`、`GET /v1/admin/stats` — 账号管理。
+- `GET /v1/admin/users`、`POST /v1/admin/users/{id}/plan|status|password`、
+  `DELETE /v1/admin/devices/{id}`、`DELETE /v1/admin/shares/{deviceId}/{userId}`、
+  `GET /v1/admin/stats` — 账号管理。账号页支持搜索、筛选、排序和分页；用户详情里
+  可以查看设备在线状态、删除设备、撤销共享授权和重置密码（重置会注销该账号现有会话）。
 
 启用 `--account-dir` 后，同一监听地址还提供客户端使用的账号 API：
 `/v1/signup`、`/v1/login`、`/v1/enrollments`、`/v1/claim`、`/v1/devices`、
