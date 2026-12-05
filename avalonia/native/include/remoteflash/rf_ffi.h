@@ -1,0 +1,124 @@
+// C ABI shared by the Qt/Flutter clients and the Avalonia client.
+//
+// The session layer is plain C++ (core/ + session/); every UI stack reaches it
+// through these functions. The Android build exposes them from
+// libremoteflash_jni.so, the Windows build from remoteflash_ffi.dll. Keep both
+// implementations in sync: the Avalonia binding (RemoteFlash.Native) is
+// compiled once and loads whichever library the platform provides.
+//
+// Memory rule: strings returned by rf_* are malloc'ed; release them with
+// rf_free_string. Handles come from rf_create and die with rf_destroy.
+#pragma once
+
+#include <stdint.h>
+
+#if defined(_WIN32)
+#define RF_API __declspec(dllexport)
+#else
+#define RF_API __attribute__((visibility("default")))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Creates an idle session. Nothing connects until rf_start.
+RF_API void* rf_create(void);
+// Stops and releases a session. Must be called once per handle.
+RF_API void rf_destroy(void* h);
+
+// Directory for per-device state (known_hosts today). Call before rf_start.
+RF_API void rf_set_state_dir(void* h, const char* dir);
+
+// Connects. `relay` is "host[:port]" (master); `id` selects device-id mode.
+// `account_ticket` is an optional signed control-plane ticket. `codec_caps`
+// is the kCodecCap* bitmask the platform decoder supports. Returns 0 on
+// failure to start, 1 once the network thread is running.
+RF_API int rf_start(void* h, const char* host, int port, const char* password, const char* relay, const char* relay_key,
+                    const char* id, const void* account_ticket, int account_ticket_len, int force_relay,
+                    int codec_caps);
+
+// Replaces the signed control-plane ticket used by later rendezvous lookups.
+RF_API void rf_set_account_ticket(void* h, const void* account_ticket, int account_ticket_len);
+
+// Stops the session but keeps the handle reusable.
+RF_API void rf_stop(void* h);
+
+// Pointer input. Coordinates are normalized 0..1 over the video picture.
+RF_API void rf_mouse_move(void* h, double x, double y);
+RF_API void rf_mouse_button(void* h, int button, int down, double x, double y);
+RF_API void rf_wheel(void* h, int dx, int dy, double x, double y);
+
+// Physical keyboard by Windows scan code (low byte + E0 in bit 8).
+RF_API void rf_key(void* h, int scan, int down);
+// Physical keyboard by USB HID usage (page 0x07). Layout independent.
+RF_API void rf_key_hid(void* h, int page, int usage, int down);
+// Installs or removes the low-level keyboard hook that lets the session own
+// Win/Alt+Tab and other global hotkeys while the video has focus.
+RF_API void rf_set_keyboard_capture(void* h, int enabled);
+// Releases every key and mouse button held by this session.
+RF_API void rf_release_all(void* h);
+
+// Committed UTF-8 text. "\b", "\r"/"\n" and "\t" map to structural edits.
+RF_API void rf_post_text(void* h, const char* utf8);
+
+// Session media configuration. 0 means "leave unchanged" on the host.
+RF_API void rf_set_config(void* h, int bitrate_mbps, int fps);
+
+// File upload. `path` is a local filesystem path; files are sent one at a
+// time. rf_file_progress fills done, total and queued; rf_current_file_name
+// returns the active file name (malloc'ed, empty when idle).
+RF_API void rf_send_file(void* h, const char* path);
+RF_API int rf_file_progress(void* h, int64_t* out);
+RF_API char* rf_current_file_name(void* h);
+
+// Clipboard. Both calls require an active session.
+// Returns 1 queued, -1 over the size limit, 0 unavailable.
+RF_API int rf_post_clipboard(void* h, const char* utf8);
+// Returns a malloc'ed UTF-8 string (empty for a clear) or NULL when nothing
+// is pending. The preview is marked applied when a non-NULL string is returned.
+RF_API char* rf_fetch_clipboard(void* h);
+
+RF_API void rf_free_string(char* p);
+
+// Snapshot of 22 int64 counters, drained once per second by the UI. Returns 0
+// for a null handle.
+//   0 framesDecoded/s  1 framesRendered/s  2 bytes/s  3 rttUs
+//   4 videoWidth  5 videoHeight  6 decodeTimeUs(sum)  7 decodedLatencyUs(sum)
+//   8 packetsLost  9 lossEvents  10 backlogDrops  11 nacksSent
+//   12 cursorX  13 cursorY  14 cursorVisible  15 cursorShape
+//   16 connected  17 failReason  18 pathKind  19 qualityScore
+//   20 pathLossPermille  21 jitterUs
+RF_API int rf_fill_stats(void* h, int64_t* out);
+
+// Low bit = activated, high byte = SessionFail reason.
+RF_API int rf_state(void* h);
+
+RF_API void rf_request_key_frame(void* h);
+RF_API void rf_network_changed(void* h);
+
+// First-contact direct connection. Returns malloc'ed "target\nfingerprint"
+// while the user must compare fingerprints, or NULL.
+RF_API char* rf_host_key_prompt(void* h);
+RF_API void rf_respond_host_key(void* h, int accept);
+
+// ---------------------------------------------------------------------------
+// Platform video attachment
+// ---------------------------------------------------------------------------
+
+// Windows: a child HWND provided by the UI framework. Passing NULL detaches
+// and tears down the decoder/swap chain. The session keeps running.
+RF_API void rf_set_video_window(void* h, void* hwnd);
+
+// Android: a Java android.view.Surface (jobject) plus the JNIEnv* it is valid
+// in. Passing NULL detaches. The native side keeps its own ANativeWindow
+// reference.
+RF_API void rf_set_android_surface(void* h, void* jni_env, void* surface);
+
+// Android only: kCodecCap* bitmask for the platform's MediaCodec support.
+// The Avalonia Android head reports this before rf_start.
+RF_API int rf_android_codec_caps(void);
+
+#ifdef __cplusplus
+}
+#endif

@@ -28,30 +28,21 @@ jobs:
   windows-installer:
     runs-on: windows-latest
     env:
-      QT_VERSION: 6.10.3
       CHANNEL: ${{ inputs.channel || 'alpha' }}
       VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ env.QT_VERSION }}
-          arch: win64_msvc2022_64
-          modules: qtshadertools
-          cache: true
-
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
         with:
-          go-version: '1.23'
-          cache-dependency-path: |
-            relay-go/go.mod
-            relay-go/go.sum
+          # .NET 10 for Avalonia, .NET 11 for relay-master.
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Setup vcpkg
         shell: pwsh
@@ -98,8 +89,7 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          $qt = (qmake -query QT_INSTALL_PREFIX) -replace '\\', '/'
-          cmake --preset win-release "-DCMAKE_PREFIX_PATH=$qt"
+          cmake --preset win-release
 
       - name: Build
         run: cmake --build --preset win-release
@@ -107,6 +97,14 @@ jobs:
       # Core unit tests plus the relay/account end-to-end scripts.
       - name: Test
         run: ctest --preset win-release --output-on-failure
+
+      # Avalonia publishes next to the native host/ffi/FFmpeg DLLs so the
+      # installer ships one self-contained directory.
+      - name: Publish Avalonia client
+        shell: pwsh
+        run: |
+          dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
+            -c Release -r win-x64 --self-contained true -o build/win-release/bin
 
       - name: Download vc_redist
         shell: pwsh

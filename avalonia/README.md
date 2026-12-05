@@ -1,0 +1,138 @@
+# Avalonia 客户端
+
+Windows 和 Android 控制端统一使用 Avalonia 12 + .NET 10，共享同一套 C# UI，复用仓库的 C++ 会话层（`core/` + `session/`）。Qt 和 Flutter 客户端已移除，桌面端入口是 `remoteflash.exe`。
+
+## 目录
+
+| 路径 | 职责 |
+|---|---|
+| `native/include/remoteflash/rf_ffi.h` | 两种平台共用的 C ABI 声明。 |
+| `native/win/` | Windows 实现：`remoteflash_ffi.dll`，包含会话、D3D11VA 解码、D3D11 交换链、NV12/planar 着色器和低级键盘钩子。 |
+| `native/android/` | Android 实现：`libremoteflash_ffi.so`，MediaCodec → `ANativeWindow`。 |
+| `src/RemoteFlash.Native/` | P/Invoke 绑定、`SessionController`、统计和失败原因。 |
+| `src/RemoteFlash.App/` | 共享 UI：控制中心（共享/设备/设置）、会话页、输入映射、HostManager、设置持久化。 |
+| `src/RemoteFlash.Desktop/` | Windows head：`NativeControlHost` 子窗口、单实例、托盘。 |
+| `src/RemoteFlash.Android/` | Android head：`SurfaceView` 视频层、生命周期和网络回调。 |
+
+## 架构
+
+```
+Avalonia 共享 UI (RemoteFlash.App)
+        │  SessionController / HostManager
+        ▼
+   rf_* C ABI
+   ├─ Windows: remoteflash_ffi.dll  ── StreamClient + D3D11VA + D3D11 交换链 + 键盘钩子
+   └─ Android: libremoteflash_ffi.so ── StreamClient + MediaCodec → ANativeWindow
+```
+
+- **控制中心**：`MainViewModel` 管理共享主机、设置、设备历史和最近连接。`HostManager` 启动 `remoteflash_host.exe`，解析 `@event password/device-id/host-fingerprint/relay/state`，异常退出按 1/2/4/8/16/30 秒退避重启；主机进程加入 kill-on-close Job，控制中心退出后不会残留。
+- **单实例和托盘**：命名 Mutex + 命名管道转交激活；关闭窗口隐藏到托盘，托盘“退出”才结束进程。
+- **视频不走 CPU 拷贝**：Windows 端由 `D3D11VideoRenderer` 创建独立设备和交换链，把 FFmpeg 的 D3D11VA NV12 纹理数组按切片包成两个 SRV 后直接绘制；软件 4:2:0/4:4:4 回退时上传三个 R8 平面。Android 端用 MediaCodec 输出到 `ANativeWindow`。
+- **输入用 HID usage**：Avalonia 的 `PhysicalKey` 直接映射到 USB HID usage，不依赖 Windows 扫描码和用户键盘布局。会话页在失焦/窗口失活/断开时发送 `ReleaseAll`；视频有焦点且窗口激活时通过 `rf_set_keyboard_capture` 安装 `WH_KEYBOARD_LL`，Win/Alt+Tab 等全局快捷键只作用于主机。
+- **平台接线**：桌面 head 在 `NativeControlHost` 中创建一个 `HTTRANSPARENT` 子窗口，鼠标/键盘仍由 Avalonia 接收；Android head 在 `AvaloniaView` 中加入 `SurfaceView`，由 JNI 把 `Surface` 交给原生会话。
+
+## 构建桌面端
+
+首次配置（在仓库根目录，需要 Visual Studio x64 开发者环境，或像 [dobuild.ps1](../dobuild.ps1) 那样先导入 `vcvars64.bat`）：
+
+```powershell
+cmake --preset win-release -DREMOTEFLASH_BUILD_AVALONIA_FFI=ON
+cmake --build --preset win-release --target remoteflash_avalonia_ffi
+```
+
+产物是 `build/win-release/bin/remoteflash_ffi.dll`。然后构建/运行 Avalonia：
+
+```powershell
+dotnet build avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj -c Debug
+dotnet run --project avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj
+```
+
+`RemoteFlash.Desktop.csproj` 会把 `remoteflash_ffi.dll`、`remoteflash_host.exe` 及其 FFmpeg/libsodium/libuv/spdlog DLL 复制到输出目录。若使用其它构建目录：
+
+```powershell
+dotnet build ... -p:RemoteflashNativeDir=C:\path\to\bin
+```
+
+发布到安装包目录（与 CMake 的 host/ffi 同目录）：
+
+```powershell
+dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
+  -c Release -r win-x64 --self-contained true -o build/win-release/bin
+```
+
+需要 .NET 10 SDK（Avalonia 12 的 `net10.0` 资产）和 Windows x64/arm64。桌面端使用 D3D11；没有可用 GPU 时自动回退 WARP。
+
+## 构建 Android
+
+```bash
+dotnet workload install android
+# 先生成原生库
+cmake -S avalonia/native/android -B build/android-native \
+  -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=Release
+cmake --build build/android-native
+mkdir -p avalonia/src/RemoteFlash.Android/lib/arm64-v8a
+cp build/android-native/libremoteflash_ffi.so avalonia/src/RemoteFlash.Android/lib/arm64-v8a/
+dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
+  -c Release -f net10.0-android36.0 -p:AndroidPackageFormat=apk -o build/android-apk
+```
+
+Android 依赖 `mobile/vcpkg_installed/arm64-android` 下的 libsodium/libuv；CI 会先构建这些静态库。
+
+## 已验证与未验证
+
+已验证（Windows 本机环回）：
+
+- 控制中心启动/停止共享、临时密码、设备 ID、指纹、本地地址、后台日志。
+- 永久密码经 stdin 应用，临时密码轮换；主机异常退出后自动重启。
+- 控制中心自动连接共享主机：D3D11VA 解码、NV12 呈现、窗口缩放后交换链重建、统计刷新。
+- 输入链路：`rf_key_hid`、`rf_mouse_move/button` 经可靠/实时通道到达主机并执行。
+- 单实例激活、关闭到托盘、托盘退出；控制中心退出后主机进程结束。
+- 1440p / 144 Hz 档：客户端解码/呈现中位 116–122 fps，最高 143 fps；同一轮主机采集/编码中位 113–123 fps（详见会话统计）。
+
+未验证（本机没有 Android workload/真机，且注入进程无法向该桌面投递 Win32 输入）：
+
+- Avalonia 指针/键盘事件到 `SessionView` 处理器的实际路由（主机侧输入已单独验证）。
+- `WH_KEYBOARD_LL` 钩子在真实交互桌面上的 Win/Alt+Tab 行为。
+- Android 的 `SurfaceView` 层级、触摸事件穿透、按视频宽高比布局和软键盘/IME 输入。
+- AMD/NVIDIA/Intel 的 NV12 SRV 兼容性和长时间稳定性。
+
+## 自动化钩子
+
+桌面 head 支持以下环境变量，方便无交互环回验证（正常使用时都不设置）：
+
+| 变量 | 作用 |
+|---|---|
+| `REMOTEFLASH_HOST` / `REMOTEFLASH_PORT` / `REMOTEFLASH_PASSWORD` | 预填并自动连接。 |
+| `REMOTEFLASH_DEVICE_ID` / `REMOTEFLASH_RELAY` | 设备 ID / 中继模式。 |
+| `REMOTEFLASH_STATE_DIR` | 覆盖 `control.json`、`known_hosts` 所在目录。 |
+| `REMOTEFLASH_HOST_APPDATA` | 覆盖共享主机的 `%APPDATA%`（主机身份和密码）。 |
+| `REMOTEFLASH_HOST_EXE` | 指定 `remoteflash_host.exe` 路径。 |
+| `REMOTEFLASH_AUTOSTART_SHARE=1` | 启动后按当前设置开始共享。 |
+| `REMOTEFLASH_PERMANENT_PASSWORD` | 自动共享时设置永久密码。 |
+| `REMOTEFLASH_ACCEPT_FINGERPRINT=1` | 自动接受首次直连的主机指纹，仅用于测试。 |
+| `REMOTEFLASH_AUTOTEST_INPUT=1` | 连接后发送三轮鼠标移动/点击和 A 键，用于验证输入链路。 |
+| `REMOTEFLASH_STATS_STDOUT=1` | 每秒把解码/呈现 fps 等统计写到 stdout，便于压测。 |
+
+示例：
+
+```powershell
+$env:REMOTEFLASH_STATE_DIR="$PWD\build\rf-cc-state"
+$env:REMOTEFLASH_HOST_APPDATA="$PWD\build\rf-cc-host"
+$env:REMOTEFLASH_AUTOSTART_SHARE='1'
+$env:REMOTEFLASH_PERMANENT_PASSWORD='test12'
+dotnet run --project avalonia/src/RemoteFlash.Desktop
+```
+
+## 尚未迁移的功能
+
+Qt/Flutter 删除后，以下能力仍需在 Avalonia 上补齐：
+
+- Windows 服务模式：控制中心通过命名管道交给 `remoteflash_service.exe` 启动 SYSTEM 主机、UAC 提权、锁屏/UAC 会话。
+- 账号登录、设备证书、票据刷新和吊销处理。
+- 中继探测和分享链接/二维码。
+- 远端光标形状、虚拟键盘/IME 组合、最近连接密码缓存。
+- Android Keystore 密码缓存、设备/设置/账号页。
+- 安装包/CI 的 Android 产出需要首次真机/流水线验证。
+
+Avalonia 不能把控件画在外来的子 HWND 上，所以统计信息放在视频区域外；远端光标和视频内浮层需要在原生呈现器里绘制。这些都可以在现有 `SessionController`/`HostManager` 上继续加，不需要改协议层。`TODO.md` 里列了下一步。

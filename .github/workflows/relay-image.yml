@@ -7,7 +7,7 @@ on:
   pull_request:
     paths:
       - 'relay/**'
-      - 'relay-go/**'
+      - 'relay-master/**'
       - 'core/include/**'
       - 'cmake/RemoteflashLibuv.cmake'
       - 'CMakeLists.txt'

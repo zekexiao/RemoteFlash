@@ -1,0 +1,106 @@
+using System.Runtime.InteropServices;
+using Avalonia.Controls;
+using Avalonia.Platform;
+using RemoteFlash.Native;
+
+namespace RemoteFlash.Desktop;
+
+// Hosts the native D3D11 swap chain in a child HWND. The window is created
+// transparent to hit testing (HTTRANSPARENT), so mouse and keyboard stay with
+// Avalonia and the shared SessionView forwards them to the session.
+public sealed class DesktopVideoHost : NativeControlHost, IDisposable
+{
+    private const int WsChild = 0x40000000;
+    private const int WsVisible = 0x10000000;
+    private const int WsClipChildren = 0x02000000;
+    private const int WsClipSiblings = 0x04000000;
+    private const int WsExTransparent = 0x00000020;
+    private const int WsExNoActivate = 0x08000000;
+    private const int WmNcHitTest = 0x0084;
+    private const int HtTransparent = -1;
+    private const int GwlWndProc = -4;
+
+    private readonly SessionController _session;
+    private WndProcDelegate? _wndProc;
+    private IntPtr _previousWndProc;
+    private bool _disposed;
+
+    public DesktopVideoHost(SessionController session)
+    {
+        _session = session;
+        Focusable = false;
+    }
+
+    protected override IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("The desktop video host requires Win32");
+
+        var hwnd = CreateWindowEx(
+            WsExTransparent | WsExNoActivate,
+            "STATIC",
+            null,
+            WsChild | WsVisible | WsClipChildren | WsClipSiblings,
+            0, 0, 1, 1,
+            parent.Handle,
+            IntPtr.Zero,
+            GetModuleHandle(null),
+            IntPtr.Zero);
+        if (hwnd == IntPtr.Zero)
+            throw new InvalidOperationException("CreateWindowEx failed for the video surface");
+
+        _wndProc = WndProc;
+        _previousWndProc = SetWindowLongPtr(hwnd, GwlWndProc, Marshal.GetFunctionPointerForDelegate(_wndProc));
+        _session.AttachDesktopWindow(hwnd);
+        return new PlatformHandle(hwnd, "HWND");
+    }
+
+    protected override void DestroyNativeControlCore(IPlatformHandle control)
+    {
+        _session.AttachDesktopWindow(IntPtr.Zero);
+        if (_previousWndProc != IntPtr.Zero)
+        {
+            SetWindowLongPtr(control.Handle, GwlWndProc, _previousWndProc);
+            _previousWndProc = IntPtr.Zero;
+        }
+        DestroyWindow(control.Handle);
+        _wndProc = null;
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
+    {
+        // Let Avalonia's top level handle every pointer event over the video.
+        if (message == WmNcHitTest)
+            return new IntPtr(HtTransparent);
+        return CallWindowProc(_previousWndProc, hwnd, message, wParam, lParam);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _session.AttachDesktopWindow(IntPtr.Zero);
+    }
+
+    private delegate IntPtr WndProcDelegate(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateWindowEx(
+        int exStyle, string className, string? windowName, int style,
+        int x, int y, int width, int height,
+        IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallWindowProc(IntPtr previous, IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string? moduleName);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+}

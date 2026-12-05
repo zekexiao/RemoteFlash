@@ -1,0 +1,309 @@
+using System.Runtime.InteropServices;
+
+namespace RemoteFlash.Native;
+
+// Owns one native session handle and hides the C ABI from the view models.
+// Start/stop are serialized because rf_start resolves DNS on the caller's
+// thread and the native session is not safe to start and stop concurrently.
+public sealed class SessionController : IDisposable
+{
+    private readonly SemaphoreSlim _lifecycle = new(1, 1);
+    private readonly long[] _counters = new long[22];
+    private readonly long[] _fileCounters = new long[3];
+    private IntPtr _handle;
+    private bool _disposed;
+
+    public SessionStats Stats { get; } = new();
+
+    public SessionController()
+    {
+        _handle = NativeMethods.rf_create();
+        if (_handle != IntPtr.Zero)
+            NativeMethods.rf_set_state_dir(_handle, StateDirectory);
+    }
+
+    public IntPtr Handle => _handle;
+    public bool IsOpen => _handle != IntPtr.Zero;
+
+    // %LOCALAPPDATA%/remoteflash/avalonia on desktop; the app's files directory
+    // on Android (Environment maps LocalApplicationData there).
+    public static string StateDirectory
+    {
+        get
+        {
+            var overrideDir = Environment.GetEnvironmentVariable("REMOTEFLASH_STATE_DIR");
+            if (!string.IsNullOrEmpty(overrideDir))
+            {
+                TryCreate(overrideDir);
+                return overrideDir;
+            }
+            var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrEmpty(root))
+                root = Path.GetTempPath();
+            var dir = Path.Combine(root, "remoteflash", "avalonia");
+            TryCreate(dir);
+            return dir;
+        }
+    }
+
+    private static void TryCreate(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    public async Task<bool> StartAsync(ConnectionProfile profile)
+    {
+        await _lifecycle.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => StartCore(profile)).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    private bool StartCore(ConnectionProfile profile)
+    {
+        var handle = _handle;
+        if (handle == IntPtr.Zero || _disposed)
+            return false;
+
+        // A stopped session keeps its handle; stop any previous run first.
+        NativeMethods.rf_stop(handle);
+        Stats.Reset();
+
+        var ticket = profile.AccountTicket ?? Array.Empty<byte>();
+        return NativeMethods.rf_start(
+            handle,
+            profile.Host,
+            profile.Port,
+            profile.Password,
+            profile.Relay,
+            profile.RelayKey,
+            profile.DeviceId,
+            ticket,
+            ticket.Length,
+            profile.ForceRelay ? 1 : 0,
+            profile.CodecCaps) != 0;
+    }
+
+    public async Task StopAsync()
+    {
+        await _lifecycle.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // rf_stop joins the libuv network thread; never block the UI thread.
+            await Task.Run(StopCore).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    private void StopCore()
+    {
+        if (_handle != IntPtr.Zero && !_disposed)
+            NativeMethods.rf_stop(_handle);
+        Stats.Reset();
+    }
+
+    public void AttachDesktopWindow(IntPtr hwnd)
+    {
+        if (_handle != IntPtr.Zero && !_disposed)
+            NativeMethods.rf_set_video_window(_handle, hwnd);
+    }
+
+    public void AttachAndroidSurface(IntPtr jniEnv, IntPtr surface)
+    {
+        if (_handle != IntPtr.Zero && !_disposed)
+            NativeMethods.rf_set_android_surface(_handle, jniEnv, surface);
+    }
+
+    // Returns true when a fresh stats snapshot was applied.
+    public bool Refresh()
+    {
+        var handle = _handle;
+        if (handle == IntPtr.Zero || _disposed)
+            return false;
+        if (NativeMethods.rf_fill_stats(handle, _counters) == 0)
+            return false;
+        Stats.Apply(_counters);
+        return true;
+    }
+
+    public int ReadState()
+    {
+        var handle = _handle;
+        return handle == IntPtr.Zero || _disposed ? 0 : NativeMethods.rf_state(handle);
+    }
+
+    public bool Connected => (ReadState() & 1) != 0;
+    public int FailReason => (ReadState() >> 8) & 0xff;
+
+    public HostKeyPrompt? ReadHostKeyPrompt()
+    {
+        var handle = _handle;
+        if (handle == IntPtr.Zero || _disposed)
+            return null;
+        var p = NativeMethods.rf_host_key_prompt(handle);
+        if (p == IntPtr.Zero)
+            return null;
+        try
+        {
+            var text = Marshal.PtrToStringUTF8(p);
+            if (string.IsNullOrEmpty(text))
+                return null;
+            var nl = text.IndexOf('\n');
+            return nl < 0 ? null : new HostKeyPrompt(text[..nl], text[(nl + 1)..]);
+        }
+        finally
+        {
+            NativeMethods.rf_free_string(p);
+        }
+    }
+
+    public void RespondHostKey(bool accept)
+    {
+        if (_handle != IntPtr.Zero && !_disposed)
+            NativeMethods.rf_respond_host_key(_handle, accept ? 1 : 0);
+    }
+
+    public void MouseMove(double x, double y) => Guard(h => NativeMethods.rf_mouse_move(h, x, y));
+
+    public void MouseButton(int button, bool down, double x, double y) =>
+        Guard(h => NativeMethods.rf_mouse_button(h, button, down ? 1 : 0, x, y));
+
+    public void Wheel(int dx, int dy, double x, double y) => Guard(h => NativeMethods.rf_wheel(h, dx, dy, x, y));
+
+    public void KeyHid(int page, int usage, bool down) =>
+        Guard(h => NativeMethods.rf_key_hid(h, page, usage, down ? 1 : 0));
+
+    public void PostText(string text)
+    {
+        if (!string.IsNullOrEmpty(text))
+            Guard(h => NativeMethods.rf_post_text(h, text));
+    }
+
+    public void ReleaseAll() => Guard(NativeMethods.rf_release_all);
+
+    public void SetKeyboardCapture(bool enabled) =>
+        Guard(h => NativeMethods.rf_set_keyboard_capture(h, enabled ? 1 : 0));
+
+    public void RequestKeyFrame() => Guard(NativeMethods.rf_request_key_frame);
+
+    public void NotifyNetworkChanged() => Guard(NativeMethods.rf_network_changed);
+
+    public void SetConfig(int bitrateMbps, int fps) => Guard(h => NativeMethods.rf_set_config(h, bitrateMbps, fps));
+
+    public void SendFile(string path)
+    {
+        if (!string.IsNullOrEmpty(path))
+            Guard(h => NativeMethods.rf_send_file(h, path));
+    }
+
+    // Returns false when no upload is active.
+    public bool TryGetFileProgress(out long done, out long total, out int queued)
+    {
+        done = total = 0;
+        queued = 0;
+        var handle = _handle;
+        if (handle == IntPtr.Zero || _disposed || NativeMethods.rf_file_progress(handle, _fileCounters) == 0)
+            return false;
+        done = _fileCounters[0];
+        total = _fileCounters[1];
+        queued = (int)_fileCounters[2];
+        return true;
+    }
+
+    public string? CurrentFileName()
+    {
+        var handle = _handle;
+        if (handle == IntPtr.Zero || _disposed)
+            return null;
+        var p = NativeMethods.rf_current_file_name(handle);
+        if (p == IntPtr.Zero)
+            return null;
+        try
+        {
+            var name = Marshal.PtrToStringUTF8(p);
+            return string.IsNullOrEmpty(name) ? null : name;
+        }
+        finally
+        {
+            NativeMethods.rf_free_string(p);
+        }
+    }
+
+    public int PostClipboard(string text) => _handle == IntPtr.Zero || _disposed
+        ? 0
+        : NativeMethods.rf_post_clipboard(_handle, text);
+
+    // Null when no remote clipboard version is pending. An empty string means
+    // the host cleared its clipboard.
+    public string? FetchClipboard()
+    {
+        var handle = _handle;
+        if (handle == IntPtr.Zero || _disposed)
+            return null;
+        var p = NativeMethods.rf_fetch_clipboard(handle);
+        if (p == IntPtr.Zero)
+            return null;
+        try
+        {
+            return Marshal.PtrToStringUTF8(p) ?? "";
+        }
+        finally
+        {
+            NativeMethods.rf_free_string(p);
+        }
+    }
+
+    private void Guard(Action<IntPtr> action)
+    {
+        var handle = _handle;
+        if (handle == IntPtr.Zero || _disposed)
+            return;
+        action(handle);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        if (_lifecycle.Wait(2000))
+        {
+            try
+            {
+                if (_handle != IntPtr.Zero)
+                {
+                    NativeMethods.rf_stop(_handle);
+                    NativeMethods.rf_destroy(_handle);
+                }
+            }
+            finally
+            {
+                _handle = IntPtr.Zero;
+                _lifecycle.Release();
+            }
+        }
+        else
+        {
+            // The start is still resolving DNS; the process is going away.
+            _handle = IntPtr.Zero;
+        }
+        _lifecycle.Dispose();
+    }
+}

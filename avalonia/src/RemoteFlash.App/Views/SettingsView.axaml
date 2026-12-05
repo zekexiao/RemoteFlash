@@ -1,0 +1,83 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RemoteFlash.App.ViewModels"
+             x:Class="RemoteFlash.App.Views.SettingsView"
+             x:DataType="vm:MainViewModel">
+  <ScrollViewer>
+    <StackPanel MaxWidth="940" Margin="24" Spacing="16">
+      <StackPanel Spacing="4">
+        <TextBlock Text="设置" Classes="title" />
+        <TextBlock Text="这些参数用于本机共享；修改后会在共享运行时重启后台主机。" Classes="muted" />
+      </StackPanel>
+
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <TextBlock Text="共享参数" FontSize="16" FontWeight="SemiBold" />
+          <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,12,Auto" RowSpacing="0">
+            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="6">
+              <TextBlock Text="端口" Classes="section" />
+              <TextBox Text="{Binding HostPortText}" PlaceholderText="47800" />
+            </StackPanel>
+            <StackPanel Grid.Row="0" Grid.Column="2" Spacing="6">
+              <TextBlock Text="帧率上限" Classes="section" />
+              <TextBox Text="{Binding HostFpsText}" PlaceholderText="144" />
+            </StackPanel>
+            <StackPanel Grid.Row="2" Grid.Column="0" Spacing="6">
+              <TextBlock Text="码率上限（Mbps）" Classes="section" />
+              <TextBox Text="{Binding HostBitrateText}" PlaceholderText="30" />
+            </StackPanel>
+            <StackPanel Grid.Row="2" Grid.Column="2" Spacing="6">
+              <TextBlock Text="显示器序号" Classes="section" />
+              <TextBox Text="{Binding HostMonitorText}" PlaceholderText="0" />
+            </StackPanel>
+          </Grid>
+
+          <Grid ColumnDefinitions="*,12,*">
+            <StackPanel Grid.Column="0" Spacing="6">
+              <TextBlock Text="编码器" Classes="section" />
+              <ComboBox ItemsSource="{Binding CodecOptions}" SelectedItem="{Binding HostCodec}"
+                        HorizontalAlignment="Stretch" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Spacing="6">
+              <TextBlock Text="色彩模式" Classes="section" />
+              <ComboBox ItemsSource="{Binding ChromaOptions}" SelectedItem="{Binding HostChroma}"
+                        HorizontalAlignment="Stretch" />
+            </StackPanel>
+          </Grid>
+
+          <CheckBox IsChecked="{Binding HostAdaptive}" Content="自适应码率" />
+          <TextBlock Text="{Binding ShareError}" Classes="error" />
+          <TextBlock Text="{Binding HostStatus}" Classes="muted" />
+          <Button Content="保存并应用到共享" Command="{Binding ApplyHostSettingsCommand}"
+                  Classes="primary" HorizontalAlignment="Left" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <TextBlock Text="中继与密码" FontSize="16" FontWeight="SemiBold" />
+          <StackPanel Spacing="6">
+            <TextBlock Text="中继 / master 地址" Classes="section" />
+            <TextBox Text="{Binding HostRelay}" PlaceholderText="relay.example.com:47800" />
+          </StackPanel>
+          <StackPanel Spacing="6">
+            <TextBlock Text="中继访问密钥" Classes="section" />
+            <TextBox Text="{Binding HostRelayKey}" PasswordChar="●" PlaceholderText="未配置可留空" />
+          </StackPanel>
+          <CheckBox IsChecked="{Binding HostForceRelay}" Content="强制走中继" />
+          <CheckBox IsChecked="{Binding TempPasswordDaily}" Content="临时密码每天轮换（默认首次使用后轮换）" />
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="永久密码（4–32 个字符，留空表示清除）" Classes="section" />
+            <TextBox Text="{Binding PermanentPassword}" PasswordChar="●" PlaceholderText="可选" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="应用永久密码" Command="{Binding ApplyPermanentPasswordCommand}" />
+            <Button Content="轮换临时密码" Command="{Binding RotatePasswordCommand}" />
+          </StackPanel>
+          <TextBlock Text="永久密码只在本进程内保留，不写入设置文件。" Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -28,8 +28,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      # Fails when the tag, CMakeLists.txt, pubspec.yaml or the installer script
-      # disagree, so a release can never be labelled with the wrong version.
+      # Fails when the tag, CMakeLists.txt or the installer script disagree, so
+      # a release can never be labelled with the wrong version.
       - name: Check version sources
         id: check
         run: |

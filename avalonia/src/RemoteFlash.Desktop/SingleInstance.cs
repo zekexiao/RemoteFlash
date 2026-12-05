@@ -1,0 +1,77 @@
+using System.IO.Pipes;
+using System.Text;
+
+namespace RemoteFlash.Desktop;
+
+// One control center per user. A second launch forwards "activate" to the
+// first instance over a named pipe and exits.
+public static class SingleInstance
+{
+    private const string MutexName = @"Local\remoteflash-avalonia";
+    private const string PipeName = "remoteflash-avalonia-activate";
+    private static Mutex? _mutex;
+
+    public static bool TryAcquire()
+    {
+        _mutex = new Mutex(initiallyOwned: false, MutexName);
+        try
+        {
+            if (_mutex.WaitOne(0))
+                return true;
+        }
+        catch (AbandonedMutexException)
+        {
+            // Previous owner crashed; the wait still acquired the mutex.
+            return true;
+        }
+        return false;
+    }
+
+    public static bool SignalExisting()
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
+            client.Connect(800);
+            using var writer = new StreamWriter(client, Encoding.UTF8);
+            writer.Write("activate");
+            writer.Flush();
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    public static void StartServer(Action onActivate)
+    {
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                try
+                {
+                    await using var server = new NamedPipeServerStream(
+                        PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                    await server.WaitForConnectionAsync().ConfigureAwait(false);
+                    using var reader = new StreamReader(server, Encoding.UTF8);
+                    _ = await reader.ReadToEndAsync().ConfigureAwait(false);
+                    onActivate();
+                }
+                catch (IOException)
+                {
+                    await Task.Delay(500).ConfigureAwait(false);
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+            }
+        });
+    }
+}

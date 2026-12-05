@@ -16,7 +16,6 @@ build_log.txt
 relay-data/
 account-data/
 remoteflash_master.state
-relay-go/relay-go.exe
 
 # Android
 mobile/android/build*/

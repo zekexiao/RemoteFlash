@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/RemoteFlash.Android/RemoteFlash.Android.csproj" />
+    <Project Path="src/RemoteFlash.App/RemoteFlash.App.csproj" />
+    <Project Path="src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj" />
+    <Project Path="src/RemoteFlash.Native/RemoteFlash.Native.csproj" />
+  </Folder>
+</Solution>

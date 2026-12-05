@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>RemoteFlash.Desktop</RootNamespace>
+    <AssemblyName>remoteflash</AssemblyName>
+    <ApplicationIcon>..\RemoteFlash.App\Assets\appicon.ico</ApplicationIcon>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RemoteflashNativeDir Condition="'$(RemoteflashNativeDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\build\win-release\bin</RemoteflashNativeDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" />
+    <ProjectReference Include="..\RemoteFlash.App\RemoteFlash.App.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="$(RemoteflashNativeDir)\remoteflash_ffi.dll"
+          Link="remoteflash_ffi.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)\remoteflash_ffi.dll')" />
+  </ItemGroup>
+
+  <!-- The C ABI DLL links the vcpkg runtime DLLs; copy the small set the
+       client actually loads next to the Avalonia output. -->
+  <Target Name="CopyRemoteflashNativeRuntime" AfterTargets="Build"
+          Condition="Exists('$(RemoteflashNativeDir)')">
+    <ItemGroup>
+      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\remoteflash_ffi.dll" />
+      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\remoteflash_host.exe" />
+      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\avcodec-*.dll" />
+      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\avutil-*.dll" />
+      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\fmt.dll" />
+      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\libsodium.dll" />
+      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\libvpl.dll" />
+      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\spdlog.dll" />
+      <_RemoteflashNativeRuntime Include="$(RemoteflashNativeDir)\uv.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_RemoteflashNativeRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

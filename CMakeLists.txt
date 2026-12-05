@@ -18,23 +18,29 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_PDB_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/symbols)
 
 option(REMOTEFLASH_BUILD_HOST "Build the host (controlled side)" ${WIN32})
-option(REMOTEFLASH_BUILD_CLIENT "Build the Qt client (controlling side)" ON)
 option(REMOTEFLASH_BUILD_TESTS "Build unit tests" ON)
+# Avalonia client: the native C ABI library the .NET UI loads.
+option(REMOTEFLASH_BUILD_AVALONIA_FFI "Build the Avalonia C ABI library (Windows)" ${WIN32})
 
-# The relay services (master/forwarder) only need the header-only relay
-# protocol, so they build without the core library and its libsodium
-# dependency - that is what makes the small Docker image possible.
-if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_CLIENT OR REMOTEFLASH_BUILD_TESTS)
+# The C++ forwarder only needs the header-only relay protocol, so it builds
+# without the core library and its libsodium dependency - that is what makes
+# the small Docker image possible. The .NET master lives in relay-master/ and
+# is published by relay/CMakeLists.txt.
+if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_TESTS OR REMOTEFLASH_BUILD_AVALONIA_FFI)
   add_subdirectory(core)
   add_subdirectory(session)
 endif()
 
-if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_CLIENT)
+if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_AVALONIA_FFI)
   find_package(FFMPEG REQUIRED)
   add_library(remoteflash_ffmpeg INTERFACE)
   target_include_directories(remoteflash_ffmpeg SYSTEM INTERFACE ${FFMPEG_INCLUDE_DIRS})
   target_link_directories(remoteflash_ffmpeg INTERFACE ${FFMPEG_LIBRARY_DIRS})
   target_link_libraries(remoteflash_ffmpeg INTERFACE ${FFMPEG_LIBRARIES})
+endif()
+
+if(REMOTEFLASH_BUILD_AVALONIA_FFI AND WIN32)
+  add_subdirectory(avalonia/native)
 endif()
 
 if(REMOTEFLASH_BUILD_HOST)
@@ -45,11 +51,6 @@ if(REMOTEFLASH_BUILD_HOST)
   endif()
 endif()
 add_subdirectory(relay)
-if(REMOTEFLASH_BUILD_CLIENT)
-  include(cmake/RemoteflashQt.cmake)
-  add_subdirectory(client)
-  add_subdirectory(control)
-endif()
 if(REMOTEFLASH_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)

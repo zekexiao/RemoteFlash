@@ -2,7 +2,7 @@
 
 // Shared kernel for remoteflash_forwarder: libuv socket glue, a record-framed
 // TCP stream helper, endpoint utilities and fire-and-forget sending. The
-// discovery master is the Go program in relay-go/. The forwarder is a single
+// discovery master is the .NET service in relay-master/. The forwarder is a single
 // event-loop program.
 //
 // v3: the forwarder listens on UDP AND TCP at its default port. TCP traffic is

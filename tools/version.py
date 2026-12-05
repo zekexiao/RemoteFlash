@@ -2,9 +2,8 @@
 """Release version helpers.
 
 The root CMakeLists.txt is the single source of truth. `bump` writes a new
-version into the two other places a version is baked in (the Flutter pubspec
-and the Inno Setup script), and `check` refuses a tag that disagrees with any
-of them. The release workflow runs `check` before building anything.
+version into the Inno Setup script, and `check` refuses a tag that disagrees
+with it. The release workflow runs `check` before building anything.
 """
 
 from __future__ import annotations
@@ -16,13 +15,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CMAKE = ROOT / "CMakeLists.txt"
-PUBSPEC = ROOT / "mobile" / "flutter_app" / "pubspec.yaml"
 ISS = ROOT / "packaging" / "windows" / "remoteflash.iss"
 
 VERSION = r"\d+\.\d+\.\d+"
 CMAKE_RE = re.compile(rf"^(project\(remoteflash VERSION )({VERSION})", re.MULTILINE)
-# No end anchor: the checkout may use CRLF and the build number must survive.
-PUBSPEC_RE = re.compile(rf"^(version:[ \t]*)({VERSION})(\+\d+)", re.MULTILINE)
 ISS_DEFAULT_RE = re.compile(rf'(#define AppVersion ")({VERSION})(")')
 # The installer must derive its numeric file version from AppVersion rather
 # than hardcoding one, so this line is checked structurally, not bumped.
@@ -57,12 +53,6 @@ def _check_tag(tag: str) -> list[str]:
     if tag_match.group(1) != expected:
         problems.append(f"tag says {tag_match.group(1)}, CMakeLists.txt says {expected}")
 
-    pubspec = PUBSPEC_RE.search(_read(PUBSPEC))
-    if not pubspec:
-        problems.append("pubspec.yaml has no 'version: x.y.z+build' line")
-    elif pubspec.group(2) != expected:
-        problems.append(f"pubspec.yaml says {pubspec.group(2)}, CMakeLists.txt says {expected}")
-
     iss = _read(ISS)
     default = ISS_DEFAULT_RE.search(iss)
     if not default:
@@ -95,7 +85,6 @@ def _bump(version: str) -> list[str]:
 
     for path, pattern, rebuild in (
         (CMAKE, CMAKE_RE, lambda m: m.group(1) + version),
-        (PUBSPEC, PUBSPEC_RE, lambda m: m.group(1) + version + m.group(3)),
         (ISS, ISS_DEFAULT_RE, lambda m: m.group(1) + version + m.group(3)),
     ):
         text = _read(path)

@@ -1,18 +1,20 @@
-# remoteflash relay image: Go master + C++ forwarder.
+# remoteflash relay image: .NET master + C++ forwarder.
 #
 # One image carries both binaries; compose (or the command line) picks the
-# role. The Go master is static. The forwarder needs libuv and libsodium.
+# role. The master is a framework-dependent .NET 11 app with no native apphost,
+# built for the target architecture so the bundled SQLite native library
+# matches. The forwarder needs libuv and libsodium.
 #
 # Build context is the repository root:
 #   docker build -f relay/Dockerfile -t remoteflash-relay .
 
-FROM golang:1.23-bookworm AS gobuild
-WORKDIR /src/relay-go
-COPY relay-go/go.mod relay-go/go.sum ./
-RUN go mod download
-COPY relay-go/*.go ./
-COPY relay-go/admin.html ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/remoteflash_master .
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS masterbuild
+WORKDIR /src
+COPY relay-master/RemoteflashMaster.csproj relay-master/global.json ./
+RUN dotnet restore RemoteflashMaster.csproj
+COPY relay-master/admin.html relay-master/*.cs ./
+COPY relay-master/Properties ./Properties
+RUN dotnet publish RemoteflashMaster.csproj -c Release -o /out --no-restore -p:UseAppHost=false
 
 FROM debian:bookworm-slim AS cppbuild
 RUN apt-get update \
@@ -30,18 +32,23 @@ RUN cmake -B build \
       -DREMOTEFLASH_BUILD_HOST=OFF \
       -DREMOTEFLASH_BUILD_CLIENT=OFF \
       -DREMOTEFLASH_BUILD_TESTS=OFF \
-      -DREMOTEFLASH_BUILD_GO_MASTER=OFF \
+      -DREMOTEFLASH_BUILD_MASTER=OFF \
   && cmake --build build --target remoteflash_forwarder --parallel
 
-FROM debian:bookworm-slim
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 RUN apt-get update \
   && apt-get install -y --no-install-recommends libuv1 libsodium23 ca-certificates \
   && rm -rf /var/lib/apt/lists/*
-COPY --from=gobuild /out/remoteflash_master /usr/local/bin/remoteflash_master
+COPY --from=masterbuild /out /app
 COPY --from=cppbuild /src/build/bin/remoteflash_forwarder /usr/local/bin/remoteflash_forwarder
+# Framework-dependent publish has no native apphost; keep the usual command
+# name so compose files and the smoke test stay unchanged.
+RUN printf '#!/bin/sh\nexec dotnet /app/remoteflash_master.dll "$@"\n' \
+      > /usr/local/bin/remoteflash_master \
+  && chmod 0755 /usr/local/bin/remoteflash_master
 
-# Device id bindings and account data live here; mount a volume to keep them
-# across upgrades.
+# Device id bindings, account data and the SQLite database live here; mount a
+# volume to keep them across upgrades.
 WORKDIR /data
 VOLUME ["/data"]
 

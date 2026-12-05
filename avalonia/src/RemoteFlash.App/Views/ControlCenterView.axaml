@@ -1,0 +1,18 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RemoteFlash.App.ViewModels"
+             xmlns:views="using:RemoteFlash.App.Views"
+             x:Class="RemoteFlash.App.Views.ControlCenterView"
+             x:DataType="vm:MainViewModel">
+  <TabControl SelectedIndex="{Binding SelectedTabIndex}" Padding="0">
+    <TabItem Header="主页">
+      <views:HomeView />
+    </TabItem>
+    <TabItem Header="设备">
+      <views:DevicesView />
+    </TabItem>
+    <TabItem Header="设置">
+      <views:SettingsView />
+    </TabItem>
+  </TabControl>
+</UserControl>

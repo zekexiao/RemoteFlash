@@ -21,29 +21,41 @@ if(WIN32)
   target_link_libraries(remoteflash_relay_common PUBLIC ws2_32)
 endif()
 
-# The discovery/rendezvous daemon is Go (relay-go/). Build it into the same
-# output directory as the C++ forwarder so the existing scripts and packaging
-# keep working. Set REMOTEFLASH_BUILD_GO_MASTER=OFF for a C++-only forwarder
-# build (for example the C++ stage of the relay Docker image).
-option(REMOTEFLASH_BUILD_GO_MASTER "Build the Go master daemon" ON)
-if(REMOTEFLASH_BUILD_GO_MASTER)
-  find_program(GO_EXECUTABLE go)
-  if(NOT GO_EXECUTABLE)
-    message(FATAL_ERROR "Go is required to build remoteflash_master; install Go or set REMOTEFLASH_BUILD_GO_MASTER=OFF")
+# The discovery/rendezvous daemon is the .NET service in relay-master/. Publish
+# it into the same output directory as the C++ forwarder so the existing
+# scripts and packaging keep working. Set REMOTEFLASH_BUILD_MASTER=OFF for a
+# C++-only forwarder build (for example the C++ stage of the relay Docker
+# image).
+option(REMOTEFLASH_BUILD_MASTER "Build the .NET master daemon" ON)
+if(REMOTEFLASH_BUILD_MASTER)
+  find_program(DOTNET_EXECUTABLE dotnet HINTS "$ENV{DOTNET_ROOT}")
+  if(NOT DOTNET_EXECUTABLE)
+    message(FATAL_ERROR "The .NET 11 SDK is required to build remoteflash_master; install dotnet or set REMOTEFLASH_BUILD_MASTER=OFF")
   endif()
-  file(GLOB_RECURSE REMOTEFLASH_GO_MASTER_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_SOURCE_DIR}/relay-go/*.go
-    ${CMAKE_SOURCE_DIR}/relay-go/go.mod
-    ${CMAKE_SOURCE_DIR}/relay-go/admin.html
+  file(GLOB REMOTEFLASH_MASTER_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/relay-master/*.cs
+    ${CMAKE_SOURCE_DIR}/relay-master/Properties/*.cs
   )
-  add_custom_target(remoteflash_master ALL
-    COMMAND ${GO_EXECUTABLE} build -trimpath
-            -o ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/remoteflash_master${CMAKE_EXECUTABLE_SUFFIX} .
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/relay-go
-    DEPENDS ${REMOTEFLASH_GO_MASTER_SOURCES}
-    COMMENT "Building Go master (relay-go)"
+  list(APPEND REMOTEFLASH_MASTER_SOURCES
+    ${CMAKE_SOURCE_DIR}/relay-master/RemoteflashMaster.csproj
+    ${CMAKE_SOURCE_DIR}/relay-master/admin.html
+    ${CMAKE_SOURCE_DIR}/relay-master/global.json
+  )
+  set(REMOTEFLASH_MASTER_OUTPUT
+    ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/remoteflash_master${CMAKE_EXECUTABLE_SUFFIX})
+  add_custom_command(
+    OUTPUT ${REMOTEFLASH_MASTER_OUTPUT}
+    COMMAND ${CMAKE_COMMAND} -E env
+            DOTNET_CLI_TELEMETRY_OPTOUT=1
+            DOTNET_NOLOGO=1
+            ${DOTNET_EXECUTABLE} publish RemoteflashMaster.csproj -c Release
+            -o ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} --nologo
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/relay-master
+    DEPENDS ${REMOTEFLASH_MASTER_SOURCES}
+    COMMENT "Publishing .NET master (relay-master)"
     VERBATIM
   )
+  add_custom_target(remoteflash_master ALL DEPENDS ${REMOTEFLASH_MASTER_OUTPUT})
 endif()
 
 # remoteflash_forwarder: pure data plane - token-bound forwarding of opaque datagrams.

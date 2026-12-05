@@ -41,8 +41,11 @@ if(Python3_Interpreter_FOUND AND TARGET remoteflash_master AND TARGET remoteflas
   set_tests_properties(admin_e2e PROPERTIES RESOURCE_LOCK relay_ports_admin TIMEOUT 90)
 endif()
 
-if(GO_EXECUTABLE)
-  add_test(NAME relay_go_unit
-    COMMAND ${GO_EXECUTABLE} test ./...)
-  set_tests_properties(relay_go_unit PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/relay-go TIMEOUT 120)
+if(DOTNET_EXECUTABLE)
+  add_test(NAME relay_master_unit
+    COMMAND ${DOTNET_EXECUTABLE} test
+            tests/RemoteflashMaster.Tests/RemoteflashMaster.Tests.csproj
+            -c Release --nologo
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/relay-master)
+  set_tests_properties(relay_master_unit PROPERTIES TIMEOUT 180)
 endif()

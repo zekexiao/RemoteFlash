@@ -39,7 +39,7 @@ inline size_t writeAuthHeader(uint8_t* out, AuthMode mode, uint64_t timestamp, u
 inline void hmacSha256(uint8_t out[kAccessKeyMacSize], std::string_view key, const uint8_t* data, size_t size) {
     // HMAC keys have no length limit here: derive a fixed 32-byte key so a
     // passphrase longer than libsodium's 64-byte HMAC limit still works. The
-    // derivation is plain SHA-256 so the Go master can reproduce it with the
+    // derivation is plain SHA-256 so the master can reproduce it with its
     // standard library.
     static const int sodiumReady = sodium_init();
     (void)sodiumReady;

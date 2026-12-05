@@ -2,3 +2,8 @@ build/
 out/
 .git/
 *.user
+vcpkg_installed/
+relay-master/bin/
+relay-master/obj/
+relay-master/tests/
+__pycache__/

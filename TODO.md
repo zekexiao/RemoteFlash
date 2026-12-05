@@ -2,14 +2,25 @@
 
 开发约定见 [AGENTS.md](AGENTS.md)。线格式、序列号和授权语义以 `core/include/remoteflash/protocol.h`、`relay_protocol.h` 及固定字节测试为准，验收状态见本文件。
 
+## 客户端迁移（Avalonia）
+
+Qt 控制中心/会话窗口和 Flutter Android 客户端已删除，`avalonia/` 是唯一控制端。已从旧实现迁移：共享启动/停止、设备/最近连接、设置、临时/永久密码、后台日志、单实例、托盘、D3D11 视频、HID 输入、键盘钩子、剪贴板文本和统计。仍需补齐：
+
+- [ ] Windows 服务模式。控制中心通过命名管道把 start/stop/rotate/permanent 交给 `remoteflash_service.exe`，处理 `elevation-required` 的 UAC 提权和控制台会话切换；便携模式已可用。
+- [ ] 账号控制面客户端。登录、设备注册、证书/票据刷新、吊销后主动断连，以及账号设置页。
+- [ ] 中继探测和分享链接/二维码。
+- [ ] 远端光标形状、文件传输、全屏切换、IME/虚拟键盘、最近连接密码缓存。
+- [ ] Android 设备/设置/账号页、Keystore 密码缓存、后台降帧和软键盘。
+- [ ] 安装包和 Android CI 的首次真机/流水线验证。
+
 ## 实现缺口
 
 ### 中继访问控制与账号
 
 - [x] 自建中继访问密钥。master 的 `--access-key` 校验 `Register`/`LookupId` 的 HMAC，主机和控制端通过 `--relay-key` 发送；未配置时保持开放。master 持久化设备 ID 与主机身份公钥的绑定，换钥匙会返回 `IdMismatch`。
 - [x] relay token MAC。master 的 `--token-secret`（与 forwarder 的 `--master-secret` 相同）给配对 token 加 HMAC，forwarder 拒绝无 MAC 的 `Bind`，降低随机 token 刷表。
-- [x] 账号控制面 MVP。`relay-go/account.go` 随 master 提供注册/登录、设备注册码、设备证书、设备列表、共享和会话票据；`--account-dir` 同时启用账号管理和账号认证，也可用 `--account-pubkey` 或 `--account-pubkey-file` 只验证外部签发的票据。Windows 控制中心可登录和注册本机共享，Android 可登录并按设备 ID 申请票据。
-- [x] master 改为 Go。`relay-go/` 兼容 TFR3、UDP/TCP、访问密钥、账号证书/票据、token MAC 和状态文件；CMake 用 `go build` 输出到统一 bin 目录，Docker 镜像拆分 Go master 与 C++ forwarder 构建阶段。
+- [x] 账号控制面 MVP。`relay-master/AccountService.cs` 随 master 提供注册/登录、设备注册码、设备证书、设备列表、共享和会话票据；`--account-dir` 同时启用账号管理和账号认证，也可用 `--account-pubkey` 或 `--account-pubkey-file` 只验证外部签发的票据。Windows 控制中心可登录和注册本机共享，Android 可登录并按设备 ID 申请票据。
+- [x] master 改为 .NET。`relay-master/` 兼容 TFR3、UDP/TCP、访问密钥、账号证书/票据、token MAC 和状态文件；CMake 用 `dotnet publish` 输出到统一 bin 目录，Docker 镜像拆分 .NET master 与 C++ forwarder 构建阶段。原 Go 服务已移除。
 - [x] master 管理控制台。`--admin-addr`/`--admin-key` 提供内嵌页面，显示主机/转发服务/配对和 ID 绑定，支持解除绑定；账号页直接调用内置账号控制面的 `/v1/admin/*`，可改套餐、停用账号和删除设备。
 - [x] 控制台审计和失败登录告警。master 记录登录成功/失败、登录封禁、注册和管理员操作，控制台「审计」页读取 `/api/audit`，关键事件写入进程日志；登录失败按邮箱和来源地址在 master 内限速，封禁返回 `429` 和 `Retry-After`。
 - [ ] 控制台指标和实时刷新。在线主机数已有，仍缺少账号/设备增长、带宽和失败登录趋势指标，以及 WebSocket 实时推送；审计和状态目前仍是 5 秒轮询。
@@ -17,7 +28,7 @@
 - [x] 长会话票据刷新与主动断连（控制端侧）。Windows 控制中心按票据 `expires_at` 每 15 秒至 5 分钟重写票据文件，会话进程启动时及每 10 秒重读并在 Lookup 前使用；Android 定时通过 `rf_set_account_ticket` 更新原生会话，并把最近一张票据用 Keystore 加密缓存，账号服务器暂时不可达时冷启动仍可使用未过期的票据。账号停用、设备删除/撤销或登录失效（401/403/404）时两端主动结束会话，网络错误只稍后重试，退出登录会调用 `/v1/logout` 使 token 失效。中继数据面不经 master，恶意改造的客户端仍可维持已建立的 P2P 流；master 继续拦截新的注册和 Lookup。
 - [ ] 服务模式下的账号注册。便携模式会把 `account.cert`/`account.id` 写入用户状态目录；服务模式的 `C:\\ProgramData\\remoteflash` 需要由提权助手完成注册和证书写入。
 - [ ] 订阅计费与配额。当前只有 free/pro 两档内存权益，尚未接支付 webhook、设备数/并发的服务端计量和 forwarder 按租户限速。
-- [ ] 多实例账号存储。账号、设备 ID 绑定和管理审计已经迁到单文件 SQLite（`relay-go/store.go`，首次启动导入旧的 `account.json` 和文本状态文件）；master 仍是单写者，多实例部署需要共享数据库或选主。
+- [ ] 多实例账号存储。账号、设备 ID 绑定和管理审计已经迁到单文件 SQLite（`relay-master/Store.cs`，首次启动导入旧的 `account.json` 和文本状态文件）；master 仍是单写者，多实例部署需要共享数据库或选主。
 
 ### 连接与输入
 
@@ -45,6 +56,19 @@
 
 - [x] 让 `readNack` 在长度畸形时置 `fail()`，与其它解析函数一致；`fragCount` 与位图长度必须精确匹配，调用方改为检查 `r.ok()`。
 - [x] 限制 `ReliableRx` 未完成消息的预分配。未完成 incoming 数量上限为 16（发送端最多 8 个在途），达到上限的新 id 被拒绝并等待 sweep 回收，半成品消息占用的内存封顶约 1 MiB。
+
+### Avalonia 客户端
+
+- [x] 统一控制端。Qt/Flutter 已删除；`avalonia/` 是唯一的 Windows/Android 控制端，共享 UI 和 `rf_*` C ABI。
+- [x] Windows D3D11 呈现。独立设备/交换链、NV12 纹理数组切片 SRV、软件 4:2:0/4:4:4 平面回退，绑定 Avalonia `NativeControlHost` 子窗口；缩放时重建交换链。
+- [x] 控制中心与共享。设备/最近连接、设置、临时/永久密码、后台日志、异常退出退避重启、主机关闭时随控制中心退出；单实例和托盘。
+- [x] 会话功能。HID 输入、低级键盘钩子、手动+自动剪贴板同步、文件上传、全屏、主机指纹确认、每秒统计。
+- [x] 本机环回验证。共享 + 自动连接、D3D11VA 解码、NV12 呈现、输入到达主机、1440p/144 Hz 压测（客户端最高 143 fps）。
+- [ ] Windows 服务模式。控制中心通过命名管道交给 `remoteflash_service.exe` 启动 SYSTEM 主机、UAC 提权和锁屏/UAC 会话；便携模式已可用。
+- [ ] 账号控制面客户端。登录、设备注册、证书/票据刷新、吊销后主动断连和设置页。
+- [ ] 远端光标形状、IME/虚拟键盘、密码缓存、分享链接/二维码。
+- [ ] 窗口级输入验收。当前自动化进程无法向该桌面投递 Win32 输入；需在交互桌面核对 Avalonia 指针/键盘事件、`HTTRANSPARENT` 子窗口路由、失焦 `ReleaseAll` 和 144 Hz 呈现节奏。
+- [ ] Android 真机接线。把 `libremoteflash_ffi.so` 打进 Avalonia APK，核对 `SurfaceView` 与 Avalonia 渲染层的层级、触摸穿透、按视频宽高比约束 SurfaceView、软键盘/IME 文字输入、Keystore 密码缓存、后台降帧和网络变化回调。
 
 ### Windows 服务与共享
 

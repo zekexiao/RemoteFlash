@@ -1,5 +1,6 @@
 # Builds a RemoteFlash installer with Inno Setup.
-# Expects build/win-release/bin to be already built (windeployqt has run).
+# Expects build/win-release/bin to be already built (CMake binaries plus the
+# published Avalonia client).
 # Usage: powershell -File packaging/windows/build_installer.ps1 [-Hash abc1234] [-Version 0.1.0] [-Channel alpha|release]
 # Prints the installer path on success so CI can attach it as an artifact.
 param(

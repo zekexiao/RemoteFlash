@@ -24,8 +24,6 @@ jobs:
   android-apk:
     runs-on: ubuntu-latest
     env:
-      FLUTTER_VERSION: 3.47.5
-      # Flutter 3.47.5's default Android toolchain (compileSdk 36).
       ANDROID_NDK_VERSION: 28.2.13676358
       VERSION: ${{ inputs.version }}
     steps:
@@ -37,12 +35,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
+          dotnet-version: '10.0.x'
 
       - name: Install Android SDK components
         shell: bash
@@ -54,7 +50,6 @@ jobs:
             exit 1
           fi
           echo "ANDROID_HOME=$android_home" >> "$GITHUB_ENV"
-
           sdkmanager="$android_home/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$sdkmanager" ]; then
             sdkmanager=$(command -v sdkmanager || true)
@@ -63,9 +58,11 @@ jobs:
             echo "sdkmanager not found" >&2
             exit 1
           fi
-
           yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
           "$sdkmanager" "platforms;android-36" "ndk;${ANDROID_NDK_VERSION}"
+
+      - name: Install .NET Android workload
+        run: dotnet workload install android
 
       - name: Cache Android vcpkg dependencies
         uses: actions/cache@v4
@@ -93,7 +90,6 @@ jobs:
             echo "vcpkg.json is missing builtin-baseline" >&2
             exit 1
           fi
-
           vcpkg_root="$RUNNER_TEMP/vcpkg"
           mkdir -p "$vcpkg_root"
           git -C "$vcpkg_root" init -q
@@ -109,49 +105,37 @@ jobs:
           set -euo pipefail
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}"
           test -f "$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
-
-          # Run from the vcpkg checkout so the repository manifest does not put
-          # vcpkg into manifest mode; the Android APK only needs these two libs.
           cd "$VCPKG_CI_ROOT"
           ./vcpkg install libsodium libuv \
             --triplet arm64-android \
             --x-install-root="$GITHUB_WORKSPACE/mobile/vcpkg_installed" \
             --clean-after-build
 
-      - name: Configure Flutter Android paths
+      - name: Build libremoteflash_ffi.so
         shell: bash
-        working-directory: mobile/flutter_app/android
         run: |
           set -euo pipefail
-          flutter_root=$(flutter --version --machine | jq -r '.flutterRoot')
-          printf 'flutter.sdk=%s\nsdk.dir=%s\n' "$flutter_root" "$ANDROID_HOME" > local.properties
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}"
+          cmake -S avalonia/native/android -B build/android-native \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/android-native -j
+          mkdir -p avalonia/src/RemoteFlash.Android/lib/arm64-v8a
+          cp build/android-native/libremoteflash_ffi.so avalonia/src/RemoteFlash.Android/lib/arm64-v8a/
 
-      - name: Flutter dependencies
+      - name: Publish Avalonia APK
         shell: bash
-        working-directory: mobile/flutter_app
-        run: flutter pub get
-
-      - name: Flutter tests
-        shell: bash
-        working-directory: mobile/flutter_app
-        run: flutter test
-
-      - name: Build release APK
-        shell: bash
-        working-directory: mobile/flutter_app
         run: |
           set -euo pipefail
-          args=(--release --target-platform android-arm64)
-          if [ -n "$VERSION" ]; then
-            # Keep artifact versionName equal to the tag; versionCode must stay
-            # monotonic for upgrades, and the run number only ever grows.
-            args+=(--build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER")
-          fi
-          flutter build apk "${args[@]}"
+          dotnet publish avalonia/src/RemoteFlash.Android/RemoteFlash.Android.csproj \
+            -c Release -f net10.0-android36.0 \
+            -p:AndroidPackageFormat=apk \
+            -p:AndroidSupportedAbis=arm64-v8a \
+            -o build/android-apk
 
       - name: Package APK
         shell: bash
-        working-directory: mobile/flutter_app
         run: |
           set -euo pipefail
           hash=$(git rev-parse --short HEAD)
@@ -162,8 +146,12 @@ jobs:
             out="remoteflash-alpha-${hash}.apk"
             artifact="remoteflash-alpha-android"
           fi
-          apk="build/app/outputs/flutter-apk/app-release.apk"
-          test -f "$apk"
+          apk=$(find build/android-apk -name '*.apk' -type f | head -n 1)
+          if [ -z "$apk" ] || [ ! -f "$apk" ]; then
+            echo "APK was not produced" >&2
+            find build/android-apk -maxdepth 2 -type f >&2 || true
+            exit 1
+          fi
           cp "$apk" "$out"
           sha256sum "$out" > "$out.sha256"
           echo "APK=$PWD/$out" >> "$GITHUB_ENV"
@@ -174,8 +162,8 @@ jobs:
         with:
           name: ${{ env.ARTIFACT }}
           path: |
-            mobile/flutter_app/remoteflash-*.apk
-            mobile/flutter_app/remoteflash-*.apk.sha256
+            remoteflash-*.apk
+            remoteflash-*.apk.sha256
           retention-days: 30
 
       # Only main-branch builds replace the rolling alpha prerelease, which is

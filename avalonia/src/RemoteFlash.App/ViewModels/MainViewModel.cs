@@ -1,0 +1,836 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using RemoteFlash.App.Services;
+using RemoteFlash.Native;
+
+namespace RemoteFlash.App.ViewModels;
+
+// One shared control center and one active client session. The control center
+// owns the host process, persisted settings/devices and the connect form; a
+// successful connect switches the window to the session page without stopping
+// a running share.
+public partial class MainViewModel : ObservableObject, IDisposable
+{
+    public static MainViewModel? Current { get; private set; }
+
+    private readonly DispatcherTimer _stateTimer;
+    private readonly DispatcherTimer _statsTimer;
+    private readonly List<string> _logLines = [];
+    private readonly object _logLock = new();
+    private DateTime _deadline = DateTime.MaxValue;
+    private bool _connected;
+    private bool _closing;
+    private string? _autoAcceptedFingerprint;
+    private bool _inputSelfTestStarted;
+    private ConnectionProfile? _activeProfile;
+
+    public SessionController Session { get; } = new();
+    public HostManager Hosting { get; } = new();
+    public ControlSettings Settings { get; }
+    public ObservableCollection<ManagedDevice> Devices { get; } = [];
+    public ObservableCollection<RecentConnection> Recents { get; } = [];
+
+    public IReadOnlyList<string> CodecOptions { get; } = ["hevc", "h264"];
+    public IReadOnlyList<string> ChromaOptions { get; } = ["420", "444", "gray"];
+    public bool CanShareHost => OperatingSystem.IsWindows();
+    public bool CanSendFile => OperatingSystem.IsWindows();
+
+    // Test-only: accept the first-contact fingerprint without a human.
+    public bool AutoAcceptFingerprint { get; private set; }
+
+    // Desktop decoders handle H.264, HEVC and 4:4:4. Android overrides this with
+    // the MediaCodec capability mask before connecting.
+    public int CodecCaps { get; set; } = 7;
+
+    [ObservableProperty] private string _host = "127.0.0.1";
+    [ObservableProperty] private string _portText = "47800";
+    [ObservableProperty] private string _password = "";
+    [ObservableProperty] private string _relay = "";
+    [ObservableProperty] private string _relayKey = "";
+    [ObservableProperty] private string _deviceId = "";
+    [ObservableProperty] private bool _forceRelay;
+    [ObservableProperty] private bool _inSession;
+    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private string _status = "未连接";
+    [ObservableProperty] private string _error = "";
+    [ObservableProperty] private string _statsText = "";
+    [ObservableProperty] private string _fileProgressText = "";
+    [ObservableProperty] private string _targetText = "";
+    [ObservableProperty] private bool _promptVisible;
+    [ObservableProperty] private string _promptTarget = "";
+    [ObservableProperty] private string _promptFingerprint = "";
+    [ObservableProperty] private int _selectedTabIndex;
+
+    // Host/share state.
+    [ObservableProperty] private bool _shareRunning;
+    [ObservableProperty] private string _sharePassword = "";
+    [ObservableProperty] private string _hostDeviceId = "";
+    [ObservableProperty] private string _hostFingerprint = "";
+    [ObservableProperty] private string _hostStatus = "";
+    [ObservableProperty] private string _hostLog = "";
+    [ObservableProperty] private string _shareError = "";
+    [ObservableProperty] private int _relayState;
+    [ObservableProperty] private string _localAddresses = "";
+
+    // Host configuration.
+    [ObservableProperty] private string _hostPortText = "47800";
+    [ObservableProperty] private string _hostFpsText = "144";
+    [ObservableProperty] private string _hostBitrateText = "30";
+    [ObservableProperty] private string _hostCodec = "hevc";
+    [ObservableProperty] private string _hostChroma = "420";
+    [ObservableProperty] private string _hostMonitorText = "0";
+    [ObservableProperty] private bool _hostAdaptive = true;
+    [ObservableProperty] private string _hostRelay = "";
+    [ObservableProperty] private string _hostRelayKey = "";
+    [ObservableProperty] private bool _hostForceRelay;
+    [ObservableProperty] private bool _tempPasswordDaily;
+    [ObservableProperty] private string _permanentPassword = "";
+
+    // Device editor.
+    [ObservableProperty] private string _newDeviceId = "";
+    [ObservableProperty] private string _newDeviceName = "";
+    [ObservableProperty] private string _newDeviceGroup = "";
+
+    public string ShareAddress =>
+        string.IsNullOrEmpty(LocalAddresses) ? "本机地址未知" : LocalAddresses;
+
+    public MainViewModel()
+    {
+        Current = this;
+        Settings = ControlSettings.Load();
+        foreach (var device in Settings.Devices)
+            Devices.Add(device);
+        foreach (var recent in Settings.Recents)
+            Recents.Add(recent);
+        LoadSettingsIntoFields();
+        LocalAddresses = GetLocalAddresses();
+
+        HostStatus = Hosting.Available ? "后台未运行" : "未找到 remoteflash_host.exe（请与界面一起发布）";
+        Hosting.HostEvent += OnHostEvent;
+        Hosting.LogReceived += OnHostLog;
+        Hosting.RunningChanged += running => Dispatcher.UIThread.Post(() =>
+        {
+            ShareRunning = running;
+            if (!running)
+            {
+                SharePassword = "";
+                RelayState = 0;
+            }
+        });
+
+        _stateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _stateTimer.Tick += (_, _) => PollState();
+        _statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _statsTimer.Tick += (_, _) => PollStats();
+    }
+
+    private void LoadSettingsIntoFields()
+    {
+        HostPortText = Settings.HostPort.ToString(CultureInfo.InvariantCulture);
+        HostFpsText = Settings.Fps.ToString(CultureInfo.InvariantCulture);
+        HostBitrateText = Settings.BitrateMbps.ToString(CultureInfo.InvariantCulture);
+        HostCodec = CodecOptions.Contains(Settings.Codec) ? Settings.Codec : "hevc";
+        HostChroma = ChromaOptions.Contains(Settings.Chroma) ? Settings.Chroma : "420";
+        HostMonitorText = Settings.Monitor.ToString(CultureInfo.InvariantCulture);
+        HostAdaptive = Settings.Adaptive;
+        HostRelay = Settings.Relay;
+        HostForceRelay = Settings.ForceRelay;
+        TempPasswordDaily = Settings.TempPasswordMode == 1;
+        Host = Settings.ConnectHost;
+        PortText = Settings.ConnectPort;
+        DeviceId = Settings.ConnectDeviceId;
+    }
+
+    private void SaveSettings()
+    {
+        if (int.TryParse(HostPortText, out var port))
+            Settings.HostPort = port;
+        if (int.TryParse(HostFpsText, out var fps))
+            Settings.Fps = fps;
+        if (int.TryParse(HostBitrateText, out var bitrate))
+            Settings.BitrateMbps = bitrate;
+        if (int.TryParse(HostMonitorText, out var monitor))
+            Settings.Monitor = monitor;
+        Settings.Codec = HostCodec;
+        Settings.Chroma = HostChroma;
+        Settings.Adaptive = HostAdaptive;
+        Settings.Relay = HostRelay;
+        Settings.ForceRelay = HostForceRelay;
+        Settings.TempPasswordMode = TempPasswordDaily ? 1 : 0;
+        Settings.ConnectHost = Host;
+        Settings.ConnectPort = PortText;
+        Settings.ConnectDeviceId = DeviceId;
+        Settings.Devices = Devices.ToList();
+        Settings.Recents = Recents.ToList();
+        Settings.Save();
+    }
+
+    // ------------------------------------------------------------------
+    // Share control
+    // ------------------------------------------------------------------
+
+    [RelayCommand]
+    private async Task StartShareAsync()
+    {
+        ShareError = "";
+        if (!TryBuildHostConfig(out var config, out var error))
+        {
+            ShareError = error;
+            return;
+        }
+        SaveSettings();
+        ShareRunning = true;
+        HostStatus = "正在启动后台...";
+        var ok = await Task.Run(() => Hosting.Start(config, PermanentPassword));
+        if (!ok)
+        {
+            ShareRunning = false;
+            ShareError = Hosting.LastError ?? "后台启动失败";
+            HostStatus = "后台启动失败";
+        }
+    }
+
+    [RelayCommand]
+    private async Task StopShareAsync()
+    {
+        await Task.Run(Hosting.Stop);
+        ShareRunning = false;
+        SharePassword = "";
+        ShareError = "";
+        RelayState = 0;
+        HostStatus = "后台未运行";
+    }
+
+    [RelayCommand]
+    private void RotatePassword()
+    {
+        Hosting.RotatePassword();
+        HostStatus = "正在轮换临时密码...";
+    }
+
+    [RelayCommand]
+    private void ApplyPermanentPassword()
+    {
+        if (PermanentPassword.Length is > 0 and (< 4 or > 32))
+        {
+            ShareError = "永久密码需为 4–32 个字符";
+            return;
+        }
+        ShareError = "";
+        Hosting.SetPermanentPassword(PermanentPassword);
+        HostStatus = PermanentPassword.Length == 0 ? "已清除永久密码" : "永久密码已更新";
+    }
+
+    [RelayCommand]
+    private async Task ApplyHostSettingsAsync()
+    {
+        ShareError = "";
+        if (!TryBuildHostConfig(out var config, out var error))
+        {
+            ShareError = error;
+            return;
+        }
+        SaveSettings();
+        if (ShareRunning)
+        {
+            HostStatus = "设置已变更，正在重启后台...";
+            var ok = await Task.Run(() => Hosting.Start(config, PermanentPassword));
+            if (!ok)
+            {
+                ShareError = Hosting.LastError ?? "后台启动失败";
+                ShareRunning = false;
+            }
+        }
+        else
+        {
+            HostStatus = "设置已保存";
+        }
+        if (ShareRunning)
+            Hosting.SetTempPasswordMode(TempPasswordDaily ? 1 : 0);
+    }
+
+    private bool TryBuildHostConfig(out HostConfig config, out string error)
+    {
+        config = null!;
+        error = "";
+        if (!int.TryParse(HostPortText, out var port) || port is < 1 or > 65535)
+        {
+            error = "主机端口必须在 1–65535 之间";
+            return false;
+        }
+        if (!int.TryParse(HostFpsText, out var fps) || fps is < 1 or > 1000)
+        {
+            error = "帧率必须在 1–1000 之间";
+            return false;
+        }
+        if (!int.TryParse(HostBitrateText, out var bitrate) || bitrate < 1)
+        {
+            error = "码率必须大于 0 Mbps";
+            return false;
+        }
+        if (!int.TryParse(HostMonitorText, out var monitor) || monitor < 0)
+        {
+            error = "显示器序号无效";
+            return false;
+        }
+        if (!CodecOptions.Contains(HostCodec))
+        {
+            error = "编码器无效";
+            return false;
+        }
+        if (!ChromaOptions.Contains(HostChroma))
+        {
+            error = "色彩模式无效";
+            return false;
+        }
+        if (PermanentPassword.Length is > 0 and (< 4 or > 32))
+        {
+            error = "永久密码需为 4–32 个字符";
+            return false;
+        }
+        if (HostForceRelay && string.IsNullOrWhiteSpace(HostRelay))
+        {
+            error = "强制中继需要填写中继地址";
+            return false;
+        }
+        if (!string.IsNullOrWhiteSpace(HostRelayKey) && string.IsNullOrWhiteSpace(HostRelay))
+        {
+            error = "填写中继密钥时还需要中继地址";
+            return false;
+        }
+        config = new HostConfig(port, fps, bitrate, HostCodec, HostChroma, monitor, HostAdaptive, HostRelay.Trim(),
+                                HostRelayKey, HostForceRelay, TempPasswordDaily ? 1 : 0);
+        return true;
+    }
+
+    private void OnHostEvent(string name, string value)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            switch (name)
+            {
+            case "password":
+                SharePassword = value;
+                break;
+            case "device-id":
+                HostDeviceId = value;
+                break;
+            case "host-fingerprint":
+                HostFingerprint = value;
+                break;
+            case "relay":
+                switch (value)
+                {
+                case "registering":
+                    RelayState = 1;
+                    HostStatus = "正在注册到中继...";
+                    break;
+                case "registered":
+                    RelayState = 2;
+                    HostStatus = "已注册到中继";
+                    break;
+                case "unauthorized":
+                    HostStatus = "中继拒绝了凭据：检查中继密钥或账号登录";
+                    break;
+                case "id-mismatch":
+                    HostStatus = "设备 ID 已绑定到其他主机身份";
+                    break;
+                }
+                break;
+            case "state":
+                HostStatus = value switch
+                {
+                    "capturing" => "正在初始化采集",
+                    "listening" => "等待客户端连接",
+                    "connected" => "客户端已连接",
+                    "streaming" => "正在推流",
+                    _ => HostStatus,
+                };
+                break;
+            case "service":
+                HandleServiceEvent(value);
+                break;
+            }
+        });
+    }
+
+    private void HandleServiceEvent(string value)
+    {
+        if (value == "starting")
+        {
+            ShareRunning = true;
+            ShareError = "";
+            HostStatus = "正在启动后台...";
+        }
+        else if (value == "running")
+        {
+            ShareRunning = true;
+            ShareError = "";
+            HostStatus = "后台已启动";
+        }
+        else if (value == "stopped")
+        {
+            ShareRunning = false;
+            SharePassword = "";
+            RelayState = 0;
+            HostStatus = "后台未运行";
+        }
+        else if (value.StartsWith("exited ", StringComparison.Ordinal))
+        {
+            ShareRunning = false;
+            SharePassword = "";
+            RelayState = 0;
+            ShareError = "后台异常退出，将自动重启";
+            HostStatus = "后台异常退出，将自动重启";
+        }
+        else if (value.StartsWith("failed ", StringComparison.Ordinal))
+        {
+            ShareRunning = false;
+            ShareError = value[7..];
+            HostStatus = "后台启动失败";
+        }
+        else if (value.StartsWith("error ", StringComparison.Ordinal))
+        {
+            ShareError = value[6..];
+        }
+    }
+
+    private void OnHostLog(string line)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            lock (_logLock)
+            {
+                _logLines.Add(line);
+                while (_logLines.Count > 400)
+                    _logLines.RemoveAt(0);
+                HostLog = string.Join('\n', _logLines);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Devices and recent connections
+    // ------------------------------------------------------------------
+
+    [RelayCommand]
+    private void AddDevice()
+    {
+        var id = NewDeviceId.Trim();
+        if (id.Length != 9 || !id.All(char.IsAsciiDigit))
+        {
+            ShareError = "设备 ID 必须是 9 位数字";
+            SelectedTabIndex = 1;
+            return;
+        }
+        var existing = Devices.FirstOrDefault(d => d.Id == id);
+        if (existing is null)
+        {
+            Devices.Add(new ManagedDevice { Id = id, Name = NewDeviceName.Trim(), Group = NewDeviceGroup.Trim() });
+        }
+        else
+        {
+            existing.Name = NewDeviceName.Trim();
+            existing.Group = NewDeviceGroup.Trim();
+        }
+        NewDeviceId = "";
+        NewDeviceName = "";
+        NewDeviceGroup = "";
+        ShareError = "";
+        SaveSettings();
+    }
+
+    [RelayCommand]
+    private void DeleteDevice(ManagedDevice? device)
+    {
+        if (device is null)
+            return;
+        Devices.Remove(device);
+        SaveSettings();
+    }
+
+    [RelayCommand]
+    private void ConnectDevice(ManagedDevice? device)
+    {
+        if (device is null)
+            return;
+        DeviceId = device.Id;
+        Host = "";
+        Password = "";
+        SelectedTabIndex = 0;
+        Status = "输入访问密码后点击连接";
+    }
+
+    [RelayCommand]
+    private void ConnectRecent(RecentConnection? recent)
+    {
+        if (recent is null)
+            return;
+        Host = recent.Host;
+        PortText = recent.Port.ToString(CultureInfo.InvariantCulture);
+        DeviceId = recent.DeviceId;
+        Password = "";
+        SelectedTabIndex = 0;
+        Status = "输入访问密码后点击连接";
+    }
+
+    [RelayCommand]
+    private void ClearRecents()
+    {
+        Recents.Clear();
+        SaveSettings();
+    }
+
+    private void RecordRecent(ConnectionProfile profile)
+    {
+        var target = !string.IsNullOrEmpty(profile.DeviceId) ? profile.DeviceId : $"{profile.Host}:{profile.Port}";
+        var existing = Recents.FirstOrDefault(r => string.Equals(r.Target, target, StringComparison.Ordinal));
+        if (existing is not null)
+            Recents.Remove(existing);
+        Recents.Insert(0, new RecentConnection
+        {
+            Target = target,
+            Host = profile.Host,
+            Port = profile.Port,
+            DeviceId = profile.DeviceId,
+            LastSeen = DateTime.Now,
+        });
+        while (Recents.Count > 20)
+            Recents.RemoveAt(Recents.Count - 1);
+        SaveSettings();
+    }
+
+    // ------------------------------------------------------------------
+    // Client session
+    // ------------------------------------------------------------------
+
+    [RelayCommand]
+    private async Task ConnectAsync()
+    {
+        if (IsBusy || InSession)
+            return;
+        Error = "";
+        var host = Host.Trim();
+        var id = DeviceId.Trim();
+        if (host.Length == 0 && id.Length == 0)
+        {
+            Error = "请输入主机地址或设备 ID";
+            return;
+        }
+        if (!int.TryParse(PortText, out var port) || port is < 1 or > 65535)
+        {
+            Error = "端口必须在 1–65535 之间";
+            return;
+        }
+        if (Password.Length is < 4 or > 32)
+        {
+            Error = "密码需为 4–32 个字符";
+            return;
+        }
+
+        IsBusy = true;
+        Status = "正在启动...";
+        var profile = new ConnectionProfile
+        {
+            Host = host,
+            Port = port,
+            Password = Password,
+            Relay = Relay.Trim(),
+            RelayKey = RelayKey.Trim(),
+            DeviceId = id,
+            ForceRelay = ForceRelay,
+            CodecCaps = CodecCaps,
+        };
+        _activeProfile = profile;
+        SaveSettings();
+
+        var started = await Session.StartAsync(profile);
+        IsBusy = false;
+        if (!started)
+        {
+            Error = "无法启动会话（网络套接字创建失败）";
+            Status = "未连接";
+            return;
+        }
+
+        InSession = true;
+        _connected = false;
+        _closing = false;
+        _autoAcceptedFingerprint = null;
+        TargetText = id.Length > 0 ? $"设备 {id}" : $"{host}:{port}";
+        Status = "正在握手...";
+        _deadline = DateTime.UtcNow.AddSeconds(25);
+        Session.SetConfig(0, 0);
+        _stateTimer.Start();
+        _statsTimer.Start();
+    }
+
+    [RelayCommand]
+    private Task DisconnectAsync() => CloseSessionAsync(false);
+
+    [RelayCommand]
+    private void AcceptFingerprint()
+    {
+        Session.RespondHostKey(true);
+        PromptVisible = false;
+        Status = "正在验证主机指纹...";
+        _deadline = DateTime.UtcNow.AddSeconds(25);
+    }
+
+    [RelayCommand]
+    private void RejectFingerprint()
+    {
+        Session.RespondHostKey(false);
+        PromptVisible = false;
+    }
+
+    [RelayCommand]
+    private void ReleaseKeys() => Session.ReleaseAll();
+
+    [RelayCommand]
+    private void RequestKeyFrame() => Session.RequestKeyFrame();
+
+    public void NotifyNetworkChanged() => Session.NotifyNetworkChanged();
+
+    public void SetBackground(bool background)
+    {
+        if (!InSession)
+            return;
+        if (background)
+        {
+            Session.ReleaseAll();
+            Session.SetConfig(1, 5);
+        }
+        else
+        {
+            Session.SetConfig(0, 0);
+            Session.RequestKeyFrame();
+        }
+    }
+
+    private void PollState()
+    {
+        if (!InSession || _closing)
+            return;
+
+        var prompt = Session.ReadHostKeyPrompt();
+        if (prompt is not null)
+        {
+            if (AutoAcceptFingerprint)
+            {
+                if (_autoAcceptedFingerprint != prompt.Fingerprint)
+                {
+                    _autoAcceptedFingerprint = prompt.Fingerprint;
+                    AcceptFingerprint();
+                }
+                else
+                {
+                    _deadline = DateTime.UtcNow.AddSeconds(25);
+                }
+                return;
+            }
+            if (PromptTarget != prompt.Target || PromptFingerprint != prompt.Fingerprint)
+            {
+                PromptTarget = prompt.Target;
+                PromptFingerprint = prompt.Fingerprint;
+                PromptVisible = true;
+            }
+            _deadline = DateTime.UtcNow.AddSeconds(25);
+            return;
+        }
+        PromptVisible = false;
+
+        if (Session.Connected)
+        {
+            if (!_connected)
+            {
+                _connected = true;
+                Status = "已连接";
+                Error = "";
+                if (_activeProfile is { } profile)
+                    RecordRecent(profile);
+                if (Environment.GetEnvironmentVariable("REMOTEFLASH_AUTOTEST_INPUT") == "1" &&
+                    !_inputSelfTestStarted)
+                {
+                    _inputSelfTestStarted = true;
+                    _ = RunInputSelfTestAsync();
+                }
+            }
+            return;
+        }
+
+        var reason = Session.FailReason;
+        if (reason != 0)
+        {
+            Error = SessionFailText.Describe(reason);
+            _ = CloseSessionAsync(true);
+            return;
+        }
+
+        if (DateTime.UtcNow > _deadline)
+        {
+            Error = "连接超时：主机无响应";
+            _ = CloseSessionAsync(true);
+        }
+    }
+
+    private void PollStats()
+    {
+        if (!InSession || !Session.Refresh())
+            return;
+        var s = Session.Stats;
+        var rtt = s.RttMs < 0 ? "-" : s.RttMs.ToString("F1", CultureInfo.InvariantCulture);
+        var lossPercent = (s.PathLossPermille / 10.0).ToString("F1", CultureInfo.InvariantCulture);
+        if (Environment.GetEnvironmentVariable("REMOTEFLASH_STATS_STDOUT") == "1")
+        {
+            Console.WriteLine(
+                $"stats decoded={s.DecodedFps} rendered={s.RenderedFps} " +
+                $"mbps={s.MegabitsPerSecond.ToString("F1", CultureInfo.InvariantCulture)} " +
+                $"rtt={rtt} quality={s.QualityScore} lost={s.PacketsLost} nacks={s.NacksSent}");
+        }
+        StatsText =
+            $"{s.DecodedFps} fps · {s.MegabitsPerSecond.ToString("F1", CultureInfo.InvariantCulture)} Mbps · " +
+            $"decode {s.DecodeMs.ToString("F1", CultureInfo.InvariantCulture)} ms\n" +
+            $"rtt {rtt} ms · {s.PathName} · quality {s.QualityScore}/1000 · loss {lossPercent}%\n" +
+            $"lost {s.PacketsLost} packets · nacks {s.NacksSent} · backlog drops {s.BacklogDrops}";
+
+        if (Session.TryGetFileProgress(out var done, out var total, out var queued))
+        {
+            var name = Session.CurrentFileName();
+            if (name is not null)
+            {
+                var percent = total > 0 ? done * 100.0 / total : 0;
+                FileProgressText =
+                    $"文件 {name} · {done / 1024.0 / 1024.0:F1}/{total / 1024.0 / 1024.0:F1} MiB " +
+                    $"({percent:F0}%)" + (queued > 0 ? $" · 队列 {queued}" : "");
+            }
+            else
+            {
+                FileProgressText = "";
+            }
+        }
+    }
+
+    private async Task CloseSessionAsync(bool keepError)
+    {
+        if (_closing)
+            return;
+        _closing = true;
+        _stateTimer.Stop();
+        _statsTimer.Stop();
+        InSession = false;
+        IsBusy = false;
+        PromptVisible = false;
+        _connected = false;
+        StatsText = "";
+        Session.SetKeyboardCapture(false);
+        Session.ReleaseAll();
+        await Session.StopAsync();
+        Status = keepError ? "已断开" : "未连接";
+        if (!keepError)
+            Error = "";
+        _closing = false;
+    }
+
+    public string? TakeRemoteClipboard() => Session.FetchClipboard();
+
+    public int SendClipboard(string text) => Session.PostClipboard(text);
+
+    public void ReportStatus(string message) => Status = message;
+
+    // Automation/CI hook: the desktop head can prefill and connect without
+    // driving the UI. Unset variables keep the interactive defaults.
+    public bool ApplyEnvironment()
+    {
+        var permanent = Environment.GetEnvironmentVariable("REMOTEFLASH_PERMANENT_PASSWORD");
+        if (!string.IsNullOrEmpty(permanent))
+            PermanentPassword = permanent;
+        var host = Environment.GetEnvironmentVariable("REMOTEFLASH_HOST");
+        var port = Environment.GetEnvironmentVariable("REMOTEFLASH_PORT");
+        var password = Environment.GetEnvironmentVariable("REMOTEFLASH_PASSWORD");
+        var id = Environment.GetEnvironmentVariable("REMOTEFLASH_DEVICE_ID");
+        var relay = Environment.GetEnvironmentVariable("REMOTEFLASH_RELAY");
+        if (string.IsNullOrEmpty(host) && string.IsNullOrEmpty(id))
+            return false;
+        if (!string.IsNullOrEmpty(host))
+            Host = host;
+        if (!string.IsNullOrEmpty(port) && int.TryParse(port, out _))
+            PortText = port;
+        if (!string.IsNullOrEmpty(password))
+            Password = password;
+        if (!string.IsNullOrEmpty(id))
+            DeviceId = id;
+        if (!string.IsNullOrEmpty(relay))
+            Relay = relay;
+        AutoAcceptFingerprint = Environment.GetEnvironmentVariable("REMOTEFLASH_ACCEPT_FINGERPRINT") == "1";
+        return !string.IsNullOrEmpty(password);
+    }
+
+    private async Task RunInputSelfTestAsync()
+    {
+        Console.WriteLine("rf: input self-test start");
+        await Task.Delay(1500);
+        if (!InSession)
+        {
+            Console.WriteLine("rf: input self-test aborted (no session)");
+            return;
+        }
+        for (var i = 0; i < 3; ++i)
+        {
+            Session.MouseMove(0.5, 0.5);
+            Session.MouseButton(0, true, 0.5, 0.5);
+            Session.MouseButton(0, false, 0.5, 0.5);
+            var usage = PhysicalKeyMap.ToHidUsage(Avalonia.Input.PhysicalKey.A);
+            if (usage != 0)
+            {
+                Session.KeyHid(PhysicalKeyMap.KeyboardPage, usage, true);
+                Session.KeyHid(PhysicalKeyMap.KeyboardPage, usage, false);
+            }
+            Console.WriteLine($"rf: input self-test round {i}, usage {usage}");
+            await Task.Delay(700);
+        }
+    }
+
+    private static string GetLocalAddresses()
+    {
+        try
+        {
+            var addresses = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up)
+                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                .Select(a => a.Address)
+                .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))
+                .Select(a => a.ToString())
+                .Distinct()
+                .OrderBy(a => a.StartsWith("100.", StringComparison.Ordinal) ? 0
+                    : a.StartsWith("10.", StringComparison.Ordinal) || a.StartsWith("192.168.", StringComparison.Ordinal)
+                        ? 1
+                        : 2)
+                .ThenBy(a => a);
+            return string.Join("  ", addresses);
+        }
+        catch (NetworkInformationException)
+        {
+            return "";
+        }
+    }
+
+    public void Dispose()
+    {
+        _stateTimer.Stop();
+        _statsTimer.Stop();
+        Hosting.HostEvent -= OnHostEvent;
+        Hosting.LogReceived -= OnHostLog;
+        Hosting.Dispose();
+        Session.Dispose();
+        SaveSettings();
+        if (ReferenceEquals(Current, this))
+            Current = null;
+    }
+}

@@ -1,5 +1,6 @@
 ; RemoteFlash Inno Setup installer script.
-; Packages the portable layout produced in build/win-release/bin (post windeployqt).
+; Packages the portable layout produced in build/win-release/bin (CMake native
+; binaries plus the published Avalonia client).
 ;
 ; Usage:
 ;   ISCC.exe /DBuildHash=<shortsha> [/DAppVersion=0.1.0] [/DChannel=alpha|release] [/DOutputBase=...] [/O<outdir>] remoteflash.iss
@@ -46,7 +47,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 UninstallDisplayIcon={app}\remoteflash.exe
-SetupIconFile=..\..\control\appicon.ico
+SetupIconFile=..\..\avalonia\src\RemoteFlash.App\Assets\appicon.ico
 CloseApplications=yes
 RestartApplications=no
 
@@ -60,10 +61,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "installservice"; Description: "Install the background service (remote control at logon, lock screen and UAC prompts)"; Flags: unchecked; Check: IsAdminInstallMode
 
 [Files]
-; The whole portable layout: Qt DLLs, plugins, qml/ module tree, ffmpeg/sodium DLLs.
+; The whole portable layout: Avalonia app, C ABI DLL, host/service, ffmpeg/sodium DLLs.
 ; Test binaries and relay servers are Linux/Docker concerns and never ship on Windows.
 Source: "{#BinDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion; \
-  Excludes: "*.txt,*.log,*.err,*.out,remoteflash_tests.exe,remoteflash_master.exe,remoteflash_forwarder.exe,vc_redist.x64.exe,*.ilk,*.pdb,*.old"
+  Excludes: "*.txt,*.log,*.err,*.out,remoteflash_tests.exe,remoteflash_session_probe.exe,remoteflash_video_sim.exe,remoteflash_client.exe,remoteflash_master.exe,remoteflash_master.dll,remoteflash_master.deps.json,remoteflash_master.runtimeconfig.json,remoteflash_master.staticwebassets.endpoints.json,Microsoft.Data.Sqlite.dll,SQLitePCLRaw.*.dll,BouncyCastle.Cryptography.dll,web.config,runtimes\*,remoteflash_forwarder.exe,vc_redist.x64.exe,Qt6*.dll,qml\*,plugins\*,opengl32sw.dll,*.ilk,*.pdb,*.old"
 #if FileExists(BinDir + "\vc_redist.x64.exe")
 Source: "{#BinDir}\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 #endif
@@ -74,7 +75,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\remoteflash.exe"; Tasks: desk
 
 [Run]
 #if FileExists(BinDir + "\vc_redist.x64.exe")
-; MSVC runtime is not bundled as loose DLLs (windeployqt --no-compiler-runtime).
+; MSVC runtime is not bundled as loose DLLs; the native host/ffi still need it.
 ; vc_redist is idempotent: /install on a present runtime is a fast no-op repair.
 Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing Visual C++ runtime..."; Flags: waituntilterminated
 #endif

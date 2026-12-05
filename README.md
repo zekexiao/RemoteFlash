@@ -4,9 +4,9 @@ RemoteFlash 可从 Windows 或 Android 控制 Windows 电脑。局域网可通�
 
 ## 架构与平台
 
-- **Windows 控制中心**（`control/`）的 `remoteflash.exe` 管理设备、设置、历史和共享。每个连接由 `remoteflash_client.exe`（`client/`）在独立进程和窗口中运行，可同时控制多台设备，单个解码进程崩溃只会结束对应会话。
-- **Windows 共享主机**（`host/`）使用 DXGI 采集，使用 AMF 或 NVENC 编码 HEVC/H.264。Windows 控制端使用 D3D11VA 解码，Android 控制端使用 MediaCodec 解码。[Android 构建说明](mobile/flutter_app/README.md)
-- **中继**由 `remoteflash_master`（Go，`relay-go/`）负责发现、注册、配对和管理控制台，`remoteflash_forwarder`（C++，`relay/`）转发会话流量。可以部署多个转发服务，master 在可用转发服务之间轮询分配新配对。Windows 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
+- **Windows / Android 控制中心**（`avalonia/`）是统一的 Avalonia 12 + .NET 10 客户端：桌面端管理共享、设备、设置和会话，Android 端共用同一套 C# UI。会话在控制中心窗口内打开，共享主机在断开后继续运行。
+- **Windows 共享主机**（`host/`）使用 DXGI 采集，使用 AMF 或 NVENC 编码 HEVC/H.264。Windows 控制端使用 D3D11VA 解码，Android 控制端使用 MediaCodec 解码。构建和运行见 [avalonia/README.md](avalonia/README.md)。
+- **中继**由 `remoteflash_master`（.NET 11，`relay-master/`）负责发现、注册、配对和管理控制台，`remoteflash_forwarder`（C++，`relay/`）转发会话流量。可以部署多个转发服务，master 在可用转发服务之间轮询分配新配对。Windows 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
 - **账号控制面**（可选）随 master 一起运行，提供账号、设备证书、设备列表、共享和会话票据。master 在转发路径上只离线验证 ed25519 签名；只想要账号认证、不需要账号管理的部署也可以用 `--account-pubkey` 验证外部签发的票据，自建单用户部署则可以只用中继访问密钥。
 
 ## 部署中继
@@ -44,7 +44,7 @@ master 启动后自带管理控制台：
 
 ```bash
 # 本地直接运行
-(cd relay-go && go run . --admin-addr 127.0.0.1:8081 --admin-key 'your-admin-key')
+dotnet run --project relay-master -- --admin-addr 127.0.0.1:8081 --admin-key 'your-admin-key'
 
 # Compose 部署时浏览器访问（或通过 SSH 隧道）
 http://127.0.0.1:8081/
@@ -67,7 +67,7 @@ docker compose up -d master
 
 数据目录中的 `account.ed25519` 是签名私钥（权限 0600），`account.pub` 是对应的 base64 公钥。用户、设备、共享、会话和撤销时间点与设备 ID 绑定、管理审计一起保存在 master 的 SQLite 数据库里：默认沿用 `--state-file` 路径，可用 `--db` 指定，旧的文本状态文件和 `account.json` 会在首次启动时自动导入并改名备份。密钥格式与旧 `account/server.py` 相同，复用同一目录即可继续接受此前签发的证书和票据；旧的 SQLite `account.db` 不会自动导入，用户需要重新注册，设备随后按新的注册码领取证书。
 
-Windows 控制中心在“设置 → 我的账号”打开“启用账号功能”并登录后，可以给本机共享主机注册设备；随后按设备 ID 连接时会自动向账号接口申请短期票据。Android 设置页提供同样的账号开关和登录入口。账号功能默认关闭，只使用中继密钥或共享密码的部署可以一直不开；升级前已经登录的安装会自动保持启用。关闭开关会清除本机保存的登录状态和缓存票据，但保留设备注册，重新启用后无需再次注册。票据默认 1 小时有效，可用 `--ticket-ttl` 调整；长时间会话中若需要重新选路，重新连接一次即可刷新。未启用账号时仍可用中继密钥模式。
+账号控制面的服务端保持不变，但 Avalonia 控制端的账号登录/设备注册/票据刷新 UI 仍在迁移，当前可用中继密钥或直连密码。账号功能默认关闭；票据默认 1 小时有效，可用 `--ticket-ttl` 调整。未启用账号时仍可用中继密钥模式。
 
 ### 预编译镜像
 
@@ -106,7 +106,7 @@ docker compose -f docker-compose.release.yml up -d
 
 ## 构建 Windows 端
 
-准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.24 或更新版本、Ninja、Git、已初始化的 vcpkg、Go 1.22 或更新版本，以及带 `qtshadertools` 模块的 Qt 6.10.3 `msvc2022_64`。从仓库根目录执行，将示例 vcpkg 路径换成实际路径。
+准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.24 或更新版本、Ninja、Git、已初始化的 vcpkg 和 .NET 10 SDK。不再需要 Qt。从仓库根目录执行，将示例 vcpkg 路径换成实际路径。
 
 ```powershell
 $env:VCPKG_ROOT = 'C:\vcpkg'
@@ -115,17 +115,26 @@ cmake --build --preset win-release
 ctest --preset win-release
 ```
 
-[构建预设](CMakePresets.json)默认查找 `C:/Qt/6.10.3/msvc2022_64`，vcpkg 依赖见[清单](vcpkg.json)。使用默认 Visual Studio Community 安装路径时，首次配置完成后也可运行 [dobuild.ps1](dobuild.ps1)（`powershell -ExecutionPolicy Bypass -File dobuild.ps1`）构建和测试，日志写入 `build_log.txt`；它会先关闭占用构建输出的 `remoteflash*` 进程，必要时再经 UAC 停止已安装的服务。
+CMake 会调用 `dotnet publish` 把 master 发布到与 forwarder 相同的 `bin` 目录；只构建 forwarder 时可设置 `-DREMOTEFLASH_BUILD_MASTER=OFF`。
 
-从 `build/win-release/bin/` 启动 `remoteflash.exe`。便携分发时保留整个目录及其 Qt 运行时，目标机器需安装 x64 Microsoft Visual C++ Redistributable。CI 在 `main` 推送时维护 `alpha` 预发行版（Windows 安装包与 arm64 APK 挂在同一处），`v*` 标签触发正式发布。
+Avalonia 客户端单独构建：
+
+```powershell
+dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
+  -c Release -r win-x64 --self-contained true -o build/win-release/bin
+```
+
+[构建预设](CMakePresets.json)使用系统 vcpkg（`VCPKG_ROOT`），vcpkg 依赖见[清单](vcpkg.json)。使用默认 Visual Studio Community 安装路径时，首次配置完成后也可运行 [dobuild.ps1](dobuild.ps1)（`powershell -ExecutionPolicy Bypass -File dobuild.ps1`）构建和测试，日志写入 `build_log.txt`；它会先关闭占用构建输出的 `remoteflash*` 进程，必要时再经 UAC 停止已安装的服务。
+
+从 `build/win-release/bin/` 启动 `remoteflash.exe`。便携分发时保留整个目录，目标机器需安装 x64 Microsoft Visual C++ Redistributable。CI 在 `main` 推送时维护 `alpha` 预发行版（Windows 安装包与 arm64 APK 挂在同一处），`v*` 标签触发正式发布。
 
 ## 共享和连接
 
 Windows 主机默认使用 DXGI 捕获显示器。如果远端任务栏区域显示为黑条，可以在 PowerShell 中执行 `$env:REMOTEFLASH_CAPTURE = 'wgc'`，再从同一个终端启动便携控制中心并开启共享（先退出已运行的控制中心）。主机日志出现 `Windows Graphics Capture active` 表示已切换。WGC 启动失败时，日志会记录错误码并回退到 DXGI。服务启动的主机不会继承该终端的环境变量。
 
-1. 在被控的 Windows 电脑启动 `remoteflash.exe`。使用设备 ID 连接时，先在主机和控制端的设置中填写相同的中继主机名或 IP，默认端口为 `47810`。中继启用访问密钥时，两边还要填写相同的「中继密钥」。然后在主机的主页开启共享。
-2. 用 Windows 或 Android 控制端输入主机的 9 位设备 ID 和访问密码。局域网也可以直接输入主机的 IP 地址。
-3. Windows 会话在独立窗口打开，工具栏的「全屏」按钮切换全屏。远程画面有焦点时所有可捕获的按键都发给主机（包括 Win、Alt+Tab 和其他软件的全局快捷键），`Ctrl+Alt+Del` 仍由本机处理；本机的「粘贴本机」按钮可把控制端剪贴板粘贴到主机。控制中心会记录已建立的连接，可从历史记录重连。
+1. 在被控的 Windows 电脑启动 `remoteflash.exe`。在「设置」填写端口、帧率、码率和可选中继，然后回「主页」点击「开始共享」。使用设备 ID 连接时，主机和控制端填写相同的中继地址；中继启用访问密钥时两边还要填写相同的「中继密钥」。
+2. 在控制中心「主页」输入主机的 9 位设备 ID 和访问密码。局域网也可以直接输入主机的 IP 地址。显式添加的设备会出现在「设备」页。
+3. 连接成功后窗口切换到会话页；远程画面有焦点时所有可捕获的按键都发给主机（包括 Win、Alt+Tab 和其他软件的全局快捷键），`Ctrl+Alt+Del` 仍由本机处理。会话页的「读取远端剪贴板 / 发送本机剪贴板」按钮处理文本剪贴板，「断开并返回」回到控制中心，共享主机继续运行。
 
 临时密码默认在首次成功使用后轮换，也可设为每天轮换，或在主页手动刷新。永久密码可在设置中配置，修改或清除前一直有效。两种密码都需要主机正在共享。
 
@@ -139,18 +148,13 @@ Windows 主机默认使用 DXGI 捕获显示器。如果远端任务栏区域显
 
 客户端在握手声明 4:4:4 能力后主机才会发送 4:4:4，GPU 或编码器不支持时自动回退到 4:2:0 并写入日志。
 
-也可在 `build/win-release/bin/` 中从 PowerShell 7.2 或更新版本启动。在主机和控制端分别执行对应命令，用实际的中继地址和主机设备 ID 替换示例值。
+也可在 `build/win-release/bin/` 中直接启动主机，用于脚本或调试。控制中心会按「设置」页的参数启动同一个主机进程。
 
-```powershell
-.\remoteflash_host.exe --relay relay.example.com --relay-key 'your-access-key'
-Read-Host -Prompt '访问密码' -MaskInput | .\remoteflash_client.exe --id 123456789 --relay relay.example.com --relay-key 'your-access-key' --password-stdin
-```
+使用账号模式时，控制中心登录账号并给本机共享注册设备后，会写入 `account.cert` 和 `account.id`，主机启动时自动加载。账号登录 UI 仍在从旧客户端迁移，当前 Avalonia 控制中心可先使用中继密钥或直连密码。
 
-使用账号模式时，控制中心登录账号并给本机共享注册设备后，会写入 `account.cert` 和 `account.id`，主机启动时自动加载；控制端按设备 ID 连接时会自动申请票据。也可以手工把账号服务返回的票据文件传给会话进程：
+### 控制端
 
-```powershell
-.\remoteflash_client.exe --id 123456789 --relay relay.example.com --account-ticket .\ticket.bin --password-stdin
-```
+Avalonia 控制端（`avalonia/`）是唯一的 Windows/Android 控制端实现，桌面和 Android 共用一套 C# UI，通过 `rf_*` C ABI 复用同一个会话层。构建、功能状态和限制见 [avalonia/README.md](avalonia/README.md)。
 
 ### 连接路径与隐私
 
@@ -168,7 +172,7 @@ Read-Host -Prompt '访问密码' -MaskInput | .\remoteflash_client.exe --id 1234
 
 ## 版本与发布
 
-版本号以根 [CMakeLists.txt](CMakeLists.txt) 的 `project(remoteflash VERSION x.y.z)` 为唯一来源，Flutter `pubspec.yaml` 的版本和 Inno Setup 脚本的 `AppVersion` 默认值由脚本同步。发布使用 `vMAJOR.MINOR.PATCH` 标签，打在 `main` 上：
+版本号以根 [CMakeLists.txt](CMakeLists.txt) 的 `project(remoteflash VERSION x.y.z)` 为唯一来源，Inno Setup 脚本的 `AppVersion` 默认值由脚本同步。发布使用 `vMAJOR.MINOR.PATCH` 标签，打在 `main` 上：
 
 ```bash
 python tools/version.py show             # 当前版本
