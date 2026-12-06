@@ -186,7 +186,7 @@ Android 端提供同样的设备、共享本机、设置三页，以及 Keystore
 
 ## 版本与发布
 
-版本号以根 [CMakeLists.txt](CMakeLists.txt) 的 `project(remoteflash VERSION x.y.z)` 为唯一来源。`tools/version.py` 同步 Inno Setup 的 `AppVersion` 和 Android 的 `ApplicationDisplayVersion`，并把语义版本换算成单调递增的 Android `ApplicationVersion`（versionCode）。发布使用 `vMAJOR.MINOR.PATCH` 标签，打在 `main` 上：
+版本号以根 [CMakeLists.txt](CMakeLists.txt) 的 `project(remoteflash VERSION x.y.z)` 为唯一来源。[avalonia/Directory.Build.props](avalonia/Directory.Build.props) 在构建时从同一行读取版本，写入 .NET 程序集版本，所以客户端「设置 → 关于」显示的版本和 Android 的 `ApplicationDisplayVersion` 都来自它；`tools/version.py` 只需同步 Inno Setup 的 `AppVersion` 和单调递增的 Android `ApplicationVersion`（versionCode）。发布使用 `vMAJOR.MINOR.PATCH` 标签，打在 `main` 上：
 
 ```bash
 python tools/version.py show             # 当前版本
@@ -198,7 +198,7 @@ git push origin main v0.1.1
 
 `bump` 也接受 `major`、`minor` 或显式版本号；项目目前不稳定，常规发布只递增补丁位，功能和协议稳定后再启用次版本号。`bump` 可以重复执行：如果某个文件被手工改花，用当前版本再跑一次即可修复。版本号只接受 `MAJOR.MINOR.PATCH`，预发布版本通过滚动 `alpha` 发布，不单独打标签。
 
-[release 工作流](.github/workflows/release.yml)在标签推送后先校验 CMake、Inno Setup 和 Android 的版本号与标签一致，再用同一份代码构建 Windows 安装包（`remoteflash-0.2.0-setup.exe`）和 arm64 APK（`remoteflash-0.2.0-arm64.apk`），创建 GitHub Release 并附上 SHA-256；中继镜像工作流同时发布对应版本镜像。配置仓库的 Android 签名 secrets 后，滚动 alpha 和正式 APK 共用同一把 keystore 签名；正式构建缺少签名材料会直接失败，配置方法见 [avalonia/README.md](avalonia/README.md#android-发布签名)。
+[release 工作流](.github/workflows/release.yml)在标签推送后先校验 CMake 和 Inno Setup 的版本号与标签一致（客户端和 Android 的显示版本直接读取 CMake），再用同一份代码构建 Windows 安装包（`remoteflash-0.2.0-setup.exe`）和 arm64 APK（`remoteflash-0.2.0-arm64.apk`），创建 GitHub Release 并附上 SHA-256；中继镜像工作流同时发布对应版本镜像。配置仓库的 Android 签名 secrets 后，滚动 alpha 和正式 APK 共用同一把 keystore 签名；正式构建缺少签名材料会直接失败，配置方法见 [avalonia/README.md](avalonia/README.md#android-发布签名)。
 
 ## 文档
 

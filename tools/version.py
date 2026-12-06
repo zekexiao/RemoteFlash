@@ -2,9 +2,10 @@
 """Release version helpers.
 
 The root CMakeLists.txt is the single source of truth. `bump` writes a new
-version into the Inno Setup script and the Android head, and `check` refuses a
-tag that disagrees with it. The release workflow runs `check` before building
-anything.
+version into the Inno Setup script and the Android versionCode, while
+avalonia/Directory.Build.props reads the version out of CMakeLists.txt for the
+client assembly and Android display version. `check` refuses a tag that
+disagrees with it. The release workflow runs `check` before building anything.
 """
 
 from __future__ import annotations
@@ -26,7 +27,9 @@ ISS_DEFAULT_RE = re.compile(rf'(#define AppVersion ")({VERSION})(")')
 # than hardcoding one, so this line is checked structurally, not bumped.
 ISS_INFO_RE = re.compile(r"^VersionInfoVersion=\{#[A-Za-z]+\}\.\d+[ \t]*\r?$", re.MULTILINE)
 ANDROID_VERSION_RE = re.compile(r"(<ApplicationVersion>)(\d+)(</ApplicationVersion>)")
-ANDROID_DISPLAY_RE = re.compile(r"(<ApplicationDisplayVersion>)([^<]*)(</ApplicationDisplayVersion>)")
+# The display version comes from Directory.Build.props, which reads
+# CMakeLists.txt itself; a literal here would silently drift from the client.
+ANDROID_DISPLAY_RE = re.compile(r"<ApplicationDisplayVersion>\$\(RemoteflashVersion\)</ApplicationDisplayVersion>")
 TAG_RE = re.compile(rf"^v({VERSION})$")
 
 
@@ -83,12 +86,10 @@ def _check_tag(tag: str) -> list[str]:
         problems.append("remoteflash.iss must derive VersionInfoVersion from {#AppVersion}")
 
     android = _read(ANDROID)
-    display = ANDROID_DISPLAY_RE.search(android)
-    if not display:
-        problems.append("RemoteFlash.Android.csproj has no ApplicationDisplayVersion")
-    elif display.group(2) != expected:
+    if not ANDROID_DISPLAY_RE.search(android):
         problems.append(
-            f"RemoteFlash.Android.csproj ApplicationDisplayVersion says {display.group(2)}, CMakeLists.txt says {expected}"
+            "RemoteFlash.Android.csproj ApplicationDisplayVersion must be $(RemoteflashVersion), "
+            "which avalonia/Directory.Build.props reads from CMakeLists.txt"
         )
 
     code = ANDROID_VERSION_RE.search(android)
@@ -121,7 +122,6 @@ def _bump(version: str) -> list[str]:
     for path, pattern, rebuild in (
         (CMAKE, CMAKE_RE, lambda m: m.group(1) + version),
         (ISS, ISS_DEFAULT_RE, lambda m: m.group(1) + version + m.group(3)),
-        (ANDROID, ANDROID_DISPLAY_RE, lambda m: m.group(1) + version + m.group(3)),
         (ANDROID, ANDROID_VERSION_RE, lambda m: m.group(1) + str(android_version_code(version)) + m.group(3)),
     ):
         text = _read(path)
