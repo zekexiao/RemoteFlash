@@ -13,6 +13,56 @@
 
 namespace remoteflash {
 
+namespace {
+// Give a current host time to answer an accepted FileMeta with FileResume
+// before falling back to "resend everything". Older hosts never send it.
+constexpr uint64_t kFileResumeWaitUs = 300'000;
+// No host write confirmation for this long means the upload is stuck; abort it
+// instead of occupying the single upload slot forever.
+constexpr uint64_t kFileProgressTimeoutUs = 30'000'000;
+}  // namespace
+
+bool StreamClient::NetSession::FileSend::applyResume(const FileResumeMsg& resume, uint64_t now) {
+    if (resumeReceived)
+        return false;
+    hostHave.resize(words(chunkCount), 0);
+    for (size_t b = 0; b < resume.bitmap.size(); ++b) {
+        for (unsigned k = 0; k < 8; ++k) {
+            const size_t idx = (static_cast<size_t>(resume.bitmapOffset) + b) * 8 + k;
+            if ((resume.bitmap[b] & (1u << k)) && idx < chunkCount)
+                hostHave[idx / 64] |= bit(static_cast<uint32_t>(idx));
+        }
+    }
+    lastProgressUs = now;
+    if (resume.last)
+        buildOrderFromHostHave();
+    return true;
+}
+
+void StreamClient::NetSession::completeFileTransfer() {
+    if (!fileSend)
+        return;
+    remoteflash::log::info("file transfer: %s complete\n", fileSend->name.c_str());
+    fileSend.reset();
+    client.fileFailReason.store(kFileFailNone);
+    client.fileBytesDone.store(0);
+    client.fileBytesTotal.store(0);
+    std::lock_guard lk(client.fileMutex_);
+    client.fileActiveName_.clear();
+}
+
+void StreamClient::NetSession::failFileTransfer(const char* why, FileFail reason) {
+    if (!fileSend)
+        return;
+    remoteflash::log::warn("file transfer: %s aborted (%s)\n", fileSend->name.c_str(), why);
+    fileSend.reset();
+    client.fileFailReason.store(reason);
+    client.fileBytesDone.store(0);
+    client.fileBytesTotal.store(0);
+    std::lock_guard lk(client.fileMutex_);
+    client.fileActiveName_.clear();
+}
+
 void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_t>& msg) {
     switch (static_cast<ReliableApp>(msg[0])) {
     case ReliableApp::SessionOpen: {
@@ -135,50 +185,51 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
             break;
         if (res.fileId != fileSend->fileId)
             break;
-        auto abortUpload = [&](const char* why) {
-            remoteflash::log::warn("file transfer: %s aborted (%s, status %u)\n", fileSend->name.c_str(), why,
-                                   res.status);
-            fileSend.reset();
-            client.fileBytesDone.store(0);
-            client.fileBytesTotal.store(0);
-            std::lock_guard lk(client.fileMutex_);
-            client.fileActiveName_.clear();
-        };
         if (res.part == kFileResultMetaPart) {
-            if (res.status == static_cast<uint8_t>(FileStatus::Accepted)) {
+            if (res.status != static_cast<uint8_t>(FileStatus::Accepted)) {
+                failFileTransfer("meta refused", kFileFailRejected);
+                break;
+            }
+            if (!fileSend->metaAccepted) {
                 fileSend->metaAccepted = true;
+                fileSend->metaQueued = false;
+                fileSend->lastProgressUs = nowUs();
                 if (fileSend->finished()) {
-                    remoteflash::log::info("file transfer: upload complete (empty file)\n");
-                    fileSend.reset();
-                    client.fileBytesDone.store(0);
-                    client.fileBytesTotal.store(0);
-                    std::lock_guard lk(client.fileMutex_);
-                    client.fileActiveName_.clear();
+                    completeFileTransfer();
+                    break;
                 }
-            } else {
-                abortUpload("meta refused");
+                if (!fileSend->resumeReceived)
+                    fileSend->resumeDeadlineUs = nowUs() + kFileResumeWaitUs;
             }
             break;
         }
         if (res.status != static_cast<uint8_t>(FileStatus::Accepted)) {
-            abortUpload("chunk failed");
+            failFileTransfer("chunk failed", res.status == static_cast<uint8_t>(FileStatus::Failed)
+                                                 ? kFileFailWrite
+                                                 : kFileFailRejected);
             break;
         }
-        if (res.part < fileSend->chunkCount && fileSend->partsAccepted.insert(res.part).second) {
-            const size_t len =
-                res.part == fileSend->chunkCount - 1
-                    ? static_cast<size_t>(fileSend->size - static_cast<uint64_t>(res.part) * kFileChunkSize)
-                    : kFileChunkSize;
-            fileSend->bytesDone += len;
+        if (res.part < fileSend->chunkCount) {
+            fileSend->markWritten(res.part);
+            fileSend->lastProgressUs = nowUs();
             client.fileBytesDone.store(std::min<uint64_t>(fileSend->bytesDone, fileSend->size));
         }
-        if (fileSend && fileSend->finished()) {
-            remoteflash::log::info("file transfer: upload complete\n");
-            fileSend.reset();
-            std::lock_guard lk(client.fileMutex_);
-            client.fileActiveName_.clear();
-            client.fileBytesDone.store(0);
-            client.fileBytesTotal.store(0);
+        if (fileSend->finished())
+            completeFileTransfer();
+        break;
+    }
+    case ReliableApp::FileResume: {
+        if (&c != active || !fileSend)
+            break;
+        FileResumeMsg resume;
+        if (!parseFileResume(msg, resume))
+            break;
+        if (resume.fileId != fileSend->fileId)
+            break;
+        if (fileSend->applyResume(resume, nowUs())) {
+            client.fileBytesDone.store(std::min<uint64_t>(fileSend->bytesDone, fileSend->size));
+            if (fileSend->finished())
+                completeFileTransfer();
         }
         break;
     }
@@ -356,8 +407,26 @@ void StreamClient::NetSession::pumpActiveSession(uint64_t now) {
         }
     }
 
-    // File upload pump: meta first; chunks only after the host accepted
-    // it; at most 6 in flight so input/clipboard keep window room.
+    // File upload pump: meta first; chunks only after the host accepted it and
+    // the resume bitmap settled; at most 6 in flight so input/clipboard keep
+    // window room.
+    auto buildMeta = [&](FileSend& fs) {
+        AllowAuth auth{localAllowRev, c.host.revision()};
+        std::vector<uint8_t> m(1 + kAllowAuthSize + 18 + fs.name.size());
+        ByteWriter w(m);
+        w.put(static_cast<uint8_t>(ReliableApp::FileMeta));
+        write(w, auth);
+        w.put(fs.fileId);
+        w.put(fs.chunkCount);
+        w.put(fs.size);
+        w.put(static_cast<uint16_t>(fs.name.size()));
+        w.putBytes({reinterpret_cast<const uint8_t*>(fs.name.data()), fs.name.size()});
+        if (!w.ok())
+            return false;
+        fs.metaMsg.assign(m.begin(), m.begin() + static_cast<long>(w.size()));
+        return true;
+    };
+
     if (!fileSend) {
         std::string next;
         {
@@ -380,22 +449,15 @@ void StreamClient::NetSession::pumpActiveSession(uint64_t now) {
                     fs.size == 0 ? 0 : static_cast<uint32_t>((fs.size + kFileChunkSize - 1) / kFileChunkSize);
                 fs.name = std::filesystem::path(next).filename().string();
                 fs.name.resize(std::min(fs.name.size(), kFileMetaMaxName));
-                AllowAuth auth{localAllowRev, c.host.revision()};
-                std::vector<uint8_t> m(1 + kAllowAuthSize + 18 + fs.name.size());
-                ByteWriter w(m);
-                w.put(static_cast<uint8_t>(ReliableApp::FileMeta));
-                write(w, auth);
-                w.put(fs.fileId);
-                w.put(fs.chunkCount);
-                w.put(fs.size);
-                w.put(static_cast<uint16_t>(fs.name.size()));
-                w.putBytes({reinterpret_cast<const uint8_t*>(fs.name.data()), fs.name.size()});
-                if (w.ok()) {
-                    fs.metaMsg.assign(m.begin(), m.begin() + static_cast<long>(w.size()));
+                fs.written.assign(FileSend::words(fs.chunkCount), 0);
+                fs.hostHave.assign(FileSend::words(fs.chunkCount), 0);
+                fs.lastProgressUs = now;
+                if (buildMeta(fs)) {
                     {
                         std::lock_guard lk(client.fileMutex_);
                         client.fileActiveName_ = fs.name;
                     }
+                    client.fileFailReason.store(kFileFailNone);
                     client.fileBytesDone.store(0);
                     client.fileBytesTotal.store(fs.size);
                     remoteflash::log::info("file transfer: sending %s (%llu bytes, %u chunks)\n", fs.name.c_str(),
@@ -404,45 +466,79 @@ void StreamClient::NetSession::pumpActiveSession(uint64_t now) {
                 }
             } else {
                 remoteflash::log::warn("file transfer: cannot open %s, skipped\n", next.c_str());
+                client.fileFailReason.store(kFileFailOpen);
             }
         }
     }
-    if (fileSend && !fileSend->metaMsg.empty() && c.ch.rtx.queue(fileSend->metaMsg))
-        fileSend->metaMsg.clear();
-    if (fileSend && fileSend->metaAccepted) {
-        while (fileSend->nextChunk < fileSend->chunkCount && c.ch.rtx.inFlight() < 6) {
-            const uint32_t idx = fileSend->nextChunk;
-            const size_t len = idx == fileSend->chunkCount - 1
-                                   ? static_cast<size_t>(fileSend->size - static_cast<uint64_t>(idx) * kFileChunkSize)
-                                   : kFileChunkSize;
-            std::vector<uint8_t> m(1 + kAllowAuthSize + 8 + len);
-            ByteWriter w(m);
-            AllowAuth auth{localAllowRev, c.host.revision()};
-            w.put(static_cast<uint8_t>(ReliableApp::FileChunk));
-            write(w, auth);
-            w.put(fileSend->fileId);
-            w.put(idx);
-            fileSend->in.seekg(static_cast<std::streamoff>(static_cast<uint64_t>(idx) * kFileChunkSize));
-            fileSend->in.read(reinterpret_cast<char*>(m.data() + 1 + kAllowAuthSize + 8),
-                              static_cast<std::streamsize>(len));
-            if (static_cast<size_t>(fileSend->in.gcount()) != len) {
-                remoteflash::log::warn("file transfer: %s shrank under us, aborting\n", fileSend->name.c_str());
-                fileSend.reset();
-                client.fileBytesDone.store(0);
-                client.fileBytesTotal.store(0);
-                std::lock_guard lk(client.fileMutex_);
-                client.fileActiveName_.clear();
-                break;
+
+    if (fileSend && now - fileSend->lastProgressUs > kFileProgressTimeoutUs)
+        failFileTransfer("no progress", kFileFailTimeout);
+
+    if (fileSend) {
+        if (!fileSend->metaAccepted) {
+            if (fileSend->metaMsg.empty() && !buildMeta(*fileSend))
+                failFileTransfer("cannot build meta", kFileFailOpen);
+            if (fileSend && !fileSend->metaQueued && c.ch.rtx.queue(fileSend->metaMsg)) {
+                fileSend->metaQueued = true;
+                fileSend->lastProgressUs = now;
             }
-            if (!w.ok())
-                break;
-            const auto id = c.ch.rtx.queue(std::span<const uint8_t>(m.data(), 1 + kAllowAuthSize + 8 + len));
-            if (!id)
-                break;  // window full (or oversized msg): retry next tick
-            fileSend->chunkQueued[*id] = idx;
-            ++fileSend->nextChunk;
+        } else {
+            // A current host answers the accepted meta with FileResume almost
+            // immediately. An older host never does, so start from zero after
+            // a short grace period; duplicates are accepted by the host.
+            if (!fileSend->resumeReceived && fileSend->chunkCount > 0 && now >= fileSend->resumeDeadlineUs) {
+                fileSend->startWithoutResume();
+                fileSend->lastProgressUs = now;
+            }
+            while (fileSend && fileSend->resumeReceived && c.ch.rtx.inFlight() < 6) {
+                const bool retry = !fileSend->retryChunks.empty();
+                uint32_t idx = 0;
+                if (retry) {
+                    idx = fileSend->retryChunks.front();
+                    fileSend->retryChunks.pop_front();
+                } else if (fileSend->chunkPos < fileSend->chunkOrder.size()) {
+                    idx = fileSend->chunkOrder[fileSend->chunkPos++];
+                } else {
+                    break;
+                }
+                if (fileSend->isWritten(idx))
+                    continue;
+                const size_t len = fileSend->chunkLen(idx);
+                std::vector<uint8_t> m(1 + kAllowAuthSize + 8 + len);
+                ByteWriter w(m);
+                AllowAuth auth{localAllowRev, c.host.revision()};
+                w.put(static_cast<uint8_t>(ReliableApp::FileChunk));
+                write(w, auth);
+                w.put(fileSend->fileId);
+                w.put(idx);
+                fileSend->in.seekg(static_cast<std::streamoff>(static_cast<uint64_t>(idx) * kFileChunkSize));
+                fileSend->in.read(reinterpret_cast<char*>(m.data() + 1 + kAllowAuthSize + 8),
+                                  static_cast<std::streamsize>(len));
+                if (static_cast<size_t>(fileSend->in.gcount()) != len) {
+                    failFileTransfer("source shrank", kFileFailOpen);
+                    break;
+                }
+                if (!w.ok()) {
+                    if (retry)
+                        fileSend->retryChunks.push_front(idx);
+                    else
+                        --fileSend->chunkPos;
+                    break;
+                }
+                const auto id = c.ch.rtx.queue(std::span<const uint8_t>(m.data(), 1 + kAllowAuthSize + 8 + len));
+                if (!id) {
+                    if (retry)
+                        fileSend->retryChunks.push_front(idx);
+                    else
+                        --fileSend->chunkPos;
+                    break;  // window full: retry next tick
+                }
+                fileSend->chunkQueued[*id] = idx;
+            }
         }
     }
+    if (fileSend && fileSend->finished())
+        completeFileTransfer();
 
     // Reliable emission: UDP retransmits until acked; TCP sends each
     // fragment once and relies on the transport.

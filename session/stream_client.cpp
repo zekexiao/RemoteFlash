@@ -65,6 +65,9 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     stats.activated = false;
     stats.overTcp = false;
     effectiveAllow_ = 0;
+    fileFailReason = kFileFailNone;
+    fileBytesDone = 0;
+    fileBytesTotal = 0;
     loadAccountTicketFile();
     if (accountTicketSnapshot().empty()) {
         std::string ticketPath;
@@ -151,6 +154,13 @@ void StreamClient::stop() {
         pasteIn_.clear();
         clipResults_.clear();
     }
+    {
+        std::lock_guard lk(fileMutex_);
+        fileActiveName_.clear();
+    }
+    fileFailReason = kFileFailNone;
+    fileBytesDone = 0;
+    fileBytesTotal = 0;
     stats.activated = false;
     stats.connectStage = kConnectIdle;
     clearHostKeyPrompt();

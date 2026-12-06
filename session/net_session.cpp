@@ -84,6 +84,12 @@ void StreamClient::NetSession::deactivateSession(const char* why) {
     }
     active = nullptr;
     pending = nullptr;
+    // The upload itself is not lost: keep the file open and rebuild its state
+    // from the host's resume bitmap when the next session activates.
+    if (fileSend) {
+        fileSend->onSessionLost(nowUs());
+        client.fileBytesDone.store(0);
+    }
     switchPhase = SwitchPhase::None;
     switchTarget = nullptr;
     lastOpenSentUs = 0;
@@ -157,6 +163,10 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
         auto* old = active;
         old->active = false;
         old->quiet = false;
+        // Re-queue file chunks that were in flight on the old path before its
+        // reliable stream is discarded.
+        if (fileSend)
+            fileSend->onPathSwitch(nowUs());
         old->ch.rtx.reset();  // abandoned app traffic; the path stays a standby
         remoteflash::log::info("client: session moved to the %s path\n",
                                c.kind == Xport::Tcp ? "tcp" : (c.direct ? "direct udp" : "relay udp"));
@@ -164,6 +174,8 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
     active = &c;
     c.active = true;
     c.quiet = false;
+    if (fileSend)
+        fileSend->onSessionActive(nowUs());  // a reconnect gets a fresh progress window
     pending = nullptr;
     reconnecting = false;
     openPending.reset();
@@ -476,6 +488,17 @@ void StreamClient::NetSession::pumpSwitchTimers(uint64_t now) {
             forcedSwitchDone = true;
             beginSwitch(*target, "test hook");
         }
+    }
+
+    // Test hook: a graceful Bye followed by a real reconnect. The host retires
+    // the upload state; the next session resumes it from the chunk bitmap.
+    if (forceReconnectAfterUs != 0 && !forcedReconnectDone && active && active->ch.encrypted &&
+        switchPhase == SwitchPhase::None && now - activatedAtUs > forceReconnectAfterUs) {
+        forcedReconnectDone = true;
+        for (int i = 0; i < 3; ++i)
+            sendMessage(*active, Bye{});
+        deactivateSession("test hook reconnect");
+        return;
     }
 
     // Quality-based selection: switch only when a challenger beats the live

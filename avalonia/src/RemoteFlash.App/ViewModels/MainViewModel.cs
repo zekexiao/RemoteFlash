@@ -2374,7 +2374,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
             else
             {
-                FileProgressText = "";
+                FileProgressText = Session.FileFailReason() switch
+                {
+                    1 => "文件传输失败：无法读取本地文件",
+                    2 => "文件传输被主机拒绝",
+                    3 => "文件传输失败：主机写入失败",
+                    4 => "文件传输超时，已停止",
+                    _ => "",
+                };
             }
         }
     }

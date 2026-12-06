@@ -239,7 +239,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
             // Keep the old path alive as a standby so the client can move back
             // if the new one turns out worse. The app epoch restarts with the
             // SessionOpen that follows.
-            endActiveSession("path switch", /*announce=*/false);
+            endActiveSession("path switch", /*announce=*/false, /*keepFiles=*/true);
             if (old)
                 old->ch.rtx.reset();
             remoteflash::log::info("session handed over to path %llu\n", static_cast<unsigned long long>(p.id));

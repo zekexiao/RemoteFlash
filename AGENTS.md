@@ -54,7 +54,7 @@ Windows 首次配置和部署见 [README.md](README.md)。[build.ps1](build.ps1)
 | `core/`、线格式和会话状态 | `ctest --preset win-release --output-on-failure`；协议层核对固定字节样例。 |
 | master 或 forwarder | `relay_tcp_e2e`（需 Python 3 和空闲的 47810/47811）、`relay_access_key_e2e`、`account_e2e`、`admin_e2e`，以及 `relay_master_unit`。 |
 | Windows UI、渲染、主机 | 用测试凭据环回，检查会话激活、绘制、输入坐标和失焦行为。高帧率用 `python tests/video_fps_e2e.py`（`--min-fps` 默认 100）。Avalonia 环回用 `REMOTEFLASH_AUTOSTART_SHARE=1`、`REMOTEFLASH_HOST/PORT/PASSWORD`、`REMOTEFLASH_STATS_STDOUT=1`。 |
-| UDP 丢包、TCP 启动、上传 | 在独立测试进程中设 `REMOTEFLASH_DROP_PERCENT=5`、`REMOTEFLASH_TCP_ONLY=1` 或 `REMOTEFLASH_TEST_SEND_FILE`；端到端弱网用 `python tests/weak_network_e2e.py`。 |
+| UDP 丢包、TCP 启动、上传 | 在独立测试进程中设 `REMOTEFLASH_DROP_PERCENT=5`、`REMOTEFLASH_TCP_ONLY=1` 或 `REMOTEFLASH_TEST_SEND_FILE`；上传中切路径/重连用 `REMOTEFLASH_FORCE_SWITCH` / `REMOTEFLASH_FORCE_RECONNECT`；端到端弱网用 `python tests/weak_network_e2e.py`。 |
 | Android UI 或 FFI | 先用 `avalonia/native/android` 生成 `libremoteflash_ffi.so`，再 `dotnet workload install android` 构建 `avalonia/src/RemoteFlash.Android`；跨端原生行为做真机联调。 |
 
 更新文档时：当前使用方式写 README，协议细节写 `protocol.h`、`relay_protocol.h` 和固定字节测试，后续工作写 TODO。

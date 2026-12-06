@@ -600,7 +600,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
         if (!r.ok() || (&c != active && &c != pending))
             break;
         if (const auto done = c.ch.rtx.onAck(messageId, bitmap); done && &c == active && fileSend)
-            fileSend->chunkQueued.erase(*done);  // frees a file window slot
+            fileSend->onChunkAcked(*done, nowUs());  // frees a file window slot, keeps write confirmation pending
         break;
     }
     default: break;

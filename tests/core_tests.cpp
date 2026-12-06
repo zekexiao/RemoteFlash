@@ -1589,6 +1589,32 @@ static void testV3AppMessages() {
     // status out of range rejected
     msg[n - 1] = 3;
     CHECK(!parseFileResult({msg, n}, fr));
+
+    // FileResume: bitmap slice, empty last slice, fixed header bytes, bad flag.
+    std::vector<uint8_t> bitmap(fileBitmapBytes(100), 0);
+    bitmap[0] = 0x05;   // chunks 0 and 2
+    bitmap[12] = 0x08;  // chunk 99
+    uint8_t resumeBuf[1 + kFileResumeHeaderSize + 64];
+    n = buildFileResume(resumeBuf, 9, 0, true, bitmap);
+    FileResumeMsg resume;
+    CHECK(n == 1 + kFileResumeHeaderSize + bitmap.size());
+    CHECK(parseFileResume({resumeBuf, n}, resume));
+    CHECK(resume.fileId == 9 && resume.bitmapOffset == 0 && resume.last && resume.bitmap.size() == bitmap.size());
+    CHECK((resume.bitmap[0] & 0x05) == 0x05 && (resume.bitmap[12] & 0x08) != 0);
+
+    n = buildFileResume(resumeBuf, 9, 0, true, {});
+    CHECK(parseFileResume({resumeBuf, n}, resume) && resume.bitmap.empty());
+
+    n = buildFileResume(resumeBuf, 0x01020304u, 0x0A0B0C0Du, false, {});
+    CHECK(n == 1 + kFileResumeHeaderSize);
+    CHECK(resumeBuf[0] == static_cast<uint8_t>(ReliableApp::FileResume));
+    CHECK(resumeBuf[1] == 0x04 && resumeBuf[2] == 0x03 && resumeBuf[3] == 0x02 && resumeBuf[4] == 0x01);
+    CHECK(resumeBuf[5] == 0x0D && resumeBuf[6] == 0x0C && resumeBuf[7] == 0x0B && resumeBuf[8] == 0x0A);
+    CHECK(resumeBuf[9] == 0);
+    CHECK(parseFileResume({resumeBuf, n}, resume) && !resume.last);
+
+    resumeBuf[9] = 2;
+    CHECK(!parseFileResume({resumeBuf, n}, resume));  // flag must be 0 or 1
 }
 
 // ---------------------------------------------------------------------------

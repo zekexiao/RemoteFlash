@@ -188,6 +188,16 @@ private:
         return static_cast<uint64_t>(ms > 0 ? ms : 3000) * 1000;
     }();
     bool forcedSwitchDone = false;
+    // Acceptance hook: end the session gracefully once after activation, so a
+    // new rendezvous/SessionOpen exercises the resume path during an upload.
+    const uint64_t forceReconnectAfterUs = [] {
+        const char* v = std::getenv("REMOTEFLASH_FORCE_RECONNECT");
+        if (!v)
+            return uint64_t{0};
+        const long ms = std::atol(v);
+        return static_cast<uint64_t>(ms > 0 ? ms : 3000) * 1000;
+    }();
+    bool forcedReconnectDone = false;
 
     uint64_t firstLookupUs = 0;
     uint64_t lastTicketCheckUs = 0;  // account ticket file poll
@@ -238,21 +248,130 @@ private:
     std::optional<std::vector<uint8_t>> configPending;  // SessionConfig awaiting the window
     uint64_t configPendingGeneration = 0;               // generation encoded in configPending
     std::vector<uint8_t> sessionOpenRequest;            // exact request for this session epoch
+    // Upload state survives a path switch and a session reconnect. Chunks are
+    // tracked by index, never by ReliableTx message id alone: the new path's
+    // message ids start over at 1, so an id from the old path must never be
+    // mistaken for a fresh message.
     struct FileSend {
         std::ifstream in;
         std::string name;
         uint32_t fileId = 0;
         uint64_t size = 0;
         uint32_t chunkCount = 0;
-        uint32_t nextChunk = 0;
-        std::vector<uint8_t> metaMsg;  // kept until the reliable layer accepts it
-        bool metaAccepted = false;     // FileResult(part=meta, Accepted) arrived
+        std::vector<uint8_t> metaMsg;  // kept for re-sends after a path/session change
+        bool metaQueued = false;       // queued on the current path
+        bool metaAccepted = false;     // accepted in the current session
+        uint64_t resumeDeadlineUs = 0;
+        bool resumeReceived = false;
+        std::vector<uint64_t> hostHave;  // host resume bitmap
+        std::deque<uint32_t> retryChunks;
+        std::unordered_map<uint32_t, uint32_t> chunkQueued;  // msg id -> chunk index (this path)
+        std::unordered_set<uint32_t> chunkAcked;             // reassembled, no FileResult yet
+        std::vector<uint64_t> written;                       // FileResult/remote bitmap confirmed
+        uint32_t writtenCount = 0;
         uint64_t bytesDone = 0;
-        std::unordered_set<uint32_t> partsAccepted;          // host-confirmed chunk indices
-        std::unordered_map<uint32_t, uint32_t> chunkQueued;  // reliable msg id -> chunk index
-        bool finished() const {
-            return metaAccepted && nextChunk == chunkCount && chunkQueued.empty() && partsAccepted.size() == chunkCount;
+        uint64_t lastProgressUs = 0;
+        std::vector<uint32_t> chunkOrder;  // chunks still to send this session
+        size_t chunkPos = 0;
+
+        static size_t words(uint32_t chunks) { return (static_cast<size_t>(chunks) + 63) / 64; }
+        static uint64_t bit(uint32_t idx) { return 1ull << (idx % 64); }
+        bool isWritten(uint32_t idx) const { return idx / 64 < written.size() && (written[idx / 64] & bit(idx)) != 0; }
+        size_t chunkLen(uint32_t idx) const {
+            return idx + 1 == chunkCount ? static_cast<size_t>(size - static_cast<uint64_t>(idx) * kFileChunkSize)
+                                         : kFileChunkSize;
         }
+        bool markWritten(uint32_t idx) {
+            if (idx >= chunkCount || isWritten(idx))
+                return false;
+            written[idx / 64] |= bit(idx);
+            ++writtenCount;
+            bytesDone += chunkLen(idx);
+            chunkAcked.erase(idx);
+            return true;
+        }
+        void buildOrderFromHostHave() {
+            written.assign(words(chunkCount), 0);
+            writtenCount = 0;
+            bytesDone = 0;
+            chunkOrder.clear();
+            chunkPos = 0;
+            retryChunks.clear();
+            chunkQueued.clear();
+            chunkAcked.clear();
+            for (uint32_t i = 0; i < chunkCount; ++i) {
+                if (i / 64 < hostHave.size() && (hostHave[i / 64] & bit(i)))
+                    markWritten(i);
+                else
+                    chunkOrder.push_back(i);
+            }
+            resumeReceived = true;
+        }
+        void startWithoutResume() {
+            hostHave.assign(words(chunkCount), 0);
+            buildOrderFromHostHave();
+        }
+        void onChunkAcked(uint32_t messageId, uint64_t now) {
+            const auto it = chunkQueued.find(messageId);
+            if (it == chunkQueued.end())
+                return;
+            const uint32_t idx = it->second;
+            chunkQueued.erase(it);
+            if (!isWritten(idx)) {
+                chunkAcked.insert(idx);
+                lastProgressUs = now;
+            }
+        }
+        void onPathSwitch(uint64_t now) {
+            // Everything sent on the old path but not confirmed written is
+            // re-queued on the new one. Duplicates are harmless: the host
+            // answers an already-written chunk with Accepted.
+            for (const auto& [id, idx] : chunkQueued) {
+                (void)id;
+                if (!isWritten(idx))
+                    retryChunks.push_back(idx);
+            }
+            for (const uint32_t idx : chunkAcked) {
+                if (!isWritten(idx))
+                    retryChunks.push_back(idx);
+            }
+            chunkQueued.clear();
+            chunkAcked.clear();
+            if (!metaAccepted) {
+                metaQueued = false;
+                metaMsg.clear();  // rebuilt with the new epoch's authorization revisions
+            }
+            lastProgressUs = now;
+        }
+        void onSessionLost(uint64_t now) {
+            // The host may have kept the partial file, but only its resume
+            // bitmap is authoritative after a reconnect.
+            metaQueued = false;
+            metaAccepted = false;
+            resumeReceived = false;
+            resumeDeadlineUs = 0;
+            hostHave.clear();
+            retryChunks.clear();
+            chunkQueued.clear();
+            chunkAcked.clear();
+            written.clear();
+            writtenCount = 0;
+            bytesDone = 0;
+            chunkOrder.clear();
+            chunkPos = 0;
+            metaMsg.clear();  // rebuilt with the new session's authorization revisions
+            lastProgressUs = now;
+        }
+        void onSessionActive(uint64_t now) { lastProgressUs = now; }
+        bool finished() const {
+            if (!metaAccepted)
+                return false;
+            if (chunkCount == 0)
+                return true;
+            return resumeReceived && chunkPos == chunkOrder.size() && retryChunks.empty() && chunkQueued.empty() &&
+                   chunkAcked.empty() && writtenCount == chunkCount;
+        }
+        bool applyResume(const FileResumeMsg& resume, uint64_t now);
     };
     std::optional<FileSend> fileSend;
     struct PathProbe {
@@ -332,6 +451,8 @@ private:
     // --- Reliable application messages (net_app.cpp) -----------------------
     void dispatchReliable(Candidate& c, std::vector<uint8_t>& msg);
     void pumpActiveSession(uint64_t now);
+    void completeFileTransfer();
+    void failFileTransfer(const char* why, FileFail reason);
 
     // --- Ordered input and the pointer slot (net_input.cpp) ----------------
     void pumpInput(Candidate& c);

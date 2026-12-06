@@ -59,6 +59,7 @@ enum class ReliableApp : uint8_t {
     SessionOpen = 1, AllowUpdate = 2, SessionConfig = 3, FileMeta = 4, FileChunk = 5,
     InputOp = 6, ClipUpdate = 7, ClipResult = 8, FileResult = 9, PasteResult = 10,
     MediaInfo = 11,  // host -> client: what the capture/encoder hardware can actually do
+    FileResume = 12, // host -> client: which chunks of an upload it already holds
 };
 // clang-format on
 
@@ -259,6 +260,23 @@ struct FileResultMsg {
     uint8_t status = 0;
 };
 inline constexpr size_t kFileResultBodySize = 9;
+
+// Host -> client, after an accepted FileMeta: the chunks already on disk
+// (bit i of byte b = chunk b * 8 + i). Sent as ordered slices; `last` ends the
+// list. A fresh file is one empty last slice.
+inline constexpr size_t kFileResumeSliceBytes = 60'000;
+inline constexpr size_t kFileResumeHeaderSize = 4 + 4 + 1;
+
+inline size_t fileBitmapBytes(uint32_t chunkCount) {
+    return (static_cast<size_t>(chunkCount) + 7) / 8;
+}
+
+struct FileResumeMsg {
+    uint32_t fileId = 0;
+    uint32_t bitmapOffset = 0;  // byte offset of this slice in the bitmap
+    bool last = false;
+    std::span<const uint8_t> bitmap;
+};
 
 // ---------------------------------------------------------------------------
 // Full-load path probe (§ 首帧超时与满载 UDP 探测)
@@ -1325,6 +1343,29 @@ inline bool parseFileResult(std::span<const uint8_t> msg, FileResultMsg& out) {
     out.part = r.get<uint32_t>();
     out.status = r.get<uint8_t>();
     return r.ok() && r.rest().empty() && out.status <= 2;
+}
+
+inline size_t buildFileResume(std::span<uint8_t> out, uint32_t fileId, uint32_t bitmapOffset, bool last,
+                              std::span<const uint8_t> bitmap) {
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ReliableApp::FileResume));
+    w.put(fileId);
+    w.put(bitmapOffset);
+    w.put(static_cast<uint8_t>(last));
+    w.putBytes(bitmap);
+    return w.ok() ? w.size() : 0;
+}
+
+inline bool parseFileResume(std::span<const uint8_t> msg, FileResumeMsg& out) {
+    if (msg.size() < 1 + kFileResumeHeaderSize || msg.size() > 1 + kFileResumeHeaderSize + kFileResumeSliceBytes)
+        return false;
+    ByteReader r(msg.subspan(1));
+    out.fileId = r.get<uint32_t>();
+    out.bitmapOffset = r.get<uint32_t>();
+    const uint8_t last = r.get<uint8_t>();
+    out.last = last == 1;
+    out.bitmap = r.rest();
+    return r.ok() && last <= 1;
 }
 
 // ---------------------------------------------------------------------------

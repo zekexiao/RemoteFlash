@@ -279,6 +279,15 @@ public sealed class SessionController : IDisposable
         return true;
     }
 
+    // 0 = none, otherwise the native FileFail reason for the last upload.
+    public int FileFailReason()
+    {
+        var handle = _handle;
+        if (handle == IntPtr.Zero || _disposed)
+            return 0;
+        return NativeMethods.rf_file_fail_reason(handle);
+    }
+
     public string? CurrentFileName()
     {
         var handle = _handle;

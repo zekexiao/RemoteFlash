@@ -30,6 +30,16 @@ enum SessionFail : int {
     kSessionFailHostKeyRejected = 6
 };
 
+// Why the last file upload stopped. Cleared when the next file starts, so a
+// nonzero value without an active upload is the UI's error to show.
+enum FileFail : int {
+    kFileFailNone = 0,
+    kFileFailOpen = 1,      // the local file could not be read
+    kFileFailRejected = 2,  // the host refused the meta or a chunk
+    kFileFailWrite = 3,     // the host could not write a chunk
+    kFileFailTimeout = 4,   // no progress for too long
+};
+
 // Where the current connection attempt is. Unlike SessionFail this is not an
 // error: it lets the control center show "waiting for the relay" separately
 // from "handshaking", and lets a timeout say which leg stalled.
@@ -263,6 +273,7 @@ public:
     std::atomic<uint64_t> fileBytesDone{0};
     std::atomic<uint64_t> fileBytesTotal{0};
     std::atomic<uint32_t> fileQueueCount{0};  // files waiting behind the active one
+    std::atomic<int> fileFailReason{kFileFailNone};
 
     // Converts a host timestamp to the local clock.
     uint64_t toLocalUs(uint64_t hostTsUs) const {
