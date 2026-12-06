@@ -67,4 +67,7 @@ private:
     int height_ = 0;
 };
 
+// Probes FFmpeg's vendor encoders without creating a device or a stream.
+EncoderCaps probeEncoderCaps(unsigned vendorId);
+
 }  // namespace remoteflash::media::windows

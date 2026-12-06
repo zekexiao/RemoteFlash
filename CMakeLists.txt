@@ -17,10 +17,16 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_PDB_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/symbols)
 
-option(REMOTEFLASH_BUILD_HOST "Build the host (controlled side)" ${WIN32})
+# Windows and Linux (X11) both ship the host and the desktop client.
+if(WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID))
+  set(REMOTEFLASH_DESKTOP_DEFAULT ON)
+else()
+  set(REMOTEFLASH_DESKTOP_DEFAULT OFF)
+endif()
+option(REMOTEFLASH_BUILD_HOST "Build the host (controlled side)" ${REMOTEFLASH_DESKTOP_DEFAULT})
 option(REMOTEFLASH_BUILD_TESTS "Build unit tests" ON)
 # Avalonia client: the native C ABI library the .NET UI loads.
-option(REMOTEFLASH_BUILD_AVALONIA_FFI "Build the Avalonia C ABI library (Windows)" ${WIN32})
+option(REMOTEFLASH_BUILD_AVALONIA_FFI "Build the Avalonia C ABI library (Windows, Linux)" ${REMOTEFLASH_DESKTOP_DEFAULT})
 
 # The C++ forwarder only needs the header-only relay protocol, so it builds
 # without the core library and its libsodium dependency - that is what makes
@@ -32,14 +38,27 @@ if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_TESTS OR REMOTEFLASH_BUILD_AVALON
 endif()
 
 if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_AVALONIA_FFI)
-  find_package(FFMPEG REQUIRED)
   add_library(remoteflash_ffmpeg INTERFACE)
-  target_include_directories(remoteflash_ffmpeg SYSTEM INTERFACE ${FFMPEG_INCLUDE_DIRS})
-  target_link_directories(remoteflash_ffmpeg INTERFACE ${FFMPEG_LIBRARY_DIRS})
-  target_link_libraries(remoteflash_ffmpeg INTERFACE ${FFMPEG_LIBRARIES})
+  if(WIN32)
+    find_package(FFMPEG REQUIRED)
+    target_include_directories(remoteflash_ffmpeg SYSTEM INTERFACE ${FFMPEG_INCLUDE_DIRS})
+    target_link_directories(remoteflash_ffmpeg INTERFACE ${FFMPEG_LIBRARY_DIRS})
+    target_link_libraries(remoteflash_ffmpeg INTERFACE ${FFMPEG_LIBRARIES})
+  else()
+    # Linux uses the distribution FFmpeg: it already carries VAAPI, NVENC and
+    # the x264/x265 software encoders, which vcpkg would have to rebuild.
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
+    target_link_libraries(remoteflash_ffmpeg INTERFACE PkgConfig::FFMPEG)
+    find_package(X11 REQUIRED)
+    if(NOT X11_XShm_FOUND OR NOT X11_Xfixes_FOUND OR NOT X11_Xrandr_FOUND OR NOT X11_XTest_FOUND
+       OR NOT X11_Xdamage_FOUND)
+      message(FATAL_ERROR "the X11 backend needs the XShm, XFixes, XRandR, XTest and XDamage development files")
+    endif()
+  endif()
 endif()
 
-if(REMOTEFLASH_BUILD_AVALONIA_FFI AND WIN32)
+if(REMOTEFLASH_BUILD_AVALONIA_FFI)
   add_subdirectory(avalonia/native)
 endif()
 

@@ -1,14 +1,19 @@
 #include "file_receiver.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <shlobj.h>
 #include <wtsapi32.h>
+#endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 
+#ifdef _WIN32
 #include "utf8_conv.h"
+#endif
 #include "remoteflash/clock.h"
 #include "remoteflash/log.h"
 
@@ -16,6 +21,7 @@ using namespace remoteflash;
 
 namespace {
 
+#ifdef _WIN32
 // The service-launched host runs as SYSTEM inside the user's session. Its own
 // process token resolves Downloads to the system profile, so every received
 // file would land somewhere the user never sees. WTSQueryUserToken only works
@@ -71,6 +77,36 @@ std::filesystem::path receiveDir(HANDLE token) {
     return dir;
 }
 
+std::filesystem::path nativeName(const std::string& utf8) {
+    return std::filesystem::path(utf8ToWide(utf8));
+}
+#else
+// The Linux host runs as the desktop user, so no impersonation is needed.
+class UserImpersonation {
+public:
+    void* token() const { return nullptr; }
+};
+
+std::filesystem::path receiveDir(void*) {
+    std::filesystem::path dir;
+    if (const char* xdg = std::getenv("XDG_DOWNLOAD_DIR"); xdg && *xdg)
+        dir = xdg;
+    else if (const char* home = std::getenv("HOME"); home && *home)
+        dir = std::filesystem::path(home) / "Downloads";
+    else
+        dir = std::filesystem::temp_directory_path();
+    dir /= "remoteflash";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+}
+
+// Linux paths are byte strings; the UTF-8 name is used as is.
+std::filesystem::path nativeName(const std::string& utf8) {
+    return std::filesystem::path(utf8);
+}
+#endif
+
 std::string sanitizeFileName(const std::string& raw) {
     std::string name;
     for (const char c : raw) {
@@ -86,13 +122,13 @@ std::string sanitizeFileName(const std::string& raw) {
 }
 
 std::filesystem::path dedupePath(const std::filesystem::path& dir, const std::string& name) {
-    const std::filesystem::path base = dir / utf8ToWide(name);
+    const std::filesystem::path base = dir / nativeName(name);
     if (!std::filesystem::exists(base))
         return base;
-    const std::wstring stem = base.stem().wstring();
-    const std::wstring ext = base.extension().wstring();
+    const auto stem = base.stem().native();
+    const auto ext = base.extension().native();
     for (int i = 1; i < 100; ++i) {
-        std::filesystem::path candidate = dir / (stem + L" (" + std::to_wstring(i) + L")" + ext);
+        std::filesystem::path candidate = dir / std::filesystem::path(stem).concat(" (" + std::to_string(i) + ")").concat(ext);
         if (!std::filesystem::exists(candidate))
             return candidate;
     }
@@ -157,8 +193,9 @@ FileOpResult handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, s
         f.out.seekp(static_cast<std::streamoff>(fileSize) - 1);
         f.out.put('\0');
     }
-    remoteflash::log::info("file transfer: receiving %s (%llu bytes, %u chunks) -> %ls\n", name.c_str(),
-                           static_cast<unsigned long long>(fileSize), chunkCount, path.filename().wstring().c_str());
+    remoteflash::log::info("file transfer: receiving %s (%llu bytes, %u chunks) -> %s\n", name.c_str(),
+                           static_cast<unsigned long long>(fileSize), chunkCount,
+                           reinterpret_cast<const char*>(path.filename().u8string().c_str()));
     files[result.fileId] = std::move(f);
     if (chunkCount == 0) {
         files[result.fileId].out.close();

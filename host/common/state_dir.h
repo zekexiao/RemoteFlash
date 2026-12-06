@@ -48,7 +48,11 @@ inline std::string file(const char* name) {
     const std::string base = dir();
     if (base.empty())
         return {};
+#ifdef _WIN32
     return base + "\\" + name;
+#else
+    return base + "/" + name;
+#endif
 }
 
 // Restricts the directory DACL to SYSTEM (full) and Administrators (full),

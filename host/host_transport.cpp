@@ -477,22 +477,19 @@ void HostNetwork::pollCursor() {
     if (now - lastCursorPollUs < 33'000)
         return;
     lastCursorPollUs = now;
-    CURSORINFO cursorInfo{};
-    cursorInfo.cbSize = sizeof(cursorInfo);
-    if (!GetCursorInfo(&cursorInfo))
+    CursorSample pt;
+    if (!sampleCursor(pt))
         return;
-    const POINT pt = cursorInfo.ptScreenPos;
-    const LONG w = std::max<LONG>(1, monRect.right - monRect.left - 1);
-    const LONG h = std::max<LONG>(1, monRect.bottom - monRect.top - 1);
+    const int w = std::max(1, monRect.right - monRect.left - 1);
+    const int h = std::max(1, monRect.bottom - monRect.top - 1);
     const bool inside = pt.x >= monRect.left && pt.x < monRect.right && pt.y >= monRect.top && pt.y < monRect.bottom;
-    const bool showing = (cursorInfo.flags & CURSOR_SHOWING) != 0;
-    const LONG lx = std::clamp<LONG>(pt.x - monRect.left, 0, w);
-    const LONG ly = std::clamp<LONG>(pt.y - monRect.top, 0, h);
+    const int lx = std::clamp(pt.x - monRect.left, 0, w);
+    const int ly = std::clamp(pt.y - monRect.top, 0, h);
     CursorPos pos;
     pos.x = static_cast<uint16_t>(static_cast<int64_t>(lx) * 65535 / w);
     pos.y = static_cast<uint16_t>(static_cast<int64_t>(ly) * 65535 / h);
-    pos.visible = inside && showing ? 1 : 0;
-    pos.shape = systemCursorShape(cursorInfo.hCursor);
+    pos.visible = inside && pt.showing ? 1 : 0;
+    pos.shape = pt.shape;
     const bool changed = pos.x != lastCursorX || pos.y != lastCursorY || pos.visible != lastCursorVisible ||
                          pos.shape != lastCursorShape;
     if (!changed && now - lastCursorSendUs < 500'000)
