@@ -5,106 +5,112 @@
              x:Class="RemoteFlash.App.Views.MainView"
              x:DataType="vm:MainViewModel"
              Foreground="{DynamicResource TextBrush}">
-  <Grid>
-    <views:ControlCenterView IsVisible="{Binding !InSession}" />
-    <views:SessionView IsVisible="{Binding InSession}" />
+  <!-- Android 15 forces edge-to-edge, so AdjustResize no longer shrinks the
+       window and the soft keyboard only shows up as an input pane inset. The
+       decorator takes that inset out of the page bottom, which squeezes the
+       session picture (and every other page) above the keyboard. -->
+  <InputPaneAwareDecorator Behavior="Resize">
+    <Grid>
+      <views:ControlCenterView IsVisible="{Binding !InSession}" />
+      <views:SessionView IsVisible="{Binding InSession}" />
 
-    <!-- First-contact direct connection: nothing encrypted leaves the
-         process until the user compares this fingerprint. -->
-    <Border IsVisible="{Binding PromptVisible}" Background="{DynamicResource ScrimBrush}">
-      <Border Classes="sheet" MaxWidth="440" VerticalAlignment="Center" HorizontalAlignment="Center"
-              Margin="24">
-        <StackPanel Spacing="12">
-          <TextBlock Text="确认这是你要连接的电脑" Classes="sheetTitle" />
-          <TextBlock Text="第一次按 IP 直连需要确认对方身份。在被控电脑的「共享本机 → 主机指纹」里核对下面这串指纹：一致才继续，不一致就拒绝。确认之前不会发送任何加密数据。"
-                     Classes="secondary" TextWrapping="Wrap" />
-          <Border Classes="inset">
-            <StackPanel Spacing="4">
-              <TextBlock Text="目标" Classes="section" />
-              <TextBlock Text="{Binding PromptTarget}" Classes="code" />
-            </StackPanel>
-          </Border>
-          <Border Classes="inset">
-            <StackPanel Spacing="4">
-              <TextBlock Text="主机指纹" Classes="section" />
-              <SelectableTextBlock Text="{Binding PromptFingerprint}" Classes="code" />
-            </StackPanel>
-          </Border>
-          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
-            <Button Content="拒绝" Command="{Binding RejectFingerprintCommand}" />
-            <Button Content="信任并连接" Classes="primary" Command="{Binding AcceptFingerprintCommand}" />
-          </StackPanel>
-        </StackPanel>
-      </Border>
-    </Border>
-
-    <!-- One in-app sheet for every prompt. Avalonia's Android lifetime has no
-         separate dialog windows, so this is what both platforms get. -->
-    <Border IsVisible="{Binding SheetVisible}" Background="{DynamicResource ScrimBrush}">
-      <Border Classes="sheet" MaxWidth="440" VerticalAlignment="Center" HorizontalAlignment="Center"
-              Margin="24">
-        <StackPanel Spacing="12">
-          <TextBlock Text="{Binding SheetTitle}" Classes="sheetTitle" />
-          <TextBlock Text="{Binding SheetMessage}" Classes="secondary" TextWrapping="Wrap" />
-
-          <StackPanel Spacing="12" IsVisible="{Binding SheetIsConnect}">
+      <!-- First-contact direct connection: nothing encrypted leaves the
+           process until the user compares this fingerprint. -->
+      <Border IsVisible="{Binding PromptVisible}" Background="{DynamicResource ScrimBrush}">
+        <Border Classes="sheet" MaxWidth="440" VerticalAlignment="Center" HorizontalAlignment="Center"
+                Margin="24">
+          <StackPanel Spacing="12">
+            <TextBlock Text="确认这是你要连接的电脑" Classes="sheetTitle" />
+            <TextBlock Text="第一次按 IP 直连需要确认对方身份。在被控电脑的「共享本机 → 主机指纹」里核对下面这串指纹：一致才继续，不一致就拒绝。确认之前不会发送任何加密数据。"
+                       Classes="secondary" TextWrapping="Wrap" />
             <Border Classes="inset">
               <StackPanel Spacing="4">
                 <TextBlock Text="目标" Classes="section" />
-                <TextBlock Text="{Binding SheetTarget}" Classes="code" />
+                <TextBlock Text="{Binding PromptTarget}" Classes="code" />
               </StackPanel>
             </Border>
-            <StackPanel Spacing="6">
-              <TextBlock Text="访问密码" Classes="section" />
-              <TextBox Name="SheetPassword" Text="{Binding Password}" PasswordChar="●"
-                       PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
-            </StackPanel>
-            <CheckBox IsChecked="{Binding ForceRelay}" Content="强制经中继连接（跳过直连尝试）" />
-          </StackPanel>
-
-          <StackPanel Spacing="12" IsVisible="{Binding SheetIsQuick}">
-            <StackPanel Spacing="6">
-              <TextBlock Text="设备 ID（跨网络）" Classes="section" />
-              <TextBox Text="{Binding DeviceId}" PlaceholderText="123456789" />
-            </StackPanel>
-            <Grid ColumnDefinitions="*,12,120">
-              <StackPanel Grid.Column="0" Spacing="6">
-                <TextBlock Text="主机地址（局域网）" Classes="section" />
-                <TextBox Text="{Binding Host}" PlaceholderText="192.168.1.10" />
+            <Border Classes="inset">
+              <StackPanel Spacing="4">
+                <TextBlock Text="主机指纹" Classes="section" />
+                <SelectableTextBlock Text="{Binding PromptFingerprint}" Classes="code" />
               </StackPanel>
-              <StackPanel Grid.Column="2" Spacing="6">
-                <TextBlock Text="端口" Classes="section" />
-                <TextBox Text="{Binding PortText}" PlaceholderText="47800" />
-              </StackPanel>
-            </Grid>
-            <StackPanel Spacing="6">
-              <TextBlock Text="访问密码" Classes="section" />
-              <TextBox Name="SheetQuickPassword" Text="{Binding Password}" PasswordChar="●"
-                       PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
+            </Border>
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
+              <Button Content="拒绝" Command="{Binding RejectFingerprintCommand}" />
+              <Button Content="信任并连接" Classes="primary" Command="{Binding AcceptFingerprintCommand}" />
             </StackPanel>
-            <CheckBox IsChecked="{Binding ForceRelay}" Content="强制经中继连接（跳过直连尝试）" />
-            <Button Content="粘贴分享链接" Classes="ghost" HorizontalAlignment="Left"
-                    Click="PasteShareLink_Click" />
           </StackPanel>
-
-          <StackPanel Spacing="6" IsVisible="{Binding SheetIsShare}">
-            <TextBlock Text="对方账号邮箱" Classes="section" />
-            <TextBox Name="SheetEmail" Text="{Binding SheetInput}" PlaceholderText="friend@example.com"
-                     KeyDown="SheetInput_KeyDown" />
-          </StackPanel>
-
-          <TextBlock Text="{Binding SheetError}" Classes="error"
-                     IsVisible="{Binding SheetError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-
-          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
-            <Button Content="取消" Command="{Binding SheetCancelCommand}" />
-            <Button Content="{Binding SheetPrimaryText}" Classes="primary" Command="{Binding SheetPrimaryCommand}"
-                    IsVisible="{Binding !SheetIsDanger}" />
-            <Button Content="{Binding SheetPrimaryText}" Classes="danger" Command="{Binding SheetPrimaryCommand}"
-                    IsVisible="{Binding SheetIsDanger}" />
-          </StackPanel>
-        </StackPanel>
+        </Border>
       </Border>
-    </Border>
-  </Grid>
+
+      <!-- One in-app sheet for every prompt. Avalonia's Android lifetime has no
+           separate dialog windows, so this is what both platforms get. -->
+      <Border IsVisible="{Binding SheetVisible}" Background="{DynamicResource ScrimBrush}">
+        <Border Classes="sheet" MaxWidth="440" VerticalAlignment="Center" HorizontalAlignment="Center"
+                Margin="24">
+          <StackPanel Spacing="12">
+            <TextBlock Text="{Binding SheetTitle}" Classes="sheetTitle" />
+            <TextBlock Text="{Binding SheetMessage}" Classes="secondary" TextWrapping="Wrap" />
+
+            <StackPanel Spacing="12" IsVisible="{Binding SheetIsConnect}">
+              <Border Classes="inset">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="目标" Classes="section" />
+                  <TextBlock Text="{Binding SheetTarget}" Classes="code" />
+                </StackPanel>
+              </Border>
+              <StackPanel Spacing="6">
+                <TextBlock Text="访问密码" Classes="section" />
+                <TextBox Name="SheetPassword" Text="{Binding Password}" PasswordChar="●"
+                         PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
+              </StackPanel>
+              <CheckBox IsChecked="{Binding ForceRelay}" Content="强制经中继连接（跳过直连尝试）" />
+            </StackPanel>
+
+            <StackPanel Spacing="12" IsVisible="{Binding SheetIsQuick}">
+              <StackPanel Spacing="6">
+                <TextBlock Text="设备 ID（跨网络）" Classes="section" />
+                <TextBox Text="{Binding DeviceId}" PlaceholderText="123456789" />
+              </StackPanel>
+              <Grid ColumnDefinitions="*,12,120">
+                <StackPanel Grid.Column="0" Spacing="6">
+                  <TextBlock Text="主机地址（局域网）" Classes="section" />
+                  <TextBox Text="{Binding Host}" PlaceholderText="192.168.1.10" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="6">
+                  <TextBlock Text="端口" Classes="section" />
+                  <TextBox Text="{Binding PortText}" PlaceholderText="47800" />
+                </StackPanel>
+              </Grid>
+              <StackPanel Spacing="6">
+                <TextBlock Text="访问密码" Classes="section" />
+                <TextBox Name="SheetQuickPassword" Text="{Binding Password}" PasswordChar="●"
+                         PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
+              </StackPanel>
+              <CheckBox IsChecked="{Binding ForceRelay}" Content="强制经中继连接（跳过直连尝试）" />
+              <Button Content="粘贴分享链接" Classes="ghost" HorizontalAlignment="Left"
+                      Click="PasteShareLink_Click" />
+            </StackPanel>
+
+            <StackPanel Spacing="6" IsVisible="{Binding SheetIsShare}">
+              <TextBlock Text="对方账号邮箱" Classes="section" />
+              <TextBox Name="SheetEmail" Text="{Binding SheetInput}" PlaceholderText="friend@example.com"
+                       KeyDown="SheetInput_KeyDown" />
+            </StackPanel>
+
+            <TextBlock Text="{Binding SheetError}" Classes="error"
+                       IsVisible="{Binding SheetError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
+              <Button Content="取消" Command="{Binding SheetCancelCommand}" />
+              <Button Content="{Binding SheetPrimaryText}" Classes="primary" Command="{Binding SheetPrimaryCommand}"
+                      IsVisible="{Binding !SheetIsDanger}" />
+              <Button Content="{Binding SheetPrimaryText}" Classes="danger" Command="{Binding SheetPrimaryCommand}"
+                      IsVisible="{Binding SheetIsDanger}" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </Border>
+    </Grid>
+  </InputPaneAwareDecorator>
 </UserControl>

@@ -33,8 +33,10 @@ public class MainActivity : AvaloniaMainActivity
         PlatformFeatures.HideSoftKeyboard = HideSoftKeyboard;
         base.OnCreate(savedInstanceState);
         PromoteAvaloniaSurface();
-        // Keep the session viewport above the soft keyboard instead of letting
-        // the IME cover the bottom toolbar.
+        // Pre-Android 15 keeps the viewport above the soft keyboard this way.
+        // Newer releases force edge-to-edge and ignore AdjustResize, so the
+        // window is no longer resized; MainView resizes itself from the
+        // IInputPane inset in both cases.
         Window?.SetSoftInputMode(SoftInput.AdjustResize);
         if (MainViewModel.Current is { } vm)
             vm.CodecCaps = QueryCodecCaps();

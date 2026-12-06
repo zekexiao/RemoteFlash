@@ -6,5 +6,10 @@
     <item name="android:windowLightStatusBar">false</item>
     <item name="android:statusBarColor">#0B0F10</item>
     <item name="android:navigationBarColor">#0B0F10</item>
+    <!-- Matches the session page. It is only visible where Avalonia paints
+         transparent: before the first frame, and in the strip the shrinking
+         page leaves until the soft keyboard has slid in. Do not fall back to
+         the light AppCompat default there. -->
+    <item name="android:windowBackground">#0B0B0C</item>
   </style>
 </resources>
