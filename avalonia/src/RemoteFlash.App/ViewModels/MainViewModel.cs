@@ -502,6 +502,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
             AccountStatus = $"已登录 {AccountEmail}" + (AccountPlan.Length > 0 ? $" · {AccountPlan}" : "");
     }
 
+    private static string ProtectSetting(string plaintext, string existingBlob)
+    {
+        if (string.IsNullOrEmpty(plaintext))
+            return "";
+        return SecretStore.Protect(plaintext) ?? existingBlob;
+    }
+
     private void SaveSettings()
     {
         if (int.TryParse(HostPortText, out var port))
@@ -511,7 +518,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Settings.Adaptive = HostAdaptive;
         Settings.MasterAddress = MasterAddress.Trim();
         if (SecretStore.Available)
-            Settings.MasterKeyBlob = SecretStore.Protect(MasterKey.Trim()) ?? "";
+            Settings.MasterKeyBlob = ProtectSetting(MasterKey.Trim(), Settings.MasterKeyBlob);
         Settings.ForceRelay = HostForceRelay;
         Settings.TempPasswordMode = TempPasswordDaily ? 1 : 0;
         Settings.ConnectHost = Host;
@@ -528,16 +535,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // plaintext still clears its blob (logout, revoked account).
         if (SecretStore.Available)
         {
-            Settings.AccountTokenBlob = SecretStore.Protect(_accountToken) ?? "";
+            Settings.AccountTokenBlob = ProtectSetting(_accountToken, Settings.AccountTokenBlob);
             Settings.AccountTicketBlob = _cachedTicket is { Length: > 0 }
-                ? SecretStore.Protect(Convert.ToBase64String(_cachedTicket)) ?? ""
+                ? ProtectSetting(Convert.ToBase64String(_cachedTicket), Settings.AccountTicketBlob)
                 : "";
         }
         Settings.AccountTicketDevice = _cachedTicketDevice;
         Settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
         Settings.AccountDeviceId = _accountDeviceId;
         if (SecretStore.Available)
-            Settings.AccountDeviceRefreshBlob = SecretStore.Protect(_accountDeviceRefreshToken) ?? "";
+            Settings.AccountDeviceRefreshBlob = ProtectSetting(_accountDeviceRefreshToken, Settings.AccountDeviceRefreshBlob);
         Settings.AccountDeviceCertExpiresAt = _accountDeviceCertExpiresAt;
         Settings.AccountHostName = AccountHostName.Trim();
 
@@ -1029,9 +1036,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!SecretStore.Available)
             return;
         var blob = SecretStore.Protect(password);
-        if (blob is null)
-            Settings.PasswordBlobs.Remove(target);
-        else
+        if (blob is not null)
             Settings.PasswordBlobs[target] = blob;
         RefreshDeviceEntries();
     }
