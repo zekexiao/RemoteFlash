@@ -53,8 +53,15 @@ jobs:
     # instead of publishing a debug-signed APK when they are missing.
     secrets: inherit
 
+  macos:
+    needs: verify
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      channel: release
+      version: ${{ needs.verify.outputs.version }}
+
   publish:
-    needs: [verify, windows, android]
+    needs: [verify, windows, android, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

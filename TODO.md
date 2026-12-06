@@ -35,6 +35,7 @@
 
 ### Avalonia 客户端
 
+- [ ] macOS 控制端真机验收。连接 Windows 主机核对 VideoToolbox/软件解码色彩与帧率、输入穿透、剪贴板、Keychain 密码缓存、文件上传、远端光标 overlay 和未公证 app 的首次打开提示。macOS 仅支持作为控制端，系统快捷键仍由本机处理。
 - [ ] 窗口级输入验收。桌面窗口把视频子窗口和远端光标叠加层都做成输入穿透（`WS_DISABLED` + `HTTRANSPARENT`，光标层只在显示前装穿透样式并拒绝激活），需在交互桌面复核真实点击能穿过画面到达 `SessionView`、失焦 `ReleaseAll` 和 144 Hz 呈现节奏。
 - [ ] 会话内弹层真机复核。断开确认/首次连接指纹弹层会临时隐藏原生视频面（`SessionView.UpdateVideoHostVisibility`），需确认弹层显示、关闭后画面恢复和副屏 DPI 下的位置。
 - [ ] 环回输入回显。主机注入事件带 `dwExtraInfo = 0x52464C4D`，客户端用 `InjectedInput.IsEcho` 丢弃自己的回显，避免同一桌面测试时点击互相触发；需在同机环回会话里确认单次点击只注入一次。

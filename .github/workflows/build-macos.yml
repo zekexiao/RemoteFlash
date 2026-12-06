@@ -1,0 +1,157 @@
+name: build-macos
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      channel:
+        description: Package channel label (alpha or release)
+        type: string
+        default: alpha
+      version:
+        description: Release version x.y.z; empty reads CMakeLists.txt
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  macos-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+            rid: osx-arm64
+            triplet: arm64-osx
+          - arch: x64
+            runner: macos-15-intel
+            rid: osx-x64
+            triplet: x64-osx
+    runs-on: ${{ matrix.runner }}
+    env:
+      CHANNEL: ${{ inputs.channel || 'alpha' }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Setup vcpkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=$(jq -r '."builtin-baseline"' vcpkg.json)
+          if [ -z "$baseline" ] || [ "$baseline" = "null" ]; then
+            echo "vcpkg.json is missing builtin-baseline" >&2
+            exit 1
+          fi
+          vcpkg_root="$RUNNER_TEMP/vcpkg"
+          mkdir -p "$vcpkg_root"
+          git -C "$vcpkg_root" init -q
+          git -C "$vcpkg_root" remote add origin https://github.com/microsoft/vcpkg.git
+          git -C "$vcpkg_root" fetch --depth 1 origin "$baseline"
+          git -C "$vcpkg_root" checkout -q --detach FETCH_HEAD
+          "$vcpkg_root/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_CI_ROOT=$vcpkg_root" >> "$GITHUB_ENV"
+
+      - name: Cache vcpkg installed tree
+        uses: actions/cache@v4
+        with:
+          path: vcpkg_installed
+          key: vcpkg-${{ hashFiles('vcpkg.json') }}-${{ matrix.triplet }}
+
+      # The osx triplets link dependencies statically, so the published app
+      # does not depend on Homebrew or vendored FFmpeg/libuv/libsodium dylibs.
+      - name: Configure
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build/mac-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DVCPKG_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_CI_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET='${{ matrix.triplet }}' \
+            -DVCPKG_INSTALLED_DIR="$PWD/vcpkg_installed" \
+            -DREMOTEFLASH_BUILD_AVALONIA_FFI=ON
+
+      - name: Build
+        run: cmake --build build/mac-release -j 4
+
+      - name: Test
+        run: ctest --test-dir build/mac-release --output-on-failure
+
+      - name: Publish Avalonia client
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf build/mac-release/app
+          dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj \
+            -c Release -r '${{ matrix.rid }}' -o build/mac-release/app
+
+      - name: Verify published client
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x build/mac-release/app/remoteflash
+          test -f build/mac-release/app/libremoteflash_ffi.dylib
+          if otool -L build/mac-release/app/libremoteflash_ffi.dylib | grep -E 'lib(avcodec|avutil|swscale|sodium|uv|spdlog|fmt).*\.dylib'; then
+            echo 'macOS FFI must not carry external dependency dylibs' >&2
+            exit 1
+          fi
+
+      - name: Build app bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          hash=$(git rev-parse --short HEAD)
+          if [ -n "$VERSION" ]; then
+            version="$VERSION"
+          else
+            version=$(python3 tools/version.py show)
+          fi
+          if [ "$CHANNEL" = alpha ]; then
+            zip="remoteflash-alpha-${hash}-macos-${{ matrix.arch }}.zip"
+            artifact="remoteflash-alpha-macos-${{ matrix.arch }}"
+          else
+            zip="remoteflash-${version}-macos-${{ matrix.arch }}.zip"
+            artifact="remoteflash-macos-${{ matrix.arch }}-${version}"
+          fi
+          python3 tools/macos/build_app_bundle.py \
+            build/mac-release/app "$zip" --version "$version"
+          echo "ZIP=$PWD/$zip" >> "$GITHUB_ENV"
+          echo "ARTIFACT=$artifact" >> "$GITHUB_ENV"
+
+      - name: Upload app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: |
+            remoteflash-*.zip
+            remoteflash-*.zip.sha256
+          retention-days: 30
+
+      - name: Update rolling alpha prerelease
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 tools/alpha_release.py \
+            --hash "$(git rev-parse --short HEAD)" \
+            --prune 'remoteflash-alpha-*-macos-${{ matrix.arch }}.zip*' \
+            "$ZIP" "$ZIP.sha256"
