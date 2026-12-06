@@ -1,4 +1,4 @@
-find_package(unofficial-sodium CONFIG REQUIRED)
+include(${CMAKE_SOURCE_DIR}/cmake/RemoteflashSodium.cmake)
 find_package(spdlog CONFIG REQUIRED)
 
 include(${CMAKE_SOURCE_DIR}/cmake/RemoteflashLibuv.cmake)

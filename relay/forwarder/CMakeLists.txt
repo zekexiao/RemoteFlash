@@ -1,17 +1,6 @@
 include(${CMAKE_SOURCE_DIR}/cmake/RemoteflashLibuv.cmake)
 
-# libsodium: vcpkg config on Windows dev machines, system library in the
-# Docker build. The forwarder still uses the C++ HMAC helper.
-find_package(unofficial-sodium CONFIG QUIET)
-if(NOT TARGET unofficial-sodium::sodium)
-  find_path(SODIUM_INCLUDE_DIR sodium.h REQUIRED)
-  find_library(SODIUM_LIBRARY NAMES sodium libsodium REQUIRED)
-  add_library(unofficial-sodium::sodium UNKNOWN IMPORTED)
-  set_target_properties(unofficial-sodium::sodium PROPERTIES
-    IMPORTED_LOCATION "${SODIUM_LIBRARY}"
-    INTERFACE_INCLUDE_DIRECTORIES "${SODIUM_INCLUDE_DIR}")
-  message(STATUS "using system libsodium: ${SODIUM_LIBRARY}")
-endif()
+include(${CMAKE_SOURCE_DIR}/cmake/RemoteflashSodium.cmake)
 
 # Shared kernel: libuv socket glue used by the forwarder.
 add_library(remoteflash_relay_common STATIC common.h common.cpp)
