@@ -81,7 +81,7 @@ def main(argv: list[str]) -> int:
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": args.version,
             "CFBundleVersion": args.version,
-            "LSMinimumSystemVersion": "12.0",
+            "LSMinimumSystemVersion": "14.0",
             "NSHighResolutionCapable": True,
         }
         with (contents / "Info.plist").open("wb") as stream:
@@ -89,7 +89,8 @@ def main(argv: list[str]) -> int:
         run("codesign", "--force", "--deep", "--sign", "-", str(app))
         run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app), str(output_zip))
 
-    digest = subprocess.run(["shasum", "-a", "256", str(output_zip)], text=True, capture_output=True)
+    digest = subprocess.run(["shasum", "-a", "256", output_zip.name], cwd=output_zip.parent, text=True,
+                            capture_output=True)
     if digest.returncode != 0:
         raise SystemExit(f"error: shasum failed:\n{digest.stderr}")
     checksum = output_zip.with_name(output_zip.name + ".sha256")

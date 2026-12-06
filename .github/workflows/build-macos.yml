@@ -85,8 +85,8 @@ jobs:
           set -euo pipefail
           cmake -S . -B build/mac-release -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
-            -DVCPKG_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+            -DVCPKG_OSX_DEPLOYMENT_TARGET=14.0 \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_CI_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET='${{ matrix.triplet }}' \
             -DVCPKG_INSTALLED_DIR="$PWD/vcpkg_installed" \
