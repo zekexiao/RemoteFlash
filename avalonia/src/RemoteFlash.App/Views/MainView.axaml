@@ -64,11 +64,12 @@
                 <TextBox Name="SheetPassword" Text="{Binding Password}" PasswordChar="●"
                          PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
               </StackPanel>
-              <CheckBox IsChecked="{Binding ForceRelay}" Content="强制经中继连接（跳过直连尝试）" />
+              <CheckBox IsChecked="{Binding ForceRelay}" IsVisible="{Binding RelayEnabled}"
+                        Content="强制经中继连接（跳过直连尝试）" />
             </StackPanel>
 
             <StackPanel Spacing="12" IsVisible="{Binding SheetIsQuick}">
-              <StackPanel Spacing="6">
+              <StackPanel Spacing="6" IsVisible="{Binding RelayEnabled}">
                 <TextBlock Text="设备 ID（跨网络）" Classes="section" />
                 <TextBox Text="{Binding DeviceId}" PlaceholderText="123456789" />
               </StackPanel>
@@ -87,7 +88,8 @@
                 <TextBox Name="SheetQuickPassword" Text="{Binding Password}" PasswordChar="●"
                          PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
               </StackPanel>
-              <CheckBox IsChecked="{Binding ForceRelay}" Content="强制经中继连接（跳过直连尝试）" />
+              <CheckBox IsChecked="{Binding ForceRelay}" IsVisible="{Binding RelayEnabled}"
+                        Content="强制经中继连接（跳过直连尝试）" />
               <Button Content="粘贴分享链接" Classes="ghost" HorizontalAlignment="Left"
                       Click="PasteShareLink_Click" />
             </StackPanel>

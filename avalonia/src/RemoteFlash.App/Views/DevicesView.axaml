@@ -27,12 +27,11 @@
         <Border Classes="card pad" IsVisible="{Binding AddPanelOpen}">
           <StackPanel Spacing="12">
             <TextBlock Text="添加设备" Classes="subtitle" />
-            <TextBlock Text="填被控电脑「共享本机」页显示的 9 位设备 ID（跨网络，需先在「设置」填好中继地址），或局域网主机地址加端口。"
-                       Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding AddDeviceHelp}" Classes="muted" TextWrapping="Wrap" />
             <Grid ColumnDefinitions="*,12,90,12,*">
               <StackPanel Grid.Column="0" Spacing="6">
-                <TextBlock Text="设备 ID 或主机地址" Classes="section" />
-                <TextBox Text="{Binding NewDeviceId}" PlaceholderText="123456789 或 192.168.1.20" />
+                <TextBlock Text="{Binding NewDeviceLabel}" Classes="section" />
+                <TextBox Text="{Binding NewDeviceId}" PlaceholderText="{Binding NewDevicePlaceholder}" />
               </StackPanel>
               <StackPanel Grid.Column="2" Spacing="6">
                 <TextBlock Text="端口" Classes="section" />
@@ -58,7 +57,7 @@
 
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding HasAnyDevices}">
           <Grid Grid.Column="0">
-            <TextBox Text="{Binding DeviceFilter}" PlaceholderText="搜索名称、设备 ID、地址或分组" Padding="34,6,12,6" />
+            <TextBox Text="{Binding DeviceFilter}" PlaceholderText="{Binding DeviceFilterPlaceholder}" Padding="34,6,12,6" />
             <Path Classes="icon" Width="15" Height="15" Stretch="Uniform" IsHitTestVisible="False"
                   HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0"
                   Stroke="{DynamicResource MutedTextBrush}"
@@ -66,7 +65,7 @@
           </Grid>
           <Button Grid.Column="1" Content="刷新账号设备" Classes="ghost" VerticalAlignment="Center"
                   Command="{Binding RefreshAccountDevicesCommand}"
-                  IsVisible="{Binding AccountSignedIn}" IsEnabled="{Binding !AccountBusy}" />
+                  IsVisible="{Binding ShowAccountDevices}" IsEnabled="{Binding !AccountBusy}" />
         </Grid>
 
         <TextBlock Text="{Binding Error}" Classes="error"
@@ -83,7 +82,7 @@
                   Data="M3 4h12v9H3z M9 13v3 M6 16h6 M17 8h4v10h-4z" />
           </Border>
           <TextBlock Text="还没有设备" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,6,0,0" />
-          <TextBlock Text="添加一台被控电脑（设备 ID 或局域网地址），或者直接连一次，之后它会出现在这里。"
+          <TextBlock Text="{Binding DevicesEmptyHelp}"
                      Classes="muted" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="380"
                      HorizontalAlignment="Center" />
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,10,0,0">

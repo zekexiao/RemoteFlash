@@ -44,7 +44,7 @@
 
           <Border Classes="listrow" IsVisible="{Binding ShareRunning}">
             <Grid ColumnDefinitions="*,12,*">
-              <Border Grid.Column="0" Classes="inset">
+              <Border Grid.Column="0" Grid.ColumnSpan="{Binding ShareInfoColumnSpan}" Classes="inset">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                   <StackPanel Grid.Column="0" Spacing="4">
                     <TextBlock Text="访问密码" Classes="section" />
@@ -58,7 +58,7 @@
                           Click="CopyPassword_Click" />
                 </Grid>
               </Border>
-              <Border Grid.Column="2" Classes="inset">
+              <Border Grid.Column="2" Classes="inset" IsVisible="{Binding RelayEnabled}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                   <StackPanel Grid.Column="0" Spacing="4">
                     <TextBlock Text="设备 ID" Classes="section" />

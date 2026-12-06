@@ -59,7 +59,7 @@
           </Button>
         </StackPanel>
 
-        <StackPanel Grid.Row="2" Margin="0,10,0,0">
+        <StackPanel Grid.Row="2" Margin="0,10,0,0" IsVisible="{Binding RelayEnabled}">
           <Button Classes="nav" Click="NavSettings_Click">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
               <Border Grid.Column="0" Width="26" Height="26" CornerRadius="13" VerticalAlignment="Center"

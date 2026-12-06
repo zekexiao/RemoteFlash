@@ -79,7 +79,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // The desktop sidebar is a 216px menu; phones collapse it to an icon rail
     // so the shared Android layout still leaves a usable page width.
     public double SidebarWidth => IsAndroid ? 72 : 216;
-    public bool ShowHostRegistration => CanShareHost && AccountSignedIn;
+    public bool ShowHostRegistration => CanShareHost && RelayEnabled && AccountSignedIn;
 
     // Test-only: accept the first-contact fingerprint without a human.
     public bool AutoAcceptFingerprint { get; private set; }
@@ -298,12 +298,73 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ? "尚未设置中继地址（在「设置 → 连接方式」里填写），目前只能在局域网内按 IP 直连"
         : $"经由 {Relay}";
 
+    // A relay (master) is what makes device IDs and the account control plane
+    // reachable. Without a valid address the app is a LAN-only direct
+    // connection client, so the account and ID surfaces stay hidden instead of
+    // offering actions that cannot work.
+    public bool RelayEnabled =>
+        Relay.Length > 0 && MasterRegistrationLink.Format(Relay, "").Length > 0;
+    public bool ShowAccountSection => RelayEnabled;
+    public bool ShowAccountDevices => RelayEnabled && AccountSignedIn;
+    public bool ShowForceRelay => CanShareHost && RelayEnabled;
+
+    public string SettingsSubtitle => RelayEnabled
+        ? "账号、连接方式和这台电脑的共享参数。"
+        : "连接方式和这台电脑的共享参数。未配置中继时只能按 IP 直连。";
+
+    public string AddDeviceHelp => RelayEnabled
+        ? "填被控电脑「共享本机」页显示的 9 位设备 ID（跨网络），或局域网主机地址加端口。"
+        : "填被控电脑的局域网主机地址加端口。9 位设备 ID 跨网络连接需要先在「设置 → 连接方式」配置中继。";
+
+    public string NewDevicePlaceholder => RelayEnabled ? "123456789 或 192.168.1.20" : "192.168.1.20";
+
+    public string NewDeviceLabel => RelayEnabled ? "设备 ID 或主机地址" : "主机地址";
+
+    public string DevicesEmptyHelp => RelayEnabled
+        ? "添加一台被控电脑（设备 ID 或局域网地址），或者直接连一次，之后它会出现在这里。"
+        : "添加一台局域网内的被控电脑（主机地址加端口），或者直接连一次，之后它会出现在这里。";
+
+    public string DeviceFilterPlaceholder => RelayEnabled
+        ? "搜索名称、设备 ID、地址或分组"
+        : "搜索名称、地址或分组";
+
+    public string QuickConnectMessage => RelayEnabled
+        ? "临时连接一台电脑，不保存到设备列表。跨网络填设备 ID，局域网填主机地址。"
+        : "临时连接一台电脑，不保存到设备列表。填写局域网主机地址。";
+
+    // Password and device ID share one row on the share page; with no relay
+    // the device ID card disappears and the password card takes the row.
+    public int ShareInfoColumnSpan => RelayEnabled ? 1 : 3;
+
     partial void OnMasterAddressChanged(string value)
     {
         OnPropertyChanged(nameof(Relay));
         OnPropertyChanged(nameof(AccountServer));
         OnPropertyChanged(nameof(AccountServerDisplay));
         OnPropertyChanged(nameof(RelayDisplay));
+        OnPropertyChanged(nameof(RelayEnabled));
+        OnPropertyChanged(nameof(ShowAccountSection));
+        OnPropertyChanged(nameof(ShowAccountDevices));
+        OnPropertyChanged(nameof(ShowForceRelay));
+        OnPropertyChanged(nameof(SettingsSubtitle));
+        OnPropertyChanged(nameof(AddDeviceHelp));
+        OnPropertyChanged(nameof(NewDevicePlaceholder));
+        OnPropertyChanged(nameof(NewDeviceLabel));
+        OnPropertyChanged(nameof(DevicesEmptyHelp));
+        OnPropertyChanged(nameof(DeviceFilterPlaceholder));
+        OnPropertyChanged(nameof(QuickConnectMessage));
+        OnPropertyChanged(nameof(ShareInfoColumnSpan));
+        // Rows that need a device ID (account devices, saved IDs, ID recents)
+        // are filtered out while the relay is off.
+        RefreshDeviceEntries();
+        // A share link built before the relay was removed may embed a device
+        // ID that can no longer be resolved.
+        if (!RelayEnabled && ShareLink.Length > 0)
+        {
+            ShareLink = "";
+            ShareQr?.Dispose();
+            ShareQr = null;
+        }
     }
 
     // Pasting a registration string fills the address/key fields immediately.
@@ -501,7 +562,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnAccountSignedInChanged(bool value) => OnPropertyChanged(nameof(ShowHostRegistration));
+    partial void OnAccountSignedInChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowHostRegistration));
+        OnPropertyChanged(nameof(ShowAccountDevices));
+    }
 
     partial void OnSelectedQualityChanged(int value)
     {
@@ -573,9 +638,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void BuildShareLink()
     {
         var query = new List<string>();
-        if (!string.IsNullOrWhiteSpace(HostDeviceId))
+        if (RelayEnabled && !string.IsNullOrWhiteSpace(HostDeviceId))
             query.Add("device_id=" + Uri.EscapeDataString(HostDeviceId.Trim()));
-        if (!string.IsNullOrWhiteSpace(Relay))
+        if (RelayEnabled)
             query.Add("relay=" + Uri.EscapeDataString(Relay));
         if (!int.TryParse(HostPortText, out var port) || port is < 1 or > 65535)
             port = 47800;
@@ -791,25 +856,26 @@ public partial class MainViewModel : ObservableObject, IDisposable
             error = "永久密码需为 4–32 个字符";
             return false;
         }
-        if (HostForceRelay && string.IsNullOrWhiteSpace(Relay))
+        if (MasterAddress.Trim().Length > 0 && !RelayEnabled)
         {
-            error = "强制中继需要填写 Master 地址";
+            error = "中继地址格式无效，请检查「设置 → 连接方式」";
             return false;
         }
-        if (!string.IsNullOrWhiteSpace(MasterKey) && string.IsNullOrWhiteSpace(Relay))
+        // Without a relay the host only accepts direct LAN connections; drop a
+        // stale access key / forced-relay setting instead of failing or
+        // forwarding a meaningless endpoint.
+        var relay = RelayEnabled ? Relay : "";
+        var relayKey = RelayEnabled ? MasterKey.Trim() : "";
+        var forceRelay = RelayEnabled && HostForceRelay;
+        if (relayKey.Any(char.IsWhiteSpace))
         {
-            error = "填写中继密钥时还需要 Master 地址";
-            return false;
-        }
-        if (Relay.Any(char.IsWhiteSpace) || MasterKey.Any(char.IsWhiteSpace))
-        {
-            error = "Master 地址和访问密钥不能包含空格（服务模式按空格分隔参数）";
+            error = "中继访问密钥不能包含空格（服务模式按空格分隔参数）";
             return false;
         }
         // 0 / "auto" mean "no host override": the host follows the display and
         // its encoder, while each client sends its own media requirement.
-        config = new HostConfig(port, 0, 0, "auto", "auto", monitor, HostAdaptive, Relay,
-                                MasterKey.Trim(), HostForceRelay, TempPasswordDaily ? 1 : 0);
+        config = new HostConfig(port, 0, 0, "auto", "auto", monitor, HostAdaptive, relay,
+                                relayKey, forceRelay, TempPasswordDaily ? 1 : 0);
         return true;
     }
 
@@ -1164,7 +1230,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task RefreshAccountDevicesAsync()
     {
-        if (!AccountSignedIn)
+        if (!RelayEnabled || !AccountSignedIn)
             return;
         try
         {
@@ -1382,21 +1448,26 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var ordered = new List<(DateTime Seen, DeviceEntry Entry)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var account in AccountDevices)
+        // Account devices are device-ID rows; without a relay they cannot be
+        // reached, so they are not part of the direct-only list.
+        if (RelayEnabled)
         {
-            if (account.DeviceId.Length == 0 || !seen.Add(account.DeviceId))
-                continue;
-            ordered.Add((lastSeen.GetValueOrDefault(account.DeviceId), new DeviceEntry
+            foreach (var account in AccountDevices)
             {
-                Key = account.DeviceId,
-                Title = account.Name.Length > 0 ? account.Name : $"设备 {account.DeviceId}",
-                Subtitle = account.DeviceId,
-                Source = account.Owner ? "账号设备" : "他人分享",
-                LastSeenText = DescribeLastSeen(lastSeen.GetValueOrDefault(account.DeviceId)),
-                HasSavedPassword = Settings.PasswordBlobs.ContainsKey(account.DeviceId),
-                DeviceId = account.DeviceId,
-                Account = account,
-            }));
+                if (account.DeviceId.Length == 0 || !seen.Add(account.DeviceId))
+                    continue;
+                ordered.Add((lastSeen.GetValueOrDefault(account.DeviceId), new DeviceEntry
+                {
+                    Key = account.DeviceId,
+                    Title = account.Name.Length > 0 ? account.Name : $"设备 {account.DeviceId}",
+                    Subtitle = account.DeviceId,
+                    Source = account.Owner ? "账号设备" : "他人分享",
+                    LastSeenText = DescribeLastSeen(lastSeen.GetValueOrDefault(account.DeviceId)),
+                    HasSavedPassword = Settings.PasswordBlobs.ContainsKey(account.DeviceId),
+                    DeviceId = account.DeviceId,
+                    Account = account,
+                }));
+            }
         }
 
         foreach (var device in Devices)
@@ -1405,6 +1476,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (key.Length == 0 || !seen.Add(key))
                 continue;
             var byId = device.Id.Length > 0;
+            if (byId && !RelayEnabled)
+                continue;
             ordered.Add((lastSeen.GetValueOrDefault(key), new DeviceEntry
             {
                 Key = key,
@@ -1427,6 +1500,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (recent.Target.Length == 0 || !seen.Add(recent.Target))
                 continue;
             var byId = recent.DeviceId.Length > 0;
+            if (byId && !RelayEnabled)
+                continue;
             ordered.Add((recent.LastSeen, new DeviceEntry
             {
                 Key = recent.Target,
@@ -1539,9 +1614,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         SheetPrimaryText = "连接";
         Host = entry.Host;
         PortText = entry.PortText;
-        DeviceId = entry.DeviceId;
+        DeviceId = RelayEnabled ? entry.DeviceId : "";
         Password = CachedPassword(entry.Key) ?? "";
-        ForceRelay = Settings.ConnectForceRelay;
+        ForceRelay = RelayEnabled && Settings.ConnectForceRelay;
         _sheetPrimary = ConnectFromSheetAsync;
         ShowSheet(connect: true, quick: false, share: false, confirm: false);
         // Fetch the account ticket while the user is typing the password, so
@@ -1555,10 +1630,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _pendingConnectMode = DeviceConnectMode.Control;
         SheetIsDanger = false;
         SheetTitle = "快速连接";
-        SheetMessage = "临时连接一台电脑，不保存到设备列表。跨网络填设备 ID，局域网填主机地址。";
+        SheetMessage = QuickConnectMessage;
         SheetTarget = "";
         SheetPrimaryText = "连接";
         Password = "";
+        if (!RelayEnabled)
+            DeviceId = "";
         _sheetPrimary = ConnectFromSheetAsync;
         ShowSheet(connect: false, quick: true, share: false, confirm: false);
     }
@@ -1620,9 +1697,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task ConnectFromSheetAsync()
     {
-        if (Host.Trim().Length == 0 && DeviceId.Trim().Length == 0)
+        if (Host.Trim().Length == 0 && (!RelayEnabled || DeviceId.Trim().Length == 0))
         {
-            SheetError = "请输入设备 ID 或主机地址";
+            SheetError = RelayEnabled ? "请输入设备 ID 或主机地址" : "请输入主机地址";
             return;
         }
         if (!int.TryParse(PortText, out var port) || port is < 1 or > 65535)
@@ -1707,7 +1784,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var group = NewDeviceGroup.Trim();
         if (target.Length == 0)
         {
-            DeviceError = "填设备 ID（9 位数字），或局域网主机地址（如 192.168.1.20）";
+            DeviceError = RelayEnabled
+                ? "填设备 ID（9 位数字），或局域网主机地址（如 192.168.1.20）"
+                : "填局域网主机地址（如 192.168.1.20）";
             return;
         }
 
@@ -1715,6 +1794,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // anything else is a LAN address stored with its port.
         if (target.Length == 9 && target.All(char.IsAsciiDigit))
         {
+            if (!RelayEnabled)
+            {
+                DeviceError = "未配置中继，不能使用设备 ID；请填局域网主机地址，或先在「设置 → 连接方式」配置中继";
+                return;
+            }
             var existing = Devices.FirstOrDefault(d => d.Id == target);
             if (existing is null)
                 Devices.Add(new ManagedDevice { Id = target, Name = name, Group = group });
@@ -1863,10 +1947,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         Error = "";
         var host = Host.Trim();
-        var id = DeviceId.Trim();
+        var id = RelayEnabled ? DeviceId.Trim() : "";
         if (host.Length == 0 && id.Length == 0)
         {
-            Error = "请输入主机地址或设备 ID";
+            Error = RelayEnabled ? "请输入主机地址或设备 ID" : "请输入主机地址";
             return;
         }
         if (!int.TryParse(PortText, out var port) || port is < 1 or > 65535)
@@ -1905,10 +1989,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Host = host,
             Port = port,
             Password = Password,
-            Relay = Relay,
-            RelayKey = MasterKey.Trim(),
+            Relay = RelayEnabled ? Relay : "",
+            RelayKey = RelayEnabled ? MasterKey.Trim() : "",
             DeviceId = id,
-            ForceRelay = ForceRelay,
+            ForceRelay = RelayEnabled && ForceRelay,
             CodecCaps = CodecCaps,
             AccountTicket = accountTicket,
         };
