@@ -35,13 +35,6 @@ public sealed class RecentConnection
 // permanent host password belongs to the host/service credential store.
 public sealed class ControlSettings
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
     public int HostPort { get; set; } = 47800;
     public int Fps { get; set; } = 144;
     public int BitrateMbps { get; set; } = 30;
@@ -104,7 +97,7 @@ public sealed class ControlSettings
             if (File.Exists(FilePath))
             {
                 var text = File.ReadAllText(FilePath);
-                var loaded = JsonSerializer.Deserialize<ControlSettings>(text, JsonOptions);
+                var loaded = JsonSerializer.Deserialize(text, ControlSettingsJsonContext.Default.ControlSettings);
                 if (loaded is not null)
                 {
                     loaded.PasswordBlobs ??= [];
@@ -211,7 +204,7 @@ public sealed class ControlSettings
             var path = FilePath;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(this, JsonOptions));
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, ControlSettingsJsonContext.Default.ControlSettings));
             File.Move(temp, path, overwrite: true);
         }
         catch (IOException)
@@ -233,3 +226,12 @@ public sealed class ControlSettings
         Save();
     }
 }
+
+// Source-generated so control.json keeps working after trimming/NativeAOT,
+// where the reflection-based serializer is unavailable.
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNameCaseInsensitive = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(ControlSettings))]
+internal sealed partial class ControlSettingsJsonContext : JsonSerializerContext;

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -809,12 +808,14 @@ public sealed class HostManager : IDisposable
     private static ProcessStartInfo BuildElevationStartInfo(string startFile, string resultFile)
     {
         var processPath = Environment.ProcessPath;
-        var entryAssembly = Assembly.GetEntryAssembly()?.Location;
         var isDotnet = processPath is not null &&
                        string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet",
                            StringComparison.OrdinalIgnoreCase);
+        // A native executable re-runs itself; under `dotnet app.dll` the managed
+        // entry point is argv[0]. Assembly.Location is empty in single-file and
+        // NativeAOT builds, so it cannot be used to find the client.
         var arguments = isDotnet
-            ? $"{Quote(entryAssembly ?? throw new InvalidOperationException("无法确定程序集路径"))} " +
+            ? $"{Quote(Environment.GetCommandLineArgs()[0])} " +
               $"{ServiceProtocol.ElevatedStartSwitch} {Quote(startFile)} {Quote(resultFile)}"
             : $"{ServiceProtocol.ElevatedStartSwitch} {Quote(startFile)} {Quote(resultFile)}";
 

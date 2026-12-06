@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace RemoteFlash.App.Services;
 
@@ -75,7 +76,7 @@ public static class AccountApi
         string server,
         HttpMethod method,
         string path,
-        object? body = null,
+        JsonObject? body = null,
         string? token = null,
         CancellationToken cancellationToken = default)
     {
@@ -83,7 +84,7 @@ public static class AccountApi
         if (token is { Length: > 0 })
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (body is not null)
-            request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+            request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
 
         HttpResponseMessage response;
         try
@@ -158,7 +159,7 @@ public static class AccountApi
             server,
             HttpMethod.Post,
             "/v1/login",
-            new { email = email.Trim(), password },
+            new JsonObject { ["email"] = email.Trim(), ["password"] = password },
             cancellationToken: cancellationToken).ConfigureAwait(false);
         var root = document.RootElement;
         var token = String(root, "token");
@@ -181,7 +182,7 @@ public static class AccountApi
             server,
             HttpMethod.Post,
             "/v1/signup",
-            new { email = email.Trim(), password },
+            new JsonObject { ["email"] = email.Trim(), ["password"] = password },
             cancellationToken: cancellationToken).ConfigureAwait(false);
         var root = document.RootElement;
         var token = String(root, "token");
@@ -205,7 +206,7 @@ public static class AccountApi
             server,
             HttpMethod.Post,
             "/v1/logout",
-            new { },
+            new JsonObject(),
             token,
             cancellationToken).ConfigureAwait(false);
     }
@@ -253,7 +254,7 @@ public static class AccountApi
             server,
             HttpMethod.Post,
             $"/v1/devices/{Uri.EscapeDataString(deviceId)}/ticket",
-            new { },
+            new JsonObject(),
             token,
             cancellationToken).ConfigureAwait(false);
         var root = document.RootElement;
@@ -280,7 +281,7 @@ public static class AccountApi
             server,
             HttpMethod.Post,
             "/v1/enrollments",
-            new { name = name.Trim() },
+            new JsonObject { ["name"] = name.Trim() },
             token,
             cancellationToken).ConfigureAwait(false);
         var code = String(document.RootElement, "code");
@@ -300,11 +301,11 @@ public static class AccountApi
             server,
             HttpMethod.Post,
             "/v1/claim",
-            new
+            new JsonObject
             {
-                code = code.Trim(),
-                host_key = Convert.ToBase64String(hostKey),
-                device_id = wantedDeviceId.Trim(),
+                ["code"] = code.Trim(),
+                ["host_key"] = Convert.ToBase64String(hostKey),
+                ["device_id"] = wantedDeviceId.Trim(),
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
         var root = document.RootElement;
@@ -327,11 +328,11 @@ public static class AccountApi
             server,
             HttpMethod.Post,
             "/v1/devices/refresh",
-            new
+            new JsonObject
             {
-                device_id = deviceId,
-                refresh_token = refreshToken,
-                host_key = Convert.ToBase64String(hostKey),
+                ["device_id"] = deviceId,
+                ["refresh_token"] = refreshToken,
+                ["host_key"] = Convert.ToBase64String(hostKey),
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
         var root = document.RootElement;
@@ -356,7 +357,7 @@ public static class AccountApi
             server,
             HttpMethod.Post,
             $"/v1/devices/{Uri.EscapeDataString(deviceId)}/share",
-            new { email = email.Trim(), permission },
+            new JsonObject { ["email"] = email.Trim(), ["permission"] = permission },
             token,
             cancellationToken).ConfigureAwait(false);
     }

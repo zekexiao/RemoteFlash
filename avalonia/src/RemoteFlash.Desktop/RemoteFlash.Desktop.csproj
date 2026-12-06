@@ -8,6 +8,18 @@
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RemoteflashNativeDir Condition="'$(RemoteflashNativeDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\build\win-release\bin</RemoteflashNativeDir>
+    <!-- Publish as NativeAOT whenever a runtime identifier is supplied, which is
+         what build.ps1 and CI do (-r win-x64). The ~200 managed assemblies
+         collapse into remoteflash.exe; the C++ runtime DLLs stay beside it.
+         Pass -p:PublishAot=false to get a JIT build back for diagnosis. -->
+    <PublishAot Condition="'$(PublishAot)' == '' and '$(RuntimeIdentifier)' != ''">true</PublishAot>
+  </PropertyGroup>
+
+  <!-- NativeAOT would otherwise emit ~85 MB of symbols for the executable. -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <StripSymbols>true</StripSymbols>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 
   <ItemGroup>
@@ -90,5 +102,15 @@
            Text="No avcodec-*.dll found in '$(RemoteflashNativeDir)'; build the C++ host/FFI targets first or set RemoteflashNativeDir." />
     <Error Condition="'@(_RemoteflashAvUtil)' == ''"
            Text="No avutil-*.dll found in '$(RemoteflashNativeDir)'; build the C++ host/FFI targets first or set RemoteflashNativeDir." />
+  </Target>
+
+  <!-- SkiaSharp/HarfBuzzSharp ship ~100 MB of native PDBs and ILC emits a
+       managed PDB; none of them is loaded at runtime. Drop them from the
+       publish item set so the portable layout stays small. -->
+  <Target Name="RemovePublishPdbs" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'" />
+    </ItemGroup>
   </Target>
 </Project>

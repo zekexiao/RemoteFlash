@@ -5,6 +5,7 @@ Windows 和 Android 控制端共用一套 Avalonia 12 + .NET 11 UI，通过 `rf_
 ## 构建要点
 
 - 桌面端先由 CMake 构建 `remoteflash_avalonia_ffi`（配置时加 `-DREMOTEFLASH_BUILD_AVALONIA_FFI=ON`）产出 `remoteflash_ffi.dll`。`RemoteFlash.Desktop.csproj` 把原生 DLL、主机和 FFmpeg 依赖声明为 publish 项，缺少时构建直接失败；使用其他构建目录时传 `-p:RemoteflashNativeDir=<bin 目录>`。
+- 桌面端带 `-r win-x64` 发布时默认 NativeAOT（`PublishAot=true`），托管程序集编进 `remoteflash.exe`，发布目录只留原生 DLL；需要 MSVC x64 环境里的 `link.exe`，`build.ps1` 会自动导入，单独 `dotnet publish` 时先跑 `vcvars64.bat`。`-p:PublishAot=false` 可回到自包含 JIT 发布。`control.json` 的序列化和账号请求体使用 `JsonSerializerContext`/`JsonObject`，新增 JSON 类型时要保持 AOT 可序列化，不要用匿名类型反射序列化。
 - Android 先 `dotnet workload install android`，再用 `avalonia/native/android` 生成 `libremoteflash_ffi.so` 放进 `src/RemoteFlash.Android/lib/arm64-v8a/`；x86_64 模拟器包放 `lib/x86_64/` 并用 `-p:RuntimeIdentifier=android-x64` 覆盖。
 - 不要把 `RuntimeIdentifiers` 作为 `-p:` 全局属性传给 `publish`：它会传播到 `net11.0` 的 `RemoteFlash.App`/`RemoteFlash.Native` 项目并触发 `MSB3030`。
 - 最低支持 Android 9.0（API 28）：vcpkg 的 `arm64-android` triplet 按 API 28 构建 libsodium/libuv，原生库必须用同一 `ANDROID_PLATFORM` 链接，否则报 undefined symbol。
