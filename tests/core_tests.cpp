@@ -1488,13 +1488,27 @@ static void testV3AppMessages() {
     CHECK(!parseSessionOpen({expectOpen, 8}, open));  // wrong length rejected
     CHECK(!parseAllowUpdate({expectUpdate, 12}, upd));
 
-    // SessionConfig with revision.
-    SessionConfigMsg cfg{7, 14, 120};
+    // SessionConfig with revision and client media requirements.
+    SessionConfigMsg cfg{7, 14, 120, static_cast<uint8_t>(Codec::Hevc), kMediaChromaGray};
     n = buildSessionConfig(msg, cfg);
-    CHECK(n == 15);
+    CHECK(n == 1 + kSessionConfigBodySize);
     SessionConfigMsg cfg2;
     CHECK(parseSessionConfig({msg, n}, cfg2));
     CHECK(cfg2.revision == 7 && cfg2.bitrateCapMbps == 14 && cfg2.fpsCap == 120);
+    CHECK(cfg2.codec == static_cast<uint8_t>(Codec::Hevc) && cfg2.chroma == kMediaChromaGray);
+    CHECK(!parseSessionConfig({msg, n - 1}, cfg2));
+
+    // MediaInfo fixes the host's ceilings and chroma bits.
+    const uint8_t expectMedia[] = {static_cast<uint8_t>(ReliableApp::MediaInfo), 0x03, 0x07, 0x90, 0x00, 0x64, 0x00};
+    MediaInfoMsg info{kCodecCapH264 | kCodecCapHevc, kChromaCapYuv420 | kChromaCapYuv444 | kChromaCapGray, 144, 100};
+    n = buildMediaInfo(msg, info);
+    CHECK(n == sizeof(expectMedia));
+    CHECK(std::memcmp(msg, expectMedia, n) == 0);
+    MediaInfoMsg info2;
+    CHECK(parseMediaInfo({msg, n}, info2));
+    CHECK(info2.codecCaps == info.codecCaps && info2.chromaCaps == info.chromaCaps);
+    CHECK(info2.maxFps == 144 && info2.maxBitrateMbps == 100);
+    CHECK(!parseMediaInfo({msg, n - 1}, info2));
 
     // InputOp round-trips per kind with exact length enforcement.
     AllowAuth auth{5, 3};

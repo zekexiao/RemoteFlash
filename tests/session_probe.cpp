@@ -43,6 +43,16 @@ int main(int argc, char** argv) {
         std::printf("PROBE FAIL start\n");
         return 1;
     }
+    // Test hook for the client-driven media requirement: "bitrate,fps,codec,chroma"
+    // with 0 caps and -1 for "host picks"; chroma 0/1/2 = 4:2:0/4:4:4/gray.
+    if (const char* cfg = std::getenv("PROBE_MEDIA")) {
+        int bitrate = 0, fps = 0, codec = -1, chroma = -1;
+        std::sscanf(cfg, "%d,%d,%d,%d", &bitrate, &fps, &codec, &chroma);
+        client.setSessionConfig(bitrate > 0 ? static_cast<uint32_t>(bitrate) : 0, fps > 0 ? fps : 0,
+                                codec < 0 ? kMediaCodecAuto : static_cast<uint8_t>(codec),
+                                chroma < 0 ? kMediaChromaAuto : static_cast<uint8_t>(chroma + 1));
+        std::printf("PROBE media requirement %d Mbps, %d fps, codec %d, chroma %d\n", bitrate, fps, codec, chroma);
+    }
 
     std::atomic<bool> running{true};
     std::atomic<uint64_t> consumed{0};

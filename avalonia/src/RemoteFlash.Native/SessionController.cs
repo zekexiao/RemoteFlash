@@ -11,6 +11,7 @@ public sealed class SessionController : IDisposable
     private readonly long[] _counters = new long[22];
     private readonly long[] _cursorCounters = new long[4];
     private readonly long[] _fileCounters = new long[3];
+    private readonly long[] _mediaInfo = new long[4];
     private IntPtr _handle;
     private bool _disposed;
 
@@ -232,7 +233,23 @@ public sealed class SessionController : IDisposable
 
     public void NotifyNetworkChanged() => Guard(NativeMethods.rf_network_changed);
 
-    public void SetConfig(int bitrateMbps, int fps) => Guard(h => NativeMethods.rf_set_config(h, bitrateMbps, fps));
+    public void SetConfig(int bitrateMbps, int fps, int codec = -1, int chroma = -1) =>
+        Guard(h => NativeMethods.rf_set_config(h, bitrateMbps, fps, codec, chroma));
+
+    // Host encoder/capture ceilings from MediaInfo. False until the host has
+    // answered SessionOpen. codecCaps/chromaCaps are kCodecCap* / kChromaCap*.
+    public bool TryGetMediaInfo(out int codecCaps, out int chromaCaps, out int maxFps, out int maxBitrateMbps)
+    {
+        codecCaps = chromaCaps = maxFps = maxBitrateMbps = 0;
+        var handle = _handle;
+        if (handle == IntPtr.Zero || _disposed || NativeMethods.rf_fill_media_info(handle, _mediaInfo) == 0)
+            return false;
+        codecCaps = (int)_mediaInfo[0];
+        chromaCaps = (int)_mediaInfo[1];
+        maxFps = (int)_mediaInfo[2];
+        maxBitrateMbps = (int)_mediaInfo[3];
+        return true;
+    }
 
     public void SendFile(string path)
     {

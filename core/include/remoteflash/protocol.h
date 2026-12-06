@@ -58,6 +58,7 @@ enum class ControlType : uint8_t {
 enum class ReliableApp : uint8_t {
     SessionOpen = 1, AllowUpdate = 2, SessionConfig = 3, FileMeta = 4, FileChunk = 5,
     InputOp = 6, ClipUpdate = 7, ClipResult = 8, FileResult = 9, PasteResult = 10,
+    MediaInfo = 11,  // host -> client: what the capture/encoder hardware can actually do
 };
 // clang-format on
 
@@ -105,14 +106,46 @@ struct AllowUpdateMsg {
 };
 inline constexpr size_t kAllowUpdateBodySize = 12;
 
-// Client-driven media configuration, full overwrite, revision monotonic from
-// 1. Independent of the authorization revision.
+// Preference values. Codec values mirror Codec (H264 = 0, Hevc = 1); the
+// 0xFF sentinel is "let the host pick". Chroma is explicit because gray is a
+// client requirement (low-latency mode), not a host policy.
+inline constexpr uint8_t kMediaCodecAuto = 0xFF;
+inline constexpr uint8_t kMediaChromaAuto = 0;     // host picks 4:2:0
+inline constexpr uint8_t kMediaChromaYuv420 = 1;
+inline constexpr uint8_t kMediaChromaYuv444 = 2;
+inline constexpr uint8_t kMediaChromaGray = 3;
+
+// Client-driven media requirement, full overwrite, revision monotonic from 1.
+// Independent of the authorization revision. Every field describes what the
+// client wants, not what the host can do: the host clamps against its own
+// hardware/encoder capabilities and reports them in MediaInfo. Zero means "no
+// client requirement" for the numeric caps, so a later configuration that
+// removes a cap really restores the host's ceiling.
 struct SessionConfigMsg {
     uint64_t revision = 0;
-    uint32_t bitrateCapMbps = 0;
-    uint16_t fpsCap = 0;
+    uint32_t bitrateCapMbps = 0;  // 0 = no client cap
+    uint16_t fpsCap = 0;          // 0 = no client cap
+    uint8_t codec = kMediaCodecAuto;
+    uint8_t chroma = kMediaChromaAuto;
 };
-inline constexpr size_t kSessionConfigBodySize = 14;
+inline constexpr size_t kSessionConfigBodySize = 16;
+
+// Host media capabilities (MediaInfo). Codec bits reuse kCodecCap*; chroma
+// bits use their own mask because kCodecCapChroma444 is a decoder-only claim.
+inline constexpr uint8_t kChromaCapYuv420 = 1 << 0;
+inline constexpr uint8_t kChromaCapYuv444 = 1 << 1;
+inline constexpr uint8_t kChromaCapGray = 1 << 2;
+
+// Host -> client after SessionOpen: the encoder/capture ceilings the client
+// picks its requirements within. maxFps 0 = the host sets no cap; maxBitrate 0
+// = no fixed host ceiling (the adaptive controller follows the client's cap).
+struct MediaInfoMsg {
+    uint8_t codecCaps = 0;
+    uint8_t chromaCaps = 0;
+    uint16_t maxFps = 0;
+    uint16_t maxBitrateMbps = 0;
+};
+inline constexpr size_t kMediaInfoBodySize = 6;
 
 // ---------------------------------------------------------------------------
 // InputOp: one ordered reliable stream carrying all discrete input actions
@@ -1033,6 +1066,8 @@ inline size_t buildSessionConfig(std::span<uint8_t> out, const SessionConfigMsg&
     w.put(m.revision);
     w.put(m.bitrateCapMbps);
     w.put(m.fpsCap);
+    w.put(m.codec);
+    w.put(m.chroma);
     return w.ok() ? w.size() : 0;
 }
 
@@ -1043,6 +1078,29 @@ inline bool parseSessionConfig(std::span<const uint8_t> msg, SessionConfigMsg& o
     out.revision = r.get<uint64_t>();
     out.bitrateCapMbps = r.get<uint32_t>();
     out.fpsCap = r.get<uint16_t>();
+    out.codec = r.get<uint8_t>();
+    out.chroma = r.get<uint8_t>();
+    return r.ok();
+}
+
+inline size_t buildMediaInfo(std::span<uint8_t> out, const MediaInfoMsg& m) {
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ReliableApp::MediaInfo));
+    w.put(m.codecCaps);
+    w.put(m.chromaCaps);
+    w.put(m.maxFps);
+    w.put(m.maxBitrateMbps);
+    return w.ok() ? w.size() : 0;
+}
+
+inline bool parseMediaInfo(std::span<const uint8_t> msg, MediaInfoMsg& out) {
+    if (msg.size() != 1 + kMediaInfoBodySize)
+        return false;
+    ByteReader r(msg.subspan(1));
+    out.codecCaps = r.get<uint8_t>();
+    out.chromaCaps = r.get<uint8_t>();
+    out.maxFps = r.get<uint16_t>();
+    out.maxBitrateMbps = r.get<uint16_t>();
     return r.ok();
 }
 

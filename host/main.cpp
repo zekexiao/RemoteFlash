@@ -52,10 +52,12 @@ BOOL WINAPI onConsoleCtrl(DWORD) {
 
 struct Options {
     uint16_t port = kDefaultPort;
-    int fps = 144;
-    int bitrateMbps = 30;
+    int fps = 0;              // 0 = follow the display refresh rate
+    int bitrateMbps = 0;      // 0 = no fixed host ceiling; clients set their own
     Codec codec = Codec::Hevc;
+    bool codecAuto = true;    // --codec not given: pick from client + encoder caps
     ChromaMode chroma = ChromaMode::Yuv420;
+    bool chromaAuto = true;   // --chroma not given: pick from client + encoder caps
     int monitor = 0;
     bool adaptive = true;
     std::string password;
@@ -87,15 +89,26 @@ bool parseArgs(int argc, char** argv, Options& o) {
             o.monitor = std::atoi(argv[++i]);
         else if (a == "--codec" && v) {
             const std::string c = argv[++i];
-            if (c == "h264")
+            if (c == "auto") {
+                o.codecAuto = true;
+            } else if (c == "h264") {
                 o.codec = Codec::H264;
-            else if (c == "hevc")
+                o.codecAuto = false;
+            } else if (c == "hevc") {
                 o.codec = Codec::Hevc;
-            else
+                o.codecAuto = false;
+            } else {
                 return false;
+            }
         } else if (a == "--chroma" && v) {
-            if (!parseChromaMode(argv[++i], o.chroma))
+            const std::string c = argv[++i];
+            if (c == "auto") {
+                o.chromaAuto = true;
+            } else if (!parseChromaMode(c, o.chroma)) {
                 return false;
+            } else {
+                o.chromaAuto = false;
+            }
         } else if (a == "--password" && v)
             o.password = argv[++i];
         else if (a == "--permanent-password" && v)
@@ -146,7 +159,50 @@ bool parseArgs(int argc, char** argv, Options& o) {
         return false;
     if ((!o.relayKey.empty() || !o.accountCert.empty()) && o.relay.empty())
         return false;
-    return o.fps > 0 && o.fps <= 1000 && o.bitrateMbps > 0 && o.port != 0;
+    return o.fps >= 0 && o.fps <= 1000 && o.bitrateMbps >= 0 && o.bitrateMbps <= 1000 && o.port != 0;
+}
+
+// No --bitrate given: the host advertises no fixed ceiling to the client, but
+// the adaptive controller still needs a finite bound so a LAN path cannot ramp
+// without limit.
+constexpr uint64_t kAutoBitrateCeiling = 100'000'000;
+
+// Resolves the client's codec/chroma requirement against the encoder probe and
+// the codec capability bits the client advertised in Hello (0 = unknown).
+Codec resolveCodec(const Options& opt, const EncoderCaps& caps, uint8_t clientCaps, uint8_t pref) {
+    const auto hostOk = [&](Codec c) {
+        return (caps.codecs & (c == Codec::Hevc ? kCodecCapHevc : kCodecCapH264)) != 0;
+    };
+    const auto clientOk = [&](Codec c) {
+        return clientCaps == 0 || (clientCaps & (c == Codec::Hevc ? kCodecCapHevc : kCodecCapH264)) != 0;
+    };
+    if (!opt.codecAuto && clientOk(opt.codec))
+        return opt.codec;
+    if (pref != kMediaCodecAuto) {
+        const Codec want = static_cast<Codec>(pref);
+        if (hostOk(want) && clientOk(want))
+            return want;
+    }
+    if (hostOk(Codec::Hevc) && clientOk(Codec::Hevc))
+        return Codec::Hevc;
+    if (hostOk(Codec::H264) && clientOk(Codec::H264))
+        return Codec::H264;
+    return opt.codec;  // probe failed; encoder init has the final word
+}
+
+ChromaMode resolveChroma(const Options& opt, const EncoderCaps& caps, uint8_t clientCaps, uint8_t pref, bool allow444) {
+    if (!opt.chromaAuto)
+        return opt.chroma == ChromaMode::Yuv444 && !allow444 ? ChromaMode::Yuv420 : opt.chroma;
+    switch (pref) {
+    case kMediaChromaGray: return ChromaMode::Gray;
+    case kMediaChromaYuv444:
+        // 4:4:4 costs the client a software decode; only send it to clients
+        // that say they can handle it and to encoders that can produce it.
+        return allow444 && caps.chroma444 && (clientCaps == 0 || (clientCaps & kCodecCapChroma444))
+                   ? ChromaMode::Yuv444
+                   : ChromaMode::Yuv420;
+    default: return ChromaMode::Yuv420;
+    }
 }
 
 struct HostPipeline {
@@ -163,6 +219,9 @@ struct HostPipeline {
     FramePtr lastFrame;
     bool pipelineReady = false;
     bool pendingKey = false;
+    // Set when a 4:4:4 pipeline failed to open at runtime, so the requirement
+    // resolver stops asking for it instead of rebuilding forever.
+    bool chroma444Unavailable = false;
     // Key frame production cooldown. A stalled client re-asks constantly; each
     // key frame is tens of times larger than a delta frame, so answering every
     // request floods the exact link whose congestion caused the stall - a
@@ -174,6 +233,8 @@ struct HostPipeline {
     uint32_t nextFrameId = 0;
     std::optional<uint32_t> lastSentId;
     uint64_t lastSendUs = 0, lastHealUs = 0, lastCaptureUs = 0, nextSendUs = 0;
+    const EncoderCaps encoderCaps;
+    const int hostMaxFps;
     const uint64_t maxBitrate;
     AdaptiveController adaptive;
     uint64_t targetBitrate;
@@ -189,18 +250,19 @@ struct HostPipeline {
     uint64_t statFrames = 0, statBytes = 0, statEncodeUs = 0, statSendFailures = 0, statConvertUs = 0,
              statStartUs = nowUs();
 
-    static AdaptiveConfig makeAdaptiveConfig(const Options& opt, uint64_t maxBitrate) {
+    static AdaptiveConfig makeAdaptiveConfig(uint64_t maxBitrate, int maxFps) {
         AdaptiveConfig adaptiveCfg;
         adaptiveCfg.maxBitrate = maxBitrate;
         adaptiveCfg.initialBitrate = std::min<uint64_t>(maxBitrate, 8'000'000);
-        adaptiveCfg.maxFps = opt.fps;
-        adaptiveCfg.minFps = std::min(30, opt.fps);
+        adaptiveCfg.maxFps = maxFps;
+        adaptiveCfg.minFps = std::min(30, maxFps);
         return adaptiveCfg;
     }
 
     HostPipeline(const Options& options, std::unique_ptr<FrameSource> capture_,
                  std::unique_ptr<PixelConverter> converter_, std::unique_ptr<VideoEncoder> encoder_, UvSocket& sock_,
-                 ClientState& state_, SendStore& store_, uint16_t session_, std::atomic<uint64_t>& videoSeq_)
+                 ClientState& state_, SendStore& store_, uint16_t session_, std::atomic<uint64_t>& videoSeq_,
+                 EncoderCaps caps, int maxFps)
         : opt(options),
           sock(sock_),
           state(state_),
@@ -211,10 +273,12 @@ struct HostPipeline {
           capture(std::move(capture_)),
           converter(std::move(converter_)),
           encoder(std::move(encoder_)),
-          maxBitrate(static_cast<uint64_t>(opt.bitrateMbps) * 1'000'000),
-          adaptive(makeAdaptiveConfig(opt, maxBitrate)),
+          encoderCaps(caps),
+          hostMaxFps(maxFps),
+          maxBitrate(opt.bitrateMbps > 0 ? static_cast<uint64_t>(opt.bitrateMbps) * 1'000'000 : kAutoBitrateCeiling),
+          adaptive(makeAdaptiveConfig(maxBitrate, maxFps)),
           targetBitrate(opt.adaptive ? adaptive.bitrate() : maxBitrate),
-          targetFps(opt.fps),
+          targetFps(hostMaxFps),
           frameIntervalUs(1'000'000 / static_cast<uint64_t>(targetFps)) {}
 
     void run() {
@@ -292,34 +356,27 @@ struct HostPipeline {
                     reported ? static_cast<uint32_t>(static_cast<uint64_t>(sample.packetsLost) * 1000 / reported) : 0;
                 fecGroupSize = permille >= 100 ? 4 : permille >= 40 ? 6 : permille >= 10 ? 10 : 0;
             }
-            const uint64_t newBitrate = adaptive.bitrate();
-            const int newFps = adaptive.fps();
-            if (newBitrate != targetBitrate || newFps != targetFps) {
-                const uint64_t total = static_cast<uint64_t>(sample.packetsReceived) + sample.packetsLost;
-                const double lossPct = total ? 100.0 * static_cast<double>(sample.packetsLost) / total : 0.0;
-                targetBitrate = newBitrate;
-                targetFps = newFps;
-                frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
-                remoteflash::log::info(
-                    "adapt target: %.1f Mbps @ %d fps (loss %.1f%%, frames lost %u, rtt %.1f ms, latency %.1f ms)\n",
-                    static_cast<double>(targetBitrate) / 1e6, targetFps, lossPct, sample.framesLost,
-                    sample.rttUs / 1000.0, sample.latencyUs / 1000.0);
-            }
         }
-        // Client caps clamp whatever the adaptive controller (or the static
-        // configuration) demands. The host's own limits were the ceiling when
-        // the targets were produced, so the client can only tighten further.
-        if (const uint32_t capMbps = g_shared.clientCapBitrateMbps.load()) {
-            const uint64_t cap = std::min<uint64_t>(maxBitrate, static_cast<uint64_t>(capMbps) * 1'000'000);
-            if (targetBitrate > cap)
-                targetBitrate = cap;
-        }
-        if (const int capFps = g_shared.clientCapFps.load()) {
-            const int cap = std::min(opt.fps, capFps);
-            if (targetFps > cap) {
-                targetFps = cap;
-                frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
-            }
+
+        // The client's requirement is a ceiling, never a floor: it can only
+        // tighten what the host is willing to produce. Recomputing it every
+        // tick also restores the host ceiling as soon as the client removes a
+        // cap, including in --no-adaptive mode.
+        const uint32_t capMbps = g_shared.clientCapBitrateMbps.load();
+        const uint64_t bitrateCeiling =
+            capMbps ? std::min<uint64_t>(maxBitrate, static_cast<uint64_t>(capMbps) * 1'000'000) : maxBitrate;
+        const int capFps = g_shared.clientCapFps.load();
+        const int fpsCeiling = capFps > 0 ? std::min(hostMaxFps, capFps) : hostMaxFps;
+        const uint64_t wantBitrate = opt.adaptive ? adaptive.bitrate() : maxBitrate;
+        const int wantFps = opt.adaptive ? adaptive.fps() : hostMaxFps;
+        const uint64_t newBitrate = std::min(wantBitrate, bitrateCeiling);
+        const int newFps = std::min(wantFps, fpsCeiling);
+        if (newBitrate != targetBitrate || newFps != targetFps) {
+            targetBitrate = newBitrate;
+            targetFps = newFps;
+            frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
+            remoteflash::log::info("media target: %.1f Mbps @ %d fps (client ceiling %u Mbps / %d fps)\n",
+                                   static_cast<double>(targetBitrate) / 1e6, targetFps, capMbps, capFps);
         }
     }
 
@@ -336,27 +393,67 @@ struct HostPipeline {
     bool reinitEncoder() {
         // Reopening only the encoder/converter keeps the active capture stream
         // alive; the first submitted frame is forced to IDR so the decoder
-        // resynchronizes.
+        // resynchronizes. Codec/chroma follow the client requirement, so a
+        // requirement change is repaired through the same path.
+        Codec codec;
+        ChromaMode chroma;
+        mediaRequirement(codec, chroma);
         lastFrame.reset();
         encoder->close();
         converter->reset();
         EncoderConfig cfg = encoderCfg;
         cfg.bitrate = static_cast<int64_t>(targetBitrate);
         cfg.fps = targetFps;
-        if (!converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) ||
-            !encoder->initialize(*capture, cfg))
+        cfg.codec = codec;
+        cfg.chroma = chroma;
+        bool ok = converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) &&
+                  encoder->initialize(*capture, cfg);
+        if (!ok && cfg.chroma == ChromaMode::Yuv444) {
+            // Either the GPU cannot produce AYUV or the installed encoder has
+            // no 4:4:4 profile. Keep sharing instead of failing.
+            remoteflash::log::warn("4:4:4 is not available on this GPU, falling back to 4:2:0\n");
+            chroma444Unavailable = true;
+            cfg.chroma = ChromaMode::Yuv420;
+            ok = converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) &&
+                 encoder->initialize(*capture, cfg);
+        }
+        if (!ok)
             return false;
         encoderCfg = cfg;
         encoderBitrate = targetBitrate;
         encoderFps = targetFps;
         lastEncoderReinitUs = nowUs();
         pendingKey = true;
-        remoteflash::log::info("encoder adapted: %.1f Mbps @ %d fps\n", static_cast<double>(targetBitrate) / 1e6,
-                               targetFps);
+        remoteflash::log::info("encoder updated: %.1f Mbps @ %d fps, %s %s\n", static_cast<double>(targetBitrate) / 1e6,
+                               targetFps, encoder->name().c_str(), chromaModeName(cfg.chroma));
         return true;
     }
 
+    void mediaRequirement(Codec& codec, ChromaMode& chroma) {
+        uint8_t caps = 0;
+        {
+            std::lock_guard lk(state.m);
+            caps = state.codecCaps;
+        }
+        codec = resolveCodec(opt, encoderCaps, caps, g_shared.clientCodecPref.load());
+        chroma = resolveChroma(opt, encoderCaps, caps, g_shared.clientChromaPref.load(), !chroma444Unavailable);
+    }
+
     bool adaptEncoder() {
+        if (pipelineReady) {
+            Codec wantCodec;
+            ChromaMode wantChroma;
+            mediaRequirement(wantCodec, wantChroma);
+            if (wantCodec != encoderCfg.codec || wantChroma != encoderCfg.chroma) {
+                remoteflash::log::info("client media requirement changed, reopening the encoder\n");
+                if (!reinitEncoder()) {
+                    remoteflash::log::error("encoder requirement change failed, rebuilding the pipeline\n");
+                    pipelineReady = false;
+                    return false;
+                }
+                return true;
+            }
+        }
         if (pipelineReady && (targetBitrate != encoderBitrate || targetFps != encoderFps)) {
             const uint64_t now = nowUs();
             if (targetBitrate != encoderBitrate && encoder->setBitrate(static_cast<int64_t>(targetBitrate))) {
@@ -388,30 +485,6 @@ struct HostPipeline {
     }
 
     bool ensurePipeline() {
-        if (pipelineReady) {
-            uint8_t caps = 0;
-            {
-                std::lock_guard lk(state.m);
-                caps = state.codecCaps;
-            }
-            if (caps != 0) {
-                const uint8_t wantCur = encoderCfg.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
-                if (!(caps & wantCur)) {
-                    remoteflash::log::error("client cannot decode %s, renegotiating codec\n",
-                                            encoderCfg.codec == Codec::Hevc ? "hevc" : "h264");
-                    pipelineReady = false;
-                    return false;
-                }
-                // A client that reconnected may not handle the chroma mode the
-                // previous one negotiated.
-                if (encoderCfg.chroma == ChromaMode::Yuv444 && !(caps & kCodecCapChroma444)) {
-                    remoteflash::log::warn("client cannot decode 4:4:4, renegotiating chroma\n");
-                    pipelineReady = false;
-                    return false;
-                }
-            }
-        }
-
         if (!pipelineReady) {
             lastFrame.reset();
             encoder->close();
@@ -425,34 +498,12 @@ struct HostPipeline {
                 Sleep(200);
                 return false;
             }
-            // Codec negotiation: prefer the configured codec when the client
-            // advertises support for it; otherwise pick the best mutual one.
-            // Unknown caps (older clients, or no client yet) keep the
-            // configured choice.
-            Codec negotiated = opt.codec;
-            ChromaMode chroma = opt.chroma;
-            {
-                uint8_t caps = 0;
-                {
-                    std::lock_guard lk(state.m);
-                    caps = state.codecCaps;
-                }
-                if (caps != 0) {
-                    const uint8_t want = opt.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
-                    if (!(caps & want)) {
-                        if (caps & kCodecCapHevc)
-                            negotiated = Codec::Hevc;
-                        else if (caps & kCodecCapH264)
-                            negotiated = Codec::H264;
-                    }
-                    // 4:4:4 costs the client a software decode, so only send it
-                    // to clients that say they can handle it.
-                    if (chroma == ChromaMode::Yuv444 && !(caps & kCodecCapChroma444)) {
-                        remoteflash::log::warn("client cannot decode 4:4:4, falling back to 4:2:0\n");
-                        chroma = ChromaMode::Yuv420;
-                    }
-                }
-            }
+            // The client requirement was installed by SessionConfig; resolve
+            // it against what this encoder can produce. No client preference
+            // means the host picks its own best option (HEVC, 4:2:0).
+            Codec negotiated;
+            ChromaMode chroma;
+            mediaRequirement(negotiated, chroma);
             EncoderConfig cfg;
             const CaptureFormat& captureFormat = capture->format();
             cfg.width = captureFormat.width & ~1;
@@ -468,6 +519,7 @@ struct HostPipeline {
                 // Either the GPU cannot produce AYUV or the installed encoder
                 // has no 4:4:4 profile. Keep sharing instead of failing.
                 remoteflash::log::warn("4:4:4 is not available on this GPU, falling back to 4:2:0\n");
+                chroma444Unavailable = true;
                 cfg.chroma = ChromaMode::Yuv420;
                 ok = converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) &&
                      encoder->initialize(*capture, cfg);
@@ -482,9 +534,10 @@ struct HostPipeline {
             encoderFps = targetFps;
             lastEncoderReinitUs = nowUs();
             remoteflash::log::event("state", "streaming");
-            remoteflash::log::info("streaming %dx%d @ %d fps, %.1f Mbps (cap %d Mbps), %s %s\n", cfg.width, cfg.height,
-                                   cfg.fps, static_cast<double>(targetBitrate) / 1e6, opt.bitrateMbps,
-                                   encoder->name().c_str(), chromaModeName(cfg.chroma));
+            remoteflash::log::info("streaming %dx%d @ %d fps, %.1f Mbps (host ceiling %.1f Mbps), %s %s\n", cfg.width,
+                                   cfg.height, cfg.fps, static_cast<double>(targetBitrate) / 1e6,
+                                   static_cast<double>(maxBitrate) / 1e6, encoder->name().c_str(),
+                                   chromaModeName(cfg.chroma));
             pipelineReady = true;
             pendingKey = true;
         }
@@ -773,7 +826,20 @@ int main(int argc, char** argv) {
     auto media = windows::createMediaBackend();
     if (!media.capture->initialize({opt.monitor}))
         return 1;
-    remoteflash::log::info("capturing %s\n", media.capture->format().description.c_str());
+    const CaptureFormat format = media.capture->format();
+    const int hostMaxFps = opt.fps > 0 ? opt.fps : (format.refreshHz > 0 ? format.refreshHz : 60);
+    const EncoderCaps encoderCaps = windows::probeEncoderCaps(format.vendorId);
+    MediaInfoMsg mediaInfo;
+    mediaInfo.codecCaps = encoderCaps.codecs;
+    mediaInfo.chromaCaps = kChromaCapYuv420 | (encoderCaps.chroma444 ? kChromaCapYuv444 : 0) |
+                           (encoderCaps.chromaGray ? kChromaCapGray : 0);
+    mediaInfo.maxFps = static_cast<uint16_t>(std::min(hostMaxFps, 1000));
+    mediaInfo.maxBitrateMbps = static_cast<uint16_t>(std::min(opt.bitrateMbps, 65535));
+    remoteflash::log::info("capturing %s (%dx%d @ %d Hz)\n", format.description.c_str(), format.width, format.height,
+                           format.refreshHz);
+    remoteflash::log::info("encoder caps: %s%s, 444 %s, gray %s\n", (encoderCaps.codecs & kCodecCapH264) ? "h264 " : "",
+                           (encoderCaps.codecs & kCodecCapHevc) ? "hevc" : "", encoderCaps.chroma444 ? "yes" : "no",
+                           encoderCaps.chromaGray ? "yes" : "no");
     remoteflash::log::event("state", "capturing");
 
     UvSocket sock;
@@ -806,10 +872,10 @@ int main(int argc, char** argv) {
     const RECT monitorRect{bounds.left, bounds.top, bounds.right, bounds.bottom};
     std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session,
                     std::ref(videoSeq), monitorRect, std::ref(passwords), relayEp, deviceId, opt.forceRelay,
-                    std::ref(clipState), std::cref(identity), opt.relayKey, std::move(accountCert));
+                    std::ref(clipState), std::cref(identity), opt.relayKey, std::move(accountCert), mediaInfo);
 
     HostPipeline pipeline(opt, std::move(media.capture), std::move(media.converter), std::move(media.encoder), sock,
-                          state, store, session, videoSeq);
+                          state, store, session, videoSeq, encoderCaps, hostMaxFps);
     pipeline.run();
 
     pipeline.lastFrame.reset();

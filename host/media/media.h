@@ -78,9 +78,19 @@ struct DisplayBounds {
 struct CaptureFormat {
     int width = 0;
     int height = 0;
+    int refreshHz = 0;  // 0 = unknown; the host derives its default fps ceiling from it
     unsigned vendorId = 0;
     std::string description;
     DisplayBounds bounds;
+};
+
+// What the installed encoder runtime can actually produce for this adapter.
+// Used for MediaInfo and for clamping client requirements; the pipeline still
+// falls back at open time when a runtime surprises us.
+struct EncoderCaps {
+    uint8_t codecs = 0;   // kCodecCapH264 / kCodecCapHevc
+    bool chroma444 = false;
+    bool chromaGray = true;
 };
 
 struct CaptureOptions {

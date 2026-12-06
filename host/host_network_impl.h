@@ -74,7 +74,7 @@ public:
     HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
                 std::atomic<uint64_t>& videoSeq, RECT monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
                 std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity,
-                std::string relayKey, std::vector<uint8_t> accountCert);
+                std::string relayKey, std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo);
 
     // Binds the session socket and runs until g_shared.run goes false.
     void run();
@@ -155,6 +155,7 @@ private:
     HostPath* activePath = nullptr;
     uint64_t nextPathId = 1;
     uint64_t sessionNonce = 0;  // client-chosen, from the accepted SessionOpen
+    const MediaInfoMsg mediaInfo;  // advertised to every activated session
 
     // Session authorization mirrored from SessionOpen/AllowUpdate, plus the
     // single activation slot that decides which candidate owns the session.

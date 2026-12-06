@@ -171,39 +171,22 @@
         </Border>
       </StackPanel>
 
-      <!-- Encoder and port knobs for the computer being shared. -->
+      <!-- Port and monitor belong to the sharing machine. Bitrate, fps, codec
+           and chroma are chosen by each connected client. -->
       <StackPanel Spacing="8" IsVisible="{Binding CanShareHost}">
         <TextBlock Text="本机共享" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="14">
-            <TextBlock Text="这些参数决定这台电脑被控制时的画质和端口。保存后，正在进行的共享会重启。"
+            <TextBlock Text="端口和要共享的显示器由这台电脑决定；画质、码率、编码器和色彩模式由连接的控制端按自己的网络和设备选择。保存后，正在进行的共享会重启。"
                        Classes="muted" TextWrapping="Wrap" />
-            <Grid ColumnDefinitions="*,12,*,12,*,12,*">
+            <Grid ColumnDefinitions="*,12,*">
               <StackPanel Grid.Column="0" Spacing="6">
                 <TextBlock Text="端口" Classes="section" />
                 <TextBox Text="{Binding HostPortText}" PlaceholderText="47800" />
               </StackPanel>
               <StackPanel Grid.Column="2" Spacing="6">
-                <TextBlock Text="帧率上限" Classes="section" />
-                <TextBox Text="{Binding HostFpsText}" PlaceholderText="144" />
-              </StackPanel>
-              <StackPanel Grid.Column="4" Spacing="6">
-                <TextBlock Text="码率上限（Mbps）" Classes="section" />
-                <TextBox Text="{Binding HostBitrateText}" PlaceholderText="30" />
-              </StackPanel>
-              <StackPanel Grid.Column="6" Spacing="6">
                 <TextBlock Text="显示器序号" Classes="section" />
                 <TextBox Text="{Binding HostMonitorText}" PlaceholderText="0" />
-              </StackPanel>
-            </Grid>
-            <Grid ColumnDefinitions="*,12,*">
-              <StackPanel Grid.Column="0" Spacing="6">
-                <TextBlock Text="编码器" Classes="section" />
-                <ComboBox ItemsSource="{Binding CodecOptions}" SelectedItem="{Binding HostCodec}" />
-              </StackPanel>
-              <StackPanel Grid.Column="2" Spacing="6">
-                <TextBlock Text="色彩模式" Classes="section" />
-                <ComboBox ItemsSource="{Binding ChromaOptions}" SelectedItem="{Binding HostChroma}" />
               </StackPanel>
             </Grid>
 

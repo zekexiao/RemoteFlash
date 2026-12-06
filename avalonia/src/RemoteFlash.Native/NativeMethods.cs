@@ -91,7 +91,10 @@ internal static class NativeMethods
     internal static extern void rf_post_text(IntPtr handle, [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
 
     [DllImport(Library)]
-    internal static extern void rf_set_config(IntPtr handle, int bitrateMbps, int fps);
+    internal static extern void rf_set_config(IntPtr handle, int bitrateMbps, int fps, int codec, int chroma);
+
+    [DllImport(Library)]
+    internal static extern int rf_fill_media_info(IntPtr handle, [Out] long[] info);
 
     [DllImport(Library)]
     internal static extern void rf_send_file(IntPtr handle, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);

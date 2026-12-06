@@ -7,7 +7,9 @@
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <vector>
 #include "remoteflash/log.h"
 
 using Microsoft::WRL::ComPtr;
@@ -114,6 +116,27 @@ bool DxgiFrameSource::initialize(const CaptureOptions& options) {
     output->GetDesc(&od);
     format_.bounds = {od.DesktopCoordinates.left, od.DesktopCoordinates.top, od.DesktopCoordinates.right,
                       od.DesktopCoordinates.bottom};
+    format_.width = od.DesktopCoordinates.right - od.DesktopCoordinates.left;
+    format_.height = od.DesktopCoordinates.bottom - od.DesktopCoordinates.top;
+    // Learn the refresh rate before any duplication object exists: the
+    // capture thread may not be attached to the input desktop yet (lock
+    // screen, service start), and DuplicateOutput would fail there. Pick the
+    // highest mode that matches the current desktop size.
+    UINT modeCount = 0;
+    if (SUCCEEDED(output->GetDisplayModeList(DXGI_FORMAT_B8G8R8A8_UNORM, 0, &modeCount, nullptr)) && modeCount) {
+        std::vector<DXGI_MODE_DESC> modes(modeCount);
+        if (SUCCEEDED(output->GetDisplayModeList(DXGI_FORMAT_B8G8R8A8_UNORM, 0, &modeCount, modes.data()))) {
+            for (const auto& mode : modes) {
+                if (static_cast<int>(mode.Width) != format_.width || static_cast<int>(mode.Height) != format_.height ||
+                    mode.RefreshRate.Denominator == 0)
+                    continue;
+                const int hz = static_cast<int>(
+                    (static_cast<uint64_t>(mode.RefreshRate.Numerator) + mode.RefreshRate.Denominator / 2) /
+                    mode.RefreshRate.Denominator);
+                format_.refreshHz = std::max(format_.refreshHz, hz);
+            }
+        }
+    }
     format_.vendorId = ad.VendorId;
     format_.description = narrow(od.DeviceName) + " on " + narrow(ad.Description);
 
@@ -137,6 +160,7 @@ bool DxgiFrameSource::restart() {
     release();
     wgc_.reset();
     dup_.Reset();
+    format_.refreshHz = 0;  // WGC does not expose the mode; Dup sets it below
     if (preferWgc_) {
         try {
             // Keep WinRT initialized for the lifetime of the capture thread.
@@ -170,6 +194,11 @@ bool DxgiFrameSource::restart() {
     dup_->GetDesc(&d);
     format_.width = static_cast<int>(d.ModeDesc.Width);
     format_.height = static_cast<int>(d.ModeDesc.Height);
+    format_.refreshHz = d.ModeDesc.RefreshRate.Denominator
+                            ? static_cast<int>((static_cast<uint64_t>(d.ModeDesc.RefreshRate.Numerator) +
+                                                d.ModeDesc.RefreshRate.Denominator / 2) /
+                                               d.ModeDesc.RefreshRate.Denominator)
+                            : 0;
     return true;
 }
 

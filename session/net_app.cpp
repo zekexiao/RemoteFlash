@@ -194,6 +194,26 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
             client.pasteIn_.pop_front();
         break;
     }
+    case ReliableApp::MediaInfo: {
+        if (&c != active)
+            break;
+        MediaInfoMsg info;
+        if (!parseMediaInfo(msg, info))
+            break;
+        {
+            std::lock_guard lk(client.mediaMutex_);
+            client.mediaInfo_ = info;
+        }
+        std::string codecs;
+        if (info.codecCaps & kCodecCapHevc)
+            codecs += "hevc ";
+        if (info.codecCaps & kCodecCapH264)
+            codecs += "h264";
+        remoteflash::log::info("client: host media [%s], max %u fps, %u Mbps ceiling, chroma caps 0x%x\n",
+                               codecs.c_str(), static_cast<unsigned>(info.maxFps),
+                               static_cast<unsigned>(info.maxBitrateMbps), static_cast<unsigned>(info.chromaCaps));
+        break;
+    }
     default: break;  // tx-only tags never arrive inbound
     }
 }
@@ -249,14 +269,17 @@ void StreamClient::NetSession::pumpActiveSession(uint64_t now) {
     if (gen != cfgSeenGeneration) {
         uint32_t mbps;
         int fps;
+        uint8_t codec, chroma;
         {
             std::lock_guard lk(client.cfgMutex_);
             mbps = client.cfgBitrateMbps_;
             fps = client.cfgFps_;
+            codec = client.cfgCodec_;
+            chroma = client.cfgChroma_;
         }
         if (!configPending) {
-            SessionConfigMsg cfg{configRev + 1, mbps, static_cast<uint16_t>(fps)};
-            uint8_t m[24];
+            SessionConfigMsg cfg{configRev + 1, mbps, static_cast<uint16_t>(fps), codec, chroma};
+            uint8_t m[32];
             const size_t n = buildSessionConfig(m, cfg);
             if (n) {
                 configPending = std::vector<uint8_t>(m, m + n);

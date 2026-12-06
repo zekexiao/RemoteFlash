@@ -62,8 +62,17 @@ RF_API void rf_release_all(void* h);
 // Committed UTF-8 text. "\b", "\r"/"\n" and "\t" map to structural edits.
 RF_API void rf_post_text(void* h, const char* utf8);
 
-// Session media configuration. 0 means "leave unchanged" on the host.
-RF_API void rf_set_config(void* h, int bitrate_mbps, int fps);
+// Session media requirement. bitrate_mbps = 0 and fps = 0 mean "no client
+// cap"; codec/chroma take -1 for "host picks", codec 0 = H.264, 1 = HEVC, and
+// chroma 0 = 4:2:0, 1 = 4:4:4, 2 = gray (low-latency mode). The host clamps
+// these against the capabilities it reports in rf_fill_media_info.
+RF_API void rf_set_config(void* h, int bitrate_mbps, int fps, int codec, int chroma);
+
+// Host media ceilings, filled once the host's MediaInfo arrives. out[0..3]:
+//   0 codecCaps (kCodecCap* bits)  1 chromaCaps (kChromaCap* bits)
+//   2 maxFps (0 = no host cap)     3 maxBitrateMbps (0 = no fixed ceiling)
+// Returns 1 when out was filled, 0 before MediaInfo or for a null handle.
+RF_API int rf_fill_media_info(void* h, int64_t* out);
 
 // File upload. `path` is a local filesystem path; files are sent one at a
 // time. rf_file_progress fills done, total and queued; rf_current_file_name

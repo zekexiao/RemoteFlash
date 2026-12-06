@@ -869,10 +869,14 @@ public sealed class HostManager : IDisposable
         }
 
         Add("--port", _config.Port.ToString());
-        Add("--fps", _config.Fps.ToString());
-        Add("--bitrate", _config.BitrateMbps.ToString());
-        Add("--codec", _config.Codec);
-        Add("--chroma", _config.Chroma);
+        if (_config.Fps > 0)
+            Add("--fps", _config.Fps.ToString());
+        if (_config.BitrateMbps > 0)
+            Add("--bitrate", _config.BitrateMbps.ToString());
+        if (_config.Codec != "auto")
+            Add("--codec", _config.Codec);
+        if (_config.Chroma != "auto")
+            Add("--chroma", _config.Chroma);
         Add("--monitor", _config.Monitor.ToString());
         if (!_config.Adaptive)
             args.Add("--no-adaptive");

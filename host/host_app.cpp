@@ -54,6 +54,11 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
     }
     slot.setReply({reply, n});
     p.ch.rtx.queue({reply, n});
+    // Capabilities follow the SessionOpen reply in the same ordered stream, so
+    // the client has them before it picks its first media requirement.
+    uint8_t info[16];
+    if (const size_t infoLen = buildMediaInfo(info, mediaInfo); infoLen)
+        p.ch.rtx.queue({info, infoLen});
     flushPendingApps();
 }
 
@@ -107,12 +112,23 @@ void HostNetwork::dispatchApp(HostPath& p, std::vector<uint8_t>& msg) {
         if (cfg.revision <= lastConfigRev)
             return;
         lastConfigRev = cfg.revision;
-        if (cfg.bitrateCapMbps >= 1 && cfg.bitrateCapMbps <= 1000)
-            g_shared.clientCapBitrateMbps.store(cfg.bitrateCapMbps);
-        if (cfg.fpsCap >= 1 && cfg.fpsCap <= 240)
-            g_shared.clientCapFps.store(static_cast<int>(cfg.fpsCap));
-        remoteflash::log::info("session config: bitrate cap %u Mbps, fps cap %u\n", cfg.bitrateCapMbps,
-                               static_cast<unsigned>(cfg.fpsCap));
+        // Full overwrite: every field replaces the previous requirement, so a
+        // value that becomes 0 really removes the cap instead of freezing it.
+        const uint32_t bitrate = cfg.bitrateCapMbps <= 1000 ? cfg.bitrateCapMbps : 0;
+        const int fps = cfg.fpsCap <= 240 ? cfg.fpsCap : 0;
+        const uint8_t codec = cfg.codec <= static_cast<uint8_t>(Codec::Hevc) ? cfg.codec : kMediaCodecAuto;
+        const uint8_t chroma = cfg.chroma <= kMediaChromaGray ? cfg.chroma : kMediaChromaAuto;
+        g_shared.clientCapBitrateMbps.store(bitrate);
+        g_shared.clientCapFps.store(fps);
+        g_shared.clientCodecPref.store(codec);
+        g_shared.clientChromaPref.store(chroma);
+        const char* codecName = codec == kMediaCodecAuto ? "auto" : codec == 0 ? "h264" : "hevc";
+        const char* chromaName = chroma == kMediaChromaAuto     ? "auto"
+                                 : chroma == kMediaChromaYuv444 ? "444"
+                                 : chroma == kMediaChromaGray   ? "gray"
+                                                                : "420";
+        remoteflash::log::info("session config: %u Mbps cap, %d fps cap, codec %s, chroma %s\n", bitrate, fps,
+                               codecName, chromaName);
         return;
     }
     case ReliableApp::ClipResult: {

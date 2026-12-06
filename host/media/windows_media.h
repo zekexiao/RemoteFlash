@@ -14,4 +14,7 @@ struct MediaBackend {
 
 MediaBackend createMediaBackend();
 
+// Probes FFmpeg's vendor encoders without creating a device or a stream.
+media::EncoderCaps probeEncoderCaps(unsigned vendorId);
+
 }  // namespace remoteflash::media::windows

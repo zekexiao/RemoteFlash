@@ -17,8 +17,11 @@
 // single host-control contract for both modes.
 //
 // client -> service:
-//   start port=47800 fps=144 bitrate=30 codec=hevc chroma=420 monitor=0 adaptive=1
+//   start port=47800 fps=0 bitrate=0 codec=auto chroma=auto monitor=0 adaptive=1
 //         relay=host:port forceRelay=0 tempmode=0
+//   (fps=0 / bitrate=0 / codec=auto / chroma=auto mean "no host override": the
+//    host derives its ceiling from the display and encoder, and each client
+//    sends what it actually wants over SessionConfig.)
 //   stop
 //   rotate
 //   permanent <password>          (bare "permanent" clears it)
@@ -50,10 +53,10 @@ inline constexpr const char* kDefaultStateDir = "C:\\ProgramData\\remoteflash";
 struct HostConfig {
     bool wanted = false;
     int port = 47800;
-    int fps = 144;
-    int bitrateMbps = 30;
-    std::string codec = "hevc";
-    std::string chroma = "420";  // 420, 444 or gray
+    int fps = 0;  // 0 = follow the display refresh; a positive value is a developer/policy cap
+    int bitrateMbps = 0;  // 0 = no fixed host ceiling; clients choose their own
+    std::string codec = "auto";   // auto, h264 or hevc
+    std::string chroma = "auto";  // auto, 420, 444 or gray
     int monitor = 0;
     bool adaptive = true;
     std::string relay;
@@ -69,8 +72,9 @@ struct HostConfig {
 };
 
 inline bool validHostConfig(const HostConfig& c) {
-    return c.port > 0 && c.port <= 65535 && c.fps > 0 && c.fps <= 1000 && c.bitrateMbps > 0 && c.monitor >= 0 &&
-           (c.codec == "hevc" || c.codec == "h264") && (c.chroma == "420" || c.chroma == "444" || c.chroma == "gray") &&
+    return c.port > 0 && c.port <= 65535 && c.fps >= 0 && c.fps <= 1000 && c.bitrateMbps >= 0 &&
+           c.bitrateMbps <= 1000 && c.monitor >= 0 && (c.codec == "auto" || c.codec == "hevc" || c.codec == "h264") &&
+           (c.chroma == "auto" || c.chroma == "420" || c.chroma == "444" || c.chroma == "gray") &&
            c.tempPasswordMode >= 0 && c.tempPasswordMode <= 1 && (!c.forceRelay || !c.relay.empty());
 }
 
@@ -94,10 +98,14 @@ inline std::vector<std::string> hostArgs(const HostConfig& c, const std::string&
         args.push_back(value);
     };
     add("--port", std::to_string(c.port));
-    add("--fps", std::to_string(c.fps));
-    add("--bitrate", std::to_string(c.bitrateMbps));
-    add("--codec", c.codec);
-    add("--chroma", c.chroma);
+    if (c.fps > 0)
+        add("--fps", std::to_string(c.fps));
+    if (c.bitrateMbps > 0)
+        add("--bitrate", std::to_string(c.bitrateMbps));
+    if (c.codec != "auto")
+        add("--codec", c.codec);
+    if (c.chroma != "auto")
+        add("--chroma", c.chroma);
     add("--monitor", std::to_string(c.monitor));
     if (!c.adaptive)
         args.emplace_back("--no-adaptive");

@@ -189,13 +189,30 @@ __attribute__((visibility("default"))) void rf_post_text(void* h, const char* ut
     flush();
 }
 
-__attribute__((visibility("default"))) void rf_set_config(void* h, int bitrateMbps, int fps) {
+__attribute__((visibility("default"))) void rf_set_config(void* h, int bitrateMbps, int fps, int codec, int chroma) {
     if (auto s = acquireSession(h)) {
-        s->client.setSessionConfig(static_cast<uint32_t>(bitrateMbps), fps);
+        const uint8_t codecPref = codec < 0 ? remoteflash::kMediaCodecAuto : static_cast<uint8_t>(codec);
+        const uint8_t chromaPref = chroma < 0 ? remoteflash::kMediaChromaAuto : static_cast<uint8_t>(chroma + 1);
+        s->client.setSessionConfig(bitrateMbps > 0 ? static_cast<uint32_t>(bitrateMbps) : 0, fps > 0 ? fps : 0,
+                                   codecPref, chromaPref);
         // The mobile clipboard menu performs only explicitly user-triggered
         // reads/writes, so it publishes the corresponding local allow bits.
         s->client.setClipboardSyncEnabled(true);
     }
+}
+
+__attribute__((visibility("default"))) int rf_fill_media_info(void* h, int64_t* out) {
+    auto s = acquireSession(h);
+    if (!s || !out)
+        return 0;
+    const auto info = s->client.mediaInfo();
+    if (!info)
+        return 0;
+    out[0] = info->codecCaps;
+    out[1] = info->chromaCaps;
+    out[2] = info->maxFps;
+    out[3] = info->maxBitrateMbps;
+    return 1;
 }
 
 __attribute__((visibility("default"))) void rf_send_file(void* h, const char* path) {

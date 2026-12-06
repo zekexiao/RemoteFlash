@@ -322,11 +322,18 @@ std::optional<ClipResultMsg> StreamClient::fetchClipResult() {
 // Session configuration (media caps; clipboard lives in the auth layer).
 // ----------------------------------------------------------------------
 
-void StreamClient::setSessionConfig(uint32_t bitrateCapMbps, int fpsCap) {
+void StreamClient::setSessionConfig(uint32_t bitrateCapMbps, int fpsCap, uint8_t codec, uint8_t chroma) {
     std::lock_guard lk(cfgMutex_);
     cfgBitrateMbps_ = bitrateCapMbps;
     cfgFps_ = fpsCap;
+    cfgCodec_ = codec;
+    cfgChroma_ = chroma;
     ++cfgGeneration_;
+}
+
+std::optional<MediaInfoMsg> StreamClient::mediaInfo() const {
+    std::lock_guard lk(mediaMutex_);
+    return mediaInfo_;
 }
 
 void StreamClient::setClipboardSyncEnabled(bool enabled) {

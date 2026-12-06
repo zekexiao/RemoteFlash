@@ -284,4 +284,39 @@ bool FfmpegEncoder::poll(const Output& out) {
     }
 }
 
+namespace {
+
+std::array<const AVCodec*, 2> vendorCodecs(unsigned vendorId) {
+    // Mirrors initialize(): the vendor id picks one runtime; an unknown vendor
+    // tries AMF first and then NVENC.
+    if (vendorId == kVendorAmd)
+        return {avcodec_find_encoder_by_name("h264_amf"), avcodec_find_encoder_by_name("hevc_amf")};
+    if (vendorId == kVendorNvidia)
+        return {avcodec_find_encoder_by_name("h264_nvenc"), avcodec_find_encoder_by_name("hevc_nvenc")};
+    const AVCodec* h264 = avcodec_find_encoder_by_name("h264_amf");
+    if (!h264)
+        h264 = avcodec_find_encoder_by_name("h264_nvenc");
+    const AVCodec* hevc = avcodec_find_encoder_by_name("hevc_amf");
+    if (!hevc)
+        hevc = avcodec_find_encoder_by_name("hevc_nvenc");
+    return {h264, hevc};
+}
+
+}  // namespace
+
+EncoderCaps probeEncoderCaps(unsigned vendorId) {
+    EncoderCaps caps;
+    const auto [h264, hevc] = vendorCodecs(vendorId);
+    if (h264)
+        caps.codecs |= remoteflash::kCodecCapH264;
+    if (hevc)
+        caps.codecs |= remoteflash::kCodecCapHevc;
+    // 4:4:4 has no D3D11 texture path: it works only when the encoder accepts
+    // planar YUV444P. AMF has no 4:4:4 profile at all, so it never qualifies.
+    caps.chroma444 = vendorId != kVendorAmd && h264 && hevc && acceptsPixelFormat(h264, AV_PIX_FMT_YUV444P) &&
+                     acceptsPixelFormat(hevc, AV_PIX_FMT_YUV444P);
+    caps.chromaGray = true;
+    return caps;
+}
+
 }  // namespace remoteflash::media::windows

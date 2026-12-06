@@ -52,9 +52,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<RecentConnection> Recents { get; } = [];
     public ObservableCollection<AccountDevice> AccountDevices { get; } = [];
 
-    public IReadOnlyList<string> CodecOptions { get; } = ["hevc", "h264"];
-    public IReadOnlyList<string> ChromaOptions { get; } = ["420", "444", "gray"];
-    public IReadOnlyList<string> QualityOptions { get; } = ["省流", "均衡", "原画"];
+    public IReadOnlyList<string> QualityOptions { get; } = ["省流", "均衡", "原画", "精细", "极速"];
     public bool CanShareHost => OperatingSystem.IsWindows();
     public bool CanSendFile => true;
     public bool IsAndroid => OperatingSystem.IsAndroid();
@@ -176,12 +174,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _relayProbeText = "";
     [ObservableProperty] private bool _relayProbeBusy;
 
-    // Host configuration.
+    // Host configuration. Port and monitor stay on the sharing side; the media
+    // requirement (bitrate, fps, codec, chroma) belongs to each connected
+    // client and is sent over SessionConfig, so it is not a host setting.
     [ObservableProperty] private string _hostPortText = "47800";
-    [ObservableProperty] private string _hostFpsText = "144";
-    [ObservableProperty] private string _hostBitrateText = "30";
-    [ObservableProperty] private string _hostCodec = "hevc";
-    [ObservableProperty] private string _hostChroma = "420";
     [ObservableProperty] private string _hostMonitorText = "0";
     [ObservableProperty] private bool _hostAdaptive = true;
     [ObservableProperty] private bool _hostForceRelay;
@@ -360,10 +356,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void LoadSettingsIntoFields()
     {
         HostPortText = Settings.HostPort.ToString(CultureInfo.InvariantCulture);
-        HostFpsText = Settings.Fps.ToString(CultureInfo.InvariantCulture);
-        HostBitrateText = Settings.BitrateMbps.ToString(CultureInfo.InvariantCulture);
-        HostCodec = CodecOptions.Contains(Settings.Codec) ? Settings.Codec : "hevc";
-        HostChroma = ChromaOptions.Contains(Settings.Chroma) ? Settings.Chroma : "420";
         HostMonitorText = Settings.Monitor.ToString(CultureInfo.InvariantCulture);
         HostAdaptive = Settings.Adaptive;
         MasterAddress = Settings.MasterAddress;
@@ -411,14 +403,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (int.TryParse(HostPortText, out var port))
             Settings.HostPort = port;
-        if (int.TryParse(HostFpsText, out var fps))
-            Settings.Fps = fps;
-        if (int.TryParse(HostBitrateText, out var bitrate))
-            Settings.BitrateMbps = bitrate;
         if (int.TryParse(HostMonitorText, out var monitor))
             Settings.Monitor = monitor;
-        Settings.Codec = HostCodec;
-        Settings.Chroma = HostChroma;
         Settings.Adaptive = HostAdaptive;
         Settings.MasterAddress = MasterAddress.Trim();
         if (SecretStore.Available)
@@ -457,7 +443,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Settings.Save();
     }
 
-    private static readonly (int BitrateMbps, int Fps)[] QualityPresets = [(2, 30), (8, 60), (0, 0)];
+    // Bitrate, fps, codec and chroma are client requirements: 0 / -1 mean "no
+    // requirement" and the host resolves them against its hardware. 极速 uses
+    // gray chroma so the encoder spends almost nothing on color.
+    private static readonly (int BitrateMbps, int Fps, int Codec, int Chroma)[] QualityPresets =
+        [(2, 30, -1, 0), (8, 60, -1, -1), (0, 0, -1, -1), (8, 60, -1, 1), (8, 60, -1, 2)];
 
     partial void OnRememberPasswordsChanged(bool value)
     {
@@ -477,7 +467,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (InSession)
         {
             var preset = QualityPresets[Settings.DefaultQuality];
-            Session.SetConfig(preset.BitrateMbps, preset.Fps);
+            Session.SetConfig(preset.BitrateMbps, preset.Fps, preset.Codec, preset.Chroma);
         }
     }
 
@@ -749,29 +739,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
             error = "主机端口必须在 1–65535 之间";
             return false;
         }
-        if (!int.TryParse(HostFpsText, out var fps) || fps is < 1 or > 1000)
-        {
-            error = "帧率必须在 1–1000 之间";
-            return false;
-        }
-        if (!int.TryParse(HostBitrateText, out var bitrate) || bitrate < 1)
-        {
-            error = "码率必须大于 0 Mbps";
-            return false;
-        }
         if (!int.TryParse(HostMonitorText, out var monitor) || monitor < 0)
         {
             error = "显示器序号无效";
-            return false;
-        }
-        if (!CodecOptions.Contains(HostCodec))
-        {
-            error = "编码器无效";
-            return false;
-        }
-        if (!ChromaOptions.Contains(HostChroma))
-        {
-            error = "色彩模式无效";
             return false;
         }
         if (PermanentPassword.Length is > 0 and (< 4 or > 32))
@@ -794,7 +764,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
             error = "Master 地址和访问密钥不能包含空格（服务模式按空格分隔参数）";
             return false;
         }
-        config = new HostConfig(port, fps, bitrate, HostCodec, HostChroma, monitor, HostAdaptive, Relay,
+        // 0 / "auto" mean "no host override": the host follows the display and
+        // its encoder, while each client sends its own media requirement.
+        config = new HostConfig(port, 0, 0, "auto", "auto", monitor, HostAdaptive, Relay,
                                 MasterKey.Trim(), HostForceRelay, TempPasswordDaily ? 1 : 0);
         return true;
     }
@@ -1796,7 +1768,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         CachePassword(TargetKey(profile), Password);
         SaveSettings();
         var preset = QualityPresets[Math.Clamp(SelectedQuality, 0, QualityPresets.Length - 1)];
-        Session.SetConfig(preset.BitrateMbps, preset.Fps);
+        Session.SetConfig(preset.BitrateMbps, preset.Fps, preset.Codec, preset.Chroma);
         _stateTimer.Start();
         _statsTimer.Start();
         _cursorTimer.Start();
@@ -1838,12 +1810,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (background)
         {
             Session.ReleaseAll();
-            Session.SetConfig(1, 5);
+            Session.SetConfig(1, 5, -1, -1);
         }
         else
         {
             var preset = QualityPresets[Math.Clamp(SelectedQuality, 0, QualityPresets.Length - 1)];
-            Session.SetConfig(preset.BitrateMbps, preset.Fps);
+            Session.SetConfig(preset.BitrateMbps, preset.Fps, preset.Codec, preset.Chroma);
             Session.RequestKeyFrame();
         }
     }
@@ -1952,6 +1924,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
             $"decode {s.DecodeMs.ToString("F1", CultureInfo.InvariantCulture)} ms\n" +
             $"rtt {rtt} ms · {s.PathName} · quality {s.QualityScore}/1000 · loss {lossPercent}%\n" +
             $"lost {s.PacketsLost} packets · nacks {s.NacksSent} · backlog drops {s.BacklogDrops}";
+        if (Session.TryGetMediaInfo(out var codecCaps, out _, out var hostMaxFps, out var hostMaxMbps))
+        {
+            // kCodecCapHevc = 1 << 1 in protocol.h.
+            var codecs = (codecCaps & 2) != 0 ? "HEVC" : "H.264";
+            StatsText += $"\nhost {codecs} · up to {hostMaxFps} fps" +
+                         (hostMaxMbps > 0 ? $" · {hostMaxMbps} Mbps ceiling" : " · adaptive");
+        }
 
         if (Session.TryGetFileProgress(out var done, out var total, out var queued))
         {

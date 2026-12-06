@@ -221,9 +221,14 @@ public:
     void sendFile(std::string path);
     std::string currentFileName();
 
-    // Client-driven session configuration (media caps only in v3; clipboard
-    // moved to the authorization layer). Thread-safe.
-    void setSessionConfig(uint32_t bitrateCapMbps, int fpsCap);
+    // Client-driven session requirement (media only in v3; clipboard moved to
+    // the authorization layer). The host clamps it against the capabilities it
+    // reported in MediaInfo. 0 caps mean "no requirement"; codec/chroma use
+    // kMediaCodecAuto / kMediaChromaAuto for "host picks". Thread-safe.
+    void setSessionConfig(uint32_t bitrateCapMbps, int fpsCap, uint8_t codec, uint8_t chroma);
+    // Host media ceilings from the last MediaInfo, or nullopt before it
+    // arrives. Thread-safe.
+    std::optional<MediaInfoMsg> mediaInfo() const;
     // Local clipboard authorization: toggling publishes an AllowUpdate.
     // Stored and interpreted locally (bits 3/4/5).
     void setClipboardSyncEnabled(bool enabled);
@@ -307,8 +312,13 @@ private:
     std::mutex cfgMutex_;
     uint32_t cfgBitrateMbps_ = 0;
     int cfgFps_ = 0;
+    uint8_t cfgCodec_ = kMediaCodecAuto;
+    uint8_t cfgChroma_ = kMediaChromaAuto;
     bool cfgClipboard_ = false;
-    uint64_t cfgGeneration_ = 0;  // bumped on every change; net thread re-sends
+    uint64_t cfgGeneration_ = 1;  // bumped on every change; net thread re-sends
+
+    mutable std::mutex mediaMutex_;
+    std::optional<MediaInfoMsg> mediaInfo_;
 
     std::atomic<uint8_t> codecCaps_{0};  // kCodecCap* bitmask, written once at startup
     std::atomic<uint32_t> effectiveAllow_{0};
