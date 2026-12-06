@@ -80,13 +80,14 @@ $script:LogPath         = Join-Path $script:Root 'build_log.txt'
 $script:StopScript      = Join-Path $script:Root 'tools\stop_remoteflash.ps1'
 $script:InstallerScript = Join-Path $script:Root 'tools\installer\build_installer.ps1'
 $script:LogWriter       = $null
+$script:Utf8NoBom       = [System.Text.UTF8Encoding]::new($false)
 $script:StartedAt       = Get-Date
 
 function Initialize-Log {
     $script:LogWriter = [System.IO.StreamWriter]::new(
         $script:LogPath,
         $false,
-        [System.Text.UTF8Encoding]::new($false))
+        $script:Utf8NoBom)
     $script:LogWriter.AutoFlush = $true
 }
 
@@ -145,10 +146,17 @@ function Assert-CommandAvailable {
 # log. The captured lines let the callers decide whether a failure was caused
 # by a locked binary. Native stderr is kept non-terminating on purpose: the
 # compiler writes warnings there and the exit code is the source of truth.
+#
+# PowerShell decodes redirected native output with [Console]::OutputEncoding,
+# which is the ANSI code page (cp936 on a Chinese Windows). dotnet and MSBuild
+# always write UTF-8 when redirected, so their Chinese messages would come out
+# as mojibake; pass -Utf8Output for those and keep the system code page for
+# CMake, CTest and the MSVC tools, which write that code page.
 function Invoke-Native {
     param(
         [Parameter(Mandatory)][string]$FilePath,
-        [string[]]$Arguments = @()
+        [string[]]$Arguments = @(),
+        [switch]$Utf8Output
     )
     Write-Step ($FilePath + ' ' + ($Arguments -join ' '))
 
@@ -159,6 +167,17 @@ function Invoke-Native {
     $LASTEXITCODE = 0
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
+    # Hosts without a console (CI) throw from the setter; the inherited
+    # decoding is the best available there, so just build on.
+    $previousEncoding = $null
+    if ($Utf8Output) {
+        try {
+            $previousEncoding = [Console]::OutputEncoding
+            [Console]::OutputEncoding = $script:Utf8NoBom
+        } catch {
+            $previousEncoding = $null
+        }
+    }
     try {
         & $FilePath @Arguments 2>&1 | ForEach-Object {
             $line = [string]$_
@@ -167,6 +186,13 @@ function Invoke-Native {
         }
         $exitCode = $LASTEXITCODE
     } finally {
+        if ($null -ne $previousEncoding) {
+            try {
+                [Console]::OutputEncoding = $previousEncoding
+            } catch {
+                # The console went away mid-build; nothing left to restore.
+            }
+        }
         $ErrorActionPreference = $previous
     }
 
@@ -396,12 +422,12 @@ function Invoke-AvaloniaPublish {
     }
 
     Clear-PublishDir
-    $result = Invoke-Native -FilePath $dotnet -Arguments $arguments
+    $result = Invoke-Native -FilePath $dotnet -Arguments $arguments -Utf8Output
     if ($result.ExitCode -ne 0 -and (Test-LockedPublish $result.Lines)) {
         Write-Log 'The publish output is locked; closing running processes...' -Color Yellow
         Invoke-StopProcesses
         Clear-PublishDir
-        $result = Invoke-Native -FilePath $dotnet -Arguments $arguments
+        $result = Invoke-Native -FilePath $dotnet -Arguments $arguments -Utf8Output
     }
     Assert-Success -Result $result -What 'Avalonia publish'
 
