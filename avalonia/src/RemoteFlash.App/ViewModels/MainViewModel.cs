@@ -2221,6 +2221,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (_closing)
             return;
         _closing = true;
+        // The disconnect confirmation belongs to the session, so whatever ends
+        // it (the sheet button, a timeout or an auth failure) must take the
+        // sheet down too; otherwise it stays over the device list.
+        if (SheetIsConfirm)
+        {
+            _sheetPrimary = null;
+            SheetVisible = false;
+        }
         _stateTimer.Stop();
         _statsTimer.Stop();
         _cursorTimer.Stop();
