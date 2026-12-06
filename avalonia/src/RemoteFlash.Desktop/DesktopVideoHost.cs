@@ -19,10 +19,21 @@ public sealed class DesktopVideoHost : NativeControlHost, IDisposable
     private const int WmNcHitTest = 0x0084;
     private const int HtTransparent = -1;
     private const int GwlWndProc = -4;
+    private const int GwlStyle = -16;
+    private const int GwlExStyle = -20;
 
     private readonly SessionController _session;
     private WndProcDelegate? _wndProc;
     private IntPtr _previousWndProc;
+    // Avalonia's NativeControlHost does not parent the control HWND directly to
+    // the top level: it inserts an intermediate holder window. That holder is a
+    // plain child window with DefWindowProc, so unlike the video window it is
+    // not hit-test transparent and swallows every pointer move and click over
+    // the picture (the wheel still works because Windows delivers it to the
+    // focused top level). Subclass the holder as well.
+    private WndProcDelegate? _holderWndProc;
+    private IntPtr _holderHandle;
+    private IntPtr _holderPreviousWndProc;
     private bool _disposed;
 
     public DesktopVideoHost(SessionController session)
@@ -51,6 +62,18 @@ public sealed class DesktopVideoHost : NativeControlHost, IDisposable
 
         _wndProc = WndProc;
         _previousWndProc = SetWindowLongPtr(hwnd, GwlWndProc, Marshal.GetFunctionPointerForDelegate(_wndProc));
+        // Only subclass the holder Avalonia created. The parent can be the top
+        // level on some platforms/versions, and making that click-through would
+        // disable the whole UI.
+        if ((GetWindowLongPtr(parent.Handle, GwlStyle).ToInt64() & WsChild) != 0)
+        {
+            _holderHandle = parent.Handle;
+            var exStyle = GetWindowLongPtr(_holderHandle, GwlExStyle).ToInt64();
+            SetWindowLongPtr(_holderHandle, GwlExStyle, new IntPtr(exStyle | WsExTransparent));
+            _holderWndProc = HolderWndProc;
+            _holderPreviousWndProc = SetWindowLongPtr(
+                _holderHandle, GwlWndProc, Marshal.GetFunctionPointerForDelegate(_holderWndProc));
+        }
         _session.AttachDesktopWindow(hwnd);
         return new PlatformHandle(hwnd, "HWND");
     }
@@ -58,6 +81,13 @@ public sealed class DesktopVideoHost : NativeControlHost, IDisposable
     protected override void DestroyNativeControlCore(IPlatformHandle control)
     {
         _session.AttachDesktopWindow(IntPtr.Zero);
+        if (_holderPreviousWndProc != IntPtr.Zero)
+        {
+            SetWindowLongPtr(_holderHandle, GwlWndProc, _holderPreviousWndProc);
+            _holderPreviousWndProc = IntPtr.Zero;
+            _holderHandle = IntPtr.Zero;
+            _holderWndProc = null;
+        }
         if (_previousWndProc != IntPtr.Zero)
         {
             SetWindowLongPtr(control.Handle, GwlWndProc, _previousWndProc);
@@ -73,6 +103,15 @@ public sealed class DesktopVideoHost : NativeControlHost, IDisposable
         if (message == WmNcHitTest)
             return new IntPtr(HtTransparent);
         return CallWindowProc(_previousWndProc, hwnd, message, wParam, lParam);
+    }
+
+    private IntPtr HolderWndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
+    {
+        // The holder wraps the video window; hit testing has to pass through it
+        // to reach the Avalonia top level underneath.
+        if (message == WmNcHitTest)
+            return new IntPtr(HtTransparent);
+        return CallWindowProc(_holderPreviousWndProc, hwnd, message, wParam, lParam);
     }
 
     public void Dispose()
@@ -100,6 +139,9 @@ public sealed class DesktopVideoHost : NativeControlHost, IDisposable
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string? moduleName);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);

@@ -14,6 +14,9 @@ namespace RemoteFlash.Desktop;
 public sealed class DesktopCursorOverlay : ICursorOverlay
 {
     private const int GwlExStyle = -20;
+    private const int GwlWndProc = -4;
+    private const int WmNcHitTest = 0x0084;
+    private const int HtTransparent = -1;
     private const long WsExTransparent = 0x00000020;
     private const long WsExToolWindow = 0x00000080;
     private const long WsExNoActivate = 0x08000000;
@@ -25,6 +28,9 @@ public sealed class DesktopCursorOverlay : ICursorOverlay
     private readonly Window _owner;
     private readonly Window _window;
     private readonly CursorOverlay _overlay;
+    private WindowProc? _wndProc;
+    private IntPtr _handle;
+    private IntPtr _previousWndProc;
     private bool _disposed;
 
     public DesktopCursorOverlay(Window owner)
@@ -89,6 +95,14 @@ public sealed class DesktopCursorOverlay : ICursorOverlay
         if (_disposed)
             return;
         _disposed = true;
+        // Restore the original window proc while the handle still exists;
+        // closing the window tears down the HWND.
+        if (_previousWndProc != IntPtr.Zero)
+        {
+            SetWindowLongPtr(_handle, GwlWndProc, _previousWndProc);
+            _previousWndProc = IntPtr.Zero;
+            _wndProc = null;
+        }
         try
         {
             _window.Close();
@@ -106,9 +120,32 @@ public sealed class DesktopCursorOverlay : ICursorOverlay
         var style = GetWindowLongPtr(handle, GwlExStyle).ToInt64();
         style |= WsExTransparent | WsExToolWindow | WsExNoActivate;
         SetWindowLongPtr(handle, GwlExStyle, new IntPtr(style));
+        // WS_EX_TRANSPARENT alone is not always enough for a layered window
+        // that sits above the main window: report HTTRANSPARENT from the hit
+        // test so every pointer message reaches Avalonia underneath.
+        if (_previousWndProc == IntPtr.Zero)
+        {
+            _handle = handle;
+            _wndProc = WndProc;
+            _previousWndProc =
+                SetWindowLongPtr(handle, GwlWndProc, Marshal.GetFunctionPointerForDelegate(_wndProc));
+        }
         SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0,
                      SwpNoSize | SwpNoMove | SwpNoZOrder | SwpFrameChanged);
     }
+
+    private IntPtr WndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
+    {
+        if (message == WmNcHitTest)
+            return new IntPtr(HtTransparent);
+        return CallWindowProc(_previousWndProc, hwnd, message, wParam, lParam);
+    }
+
+    private delegate IntPtr WindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallWindowProc(IntPtr previous, IntPtr hwnd, uint message, IntPtr wParam,
+                                                IntPtr lParam);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
