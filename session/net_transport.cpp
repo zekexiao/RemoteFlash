@@ -230,7 +230,12 @@ void StreamClient::NetSession::pumpCandidates(uint64_t now) {
         const uint64_t keyReqIntervalUs =
             static_cast<uint64_t>(std::max<int64_t>(250'000, rttForKey > 0 ? 2 * rttForKey : 250'000));
         const bool wantKeyReq = needKey && now - lastKeyReqSentUs >= keyReqIntervalUs;
-        if ((c.kind == Xport::Udp || c.tcpBound) && (now - c.lastHelloUs >= 500'000 || wantKeyReq)) {
+        // The first Hello goes out immediately (lastHelloUs starts at 0). A
+        // candidate that has not proved yet retries faster for the first few
+        // seconds: a lost KeyReply otherwise costs a full 500 ms of connect
+        // time. Key frames keep their own RTT-based interval.
+        const uint64_t helloIntervalUs = (!c.proofed && now - c.createdAtUs < 3'000'000) ? 200'000 : 500'000;
+        if ((c.kind == Xport::Udp || c.tcpBound) && (now - c.lastHelloUs >= helloIntervalUs || wantKeyReq)) {
             Hello h;
             h.flags = kHelloHasLastFrame;  // lastFrameId is always meaningful
             if (const auto last = reassembler.lastDelivered())

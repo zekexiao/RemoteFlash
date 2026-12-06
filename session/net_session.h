@@ -58,9 +58,9 @@ std::string knownHostsPath(const std::string& stateDir);
 // itself when the UDP socket never came up.
 //
 // Path model: transport candidates race. UDP (relay-paired, optionally
-// upgraded to punched-direct) starts first; 2 s without any bidirectional
-// proof fires one TCP lookup. Proof = an authenticated Pong answering OUR
-// Ping. The first proved candidate owns the single SessionOpen; the host's
+// upgraded to punched-direct) starts first; 600 ms without any bidirectional
+// proof fires one TCP lookup alongside it. Proof = an authenticated Pong
+// answering OUR Ping. The first proved candidate owns the single SessionOpen; the host's
 // reply activates exactly one session and retires the rest. A full-load UDP
 // probe (no first frame within the window) can then hand the live session
 // over to a fresh TCP candidate: Bye on the old path, SessionOpen on the new.
@@ -164,6 +164,7 @@ private:
     Candidate* switchTarget = nullptr;
     uint64_t switchStartedUs = 0;
     uint64_t lastOpenSentUs = 0;
+    uint64_t openFirstSentUs = 0;  // first SessionOpen of this epoch (fast retry window)
     uint64_t lastSwitchUs = 0;
     bool udpMediaStalled = false;  // full-load probe verdict for the live UDP path
     uint64_t nextTcpStandbyUs = 0;
@@ -172,6 +173,10 @@ private:
     uint64_t sessionNonce = 0;
     uint64_t netChangeSeen = 0;
     uint64_t netSuspectUntilUs = 0;  // short loss windows right after a change
+    // A live session dropped: the next attempt goes back through rendezvous
+    // even if standbys are still alive, so stage reporting never claims a
+    // handshake is in progress when the client is really re-discovering.
+    bool reconnecting = false;
     // Acceptance hook: force one measured path switch after activation so the
     // SwitchPath/SessionOpen handover can be exercised on loopback. The value
     // is a delay in milliseconds (default 3000).
@@ -297,6 +302,7 @@ private:
     void cancelSwitch(const char* why);
     Candidate* bestStandby(uint64_t now);
     void publishPathStats();
+    void publishConnectStage();
     void requestTcpFailover(const char* why);
     void pumpSwitchTimers(uint64_t now);
     void pumpPendingOpen(uint64_t now);

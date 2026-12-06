@@ -61,6 +61,7 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     clearHostKeyPrompt();
     hostKeyDecision_ = 0;
     stats.failReason = kSessionFailNone;
+    stats.connectStage = kConnectResolving;
     stats.activated = false;
     stats.overTcp = false;
     effectiveAllow_ = 0;
@@ -151,6 +152,7 @@ void StreamClient::stop() {
         clipResults_.clear();
     }
     stats.activated = false;
+    stats.connectStage = kConnectIdle;
     clearHostKeyPrompt();
     hostKeyDecision_ = 0;
 }

@@ -87,6 +87,7 @@ void StreamClient::NetSession::deactivateSession(const char* why) {
     switchPhase = SwitchPhase::None;
     switchTarget = nullptr;
     lastOpenSentUs = 0;
+    openFirstSentUs = 0;
     client.stats.activated = false;
     client.stats.overTcp = false;
     client.stats.rttUs = -1;
@@ -135,6 +136,10 @@ void StreamClient::NetSession::deactivateSession(const char* why) {
     }
     clearHostKeyPending(why);
     updateEffective();
+    // A dropped live session goes back through discovery; stage reporting must
+    // not keep claiming the old handshake is still running.
+    reconnecting = client.run_;
+    publishConnectStage();
 }
 
 void StreamClient::NetSession::activateSession(Candidate& c) {
@@ -160,6 +165,7 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
     c.active = true;
     c.quiet = false;
     pending = nullptr;
+    reconnecting = false;
     openPending.reset();
     sessionOpenRequest.clear();
     if (switchTarget == &c)
@@ -167,6 +173,7 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
     switchTarget = nullptr;
     switchPhase = SwitchPhase::None;
     lastOpenSentUs = 0;
+    openFirstSentUs = 0;
     pathProbe = {};
     udpMediaStalled = false;
     client.stats.activated = true;
@@ -211,6 +218,7 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
     }
     client.decoderNeedsKey_ = true;
     publishPathStats();
+    publishConnectStage();
     remoteflash::log::info("client: session activated on candidate %llu (%s)\n", static_cast<unsigned long long>(c.id),
                            c.kind == Xport::Tcp ? "tcp" : (c.direct ? "direct udp" : "relay udp"));
     // Other proofed paths stay as standbys: they are the candidates a quality
@@ -240,7 +248,10 @@ void StreamClient::NetSession::openOnPending() {
         sessionOpenRequest.assign(m, m + mn);
     }
     openPending = sessionOpenRequest;
-    lastOpenSentUs = nowUs();
+    const uint64_t now = nowUs();
+    if (openFirstSentUs == 0)
+        openFirstSentUs = now;
+    lastOpenSentUs = now;
 }
 
 void StreamClient::NetSession::requestHostKeyConfirmation(Candidate& c, const std::array<uint8_t, 32>& key) {
@@ -342,6 +353,7 @@ void StreamClient::NetSession::beginSwitch(Candidate& target, const char* why) {
     switchTarget = &target;
     switchStartedUs = now;
     sessionOpenRequest.clear();  // new epoch: build with the current allow
+    openFirstSentUs = 0;
     if (active)
         active->quiet = true;  // no app traffic while the session is in flight
     if (!active) {
@@ -371,6 +383,7 @@ void StreamClient::NetSession::cancelSwitch(const char* why) {
         pending = nullptr;
     openPending.reset();
     sessionOpenRequest.clear();
+    openFirstSentUs = 0;
     switchTarget = nullptr;
     switchPhase = SwitchPhase::None;
     if (active)
@@ -396,16 +409,56 @@ void StreamClient::NetSession::publishPathStats() {
     client.stats.udpMediaStalled = udpMediaStalled;
 }
 
+// The control center shows which leg of the connection is in progress. The
+// stage is derived from the candidate table instead of being set at every
+// transition, so no retry path can leave it stale. Failure wins over progress:
+// a rejected password must read as failed, not as a handshake still running.
+void StreamClient::NetSession::publishConnectStage() {
+    int stage = kConnectProbing;
+    if (client.stats.failReason.load() != kSessionFailNone) {
+        stage = kConnectFailed;
+    } else if (active) {
+        stage = kConnectActive;
+    } else if (reconnecting) {
+        stage = client.idMode_ && client.relayEnabled_ ? kConnectRendezvous : kConnectProbing;
+    } else if (pending && pending->ch.encrypted) {
+        stage = kConnectActivating;
+    } else {
+        bool anyKeys = false;
+        bool anyCand = false;
+        for (const auto& cand : cands) {
+            if (cand->drop)
+                continue;
+            anyCand = true;
+            if (cand->ch.encrypted) {
+                anyKeys = true;
+                break;
+            }
+        }
+        if (anyKeys)
+            stage = kConnectHandshaking;
+        else if (anyCand || !(client.idMode_ && client.relayEnabled_))
+            stage = kConnectProbing;  // candidates exist, or direct mode has no rendezvous
+        else
+            stage = kConnectRendezvous;  // device-id mode before the first pairing reply
+    }
+    client.stats.connectStage.store(stage);
+}
+
 void StreamClient::NetSession::pumpSwitchTimers(uint64_t now) {
+    // The first SessionOpen of an epoch retries quickly: on a fresh path a
+    // lost reliable datagram is the common case. After two seconds the retry
+    // falls back to the host's session-slot timeout scale.
+    const uint64_t openRetryUs = openFirstSentUs != 0 && now - openFirstSentUs < 2'000'000 ? 500'000 : 2'000'000;
     // Path switch handover timers.
-    if (switchPhase == SwitchPhase::WaitAck && now - switchStartedUs > 1'500'000) {
+    if (switchPhase == SwitchPhase::WaitAck && now - switchStartedUs > 700'000) {
         // The host may have no live session left to release; try the
         // SessionOpen directly and let the host's activation slot decide.
         switchPhase = SwitchPhase::WaitOpen;
         pending = switchTarget;
         openOnPending();
     }
-    if (switchPhase == SwitchPhase::WaitOpen && now - lastOpenSentUs > 2'000'000)
+    if (switchPhase == SwitchPhase::WaitOpen && now - lastOpenSentUs > openRetryUs)
         openOnPending();  // the old slot may still be timing out
     if (switchPhase != SwitchPhase::None && now - switchStartedUs > 10'000'000)
         cancelSwitch("no activation on the target path");
@@ -413,7 +466,7 @@ void StreamClient::NetSession::pumpSwitchTimers(uint64_t now) {
     // A pending candidate that never got an answer (slot still held by the
     // previous path) retries without leaving the path.
     if (pending && pending != active && pending->ch.encrypted && switchPhase == SwitchPhase::None &&
-        lastOpenSentUs != 0 && now - lastOpenSentUs > 2'000'000)
+        lastOpenSentUs != 0 && now - lastOpenSentUs > openRetryUs)
         openOnPending();
 
     // Test hook: one deliberate handover after the configured delay.
@@ -474,6 +527,7 @@ void StreamClient::NetSession::housekeeping() {
     }
 
     handleNetworkChange(now);
+    publishConnectStage();
 
     if (client.decoderNeedsKey_.exchange(false)) {
         // Whatever is still queued continues a chain the decoder lost.
@@ -652,6 +706,9 @@ void StreamClient::netLoop() {
     }
 
     NetSession session(*this, hostEp, masterUdp, masterTcp);
+    // Resolution is done; id mode starts by asking the master, direct mode by
+    // racing the single host candidate. The session refines this on its tick.
+    stats.connectStage = idMode_ && relayEnabled_ ? kConnectRendezvous : kConnectProbing;
     session.run();
 }
 

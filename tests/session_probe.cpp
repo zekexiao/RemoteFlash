@@ -28,6 +28,20 @@ const char* pathName(int kind) {
     }
 }
 
+const char* stageName(int stage) {
+    switch (stage) {
+    case kConnectIdle: return "idle";
+    case kConnectResolving: return "resolving";
+    case kConnectRendezvous: return "rendezvous";
+    case kConnectProbing: return "probing";
+    case kConnectHandshaking: return "handshaking";
+    case kConnectActivating: return "activating";
+    case kConnectActive: return "active";
+    case kConnectFailed: return "failed";
+    default: return "unknown";
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -73,6 +87,7 @@ int main(int argc, char** argv) {
     }();
     bool activated = false;
     bool acceptedHostKey = false;
+    int lastStage = -1;
     while (nowMs() - started < 15000 + delayAcceptMs) {
         // Direct mode asks for the fingerprint on first contact. This probe is
         // headless, so it trusts (and pins) whatever the host presents.
@@ -89,12 +104,18 @@ int main(int argc, char** argv) {
             activated = true;
             break;
         }
+        const int stage = client.stats.connectStage.load();
+        if (stage != lastStage) {
+            std::printf("stage=%s at %.0f ms\n", stageName(stage), nowMs() - started);
+            lastStage = stage;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-    std::printf("activation=%d ms=%.0f path=%s quality=%d rttMs=%.2f loss=%u jitterMs=%.2f\n", activated ? 1 : 0,
-                nowMs() - started, pathName(client.stats.pathKind.load()), client.stats.qualityScore.load(),
-                client.stats.rttUs.load() / 1000.0, client.stats.pathLossPermille.load(),
-                client.stats.jitterUs.load() / 1000.0);
+    std::printf("activation=%d ms=%.0f path=%s quality=%d rttMs=%.2f loss=%u jitterMs=%.2f stage=%s\n",
+                activated ? 1 : 0, nowMs() - started, pathName(client.stats.pathKind.load()),
+                client.stats.qualityScore.load(), client.stats.rttUs.load() / 1000.0,
+                client.stats.pathLossPermille.load(), client.stats.jitterUs.load() / 1000.0,
+                stageName(client.stats.connectStage.load()));
 
     // Watch path transitions for six seconds: in relay mode the punched
     // direct candidate should win once it has a stable lead.

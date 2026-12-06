@@ -109,6 +109,12 @@ RF_API int rf_cursor(void* h, int64_t* out);
 // Low bit = activated, high byte = SessionFail reason.
 RF_API int rf_state(void* h);
 
+// Phase of the current connection attempt (ConnectStage in session/stream_client.h):
+// 0 idle, 1 resolving, 2 rendezvous, 3 probing, 4 handshaking, 5 activating,
+// 6 active, 7 failed. Lets the UI name the leg that is slow instead of
+// showing one generic "connecting" state. 0 for a null handle.
+RF_API int rf_connect_stage(void* h);
+
 RF_API void rf_request_key_frame(void* h);
 RF_API void rf_network_changed(void* h);
 

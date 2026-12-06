@@ -104,6 +104,9 @@ internal static class NativeMethods
     internal static extern int rf_state(IntPtr handle);
 
     [DllImport(Library)]
+    internal static extern int rf_connect_stage(IntPtr handle);
+
+    [DllImport(Library)]
     internal static extern void rf_request_key_frame(IntPtr handle);
 
     [DllImport(Library)]

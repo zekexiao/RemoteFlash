@@ -108,7 +108,7 @@ docker compose -f docker-compose.release.yml up -d
 
 准备 Visual Studio 2026 的 MSVC x64 C++ 工具链、CMake 3.24 或更新版本、Ninja、Git、已初始化的 vcpkg 和 .NET 11 SDK。不再需要 Qt/Flutter 工具链。从仓库根目录执行，将示例 vcpkg 路径换成实际路径。
 
-.NET 11 SDK 只要 `dotnet` 在 PATH 上即可（scoop、官方安装程序和 CI 的 setup-dotnet 都满足）；不在 PATH 时设置 `DOTNET_ROOT`，CMake 才会回退到 `%USERPROFILE%\.dotnet`。不要固定 `MSBuildSDKsPath`：它会让 MSBuild 用一个 SDK 的 targets 加载另一个 SDK 的任务程序集（`MSB4062`），SDK 升级后同样失效，`dobuild.ps1` 以及 master 的 publish 和测试都会主动忽略这个变量。
+.NET 11 SDK 只要 `dotnet` 在 PATH 上即可（scoop、官方安装程序和 CI 的 setup-dotnet 都满足）；不在 PATH 时设置 `DOTNET_ROOT`，CMake 才会回退到 `%USERPROFILE%\.dotnet`。不要固定 `MSBuildSDKsPath`：它会让 MSBuild 用一个 SDK 的 targets 加载另一个 SDK 的任务程序集（`MSB4062`），SDK 升级后同样失效，`build.ps1` 以及 master 的 publish 和测试都会主动忽略这个变量。
 
 ```powershell
 $env:VCPKG_ROOT = 'C:\vcpkg'
@@ -128,7 +128,7 @@ dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
 
 原生 DLL、主机和 FFmpeg 依赖都声明为 publish 项，因此 `app` 目录本身就是完整的便携布局，可以发布到任意目录，不依赖 CMake 的 `bin`。`bin` 保留 CMake 的可执行文件、测试和 `master/`；`app` 只包含客户端运行所需的文件。
 
-[构建预设](CMakePresets.json)使用系统 vcpkg（`VCPKG_ROOT`），vcpkg 依赖见[清单](vcpkg.json)。首次配置完成后可运行 [dobuild.ps1](dobuild.ps1)（`powershell -ExecutionPolicy Bypass -File dobuild.ps1`）构建、测试并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写入 `build_log.txt`；它会先关闭占用构建输出的当前用户 `remoteflash*` 进程，这一步不需要提权。已安装的服务以 LocalSystem 运行，只能由管理员停止，脚本默认不去动它：服务二进制被锁时构建直接失败并提示先手动停服务，加 `-Elevate` 才会经 UAC 停止服务。没有 CMake 缓存时会自动配置；加 `-Configure` 可强制重新配置，加 `-Installer` 可继续生成安装包，只改 C++ 时加 `-SkipAvalonia`。
+[构建预设](CMakePresets.json)使用系统 vcpkg（`VCPKG_ROOT`），vcpkg 依赖见[清单](vcpkg.json)。首次配置完成后可运行 [build.ps1](build.ps1)（`powershell -ExecutionPolicy Bypass -File build.ps1`）构建、测试并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写入 `build_log.txt`；它会先关闭占用构建输出的当前用户 `remoteflash*` 进程，这一步不需要提权。已安装的服务以 LocalSystem 运行，只能由管理员停止，脚本默认不去动它：服务二进制被锁时构建直接失败并提示先手动停服务，加 `-Elevate` 才会经 UAC 停止服务。没有 CMake 缓存时会自动配置；加 `-Configure` 可强制重新配置，加 `-Installer` 可继续生成安装包（需要先发布客户端），只改 C++ 时加 `-SkipAvalonia`，不想跑测试时加 `-SkipTests`。
 
 从 `build/win-release/app/` 启动 `remoteflash.exe`。便携分发时保留整个目录，目标机器需安装 x64 Microsoft Visual C++ Redistributable。CI 在 `main` 推送时维护 `alpha` 预发行版（Windows 安装包与 arm64 APK 挂在同一处），`v*` 标签触发正式发布。
 
@@ -173,6 +173,8 @@ Android 端提供同样的设备、共享本机、设置三页，以及 Keystore
 | IP 直连 | 直接向主机建立 UDP 会话，无需中继。首次连接显示主机指纹，需与主机控制中心「共享本机 → 主机指纹」核对确认；确认前不建立会话，确认后写入 `known_hosts`，后续连接强制验签，指纹变化时拒绝连接。 |
 | 设备 ID | 通过中继发现和配对。UDP 中继、UDP 打洞直连和 TCP 中继同时作为候选建立并持续测量 RTT、抖动和丢包；客户端自动选用评分最好的路径，接口或网络质量变化后在 2–3 秒内切换到存活备用路径。UDP 完全不可用时直接用 TCP 中继建立会话。 |
 | 强制中继 | 使用设备 ID 连接且双方均开启时，跳过 UDP 直连尝试。可在设置中开启，Windows 命令行也可使用 `--force-relay`。在 UDP 发现流程中，发现服务仍会向双方发送对端的公网 IP 和端口。 |
+
+连接过程中状态栏会显示当前阶段（解析地址、查询中继、连接主机、握手认证、激活会话）和已经过的时间；超时提示按阶段区分，中继无响应不会被误报成主机离线。已建立的会话丢失路径后，客户端保留会话页并让原会话在原密钥下重新发现、配对；15 秒仍未恢复才重建会话（重新解析中继地址、刷新账号票据），重试间隔为 1/2/4/8 秒。密码错误、主机指纹变化和协议版本不匹配不会自动重试。手动「断开」会停止重连。
 
 访问密码只在端点本地用于派生密钥。会话载荷端到端加密。设备 ID 模式用 master 下发的 ed25519 身份校验主机；IP 直连在首次确认后按指纹固定该身份。中继服务可见发现与配对信息、连接地址、初始握手和明文包头。
 

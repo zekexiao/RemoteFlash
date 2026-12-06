@@ -12,6 +12,16 @@
 
 namespace remoteflash {
 
+namespace {
+// UDP gets a short head start: enough for a normal lookup + handshake, short
+// enough that a UDP-throttled network does not spend two seconds waiting.
+// The first proved candidate still wins, so this only adds a parallel path.
+constexpr uint64_t kTcpRaceDelayUs = 600'000;
+// Once TCP has been tried, retry the lookup at this cadence until one live
+// TCP candidate exists (or UDP activates and the standby timer takes over).
+constexpr uint64_t kTcpRetryUs = 2'000'000;
+}  // namespace
+
 void StreamClient::NetSession::pumpNatProbe(uint64_t now) {
     if (natProbe.started() && !natProbe.done() && !udpPathDead) {
         Endpoint dest[2];
@@ -47,18 +57,19 @@ void StreamClient::NetSession::pumpRendezvous(uint64_t now) {
             if (stalePair)
                 udpPairedAtUs = 0;  // the fresh reply re-arms it
         }
-        // One-shot TCP race: 2 s without any bidirectional UDP proof.
-        if (!tcpRaceTriggered && firstLookupUs != 0 && now - firstLookupUs >= 2'000'000 && !anyUdpProofed()) {
+        // Parallel TCP race: one lookup is enough to compare a TCP path while
+        // UDP is still trying. A UDP path that proves later can still win.
+        if (!tcpRaceTriggered && firstLookupUs != 0 && now - firstLookupUs >= kTcpRaceDelayUs && !anyUdpProofed()) {
             tcpRaceTriggered = true;
             tcpLookupNextUs = 0;
-            remoteflash::log::info("client: no udp proof after 2 s, starting tcp race\n");
+            remoteflash::log::info("client: no udp proof yet, starting tcp race\n");
         }
     }
 
     // TCP lookup scheduling: the initial race when UDP has no proof yet. While
     // a session is live, the standby warm-up below keeps one TCP path around.
     if (tcpPlaneEnabled && !tcpCandidateLive() && !active && tcpRaceTriggered && now >= tcpLookupNextUs) {
-        tcpLookupNextUs = now + 2'000'000;
+        tcpLookupNextUs = now + kTcpRetryUs;
         startTcpLookup();
     }
 

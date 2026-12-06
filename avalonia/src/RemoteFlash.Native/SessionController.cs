@@ -154,6 +154,14 @@ public sealed class SessionController : IDisposable
     public bool Connected => (ReadState() & 1) != 0;
     public int FailReason => (ReadState() >> 8) & 0xff;
 
+    // Where the current attempt is (ConnectStage). Cheap enough for the
+    // 200 ms state poll; idle when no session has been started.
+    public int ReadConnectStage()
+    {
+        var handle = _handle;
+        return handle == IntPtr.Zero || _disposed ? 0 : NativeMethods.rf_connect_stage(handle);
+    }
+
     // Cursor position is polled separately from the rate counters so the
     // overlay can follow the remote pointer without disturbing fps sampling.
     public CursorSnapshot? RefreshCursor()

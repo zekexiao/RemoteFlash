@@ -30,6 +30,20 @@ enum SessionFail : int {
     kSessionFailHostKeyRejected = 6
 };
 
+// Where the current connection attempt is. Unlike SessionFail this is not an
+// error: it lets the control center show "waiting for the relay" separately
+// from "handshaking", and lets a timeout say which leg stalled.
+enum ConnectStage : int {
+    kConnectIdle = 0,
+    kConnectResolving = 1,    // DNS for the host/relay address
+    kConnectRendezvous = 2,   // device-id mode: waiting for the master lookup/pairing reply
+    kConnectProbing = 3,      // candidates racing: bind, hole punch, first Hello
+    kConnectHandshaking = 4,  // keys derived, waiting for an authenticated record
+    kConnectActivating = 5,   // SessionOpen sent, waiting for the host to accept
+    kConnectActive = 6,
+    kConnectFailed = 7
+};
+
 // Counters are summed by the worker threads and drained by the UI once a second.
 struct ClientStats {
     std::atomic<uint64_t> framesDecoded{0};
@@ -51,6 +65,9 @@ struct ClientStats {
     std::atomic<int> videoWidth{0};
     std::atomic<int> videoHeight{0};
     std::atomic<int> failReason{0};  // SessionFail: why the session is not up; cleared by valid traffic
+    // ConnectStage: progress of the current attempt. Reset by start() and
+    // advanced by the session thread; the UI polls it while not activated.
+    std::atomic<int> connectStage{kConnectIdle};
     // v3: true once the session is activated (SessionOpen exchange done on the
     // winning candidate). UI "connected" follows this, not raw rtt, so a
     // handshaking candidate never looks usable.

@@ -409,6 +409,13 @@ RF_API int rf_state(void* h) {
     return (st.failReason.load() << 8) | (st.activated.load() ? 1 : 0);
 }
 
+RF_API int rf_connect_stage(void* h) {
+    auto* s = acquireSession(h);
+    if (!s)
+        return remoteflash::kConnectIdle;
+    return s->client.stats.connectStage.load();
+}
+
 RF_API void rf_request_key_frame(void* h) {
     if (auto* s = acquireSession(h))
         s->client.requestKeyFrame();

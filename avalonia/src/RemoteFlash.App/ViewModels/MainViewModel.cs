@@ -31,6 +31,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly List<string> _logLines = [];
     private readonly object _logLock = new();
     private DateTime _deadline = DateTime.MaxValue;
+    private DateTime _connectStartedUtc;
+    // Reconnect state. A live session that loses its path keeps running in the
+    // native layer and re-rendezvouses on its own; only when that does not
+    // recover do we restart the session (which also re-resolves DNS and
+    // reloads the account ticket).
+    private static readonly TimeSpan NativeRecoveryWindow = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan RestartWindow = TimeSpan.FromSeconds(10);
+    private const int InitialRetryLimit = 3;
+    private DateTime _dropDetectedUtc = DateTime.MinValue;
+    private DateTime _nextRestartUtc = DateTime.MaxValue;
+    private int _reconnectAttempts;
+    private bool _restartInFlight;
+    private bool _everConnected;
     private bool _connected;
     private bool _closing;
     private string? _autoAcceptedFingerprint;
@@ -978,6 +991,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    // Warm the ticket cache from the connect sheet, before the user commits.
+    private async Task PrefetchTicketAsync(string deviceId)
+    {
+        if (!AccountSignedIn || deviceId.Length != 9 || CachedTicketValid(deviceId))
+            return;
+        await GetAccountTicketAsync(deviceId, false);
+    }
+
     private async Task RefreshAccountTicketAsync(bool notify)
     {
         if (!InSession || !_accountTicketInUse || _activeProfile is not { } profile)
@@ -1463,6 +1484,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ForceRelay = Settings.ConnectForceRelay;
         _sheetPrimary = ConnectFromSheetAsync;
         ShowSheet(connect: true, quick: false, share: false, confirm: false);
+        // Fetch the account ticket while the user is typing the password, so
+        // the first connect does not wait for an extra round trip.
+        _ = PrefetchTicketAsync(entry.DeviceId);
     }
 
     [RelayCommand]
@@ -1818,6 +1842,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             AccountTicket = accountTicket,
         };
         _activeProfile = profile;
+        _reconnectAttempts = 0;
+        _nextRestartUtc = DateTime.MaxValue;
+        _dropDetectedUtc = DateTime.MinValue;
+        _restartInFlight = false;
+        _everConnected = false;
         SaveSettings();
 
         var started = await Session.StartAsync(profile);
@@ -1836,8 +1865,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _autoAcceptedFingerprint = null;
         _accountTicketInUse = accountTicket is not null;
         TargetText = id.Length > 0 ? $"设备 {id}" : $"{host}:{port}";
-        Status = "正在握手...";
-        _deadline = DateTime.UtcNow.AddSeconds(25);
+        Status = "正在连接…";
+        _connectStartedUtc = DateTime.UtcNow;
+        _deadline = _connectStartedUtc.AddSeconds(25);
         CachePassword(TargetKey(profile), Password);
         SaveSettings();
         var preset = QualityPresets[Math.Clamp(SelectedQuality, 0, QualityPresets.Length - 1)];
@@ -1874,7 +1904,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void RequestKeyFrame() => Session.RequestKeyFrame();
 
-    public void NotifyNetworkChanged() => Session.NotifyNetworkChanged();
+    public void NotifyNetworkChanged()
+    {
+        Session.NotifyNetworkChanged();
+        // If a reconnect is waiting, a new interface can make the current
+        // rendezvous work immediately; do not wait out the whole window.
+        if (InSession && _dropDetectedUtc != DateTime.MinValue && !_restartInFlight)
+            _nextRestartUtc = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+    }
 
     public void SetBackground(bool background)
     {
@@ -1933,6 +1970,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 SessionConnected = true;
                 Status = "已连接";
                 Error = "";
+                _everConnected = true;
+                _reconnectAttempts = 0;
+                _dropDetectedUtc = DateTime.MinValue;
+                _nextRestartUtc = DateTime.MaxValue;
                 if (_activeProfile is { } profile)
                     RecordRecent(profile);
                 if (Environment.GetEnvironmentVariable("REMOTEFLASH_AUTOTEST_INPUT") == "1" &&
@@ -1945,19 +1986,172 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // A live session lost its path. The native session keeps its keys and
+        // re-rendezvouses on its own; give it a window before restarting the
+        // whole session.
+        if (_connected)
+        {
+            _connected = false;
+            SessionConnected = false;
+            _dropDetectedUtc = DateTime.UtcNow;
+            ScheduleRestart(DateTime.UtcNow + NativeRecoveryWindow, backoffFirst: false);
+            Status = "连接中断，正在重连…";
+            Error = "";
+            return;
+        }
+
         var reason = Session.FailReason;
-        if (reason != 0)
+        // Auth, fingerprint and protocol failures cannot start working with the
+        // same input, and retrying them spends the host's auth budget. Only a
+        // socket failure is transient.
+        if (reason != 0 && reason != (int)SessionFail.Socket)
         {
             Error = SessionFailText.Describe(reason);
             _ = CloseSessionAsync(true);
             return;
         }
 
-        if (DateTime.UtcNow > _deadline)
+        if (_dropDetectedUtc == DateTime.MinValue)
         {
-            Error = "连接超时：主机无响应";
-            _ = CloseSessionAsync(true);
+            if (reason == (int)SessionFail.Socket)
+            {
+                _dropDetectedUtc = DateTime.UtcNow;
+                if (!ScheduleRestart(DateTime.UtcNow, backoffFirst: true))
+                {
+                    Error = SessionFailText.Describe(reason);
+                    _ = CloseSessionAsync(true);
+                    return;
+                }
+            }
+            else if (DateTime.UtcNow > _deadline)
+            {
+                // Never connected: a bounded number of retries happens before
+                // the stage-specific timeout is shown.
+                _dropDetectedUtc = DateTime.UtcNow;
+                if (!ScheduleRestart(DateTime.UtcNow, backoffFirst: true))
+                {
+                    Error = ConnectStageText.DescribeTimeout(Session.ReadConnectStage());
+                    _ = CloseSessionAsync(true);
+                    return;
+                }
+            }
+            else
+            {
+                ShowConnectProgress();
+                return;
+            }
         }
+
+        // Reconnecting: wait out the current attempt and its backoff, then
+        // restart the session. A restart re-resolves DNS and reloads the
+        // account ticket, which the in-place native recovery cannot do.
+        if (_restartInFlight || DateTime.UtcNow < _deadline || DateTime.UtcNow < _nextRestartUtc)
+        {
+            ShowReconnectProgress();
+            return;
+        }
+        _ = RestartSessionAsync();
+    }
+
+    // 1/2/4/8 s between full restarts; `nextAttempt` is the index of the
+    // restart about to run (0 = first).
+    private static TimeSpan ReconnectDelay(int nextAttempt) =>
+        TimeSpan.FromSeconds(Math.Min(8, 1 << Math.Min(nextAttempt, 3)));
+
+    // Queue the next restart after `attemptEnds`. The first restart after a
+    // live drop does not add a backoff: the native recovery window already is
+    // the wait.
+    private bool ScheduleRestart(DateTime attemptEnds, bool backoffFirst)
+    {
+        if (!_everConnected && _reconnectAttempts >= InitialRetryLimit)
+            return false;
+        _deadline = attemptEnds;
+        var delay = !backoffFirst && _reconnectAttempts == 0 ? TimeSpan.Zero : ReconnectDelay(_reconnectAttempts);
+        _nextRestartUtc = attemptEnds + delay;
+        return true;
+    }
+
+    private async Task RestartSessionAsync()
+    {
+        if (_restartInFlight || !InSession || _activeProfile is null)
+            return;
+        if (!_everConnected && _reconnectAttempts >= InitialRetryLimit)
+        {
+            Error = ConnectStageText.DescribeTimeout(Session.ReadConnectStage());
+            await CloseSessionAsync(true);
+            return;
+        }
+        var profile = _activeProfile;
+        _restartInFlight = true;
+        try
+        {
+            if (_accountTicketInUse && profile.DeviceId.Length > 0)
+            {
+                var ticket = await GetAccountTicketAsync(profile.DeviceId, false);
+                if (!InSession || _closing)
+                    return;
+                if (ticket is null)
+                {
+                    // Keep the native session's last ticket; the account timer
+                    // refreshes it. Try again later instead of spinning.
+                    _deadline = DateTime.UtcNow;
+                    _nextRestartUtc = DateTime.UtcNow.AddSeconds(15);
+                    return;
+                }
+                profile = new ConnectionProfile
+                {
+                    Host = profile.Host,
+                    Port = profile.Port,
+                    Password = profile.Password,
+                    Relay = profile.Relay,
+                    RelayKey = profile.RelayKey,
+                    DeviceId = profile.DeviceId,
+                    ForceRelay = profile.ForceRelay,
+                    CodecCaps = profile.CodecCaps,
+                    AccountTicket = ticket,
+                };
+                _activeProfile = profile;
+            }
+            // The user may have disconnected, or the native session may have
+            // recovered on its own, while the ticket request was in flight.
+            if (!InSession || _closing || Session.Connected)
+                return;
+            _reconnectAttempts++;
+            var started = await Session.StartAsync(profile);
+            // A disconnect that raced this restart must win.
+            if (!InSession || _closing)
+            {
+                await Session.StopAsync();
+                return;
+            }
+            _deadline = DateTime.UtcNow + RestartWindow;
+            _connectStartedUtc = DateTime.UtcNow;
+            _nextRestartUtc = _deadline + ReconnectDelay(_reconnectAttempts);
+            Error = started ? "" : "无法启动会话（网络套接字创建失败），稍后重试";
+        }
+        finally
+        {
+            _restartInFlight = false;
+        }
+    }
+
+    // Name the leg the attempt is on and how long it has taken, so a slow
+    // relay lookup is distinguishable from a host that never answers.
+    private void ShowConnectProgress()
+    {
+        var label = ConnectStageText.Describe(Session.ReadConnectStage());
+        if (label.Length == 0)
+            return;
+        var elapsed = (DateTime.UtcNow - _connectStartedUtc).TotalSeconds;
+        Status = $"{label}… {elapsed:F1}s";
+    }
+
+    private void ShowReconnectProgress()
+    {
+        var label = ConnectStageText.Describe(Session.ReadConnectStage());
+        var prefix = _everConnected ? "重连中" : "重试中";
+        var elapsed = (DateTime.UtcNow - _dropDetectedUtc).TotalSeconds;
+        Status = label.Length > 0 ? $"{prefix}… {label} {elapsed:F0}s" : $"{prefix}… {elapsed:F0}s";
     }
 
     private void PollCursor()
@@ -2045,6 +2239,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Status = keepError ? "已断开" : "未连接";
         if (!keepError)
             Error = "";
+        _reconnectAttempts = 0;
+        _dropDetectedUtc = DateTime.MinValue;
+        _nextRestartUtc = DateTime.MaxValue;
+        _restartInFlight = false;
+        _everConnected = false;
         _closing = false;
     }
 
