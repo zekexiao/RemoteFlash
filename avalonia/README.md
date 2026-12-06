@@ -28,6 +28,7 @@ base64 -w0 remoteflash.keystore > remoteflash.keystore.b64
 ## 界面结构
 
 - 控制中心只有三个目的地：「设备」（默认落地页，账号设备、已保存设备和最近连接合并成一个列表，按最近连接排序）、「共享本机」、「设置」（账号、连接方式、本机共享参数、客户端、关于）。桌面用左侧栏，手机用底部栏；`MainViewModel.SelectedTabIndex` 是唯一导航状态，0/1/2 对应这三页。
+- 已保存设备（`control.json` 的 `Devices`）有两种形状：`Id` 为 9 位设备 ID（跨网络走中继），或 `Host`+`Port` 为局域网直连地址；两者都用 `ManagedDevice.Key`（设备 ID 或 `host:port`）作为密码缓存键，和 `RecentConnection.Target` 一致。直连设备的首次连接确认指纹写入 `known_hosts`，删除设备不会清除指纹。
 - 所有提示（连接密码、快速连接、分享设备、断开确认）都是 `MainView` 里的页内弹层，不开 `Window` 对话框：Android 没有独立对话框窗口。指纹确认同样在页内。
 - 会话页的统计、进度和操作条都是围绕视频的独立行，不能覆盖视频矩形；工具栏可隐藏，全屏时自动隐藏，通过顶部手柄恢复。
 - 视频宿主（`NativeControlHost`）在握手完成且没有待确认指纹时才创建，创建后立即请求关键帧；握手期间提前创建会让原生子窗口挡住指纹确认。
@@ -45,7 +46,8 @@ base64 -w0 remoteflash.keystore > remoteflash.keystore.b64
 
 - Avalonia 不能把控件画在外来的子 HWND 上：统计信息放在视频区域外；Windows 远端光标用独立的 click-through owner 窗口绘制，Android 画在 Avalonia 叠加层。
 - Android 的视频 `SurfaceView` 和 Avalonia 自己的渲染 `SurfaceView` 是同一个窗口里的两个 surface，同层时顺序未定义（实际上后加的在上）。`MainActivity` 在窗口 attach 前把 Avalonia 层提到 media overlay 层，会话页和顶层背景在会话期间必须保持透明，否则会盖住画面。
-- 桌面 head 在 `NativeControlHost` 中创建 `HTTRANSPARENT` 子窗口，鼠标/键盘仍由 Avalonia 接收。
+- Android 15 起应用强制 edge-to-edge，`AdjustResize` 不再缩小窗口，软键盘只以 `IInputPane` 的遮罩矩形上报。`MainView` 用 `InputPaneAwareDecorator`（`Behavior="Resize"`）把遮罩高度变成根内容的下内边距，整页和视频区跟着键盘动画一起上移；原生视频 surface 由 Avalonia 布局重新排布，所以画面是被挤压而不是被键盘盖住。旧设备仍由窗口自身缩放，遮罩矩形与页面不相交，不会重复扣减。
+- 桌面 head 在 `NativeControlHost` 中创建 `HTTRANSPARENT` 子窗口，鼠标/键盘仍由 Avalonia 接收。Avalonia 会在顶层窗口和视频子窗口之间插入一个 holder 子窗口；holder 也要置为命中测试透明（`WS_EX_TRANSPARENT` 加 `WM_NCHITTEST` 返回 `HTTRANSPARENT`），否则只有滚轮能到 Avalonia（滚轮发给焦点窗口），点击和指针移动会被 holder 吞掉。
 - 键盘钩子只在视频有焦点且窗口激活时安装，失焦、最小化或断开时必须释放。
 - 输入用 HID usage：Avalonia 的 `PhysicalKey` 直接映射，不依赖 Windows 扫描码和键盘布局。
 - 自动化环回用的 `REMOTEFLASH_*` 环境变量只在测试时设置，常用项见 [AGENTS.md](../AGENTS.md) 的验证表。

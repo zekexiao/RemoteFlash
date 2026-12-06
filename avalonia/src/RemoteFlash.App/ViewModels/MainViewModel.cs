@@ -184,8 +184,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _tempPasswordDaily;
     [ObservableProperty] private string _permanentPassword = "";
 
-    // Device editor.
+    // Device editor. The target is either a 9-digit device ID or a LAN address
+    // (host + port); the port field is ignored for device IDs.
     [ObservableProperty] private string _newDeviceId = "";
+    [ObservableProperty] private string _newDevicePort = "47800";
     [ObservableProperty] private string _newDeviceName = "";
     [ObservableProperty] private string _newDeviceGroup = "";
 
@@ -1351,17 +1353,23 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         foreach (var device in Devices)
         {
-            if (device.Id.Length == 0 || !seen.Add(device.Id))
+            var key = device.Key;
+            if (key.Length == 0 || !seen.Add(key))
                 continue;
-            ordered.Add((lastSeen.GetValueOrDefault(device.Id), new DeviceEntry
+            var byId = device.Id.Length > 0;
+            ordered.Add((lastSeen.GetValueOrDefault(key), new DeviceEntry
             {
-                Key = device.Id,
-                Title = device.Name.Length > 0 ? device.Name : $"设备 {device.Id}",
-                Subtitle = device.Id,
+                Key = key,
+                Title = device.Name.Length > 0
+                    ? device.Name
+                    : byId ? $"设备 {device.Id}" : device.Host,
+                Subtitle = byId ? device.Id : $"{device.Host}:{device.Port}",
                 Source = device.Group.Length > 0 ? device.Group : "已保存",
-                LastSeenText = DescribeLastSeen(lastSeen.GetValueOrDefault(device.Id)),
-                HasSavedPassword = Settings.PasswordBlobs.ContainsKey(device.Id),
+                LastSeenText = DescribeLastSeen(lastSeen.GetValueOrDefault(key)),
+                HasSavedPassword = Settings.PasswordBlobs.ContainsKey(key),
                 DeviceId = device.Id,
+                Host = device.Host,
+                PortText = device.Port.ToString(CultureInfo.InvariantCulture),
                 Saved = device,
             }));
         }
@@ -1504,7 +1512,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         var primary = _sheetPrimary;
         _sheetPrimary = null;
-        await primary();
+        try
+        {
+            await primary();
+        }
+        finally
+        {
+            // 校验失败时浮层留在原地，恢复处理器，修正输入后才能再次提交。
+            if (SheetVisible && _sheetPrimary is null)
+                _sheetPrimary = primary;
+        }
     }
 
     [RelayCommand]
@@ -1594,30 +1611,86 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void AddDevice()
     {
-        var id = NewDeviceId.Trim();
-        if (id.Length != 9 || !id.All(char.IsAsciiDigit))
+        var target = NewDeviceId.Trim();
+        var name = NewDeviceName.Trim();
+        var group = NewDeviceGroup.Trim();
+        if (target.Length == 0)
         {
-            DeviceError = "设备 ID 是被控电脑「共享本机」页显示的 9 位数字";
+            DeviceError = "填设备 ID（9 位数字），或局域网主机地址（如 192.168.1.20）";
             return;
         }
-        var existing = Devices.FirstOrDefault(d => d.Id == id);
-        if (existing is null)
+
+        // A 9-digit target is a device ID (cross-network via the relay);
+        // anything else is a LAN address stored with its port.
+        if (target.Length == 9 && target.All(char.IsAsciiDigit))
         {
-            Devices.Add(new ManagedDevice { Id = id, Name = NewDeviceName.Trim(), Group = NewDeviceGroup.Trim() });
+            var existing = Devices.FirstOrDefault(d => d.Id == target);
+            if (existing is null)
+                Devices.Add(new ManagedDevice { Id = target, Name = name, Group = group });
+            else
+            {
+                existing.Name = name;
+                existing.Group = group;
+                RefreshDeviceEntries();
+            }
+            Notice = $"已添加设备 {target}";
+            FinishAddingDevice();
+            return;
         }
+
+        if (!TryParseLanTarget(target, out var host, out var explicitPort))
+        {
+            DeviceError = "主机地址不能包含空格；端口请填在下面的端口栏";
+            return;
+        }
+        var portText = explicitPort > 0 ? explicitPort.ToString(CultureInfo.InvariantCulture) : NewDevicePort;
+        if (!int.TryParse(portText, out var port) || port is < 1 or > 65535)
+        {
+            DeviceError = "端口必须在 1–65535 之间";
+            return;
+        }
+        var device = Devices.FirstOrDefault(d => d.Id.Length == 0 &&
+                                                 string.Equals(d.Host, host, StringComparison.OrdinalIgnoreCase) &&
+                                                 d.Port == port);
+        if (device is null)
+            Devices.Add(new ManagedDevice { Host = host, Port = port, Name = name, Group = group });
         else
         {
-            existing.Name = NewDeviceName.Trim();
-            existing.Group = NewDeviceGroup.Trim();
+            device.Name = name;
+            device.Group = group;
             RefreshDeviceEntries();
         }
+        Notice = $"已添加设备 {host}:{port}";
+        FinishAddingDevice();
+    }
+
+    // Accepts "192.168.1.20" or "192.168.1.20:47800"; a bare IPv6 literal keeps
+    // its colons and takes the port from the dedicated field.
+    private static bool TryParseLanTarget(string text, out string host, out int port)
+    {
+        host = text;
+        port = 0;
+        if (text.Any(char.IsWhiteSpace))
+            return false;
+        var colon = text.LastIndexOf(':');
+        if (colon > 0 && text.IndexOf(':') == colon)
+        {
+            if (!int.TryParse(text[(colon + 1)..], out var parsed))
+                return false;
+            host = text[..colon];
+            port = parsed;
+        }
+        return host.Length > 0;
+    }
+
+    private void FinishAddingDevice()
+    {
         NewDeviceId = "";
         NewDeviceName = "";
         NewDeviceGroup = "";
         DeviceError = "";
         AddPanelOpen = false;
         SaveSettings();
-        Notice = $"已添加设备 {id}";
     }
 
     [RelayCommand]
@@ -1626,7 +1699,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (device is null)
             return;
         Devices.Remove(device);
-        Settings.PasswordBlobs.Remove(device.Id);
+        Settings.PasswordBlobs.Remove(device.Key);
         SaveSettings();
         RefreshDeviceEntries();
     }

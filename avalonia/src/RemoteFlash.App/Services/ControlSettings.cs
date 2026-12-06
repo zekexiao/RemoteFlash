@@ -6,9 +6,19 @@ namespace RemoteFlash.App.Services;
 
 public sealed class ManagedDevice
 {
+    // A saved device is either reached by 9-digit device ID (cross-network, via
+    // the relay) or by a LAN address (Host+Port, no master involved). Exactly
+    // one of the two shapes is filled in.
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Group { get; set; } = "";
+    public string Host { get; set; } = "";
+    public int Port { get; set; } = 47800;
+
+    // Matches the password-cache key and RecentConnection.Target: the device ID,
+    // or "host:port" for a direct connection.
+    [JsonIgnore]
+    public string Key => Id.Length > 0 ? Id : $"{Host}:{Port}";
 }
 
 public sealed class RecentConnection
