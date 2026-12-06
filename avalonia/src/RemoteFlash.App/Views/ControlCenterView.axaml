@@ -18,7 +18,7 @@
       <Border BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,1,0" />
       <Grid RowDefinitions="Auto,*,Auto" Margin="10,14,10,12">
         <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10" Margin="8,6,8,14">
-          <Border Width="30" Height="30" CornerRadius="8" ClipToBounds="True">
+          <Border Width="30" Height="30" CornerRadius="9" ClipToBounds="True">
             <Image Source="avares://RemoteFlash.App/Assets/appicon.png" Stretch="UniformToFill" />
           </Border>
           <StackPanel VerticalAlignment="Center">

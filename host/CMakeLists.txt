@@ -35,6 +35,10 @@ add_executable(remoteflash_host
 )
 if(WIN32)
   target_sources(remoteflash_host PRIVATE resources.rc)
+  # rc.exe does not report its #include/inline files, so teach the build that
+  # resources.rc depends on the icon it embeds.
+  set_source_files_properties(resources.rc PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/appicon.ico")
 endif()
 
 target_link_libraries(remoteflash_host PRIVATE remoteflash_core remoteflash_ffmpeg remoteflash_windows_media winmm ole32 wtsapi32)
