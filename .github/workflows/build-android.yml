@@ -231,16 +231,25 @@ jobs:
             exit 1
           fi
           echo "APK_PATH=$apk" >> "$GITHUB_ENV"
-          "$apksigner" verify --print-certs "$apk"
-          digest=$("$apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr 'A-F' 'a-f')
+          # apksigner prefixes the digest line with the scheme ("V3.0 Signer:
+          # certificate SHA-256 digest:") in newer build-tools and with
+          # "Signer #1 certificate SHA-256 digest:" in older ones, so match any
+          # prefix rather than pinning the format.
+          certs=$("$apksigner" verify --print-certs "$apk")
+          printf '%s\n' "$certs"
+          digest=$(printf '%s\n' "$certs" | sed -n 's/.*certificate SHA-256 digest: *//p' | head -n 1 | tr -d '[:space:]:' | tr 'A-F' 'a-f')
           pin=$(printf '%s' "${ANDROID_CERT_SHA256:-}" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
           if [ -n "${ANDROID_KEYSTORE_FILE:-}" ]; then
-            if "$apksigner" verify --print-certs "$apk" | grep -q 'CN=Android Debug'; then
+            if [ -z "$digest" ]; then
+              echo "could not read the certificate SHA-256 digest from apksigner" >&2
+              exit 1
+            fi
+            if printf '%s\n' "$certs" | grep -q 'CN=Android Debug'; then
               echo "release build was signed with the debug key" >&2
               exit 1
             fi
             if [ -n "$pin" ] && [ "$digest" != "$pin" ]; then
-              echo "APK certificate $digest does not match ANDROID_CERT_SHA256" >&2
+              echo "APK certificate $digest does not match ANDROID_CERT_SHA256 ($pin)" >&2
               exit 1
             fi
             echo "Signed with the release key (SHA-256: $digest)" >> "$GITHUB_STEP_SUMMARY"
