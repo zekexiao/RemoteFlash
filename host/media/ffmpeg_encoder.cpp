@@ -17,6 +17,7 @@ extern "C" {
 }
 
 #include "dxgi_frame_source.h"
+#include "remoteflash/clock.h"
 #include "remoteflash/log.h"
 
 namespace remoteflash::media::windows {
@@ -77,7 +78,9 @@ void FfmpegEncoder::close() {
     av_buffer_unref(&hwFrames_);
     av_buffer_unref(&hwDevice_);
     pts_ = 0;
-    received_ = 0;
+    timestampHead_ = 0;
+    timestampCount_ = 0;
+    warnedTimestampMismatch_ = false;
     cpuFrames_ = false;
     width_ = height_ = 0;
 }
@@ -237,6 +240,37 @@ FramePtr FfmpegEncoder::acquireFrame() {
     return frame;
 }
 
+bool FfmpegEncoder::pushTimestamp(int64_t pts, uint64_t captureTsUs) {
+    if (timestampCount_ == timestamps_.size()) {
+        // The encoder accepted 64 frames without emitting one packet: it is
+        // stuck. Failing submit() rebuilds the pipeline, which is the only way
+        // out; silently overwriting the oldest timestamp would just lie about
+        // capture latency afterwards.
+        remoteflash::log::error("encoder: %zu frames in flight, no output; rebuilding\n", timestampCount_);
+        return false;
+    }
+    timestamps_[(timestampHead_ + timestampCount_) % timestamps_.size()] = {pts, captureTsUs};
+    ++timestampCount_;
+    return true;
+}
+
+bool FfmpegEncoder::popTimestamp(int64_t pts, uint64_t& captureTsUs) {
+    if (timestampCount_ == 0)
+        return false;
+    const Timestamp& front = timestamps_[timestampHead_];
+    if (front.pts != pts && !warnedTimestampMismatch_) {
+        // Out-of-order output means the no-B-frame assumption broke; keep the
+        // stream going and use the oldest timestamp rather than dropping it.
+        warnedTimestampMismatch_ = true;
+        remoteflash::log::warn("encoder: packet pts %lld does not match in-flight %lld\n", static_cast<long long>(pts),
+                               static_cast<long long>(front.pts));
+    }
+    captureTsUs = front.captureTsUs;
+    timestampHead_ = (timestampHead_ + 1) % timestamps_.size();
+    --timestampCount_;
+    return true;
+}
+
 bool FfmpegEncoder::submit(Frame& frame, bool forceKey, uint64_t captureTsUs) {
     AVFrame* native = static_cast<FfmpegFrame&>(frame).get();
     native->pts = pts_++;
@@ -245,13 +279,12 @@ bool FfmpegEncoder::submit(Frame& frame, bool forceKey, uint64_t captureTsUs) {
         native->flags |= AV_FRAME_FLAG_KEY;
     else
         native->flags &= ~AV_FRAME_FLAG_KEY;
-    captureTs_[static_cast<size_t>(native->pts) % captureTs_.size()] = captureTsUs;
 
     if (int err = avcodec_send_frame(ctx_, native); err < 0) {
         logAvError("send_frame", err);
         return false;
     }
-    return true;
+    return pushTimestamp(native->pts, captureTsUs);
 }
 
 bool FfmpegEncoder::supportsRuntimeBitrate() const {
@@ -277,10 +310,11 @@ bool FfmpegEncoder::poll(const Output& out) {
             logAvError("receive_packet", err);
             return false;
         }
-        out({pkt_->data, static_cast<size_t>(pkt_->size)}, (pkt_->flags & AV_PKT_FLAG_KEY) != 0,
-            captureTs_[static_cast<size_t>(pkt_->pts) % captureTs_.size()]);
+        uint64_t captureTsUs = 0;
+        if (!popTimestamp(pkt_->pts, captureTsUs))
+            captureTsUs = nowUs();
+        out({pkt_->data, static_cast<size_t>(pkt_->size)}, (pkt_->flags & AV_PKT_FLAG_KEY) != 0, captureTsUs);
         av_packet_unref(pkt_);
-        ++received_;
     }
 }
 

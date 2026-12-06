@@ -45,7 +45,7 @@ public:
     FramePtr acquireFrame() override;
     bool submit(Frame& frame, bool forceKey, uint64_t captureTsUs) override;
     bool poll(const Output& output) override;
-    int inFlight() const override { return static_cast<int>(pts_ - received_); }
+    int inFlight() const override { return static_cast<int>(timestampCount_); }
     bool supportsRuntimeBitrate() const override;
     bool setBitrate(int64_t bitrate) override;
     const std::string& name() const override { return name_; }
@@ -54,13 +54,28 @@ private:
     bool open(const char* encoderName, const EncoderConfig& config);
     bool openCpu(const char* encoderName, const EncoderConfig& config);
 
+    // Capture timestamps travel with the frames in submission order. No B
+    // frames are configured, so packets come back in that same order; keeping
+    // them in a FIFO makes the in-flight depth explicit instead of deriving it
+    // from two counters that can drift, and gives close() a clean slate.
+    struct Timestamp {
+        int64_t pts = 0;
+        uint64_t captureTsUs = 0;
+    };
+    static constexpr size_t kTimestampSlots = 64;
+
+    bool pushTimestamp(int64_t pts, uint64_t captureTsUs);
+    bool popTimestamp(int64_t pts, uint64_t& captureTsUs);
+
     AVBufferRef* hwDevice_ = nullptr;
     AVBufferRef* hwFrames_ = nullptr;
     AVCodecContext* ctx_ = nullptr;
     AVPacket* pkt_ = nullptr;
     int64_t pts_ = 0;
-    int64_t received_ = 0;
-    std::array<uint64_t, 64> captureTs_{};
+    std::array<Timestamp, kTimestampSlots> timestamps_{};
+    size_t timestampHead_ = 0;
+    size_t timestampCount_ = 0;
+    bool warnedTimestampMismatch_ = false;
     std::string name_;
     bool cpuFrames_ = false;
     int width_ = 0;
