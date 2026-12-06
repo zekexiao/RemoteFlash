@@ -35,7 +35,9 @@
 
 ### Avalonia 客户端
 
-- [ ] 窗口级输入验收。自动化进程无法向该桌面投递 Win32 输入；需在交互桌面核对 Avalonia 指针/键盘事件、`HTTRANSPARENT` 子窗口路由、失焦 `ReleaseAll` 和 144 Hz 呈现节奏。
+- [ ] 窗口级输入验收。桌面窗口把视频子窗口和远端光标叠加层都做成输入穿透（`WS_DISABLED` + `HTTRANSPARENT`，光标层只在显示前装穿透样式并拒绝激活），需在交互桌面复核真实点击能穿过画面到达 `SessionView`、失焦 `ReleaseAll` 和 144 Hz 呈现节奏。
+- [ ] 会话内弹层真机复核。断开确认/首次连接指纹弹层会临时隐藏原生视频面（`SessionView.UpdateVideoHostVisibility`），需确认弹层显示、关闭后画面恢复和副屏 DPI 下的位置。
+- [ ] 环回输入回显。主机注入事件带 `dwExtraInfo = 0x52464C4D`，客户端用 `InjectedInput.IsEcho` 丢弃自己的回显，避免同一桌面测试时点击互相触发；需在同机环回会话里确认单次点击只注入一次。
 - [ ] Android 真机接线验收。核对 `SurfaceView` 与 Avalonia 渲染层的层级、触摸穿透、软键盘/IME 文字输入（含键盘弹出时整页和视频区上移、收起后还原）、Keystore 密码缓存、后台降帧和网络变化回调。
 - [ ] Windows 远端光标真机核对。DPI、多显示器定位、焦点穿透和全屏切换。
 - [ ] 安装包和 Android CI 的首次真机/流水线验证。核对输入法、SurfaceView 层级、Keystore 和解码色彩。

@@ -19,6 +19,13 @@ std::atomic<uint64_t> g_inpMoves{0}, g_inpButtons{0}, g_inpKeys{0};
 
 namespace {
 
+// Tag written into dwExtraInfo of every injected input event. A client running
+// on the same desktop as the host (loopback testing) receives the host's own
+// injected clicks; without the tag the client would send them straight back and
+// the two sides would ping-pong clicks forever. Avalonia leaves the extra info
+// untouched, so the client can recognise and drop its own echo.
+constexpr ULONG_PTR kInjectedInputTag = 0x52464C4D;  // 'RFLM'
+
 // Keys/buttons the current session holds down. Released on any authorization
 // reset, focus loss, or teardown so a lost key-up can never stick.
 std::set<uint32_t> g_heldKeys;       // scan | 0x100 for the E0-extended form
@@ -45,6 +52,7 @@ void moveAbsolute(uint16_t x, uint16_t y, const RECT& mon) {
     in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
     in.mi.dx = ax;
     in.mi.dy = ay;
+    in.mi.dwExtraInfo = kInjectedInputTag;
     SendInput(1, &in, sizeof(in));
 }
 
@@ -59,6 +67,7 @@ void mouseButton(uint8_t button, bool down) {
     in.type = INPUT_MOUSE;
     in.mi.dwFlags = down ? downFlags[button] : upFlags[button];
     in.mi.mouseData = button >= 3 ? (button == 3 ? XBUTTON1 : XBUTTON2) : 0;
+    in.mi.dwExtraInfo = kInjectedInputTag;
     SendInput(1, &in, sizeof(in));
     if (down)
         g_heldButtons.insert(button);
@@ -76,6 +85,7 @@ void keyEvent(const HidScanMap& m, bool down) {
         in.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
     if (!down)
         in.ki.dwFlags |= KEYEVENTF_KEYUP;
+    in.ki.dwExtraInfo = kInjectedInputTag;
     SendInput(1, &in, sizeof(in));
     ++g_inpKeys;
 }
@@ -103,6 +113,7 @@ void typeUnicode(const std::string& utf8) {
                 in.ki.wScan = ch;
                 in.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0);
             }
+            in.ki.dwExtraInfo = kInjectedInputTag;
             batch.push_back(in);
         }
         ++g_inpKeys;
@@ -123,6 +134,7 @@ void editKey(uint8_t action) {
         seq[i].ki.wVk = vk;
         seq[i].ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
         seq[i].ki.dwFlags = i ? KEYEVENTF_KEYUP : 0;
+        seq[i].ki.dwExtraInfo = kInjectedInputTag;
     }
     SendInput(2, seq, sizeof(INPUT));
     ++g_inpKeys;
@@ -141,6 +153,7 @@ void wheel(int dx, int dy) {
         in.type = INPUT_MOUSE;
         in.mi.dwFlags = MOUSEEVENTF_WHEEL;
         in.mi.mouseData = static_cast<DWORD>(clicksY * WHEEL_DELTA);
+        in.mi.dwExtraInfo = kInjectedInputTag;
         SendInput(1, &in, sizeof(in));
     }
     if (clicksX) {
@@ -148,6 +161,7 @@ void wheel(int dx, int dy) {
         in.type = INPUT_MOUSE;
         in.mi.dwFlags = MOUSEEVENTF_HWHEEL;
         in.mi.mouseData = static_cast<DWORD>(clicksX * WHEEL_DELTA);
+        in.mi.dwExtraInfo = kInjectedInputTag;
         SendInput(1, &in, sizeof(in));
     }
 }

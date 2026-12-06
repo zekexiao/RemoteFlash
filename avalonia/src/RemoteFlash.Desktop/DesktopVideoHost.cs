@@ -60,6 +60,14 @@ public sealed class DesktopVideoHost : NativeControlHost, IDisposable
         if (hwnd == IntPtr.Zero)
             throw new InvalidOperationException("CreateWindowEx failed for the video surface");
 
+        // A disabled window (and its children) is skipped when the system picks
+        // the window that owns a mouse, touch or pointer contact, so every
+        // input message falls through to the Avalonia top level. HTTRANSPARENT
+        // and WS_EX_TRANSPARENT alone only cover the same-thread mouse path and
+        // do not catch WM_POINTER contacts; disabling the surface is the
+        // documented opt-out that covers all of them.
+        EnableWindow(hwnd, false);
+
         _wndProc = WndProc;
         _previousWndProc = SetWindowLongPtr(hwnd, GwlWndProc, Marshal.GetFunctionPointerForDelegate(_wndProc));
         // Only subclass the holder Avalonia created. The parent can be the top
@@ -70,6 +78,7 @@ public sealed class DesktopVideoHost : NativeControlHost, IDisposable
             _holderHandle = parent.Handle;
             var exStyle = GetWindowLongPtr(_holderHandle, GwlExStyle).ToInt64();
             SetWindowLongPtr(_holderHandle, GwlExStyle, new IntPtr(exStyle | WsExTransparent));
+            EnableWindow(_holderHandle, false);
             _holderWndProc = HolderWndProc;
             _holderPreviousWndProc = SetWindowLongPtr(
                 _holderHandle, GwlWndProc, Marshal.GetFunctionPointerForDelegate(_holderWndProc));
@@ -133,6 +142,10 @@ public sealed class DesktopVideoHost : NativeControlHost, IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnableWindow(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool enable);
 
     [DllImport("user32.dll")]
     private static extern IntPtr CallWindowProc(IntPtr previous, IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);

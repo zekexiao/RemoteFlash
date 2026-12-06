@@ -118,9 +118,23 @@ public partial class SessionView : UserControl
             return;
         _pendingVideo = null;
         VideoSlot.Content = create(vm.Session);
+        UpdateVideoHostVisibility();
         // A fresh decoder has no reference frame yet; ask the host for one
         // instead of waiting for its periodic key frame.
         vm.Session.RequestKeyFrame();
+    }
+
+    // Avalonia draws the in-app sheets (disconnect confirmation, fingerprint
+    // prompt) in its own surface, and a native video child window is always
+    // composited above that surface. While a sheet is up the picture would hide
+    // the sheet and swallow its input, so the session looked impossible to
+    // leave. Hiding the native host moves it offscreen for as long as the sheet
+    // is visible and leaves the decoder attached.
+    private void UpdateVideoHostVisibility()
+    {
+        if (VideoSlot.Content is not Control host)
+            return;
+        host.IsVisible = Vm is not { } vm || (!vm.SheetVisible && !vm.PromptVisible);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -163,9 +177,11 @@ public partial class SessionView : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.SessionConnected) or nameof(MainViewModel.PromptVisible))
+        if (e.PropertyName is nameof(MainViewModel.SessionConnected) or nameof(MainViewModel.PromptVisible) or
+            nameof(MainViewModel.SheetVisible))
         {
             RequestVideoHost();
+            UpdateVideoHostVisibility();
             return;
         }
         if (e.PropertyName == nameof(MainViewModel.InSession))
@@ -197,7 +213,8 @@ public partial class SessionView : UserControl
         if (_cursorOverlay is not null)
         {
             if (!_windowActive || _window is not { IsVisible: true } || _window.WindowState == WindowState.Minimized ||
-                !VideoArea.IsAttachedToVisualTree() || VideoArea.Bounds.Width < 1 || VideoArea.Bounds.Height < 1)
+                !VideoArea.IsAttachedToVisualTree() || VideoArea.Bounds.Width < 1 || VideoArea.Bounds.Height < 1 ||
+                vm.SheetVisible || vm.PromptVisible)
             {
                 _cursorOverlay.Hide();
                 return;
@@ -381,7 +398,7 @@ public partial class SessionView : UserControl
 
     private void VideoArea_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (Vm is not { } vm)
+        if (Vm is not { } vm || InjectedInput.IsEcho())
             return;
         VideoArea.Focus();
         e.Pointer.Capture(VideoArea);
@@ -395,7 +412,7 @@ public partial class SessionView : UserControl
 
     private void VideoArea_PointerMoved(object? sender, PointerEventArgs e)
     {
-        if (Vm is not { } vm)
+        if (Vm is not { } vm || InjectedInput.IsEcho())
             return;
         if (MapPoint(e.GetPosition(VideoArea)) is { } p)
             vm.Session.MouseMove(p.X, p.Y);
@@ -403,7 +420,7 @@ public partial class SessionView : UserControl
 
     private void VideoArea_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (Vm is not { } vm)
+        if (Vm is not { } vm || InjectedInput.IsEcho())
             return;
         var point = e.GetCurrentPoint(VideoArea);
         var button = ButtonFor(point.Properties.PointerUpdateKind);
@@ -414,7 +431,7 @@ public partial class SessionView : UserControl
 
     private void VideoArea_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
-        if (Vm is not { } vm)
+        if (Vm is not { } vm || InjectedInput.IsEcho())
             return;
         var point = e.GetCurrentPoint(VideoArea);
         if (MapPoint(point.Position) is not { } p)

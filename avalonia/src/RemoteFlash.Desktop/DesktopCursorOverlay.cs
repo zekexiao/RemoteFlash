@@ -15,8 +15,10 @@ public sealed class DesktopCursorOverlay : ICursorOverlay
 {
     private const int GwlExStyle = -20;
     private const int GwlWndProc = -4;
-    private const int WmNcHitTest = 0x0084;
+    private const uint WmNcHitTest = 0x0084;
+    private const uint WmMouseActivate = 0x0021;
     private const int HtTransparent = -1;
+    private const int MaNoActivate = 3;
     private const long WsExTransparent = 0x00000020;
     private const long WsExToolWindow = 0x00000080;
     private const long WsExNoActivate = 0x08000000;
@@ -31,6 +33,7 @@ public sealed class DesktopCursorOverlay : ICursorOverlay
     private WindowProc? _wndProc;
     private IntPtr _handle;
     private IntPtr _previousWndProc;
+    private bool _clickThroughReady;
     private bool _disposed;
 
     public DesktopCursorOverlay(Window owner)
@@ -54,6 +57,13 @@ public sealed class DesktopCursorOverlay : ICursorOverlay
             Height = 1,
         };
         _window.Opened += (_, _) => ApplyClickThrough();
+        // The HWND exists as soon as the platform implementation is created, so
+        // the click-through styles can be installed before the first Show.
+        // Applying them in Opened alone raced the show: a click-through window
+        // that activates still hands focus to itself, and the session window
+        // then receives no button-down at all (only pointer moves, which are
+        // delivered regardless of activation).
+        ApplyClickThrough();
     }
 
     public void Update(double x, double y, bool visible, int shape, int videoWidth, int videoHeight,
@@ -67,6 +77,7 @@ public sealed class DesktopCursorOverlay : ICursorOverlay
             return;
         }
 
+        ApplyClickThrough();
         if (!_window.IsVisible)
         {
             try
@@ -114,30 +125,55 @@ public sealed class DesktopCursorOverlay : ICursorOverlay
 
     private void ApplyClickThrough()
     {
+        if (_disposed)
+            return;
         var handle = _window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
         if (handle == IntPtr.Zero)
+            return;  // no HWND yet; Update retries before every Show
+        if (handle != _handle)
+        {
+            _handle = handle;
+            _previousWndProc = IntPtr.Zero;
+            _wndProc = null;
+            _clickThroughReady = false;
+        }
+        if (_clickThroughReady)
             return;
+
         var style = GetWindowLongPtr(handle, GwlExStyle).ToInt64();
-        style |= WsExTransparent | WsExToolWindow | WsExNoActivate;
-        SetWindowLongPtr(handle, GwlExStyle, new IntPtr(style));
+        var wanted = style | WsExTransparent | WsExToolWindow | WsExNoActivate;
+        if (wanted != style)
+            SetWindowLongPtr(handle, GwlExStyle, new IntPtr(wanted));
         // WS_EX_TRANSPARENT alone is not always enough for a layered window
         // that sits above the main window: report HTTRANSPARENT from the hit
         // test so every pointer message reaches Avalonia underneath.
         if (_previousWndProc == IntPtr.Zero)
         {
-            _handle = handle;
             _wndProc = WndProc;
             _previousWndProc =
                 SetWindowLongPtr(handle, GwlWndProc, Marshal.GetFunctionPointerForDelegate(_wndProc));
+            if (_previousWndProc == IntPtr.Zero)
+            {
+                // Could not subclass yet (for example while the HWND is being
+                // recreated after a transparency change); try again later.
+                _wndProc = null;
+                return;
+            }
         }
         SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0,
                      SwpNoSize | SwpNoMove | SwpNoZOrder | SwpFrameChanged);
+        _clickThroughReady = true;
     }
 
     private IntPtr WndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
     {
         if (message == WmNcHitTest)
             return new IntPtr(HtTransparent);
+        // Never take activation from the session window; a transient
+        // foreground owner is what made clicks look dead (they were consumed
+        // as activation clicks).
+        if (message == WmMouseActivate)
+            return new IntPtr(MaNoActivate);
         return CallWindowProc(_previousWndProc, hwnd, message, wParam, lParam);
     }
 
