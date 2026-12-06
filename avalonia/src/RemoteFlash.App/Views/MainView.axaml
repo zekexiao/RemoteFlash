@@ -64,16 +64,22 @@
                 <TextBox Name="SheetPassword" Text="{Binding Password}" PasswordChar="●"
                          PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
               </StackPanel>
-              <CheckBox IsChecked="{Binding ForceRelay}" IsVisible="{Binding RelayEnabled}"
+              <CheckBox IsChecked="{Binding ForceRelay}" IsVisible="{Binding ConnectByDeviceId}"
                         Content="强制经中继连接（跳过直连尝试）" />
             </StackPanel>
 
             <StackPanel Spacing="12" IsVisible="{Binding SheetIsQuick}">
-              <StackPanel Spacing="6" IsVisible="{Binding RelayEnabled}">
-                <TextBlock Text="设备 ID（跨网络）" Classes="section" />
+              <StackPanel Orientation="Horizontal" Spacing="16">
+                <RadioButton GroupName="QuickTarget" Content="设备 ID（跨网络）"
+                             IsChecked="{Binding ConnectByDeviceId}" IsVisible="{Binding RelayEnabled}" />
+                <RadioButton GroupName="QuickTarget" Content="IP 直连（局域网）"
+                             IsChecked="{Binding ConnectByAddress}" />
+              </StackPanel>
+              <StackPanel Spacing="6" IsVisible="{Binding ConnectByDeviceId}">
+                <TextBlock Text="设备 ID" Classes="section" />
                 <TextBox Text="{Binding DeviceId}" PlaceholderText="123456789" />
               </StackPanel>
-              <Grid ColumnDefinitions="*,12,120">
+              <Grid ColumnDefinitions="*,12,120" IsVisible="{Binding ConnectByAddress}">
                 <StackPanel Grid.Column="0" Spacing="6">
                   <TextBlock Text="主机地址（局域网）" Classes="section" />
                   <TextBox Text="{Binding Host}" PlaceholderText="192.168.1.10" />
@@ -88,7 +94,7 @@
                 <TextBox Name="SheetQuickPassword" Text="{Binding Password}" PasswordChar="●"
                          PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
               </StackPanel>
-              <CheckBox IsChecked="{Binding ForceRelay}" IsVisible="{Binding RelayEnabled}"
+              <CheckBox IsChecked="{Binding ForceRelay}" IsVisible="{Binding ConnectByDeviceId}"
                         Content="强制经中继连接（跳过直连尝试）" />
               <Button Content="粘贴分享链接" Classes="ghost" HorizontalAlignment="Left"
                       Click="PasteShareLink_Click" />

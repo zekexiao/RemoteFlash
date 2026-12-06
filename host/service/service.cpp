@@ -60,6 +60,24 @@ std::string trimLine(std::string line) {
     return line;
 }
 
+std::string readSmallFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return {};
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// The refresh token is a base64url string (32 random bytes). Keep the pipe
+// vocabulary to one whitespace-free token so the command line stays parseable.
+bool validRefreshToken(const std::string& token) {
+    if (token.empty() || token.size() > 128)
+        return false;
+    for (char c : token)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+            return false;
+    return true;
+}
+
 std::string base64Encode(const uint8_t* data, size_t size) {
     DWORD length = 0;
     if (!CryptBinaryToStringA(data, static_cast<DWORD>(size), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr,
@@ -622,23 +640,44 @@ void ServiceRuntime::handleCommand(const std::string& line, bool elevated) {
         broadcast("@event service account-pubkey " + encoded);
         return;
     }
+    if (line == "account-status") {
+        // The host state directory is the single source of truth for whether
+        // this computer is enrolled; the control center only mirrors it.
+        std::string deviceId = trimLine(readSmallFile(stateDir_ + "\\account.id"));
+        std::string refresh = trimLine(readSmallFile(stateDir_ + "\\account.refresh"));
+        const std::string certBytes = readSmallFile(stateDir_ + "\\account.cert");
+        uint64_t expires = 0;
+        remoteflash::relay::DeviceCertFields fields;
+        if (certBytes.size() == remoteflash::relay::kDeviceCertSize &&
+            remoteflash::relay::decodeDeviceCert(reinterpret_cast<const uint8_t*>(certBytes.data()), certBytes.size(),
+                                                 fields))
+            expires = fields.notAfter;
+        if (deviceId.size() != remoteflash::relay::kIdSize || !remoteflash::relay::validId(deviceId.c_str()))
+            deviceId = "-";
+        if (!validRefreshToken(refresh))
+            refresh = "-";
+        broadcast("@event service account-status " + deviceId + " " + std::to_string(expires) + " " + refresh);
+        return;
+    }
     if (line.rfind("account-cert ", 0) == 0) {
-        const std::string body = line.substr(std::strlen("account-cert "));
-        const size_t split = body.find(' ');
-        if (split == std::string::npos) {
+        const std::vector<std::string> tokens = splitTokens(line);
+        if (tokens.size() != 4) {
             broadcast("@event service error account-cert-invalid");
             return;
         }
-        const std::string encoded = body.substr(0, split);
-        const std::string deviceId = trimLine(body.substr(split + 1));
+        const std::string& encoded = tokens[1];
+        const std::string& deviceId = tokens[2];
+        const std::string& refresh = tokens[3];
         std::vector<uint8_t> cert;
         if (deviceId.size() != remoteflash::relay::kIdSize || !remoteflash::relay::validId(deviceId.c_str()) ||
-            !base64Decode(encoded, cert) || cert.size() != remoteflash::relay::kDeviceCertSize) {
+            !validRefreshToken(refresh) || !base64Decode(encoded, cert) ||
+            cert.size() != remoteflash::relay::kDeviceCertSize) {
             broadcast("@event service error account-cert-invalid");
             return;
         }
         if (!writeFileAtomic(stateDir_ + "\\account.cert", cert.data(), cert.size()) ||
-            !writeFileAtomic(stateDir_ + "\\account.id", deviceId.data(), deviceId.size())) {
+            !writeFileAtomic(stateDir_ + "\\account.id", deviceId.data(), deviceId.size()) ||
+            !writeFileAtomic(stateDir_ + "\\account.refresh", refresh.data(), refresh.size())) {
             broadcast("@event service error account-write-failed");
             return;
         }
@@ -648,6 +687,7 @@ void ServiceRuntime::handleCommand(const std::string& line, bool elevated) {
     if (line == "account-clear") {
         DeleteFileA((stateDir_ + "\\account.cert").c_str());
         DeleteFileA((stateDir_ + "\\account.id").c_str());
+        DeleteFileA((stateDir_ + "\\account.refresh").c_str());
         broadcast("@event service account-clear ok");
         return;
     }

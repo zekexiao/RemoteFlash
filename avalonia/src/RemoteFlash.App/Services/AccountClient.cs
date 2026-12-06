@@ -35,6 +35,11 @@ public sealed record AccountClaim(string DeviceId, byte[] Cert, string RefreshTo
 
 public sealed record AccountCertRefresh(string DeviceId, byte[] Cert, string Plan, long CertExpiresAt);
 
+// Deployment capabilities reported by GET /v1/meta. The account listener and
+// the relay listener share one master; the client must not guess from the
+// presence of an address whether account login or an access key applies.
+public sealed record MasterCapabilities(bool Account, bool AccessKey, int TicketTtl, int EnrollmentTtl);
+
 // Minimal client for the master's account control plane. The same endpoints
 // are documented in relay/master/README.md; requests are intentionally plain
 // JSON so the Android client stays independent of any generated SDK.
@@ -147,6 +152,30 @@ public static class AccountApi
             JsonValueKind.String when long.TryParse(value.GetString(), out var number) => number,
             _ => 0,
         };
+    }
+
+    private static bool Flag(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+
+    /// <summary>
+    /// Reads the master's deployment capabilities. /v1/meta is deliberately
+    /// unauthenticated and contains no user or device data.
+    /// </summary>
+    public static async Task<MasterCapabilities> MetaAsync(
+        string server,
+        CancellationToken cancellationToken = default)
+    {
+        using var document = await RequestAsync(
+            server,
+            HttpMethod.Get,
+            "/v1/meta",
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var root = document.RootElement;
+        return new MasterCapabilities(
+            Flag(root, "account"),
+            Flag(root, "access_key"),
+            (int)Number(root, "ticket_ttl"),
+            (int)Number(root, "enrollment_ttl"));
     }
 
     public static async Task<AccountLogin> LoginAsync(
@@ -286,7 +315,7 @@ public static class AccountApi
             cancellationToken).ConfigureAwait(false);
         var code = String(document.RootElement, "code");
         if (code.Length == 0)
-            throw new AccountException("账号服务器没有返回设备注册码");
+            throw new AccountException("账号服务器没有返回设备登记码");
         return new AccountEnrollment(code, (int)Number(document.RootElement, "expires_in"));
     }
 
@@ -360,6 +389,25 @@ public static class AccountApi
             new JsonObject { ["email"] = email.Trim(), ["permission"] = permission },
             token,
             cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Unregisters a device owned by the signed-in account. The master also
+    /// drops the relay binding, so the 9-digit id stops resolving immediately
+    /// and the plan slot is freed.
+    /// </summary>
+    public static async Task DeleteDeviceAsync(
+        string server,
+        string token,
+        string deviceId,
+        CancellationToken cancellationToken = default)
+    {
+        using var _ = await RequestAsync(
+            server,
+            HttpMethod.Delete,
+            $"/v1/devices/{Uri.EscapeDataString(deviceId)}",
+            token: token,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     private static string RequiredDeviceId(JsonElement root)

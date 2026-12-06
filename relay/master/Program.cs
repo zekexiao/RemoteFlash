@@ -71,11 +71,16 @@ internal static class Program
                 {
                     throw new InvalidOperationException($"invalid device id \"{config.ForgetId}\"");
                 }
-                if (!master.ForgetId(config.ForgetId))
+                // The relay binding and the account device are separate
+                // registries; forget-id clears both so a deleted device cannot
+                // keep a plan slot or resolve through a stale binding.
+                bool forgotBinding = master.ForgetId(config.ForgetId);
+                bool forgotDevice = account?.TryDeleteDevice(config.ForgetId) ?? false;
+                if (!forgotBinding && !forgotDevice)
                 {
                     throw new InvalidOperationException($"id {config.ForgetId} is not bound");
                 }
-                Console.WriteLine($"forgot identity binding for id {config.ForgetId}");
+                Console.WriteLine($"forgot device id {config.ForgetId}");
                 return 0;
             }
 

@@ -114,6 +114,28 @@ public sealed class AdminServer
             await context.Response.Body.WriteAsync(content).ConfigureAwait(false);
             return;
         }
+        if (path == "/v1/meta")
+        {
+            if (!HttpMethods.IsGet(context.Request.Method))
+            {
+                await MethodNotAllowedAsync(context).ConfigureAwait(false);
+                return;
+            }
+            bool accountPlane = _master.Account is not null;
+            bool accountAuth = _config.AccountPublicKey.Length > 0;
+            bool accessKey = !accountAuth && _config.AccessKey.Length > 0;
+            context.Response.Headers.CacheControl = "no-store";
+            await WriteJsonAsync(context, 200, new
+            {
+                account = accountPlane,
+                account_auth = accountAuth,
+                access_key = accessKey,
+                open = !accountAuth && !accessKey,
+                ticket_ttl = _config.TicketTtl,
+                enrollment_ttl = AccountService.EnrollmentTtl,
+            }).ConfigureAwait(false);
+            return;
+        }
         if (path == "/api/status")
         {
             if (!AdminAllowed(context))
@@ -568,6 +590,36 @@ public sealed class AdminServer
         if (path.StartsWith("/v1/devices/", StringComparison.Ordinal))
         {
             string[] parts = path["/v1/devices/".Length..].Split('/');
+            if (parts.Length == 1 && Protocol.ValidId(parts[0]) &&
+                HttpMethods.IsDelete(context.Request.Method))
+            {
+                (bool ok, AccountUser user) = await RequireUserAsync(context, account).ConfigureAwait(false);
+                if (!ok)
+                {
+                    return;
+                }
+                try
+                {
+                    account.DeleteDeviceForOwner(user.Id, parts[0]);
+                }
+                catch (AccountException error)
+                {
+                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
+                    return;
+                }
+                // The relay binding is a separate registry; dropping it here
+                // keeps "unregister this computer" from leaving a stale id.
+                _master.ForgetId(parts[0]);
+                _master.Audit.Record(new AuditEvent
+                {
+                    Kind = "device_delete",
+                    Actor = user.Email,
+                    Detail = "device " + parts[0],
+                    Remote = HttpAudit.RequestHost(context),
+                });
+                await WriteJsonAsync(context, 200, new { ok = true }).ConfigureAwait(false);
+                return;
+            }
             if (parts.Length == 2 && Protocol.ValidId(parts[0]))
             {
                 switch (parts[1])
@@ -706,6 +758,7 @@ public sealed class AdminServer
                 try
                 {
                     account.DeleteDevice(deviceId);
+                    _master.ForgetId(deviceId);
                 }
                 catch (AccountException error)
                 {

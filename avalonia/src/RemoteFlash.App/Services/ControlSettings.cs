@@ -46,13 +46,14 @@ public sealed class ControlSettings
     // to 47810). Device-ID connections and the account control plane both live
     // on that host, so the control center stores this one address and derives
     // the account URL from it (AccountServer in MainViewModel).
-    public string MasterAddress { get; set; } = "";
+    public string RelayAddress { get; set; } = "";
     public bool ForceRelay { get; set; }
     public int TempPasswordMode { get; set; }
 
     public string ConnectHost { get; set; } = "127.0.0.1";
     public string ConnectPort { get; set; } = "47800";
     public string ConnectDeviceId { get; set; } = "";
+    public bool ConnectByDeviceId { get; set; }
     public bool ConnectForceRelay { get; set; }
     public int DefaultQuality { get; set; } = 1;
     public bool RememberPasswords { get; set; } = true;
@@ -62,19 +63,19 @@ public sealed class ControlSettings
 
     // Optional account control plane. The token and cached session ticket are
     // stored as keystore blobs, never as plaintext.
-    public bool AccountEnabled { get; set; }
     public string AccountEmail { get; set; } = "";
     public string AccountPlan { get; set; } = "";
     public string AccountTokenBlob { get; set; } = "";
+    // Which master issued AccountTokenBlob. A token is server-scoped, so a
+    // different relay address must start with a fresh login.
+    public string AccountServerAddress { get; set; } = "";
     public string AccountTicketBlob { get; set; } = "";
     public string AccountTicketDevice { get; set; } = "";
     public long AccountTicketExpiresAt { get; set; }
 
-    // Host-side device enrollment (account.cert/account.id). The refresh token
-    // is a device credential and is stored encrypted like the account token.
-    public string AccountDeviceId { get; set; } = "";
-    public string AccountDeviceRefreshBlob { get; set; } = "";
-    public long AccountDeviceCertExpiresAt { get; set; }
+    // Label used when enrolling this computer. The enrollment itself
+    // (account.cert/account.id/account.refresh) belongs to the host state
+    // directory, not to control.json.
     public string AccountHostName { get; set; } = "";
 
     // Encrypted access passwords keyed by connection target ("123456789" for
@@ -82,7 +83,7 @@ public sealed class ControlSettings
     public Dictionary<string, string> PasswordBlobs { get; set; } = [];
 
     // The relay access key is a deployment secret; keep it encrypted too.
-    public string MasterKeyBlob { get; set; } = "";
+    public string RelayKeyBlob { get; set; } = "";
 
     public List<ManagedDevice> Devices { get; set; } = [];
     public List<RecentConnection> Recents { get; set; } = [];
@@ -103,7 +104,6 @@ public sealed class ControlSettings
                     loaded.PasswordBlobs ??= [];
                     loaded.Devices ??= [];
                     loaded.Recents ??= [];
-                    MigrateRelaySettings(loaded, text);
                     return loaded;
                 }
             }
@@ -117,58 +117,10 @@ public sealed class ControlSettings
         return new ControlSettings();
     }
 
-    // Older builds stored separate host/client relay addresses and an account
-    // URL. Fold them into MasterAddress/MasterKeyBlob once; the legacy
-    // properties are gone from the class, so they disappear on the next save.
-    private static void MigrateRelaySettings(ControlSettings settings, string json)
-    {
-        if (string.IsNullOrWhiteSpace(settings.MasterAddress))
-        {
-            settings.MasterAddress = NormalizeMasterAddress(FirstNonEmpty(
-                LegacyString(json, "ConnectRelay"),
-                LegacyString(json, "Relay")));
-            if (settings.MasterAddress.Length == 0)
-                settings.MasterAddress = HostFromAccountUrl(LegacyString(json, "AccountServer"));
-        }
-
-        if (string.IsNullOrEmpty(settings.MasterKeyBlob))
-        {
-            foreach (var name in new[] { "ConnectRelayKeyBlob", "RelayKeyBlob" })
-            {
-                var legacy = LegacyString(json, name);
-                if (legacy.Length > 0)
-                {
-                    settings.MasterKeyBlob = legacy;
-                    break;
-                }
-            }
-        }
-    }
-
-    private static string LegacyString(string json, string name)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                   document.RootElement.TryGetProperty(name, out var value) &&
-                   value.ValueKind == JsonValueKind.String
-                ? value.GetString() ?? ""
-                : "";
-        }
-        catch (JsonException)
-        {
-            return "";
-        }
-    }
-
-    private static string FirstNonEmpty(params string[] values) =>
-        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim() ?? "";
-
     // "https://relay.example.com" and "relay.example.com:47810" both mean the
     // master at relay.example.com; the port is the relay port (47810 by
     // default). The account URL is derived from the host, not stored.
-    public static string NormalizeMasterAddress(string value)
+    public static string NormalizeRelayAddress(string value)
     {
         var text = value.Trim();
         if (text.Length == 0)
@@ -180,20 +132,6 @@ public sealed class ControlSettings
             var host = uri.Host.Contains(':') ? $"[{uri.Host}]" : uri.Host;
             return uri.IsDefaultPort ? host : $"{host}:{uri.Port}";
         }
-        return text;
-    }
-
-    // Legacy AccountServer was the admin URL (usually behind an HTTPS reverse
-    // proxy); its port belongs to the account listener, not the relay.
-    public static string HostFromAccountUrl(string value)
-    {
-        var text = value.Trim();
-        if (text.Length == 0)
-            return "";
-        if (Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
-            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
-            uri.Host.Length > 0)
-            return uri.Host.Contains(':') ? $"[{uri.Host}]" : uri.Host;
         return text;
     }
 

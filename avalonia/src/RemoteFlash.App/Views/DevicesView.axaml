@@ -28,12 +28,18 @@
           <StackPanel Spacing="12">
             <TextBlock Text="添加设备" Classes="subtitle" />
             <TextBlock Text="{Binding AddDeviceHelp}" Classes="muted" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Spacing="16">
+              <RadioButton GroupName="NewDeviceTarget" Content="设备 ID（跨网络）"
+                           IsChecked="{Binding NewDeviceByDeviceId}" IsVisible="{Binding RelayEnabled}" />
+              <RadioButton GroupName="NewDeviceTarget" Content="IP 直连（局域网）"
+                           IsChecked="{Binding NewDeviceByAddress}" />
+            </StackPanel>
             <Grid ColumnDefinitions="*,12,90,12,*">
               <StackPanel Grid.Column="0" Spacing="6">
                 <TextBlock Text="{Binding NewDeviceLabel}" Classes="section" />
                 <TextBox Text="{Binding NewDeviceId}" PlaceholderText="{Binding NewDevicePlaceholder}" />
               </StackPanel>
-              <StackPanel Grid.Column="2" Spacing="6">
+              <StackPanel Grid.Column="2" Spacing="6" IsEnabled="{Binding NewDevicePortVisible}">
                 <TextBlock Text="端口" Classes="section" />
                 <TextBox Text="{Binding NewDevicePort}" PlaceholderText="47800" />
               </StackPanel>
@@ -115,6 +121,9 @@
                       <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
                         <Border Classes="pill pillAccent" Margin="0,0,6,0">
                           <TextBlock Text="{Binding Source}" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
+                        </Border>
+                        <Border Classes="pill" Margin="0,0,6,0">
+                          <TextBlock Text="{Binding TargetLabel}" FontSize="11" />
                         </Border>
                         <Border Classes="pill pillSuccess" Margin="0,0,6,0" IsVisible="{Binding HasSavedPassword}">
                           <TextBlock Text="已记住密码" FontSize="11" Foreground="{DynamicResource SuccessBrush}" />

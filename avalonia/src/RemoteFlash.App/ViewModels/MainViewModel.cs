@@ -54,9 +54,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private string _cachedTicketDevice = "";
     private long _cachedTicketExpiresAt;
     private bool _accountTicketInUse;
-    private string _accountDeviceId = "";
-    private string _accountDeviceRefreshToken = "";
-    private long _accountDeviceCertExpiresAt;
+    private HostEnrollmentStatus _hostEnrollment = HostEnrollmentStatus.None;
+    private MasterCapabilities? _capabilities;
+    private int _capabilityQuery;
+    private bool _settingsLoaded;
     private DeviceConnectMode _pendingConnectMode = DeviceConnectMode.Control;
     private bool _pendingFileTransfer;
 
@@ -79,7 +80,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // The desktop sidebar is a 216px menu; phones collapse it to an icon rail
     // so the shared Android layout still leaves a usable page width.
     public double SidebarWidth => IsAndroid ? 72 : 216;
-    public bool ShowHostRegistration => CanShareHost && RelayEnabled && AccountSignedIn;
+    public bool ShowHostRegistration => CanShareHost && ShowAccountSection && AccountSignedIn;
 
     // Test-only: accept the first-contact fingerprint without a human.
     public bool AutoAcceptFingerprint { get; private set; }
@@ -91,10 +92,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _host = "127.0.0.1";
     [ObservableProperty] private string _portText = "47800";
     [ObservableProperty] private string _password = "";
-    [ObservableProperty] private string _masterAddress = "";
-    [ObservableProperty] private string _masterKey = "";
-    [ObservableProperty] private string _masterRegistrationInput = "";
-    [ObservableProperty] private string _masterRegistrationStatus = "";
+    [ObservableProperty] private string _relayAddress = "";
+    [ObservableProperty] private string _relayKey = "";
+    [ObservableProperty] private string _relayLinkInput = "";
+    [ObservableProperty] private string _relayLinkStatus = "";
     [ObservableProperty] private string _deviceId = "";
     [ObservableProperty] private bool _forceRelay;
     [ObservableProperty] private bool _inSession;
@@ -190,7 +191,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _accountSignedIn;
     [ObservableProperty] private bool _rememberPasswords = true;
     [ObservableProperty] private string _accountHostName = Environment.MachineName;
-    [ObservableProperty] private string _accountHostRegistrationText = "本机尚未注册到账号";
+    [ObservableProperty] private string _accountHostRegistrationText = "正在读取本机登记状态...";
     [ObservableProperty] private bool _accountHostBusy;
 
     // Host/share state.
@@ -218,12 +219,55 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _tempPasswordDaily;
     [ObservableProperty] private string _permanentPassword = "";
 
-    // Device editor. The target is either a 9-digit device ID or a LAN address
-    // (host + port); the port field is ignored for device IDs.
+    // Device editor. The user picks the reachability explicitly: a 9-digit
+    // device ID goes through the relay, an address is dialled directly.
     [ObservableProperty] private string _newDeviceId = "";
     [ObservableProperty] private string _newDevicePort = "47800";
     [ObservableProperty] private string _newDeviceName = "";
     [ObservableProperty] private string _newDeviceGroup = "";
+    [ObservableProperty] private bool _newDeviceByDeviceId;
+
+    // Quick-connect sheet target selector.
+    [ObservableProperty] private bool _connectByDeviceId;
+
+    public bool NewDeviceByAddress
+    {
+        get => !NewDeviceByDeviceId;
+        set
+        {
+            if (value)
+                NewDeviceByDeviceId = false;
+        }
+    }
+
+    public bool ConnectByAddress
+    {
+        get => !ConnectByDeviceId;
+        set
+        {
+            if (value)
+                ConnectByDeviceId = false;
+        }
+    }
+
+    public bool NewDevicePortVisible => !NewDeviceByDeviceId;
+    public string NewDeviceLabel => NewDeviceByDeviceId ? "设备 ID" : "主机地址";
+    public string NewDevicePlaceholder => NewDeviceByDeviceId ? "123456789" : "192.168.1.20";
+
+    partial void OnNewDeviceByDeviceIdChanged(bool value)
+    {
+        OnPropertyChanged(nameof(NewDeviceByAddress));
+        OnPropertyChanged(nameof(NewDevicePortVisible));
+        OnPropertyChanged(nameof(NewDeviceLabel));
+        OnPropertyChanged(nameof(NewDevicePlaceholder));
+        if (value)
+            NewDevicePort = NewDevicePort.Length == 0 ? "47800" : NewDevicePort;
+    }
+
+    partial void OnConnectByDeviceIdChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ConnectByAddress));
+    }
 
     // Unified device list (account devices, saved devices and recents) with a
     // text filter. DeviceEntries is the filtered view the page binds to.
@@ -271,11 +315,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public string ShareAddress =>
         string.IsNullOrEmpty(LocalAddresses) ? "本机地址未知" : LocalAddresses;
 
-    // MasterAddress is the only relay setting. Device-ID connections use it for
-    // discovery, and the account control plane is served by the same master, so
+    // RelayAddress is the only relay setting. Device-ID connections use it for
+    // discovery; the account control plane is served by the same master, so
     // AccountServer is derived instead of stored (loopback dev uses the admin
     // port from docker-compose, everything else goes through HTTPS on 443).
-    public string Relay => ControlSettings.NormalizeMasterAddress(MasterAddress);
+    public string Relay => ControlSettings.NormalizeRelayAddress(RelayAddress);
 
     public string AccountServer
     {
@@ -295,67 +339,94 @@ public partial class MainViewModel : ObservableObject, IDisposable
         AccountServer.Length == 0 ? "未设置中继地址，账号服务地址会从它推导" : $"账号服务：{AccountServer}";
 
     public string RelayDisplay => Relay.Length == 0
-        ? "尚未设置中继地址（在「设置 → 连接方式」里填写），目前只能在局域网内按 IP 直连"
+        ? "当前为局域网直连：未设置中继地址，在「设置 → 连接方式」里填写后才能使用设备 ID"
         : $"经由 {Relay}";
 
-    // A relay (master) is what makes device IDs and the account control plane
-    // reachable. Without a valid address the app is a LAN-only direct
-    // connection client, so the account and ID surfaces stay hidden instead of
-    // offering actions that cannot work.
+    // A relay (master) is what makes device IDs reachable. Whether the same
+    // master also serves accounts or expects an access key is a server
+    // capability (GET /v1/meta), not something the client infers from the
+    // address. Direct IP connections never need any of this.
     public bool RelayEnabled =>
-        Relay.Length > 0 && MasterRegistrationLink.Format(Relay, "").Length > 0;
-    public bool ShowAccountSection => RelayEnabled;
-    public bool ShowAccountDevices => RelayEnabled && AccountSignedIn;
+        Relay.Length > 0 && RelayLinkFormat.Format(Relay, "").Length > 0;
+
+    public bool CapabilityKnown => _capabilities is not null;
+    public bool AccountCapability => _capabilities?.Account ?? false;
+    public bool AccessKeyCapability => _capabilities?.AccessKey ?? false;
+    public bool ShowAccountSection => RelayEnabled && (_capabilities is null || _capabilities.Account);
+    public bool ShowRelayKey => RelayEnabled && (_capabilities is null || _capabilities.AccessKey);
+    public bool ShowAccountDevices => ShowAccountSection && AccountSignedIn;
     public bool ShowForceRelay => CanShareHost && RelayEnabled;
 
+    public string CapabilityText => !RelayEnabled
+        ? "未配置中继：仅局域网直连"
+        : _capabilities is null
+            ? "正在确认服务器能力..."
+            : _capabilities.Account
+                ? "服务器已启用账号"
+                : _capabilities.AccessKey
+                    ? "服务器使用访问密钥"
+                    : "服务器不限制接入";
+
     public string SettingsSubtitle => RelayEnabled
-        ? "账号、连接方式和这台电脑的共享参数。"
-        : "连接方式和这台电脑的共享参数。未配置中继时只能按 IP 直连。";
+        ? "中继连接、账号和这台电脑的共享参数。"
+        : "连接方式和这台电脑的共享参数。当前为局域网直连模式。";
 
-    public string AddDeviceHelp => RelayEnabled
-        ? "填被控电脑「共享本机」页显示的 9 位设备 ID（跨网络），或局域网主机地址加端口。"
-        : "填被控电脑的局域网主机地址加端口。9 位设备 ID 跨网络连接需要先在「设置 → 连接方式」配置中继。";
+    public string AddDeviceHelp =>
+        "设备 ID 走中继（跨网络），需要先在「设置 → 连接方式」配置中继；IP 直连只在本局域网内使用。";
 
-    public string NewDevicePlaceholder => RelayEnabled ? "123456789 或 192.168.1.20" : "192.168.1.20";
-
-    public string NewDeviceLabel => RelayEnabled ? "设备 ID 或主机地址" : "主机地址";
-
-    public string DevicesEmptyHelp => RelayEnabled
-        ? "添加一台被控电脑（设备 ID 或局域网地址），或者直接连一次，之后它会出现在这里。"
-        : "添加一台局域网内的被控电脑（主机地址加端口），或者直接连一次，之后它会出现在这里。";
+    public string DevicesEmptyHelp =>
+        "添加一台被控电脑：跨网络选设备 ID，局域网选 IP 直连；也可以先连一次，之后它会出现在这里。";
 
     public string DeviceFilterPlaceholder => RelayEnabled
         ? "搜索名称、设备 ID、地址或分组"
         : "搜索名称、地址或分组";
 
-    public string QuickConnectMessage => RelayEnabled
-        ? "临时连接一台电脑，不保存到设备列表。跨网络填设备 ID，局域网填主机地址。"
-        : "临时连接一台电脑，不保存到设备列表。填写局域网主机地址。";
+    public string QuickConnectMessage =>
+        "临时连接一台电脑，不保存到设备列表。选择设备 ID（跨网络）或 IP 直连（局域网）。";
 
     // Password and device ID share one row on the share page; with no relay
     // the device ID card disappears and the password card takes the row.
     public int ShareInfoColumnSpan => RelayEnabled ? 1 : 3;
 
-    partial void OnMasterAddressChanged(string value)
+    partial void OnRelayAddressChanged(string value)
     {
         OnPropertyChanged(nameof(Relay));
         OnPropertyChanged(nameof(AccountServer));
         OnPropertyChanged(nameof(AccountServerDisplay));
         OnPropertyChanged(nameof(RelayDisplay));
         OnPropertyChanged(nameof(RelayEnabled));
-        OnPropertyChanged(nameof(ShowAccountSection));
-        OnPropertyChanged(nameof(ShowAccountDevices));
-        OnPropertyChanged(nameof(ShowForceRelay));
+        OnPropertyChanged(nameof(CapabilityText));
         OnPropertyChanged(nameof(SettingsSubtitle));
         OnPropertyChanged(nameof(AddDeviceHelp));
-        OnPropertyChanged(nameof(NewDevicePlaceholder));
-        OnPropertyChanged(nameof(NewDeviceLabel));
         OnPropertyChanged(nameof(DevicesEmptyHelp));
         OnPropertyChanged(nameof(DeviceFilterPlaceholder));
         OnPropertyChanged(nameof(QuickConnectMessage));
         OnPropertyChanged(nameof(ShareInfoColumnSpan));
-        // Rows that need a device ID (account devices, saved IDs, ID recents)
-        // are filtered out while the relay is off.
+        OnPropertyChanged(nameof(ShowForceRelay));
+        NotifyCapabilityChanged();
+        if (!RelayEnabled)
+        {
+            NewDeviceByDeviceId = false;
+            ConnectByDeviceId = false;
+        }
+        // An account token belongs to the master that issued it. Switching to a
+        // different valid relay drops the local session before the next request
+        // would fail with a confusing 401. Clearing the address keeps the token
+        // cached but hides the account surfaces.
+        if (_settingsLoaded && RelayEnabled && _accountToken.Length > 0 &&
+            !string.Equals(Settings.AccountServerAddress, AccountServer, StringComparison.OrdinalIgnoreCase))
+        {
+            _accountToken = "";
+            _cachedTicket = null;
+            _cachedTicketDevice = "";
+            _cachedTicketExpiresAt = 0;
+            AccountSignedIn = false;
+            AccountPlan = "";
+            AccountDevices.Clear();
+            AccountStatus = "服务器已更改，请重新登录";
+            Settings.AccountServerAddress = "";
+        }
+        // Rows that need a device ID are filtered out while the relay is off.
         RefreshDeviceEntries();
         // A share link built before the relay was removed may embed a device
         // ID that can no longer be resolved.
@@ -365,53 +436,129 @@ public partial class MainViewModel : ObservableObject, IDisposable
             ShareQr?.Dispose();
             ShareQr = null;
         }
+        if (RelayEnabled)
+            _ = RefreshCapabilitiesAsync();
+        else
+            ApplyCapabilities(null);
     }
 
-    // Pasting a registration string fills the address/key fields immediately.
+    private void NotifyCapabilityChanged()
+    {
+        OnPropertyChanged(nameof(CapabilityKnown));
+        OnPropertyChanged(nameof(AccountCapability));
+        OnPropertyChanged(nameof(AccessKeyCapability));
+        OnPropertyChanged(nameof(CapabilityText));
+        OnPropertyChanged(nameof(ShowAccountSection));
+        OnPropertyChanged(nameof(ShowRelayKey));
+        OnPropertyChanged(nameof(ShowAccountDevices));
+        OnPropertyChanged(nameof(ShowHostRegistration));
+    }
+
+    private async Task RefreshCapabilitiesAsync()
+    {
+        var version = ++_capabilityQuery;
+        // Typing an address raises this once per keystroke; only the last one
+        // should reach the network.
+        await Task.Delay(300);
+        if (version != _capabilityQuery)
+            return;
+        var server = AccountServer;
+        if (!RelayEnabled || server.Length == 0)
+        {
+            ApplyCapabilities(null);
+            return;
+        }
+        // Treat the answer as unknown while the probe is in flight so an old
+        // capability cannot hide the correct inputs after an address change.
+        ApplyCapabilities(null);
+        try
+        {
+            var capabilities = await AccountApi.MetaAsync(server);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (version == _capabilityQuery)
+                    ApplyCapabilities(capabilities);
+            });
+        }
+        catch (Exception)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (version != _capabilityQuery)
+                    return;
+                // An unreachable account listener is not a fatal relay error. Keep
+                // both credential inputs visible so an access-key deployment that
+                // does not publish /v1/meta still works.
+                ApplyCapabilities(null);
+            });
+        }
+    }
+
+    private void ApplyCapabilities(MasterCapabilities? capabilities)
+    {
+        _capabilities = capabilities;
+        NotifyCapabilityChanged();
+        if (capabilities is { Account: false } && AccountSignedIn)
+        {
+            _accountToken = "";
+            _cachedTicket = null;
+            _cachedTicketDevice = "";
+            _cachedTicketExpiresAt = 0;
+            AccountSignedIn = false;
+            AccountPlan = "";
+            AccountDevices.Clear();
+            Settings.AccountServerAddress = "";
+            AccountStatus = "该服务器未启用账号";
+            SaveSettings();
+        }
+        RefreshDeviceEntries();
+    }
+
+    // Pasting a relay link fills the address/key fields immediately.
     // It deliberately does not save or probe; the user still confirms through
     // the normal save path (login, connect or starting a share).
-    partial void OnMasterRegistrationInputChanged(string value)
+    partial void OnRelayLinkInputChanged(string value)
     {
         var text = value.Trim();
         // A bare hostname is also a valid address, but auto-applying every
         // keystroke while the user types one would keep overwriting the saved
         // address. Only fill automatically for a complete-looking string.
-        var complete = text.StartsWith(MasterRegistrationLink.UriPrefix, StringComparison.OrdinalIgnoreCase) ||
+        var complete = text.StartsWith(RelayLinkFormat.UriPrefix, StringComparison.OrdinalIgnoreCase) ||
                        text.Contains('#') ||
                        text.Contains(':');
-        if (complete && MasterRegistrationLink.TryParse(text, out _, out _))
-            ApplyMasterRegistration(text, report: false);
+        if (complete && RelayLinkFormat.TryParse(text, out _, out _))
+            ApplyRelayLink(text, report: false);
     }
 
-    public string GetMasterRegistrationLink() =>
-        MasterRegistrationLink.Format(Relay, MasterKey.Trim());
+    public string GetRelayLink() =>
+        RelayLinkFormat.Format(Relay, RelayKey.Trim());
 
-    public bool ApplyMasterRegistration(string text, bool report = true)
+    public bool ApplyRelayLink(string text, bool report = true)
     {
-        if (!MasterRegistrationLink.TryParse(text, out var registration, out var error))
+        if (!RelayLinkFormat.TryParse(text, out var link, out var error))
         {
             if (report)
-                MasterRegistrationStatus = error;
+                RelayLinkStatus = error;
             return false;
         }
 
-        MasterAddress = registration.Address;
-        MasterKey = registration.Key;
-        MasterRegistrationStatus = registration.Key.Length == 0
-            ? $"已填入 Master 地址 {registration.Address}"
-            : $"已填入 {registration.Address} 和访问密钥";
+        RelayAddress = link.Address;
+        RelayKey = link.Key;
+        RelayLinkStatus = link.Key.Length == 0
+            ? $"已填入中继地址 {link.Address}"
+            : $"已填入中继地址 {link.Address} 和访问密钥";
         return true;
     }
 
     [RelayCommand]
-    private void ImportMasterRegistration()
+    private void ApplyRelayLinkFromInput()
     {
-        if (string.IsNullOrWhiteSpace(MasterRegistrationInput))
+        if (string.IsNullOrWhiteSpace(RelayLinkInput))
         {
-            MasterRegistrationStatus = "请先粘贴 Master 注册串";
+            RelayLinkStatus = "请先粘贴中继连接串";
             return;
         }
-        ApplyMasterRegistration(MasterRegistrationInput);
+        ApplyRelayLink(RelayLinkInput);
     }
 
     public MainViewModel()
@@ -428,6 +575,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Recents.CollectionChanged += (_, _) => RefreshDeviceEntries();
         AccountDevices.CollectionChanged += (_, _) => RefreshDeviceEntries();
         RefreshDeviceEntries();
+        if (RelayEnabled)
+            _ = RefreshCapabilitiesAsync();
+        _ = RefreshHostEnrollmentAsync();
 
         HostStatus = Hosting.Available
             ? HostManager.ServiceInstalled
@@ -461,13 +611,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
         HostPortText = Settings.HostPort.ToString(CultureInfo.InvariantCulture);
         HostMonitorText = Settings.Monitor.ToString(CultureInfo.InvariantCulture);
         HostAdaptive = Settings.Adaptive;
-        MasterAddress = Settings.MasterAddress;
-        MasterKey = SecretStore.Unprotect(Settings.MasterKeyBlob) ?? "";
+        RelayAddress = Settings.RelayAddress;
+        RelayKey = SecretStore.Unprotect(Settings.RelayKeyBlob) ?? "";
         HostForceRelay = Settings.ForceRelay;
         TempPasswordDaily = Settings.TempPasswordMode == 1;
         Host = Settings.ConnectHost;
         PortText = Settings.ConnectPort;
         DeviceId = Settings.ConnectDeviceId;
+        ConnectByDeviceId = Settings.ConnectByDeviceId && RelayEnabled &&
+                            ConnectionTarget.ValidDeviceId(Settings.ConnectDeviceId.Trim());
         ForceRelay = Settings.ConnectForceRelay;
         RememberPasswords = Settings.RememberPasswords;
         SelectedQuality = Math.Clamp(Settings.DefaultQuality, 0, QualityOptions.Count - 1);
@@ -476,6 +628,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
         AccountEmail = Settings.AccountEmail;
         AccountPlan = Settings.AccountPlan;
         _accountToken = SecretStore.Unprotect(Settings.AccountTokenBlob) ?? "";
+        if (_accountToken.Length > 0 &&
+            !string.Equals(Settings.AccountServerAddress, AccountServer, StringComparison.OrdinalIgnoreCase))
+        {
+            _accountToken = "";
+            _cachedTicket = null;
+            _cachedTicketDevice = "";
+            _cachedTicketExpiresAt = 0;
+            Settings.AccountServerAddress = "";
+            AccountStatus = "服务器已更改，请重新登录";
+        }
         AccountSignedIn = _accountToken.Length > 0;
         var ticketText = SecretStore.Unprotect(Settings.AccountTicketBlob);
         if (!string.IsNullOrEmpty(ticketText))
@@ -491,15 +653,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         _cachedTicketDevice = Settings.AccountTicketDevice;
         _cachedTicketExpiresAt = Settings.AccountTicketExpiresAt;
-        _accountDeviceId = Settings.AccountDeviceId;
-        _accountDeviceRefreshToken = SecretStore.Unprotect(Settings.AccountDeviceRefreshBlob) ?? "";
-        _accountDeviceCertExpiresAt = Settings.AccountDeviceCertExpiresAt;
         AccountHostName = string.IsNullOrWhiteSpace(Settings.AccountHostName)
             ? Environment.MachineName
             : Settings.AccountHostName;
         UpdateAccountHostRegistrationText();
         if (AccountSignedIn)
             AccountStatus = $"已登录 {AccountEmail}" + (AccountPlan.Length > 0 ? $" · {AccountPlan}" : "");
+        _settingsLoaded = true;
     }
 
     private void SaveSettings()
@@ -509,14 +669,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (int.TryParse(HostMonitorText, out var monitor))
             Settings.Monitor = monitor;
         Settings.Adaptive = HostAdaptive;
-        Settings.MasterAddress = MasterAddress.Trim();
+        Settings.RelayAddress = RelayAddress.Trim();
         if (SecretStore.Available)
-            Settings.MasterKeyBlob = SecretStore.Protect(MasterKey.Trim()) ?? "";
+            Settings.RelayKeyBlob = SecretStore.Protect(RelayKey.Trim()) ?? "";
         Settings.ForceRelay = HostForceRelay;
         Settings.TempPasswordMode = TempPasswordDaily ? 1 : 0;
         Settings.ConnectHost = Host;
         Settings.ConnectPort = PortText;
         Settings.ConnectDeviceId = DeviceId;
+        Settings.ConnectByDeviceId = ConnectByDeviceId;
         Settings.ConnectForceRelay = ForceRelay;
         Settings.RememberPasswords = RememberPasswords;
         Settings.DefaultQuality = SelectedQuality;
@@ -535,10 +696,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         Settings.AccountTicketDevice = _cachedTicketDevice;
         Settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
-        Settings.AccountDeviceId = _accountDeviceId;
-        if (SecretStore.Available)
-            Settings.AccountDeviceRefreshBlob = SecretStore.Protect(_accountDeviceRefreshToken) ?? "";
-        Settings.AccountDeviceCertExpiresAt = _accountDeviceCertExpiresAt;
         Settings.AccountHostName = AccountHostName.Trim();
 
         Settings.Devices = Devices.ToList();
@@ -694,7 +851,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 DeviceId = value;
                 break;
             case "relay":
-                MasterAddress = ControlSettings.NormalizeMasterAddress(value);
+                RelayAddress = ControlSettings.NormalizeRelayAddress(value);
                 break;
             }
         }
@@ -856,7 +1013,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             error = "永久密码需为 4–32 个字符";
             return false;
         }
-        if (MasterAddress.Trim().Length > 0 && !RelayEnabled)
+        if (RelayAddress.Trim().Length > 0 && !RelayEnabled)
         {
             error = "中继地址格式无效，请检查「设置 → 连接方式」";
             return false;
@@ -865,7 +1022,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // stale access key / forced-relay setting instead of failing or
         // forwarding a meaningless endpoint.
         var relay = RelayEnabled ? Relay : "";
-        var relayKey = RelayEnabled ? MasterKey.Trim() : "";
+        var relayKey = RelayEnabled ? RelayKey.Trim() : "";
         var forceRelay = RelayEnabled && HostForceRelay;
         if (relayKey.Any(char.IsWhiteSpace))
         {
@@ -899,11 +1056,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
                 case "registering":
                     RelayState = 1;
-                    HostStatus = "正在注册到中继...";
+                    HostStatus = "正在连接中继......";
                     break;
                 case "registered":
                     RelayState = 2;
-                    HostStatus = "已注册到中继";
+                    HostStatus = "已连接中继";
                     break;
                 case "unauthorized":
                     HostStatus = "中继拒绝了凭据：检查中继密钥或账号登录";
@@ -1068,6 +1225,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             AccountSignedIn = false;
             AccountPlan = "";
             AccountStatus = "账号已停用或登录已失效，请重新登录";
+            Settings.AccountServerAddress = "";
             SaveSettings();
             if (InSession && _accountTicketInUse)
             {
@@ -1124,6 +1282,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         AccountSignedIn = false;
         _accountToken = "";
+        Settings.AccountServerAddress = "";
         SaveSettings();
         if (InSession && _accountTicketInUse)
         {
@@ -1147,6 +1306,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             AccountPlan = login.Plan;
             AccountSignedIn = true;
             AccountStatus = $"已登录 {login.Email} · {login.Plan}";
+            Settings.AccountServerAddress = AccountServer;
             SaveSettings();
             await RefreshAccountDevicesAsync();
         }
@@ -1167,7 +1327,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (AccountBusy)
             return;
         AccountBusy = true;
-        AccountStatus = "正在创建账号...";
+        AccountStatus = "正在注册账号...";
         try
         {
             var login = await AccountApi.SignupAsync(AccountServer, AccountEmail, AccountPassword);
@@ -1175,7 +1335,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             AccountEmail = login.Email;
             AccountPlan = login.Plan;
             AccountSignedIn = true;
-            AccountStatus = $"账号已创建并登录 {login.Email} · {login.Plan}";
+            AccountStatus = $"账号已注册并登录 {login.Email} · {login.Plan}";
+            Settings.AccountServerAddress = AccountServer;
             SaveSettings();
             await RefreshAccountDevicesAsync();
         }
@@ -1214,6 +1375,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             AccountPlan = "";
             AccountDevices.Clear();
             AccountStatus = "已退出登录";
+            Settings.AccountServerAddress = "";
             SaveSettings();
             if (InSession && _accountTicketInUse)
             {
@@ -1238,7 +1400,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             AccountDevices.Clear();
             foreach (var device in devices)
                 AccountDevices.Add(device);
-            AccountStatus = devices.Count == 0 ? "账号下还没有注册设备" : $"账号设备已刷新（{devices.Count}）";
+            AccountStatus = devices.Count == 0 ? "账号下还没有设备" : $"账号设备已刷新（{devices.Count}）";
         }
         catch (AccountException error)
         {
@@ -1248,15 +1410,32 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void UpdateAccountHostRegistrationText()
     {
-        if (_accountDeviceId.Length == 0)
+        if (!_hostEnrollment.Enrolled)
         {
-            AccountHostRegistrationText = "本机尚未注册到账号";
+            AccountHostRegistrationText = "本机尚未登记到账号";
             return;
         }
-        var expiry = _accountDeviceCertExpiresAt > 0
-            ? DateTimeOffset.FromUnixTimeSeconds(_accountDeviceCertExpiresAt).LocalDateTime.ToString("g", CultureInfo.CurrentCulture)
+        var expiry = _hostEnrollment.CertExpiresAt > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(_hostEnrollment.CertExpiresAt).LocalDateTime.ToString("g", CultureInfo.CurrentCulture)
             : "未知";
-        AccountHostRegistrationText = $"设备 {_accountDeviceId} · 证书有效期至 {expiry}";
+        AccountHostRegistrationText = $"设备 {_hostEnrollment.DeviceId} · 证书有效期至 {expiry}";
+    }
+
+    // The host state directory (portable user dir or the SYSTEM service state)
+    // is the source of truth for enrollment; this only mirrors it into the UI.
+    private async Task RefreshHostEnrollmentAsync()
+    {
+        if (!CanShareHost)
+            return;
+        var status = await Hosting.ReadAccountStatusAsync();
+        var error = Hosting.LastError;
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            _hostEnrollment = status;
+            UpdateAccountHostRegistrationText();
+            if (!status.Enrolled && !string.IsNullOrEmpty(error))
+                AccountHostRegistrationText = $"无法读取主机登记状态：{error}";
+        });
     }
 
     [RelayCommand]
@@ -1264,26 +1443,26 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (AccountHostBusy)
             return;
-        if (!AccountSignedIn || _accountToken.Length == 0)
-        {
-            AccountStatus = "请先登录账号";
-            return;
-        }
-        if (_accountDeviceId.Length > 0)
-        {
-            AccountStatus = "本机已注册到账号，请使用「刷新设备证书」或先解除绑定";
-            return;
-        }
-        var name = AccountHostName.Trim();
-        if (name.Length is 0 or > 64)
-        {
-            AccountStatus = "设备名称需为 1–64 个字符";
-            return;
-        }
-
         AccountHostBusy = true;
         try
         {
+            if (!AccountSignedIn || _accountToken.Length == 0)
+            {
+                AccountStatus = "请先登录账号";
+                return;
+            }
+            await RefreshHostEnrollmentAsync();
+            if (_hostEnrollment.Enrolled)
+            {
+                AccountStatus = "本机已登记到账号，请使用「刷新设备证书」或先解除绑定";
+                return;
+            }
+            var name = AccountHostName.Trim();
+            if (name.Length is 0 or > 64)
+            {
+                AccountStatus = "设备名称需为 1–64 个字符";
+                return;
+            }
             AccountStatus = "正在读取主机身份...";
             var hostKey = await Hosting.ReadHostPublicKeyAsync();
             if (hostKey is null)
@@ -1292,23 +1471,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            AccountStatus = "正在创建设备注册码...";
+            AccountStatus = "正在创建设备登记码...";
             var enrollment = await AccountApi.CreateEnrollmentAsync(AccountServer, _accountToken, name);
             AccountStatus = "正在领取设备证书...";
-            var claim = await AccountApi.ClaimAsync(AccountServer, enrollment.Code, hostKey, _accountDeviceId);
-            if (!await Hosting.WriteAccountCertificateAsync(claim.Cert, claim.DeviceId))
+            var claim = await AccountApi.ClaimAsync(AccountServer, enrollment.Code, hostKey, "");
+            if (!await Hosting.WriteAccountCertificateAsync(claim.Cert, claim.DeviceId, claim.RefreshToken))
             {
                 AccountStatus = Hosting.LastError ?? "写入设备证书失败";
                 return;
             }
 
-            _accountDeviceId = claim.DeviceId;
-            _accountDeviceRefreshToken = claim.RefreshToken;
-            _accountDeviceCertExpiresAt = claim.CertExpiresAt;
+            _hostEnrollment = new HostEnrollmentStatus(claim.DeviceId, claim.CertExpiresAt, claim.RefreshToken);
             SaveSettings();
             UpdateAccountHostRegistrationText();
             await RefreshAccountDevicesAsync();
-            AccountStatus = $"本机已注册为设备 {claim.DeviceId}";
+            AccountStatus = $"本机已登记为设备 {claim.DeviceId}";
             if (ShareRunning)
             {
                 HostStatus = Hosting.Restart()
@@ -1331,15 +1508,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (AccountHostBusy)
             return;
-        if (!AccountSignedIn || _accountDeviceId.Length == 0 || _accountDeviceRefreshToken.Length == 0)
-        {
-            AccountStatus = "本机尚未注册到账号";
-            return;
-        }
-
         AccountHostBusy = true;
         try
         {
+            if (!AccountSignedIn)
+            {
+                AccountStatus = "请先登录账号";
+                return;
+            }
+            await RefreshHostEnrollmentAsync();
+            if (!_hostEnrollment.Enrolled || _hostEnrollment.RefreshToken.Length == 0)
+            {
+                AccountStatus = "本机尚未登记到账号，或缺少刷新凭据";
+                return;
+            }
             var hostKey = await Hosting.ReadHostPublicKeyAsync();
             if (hostKey is null)
             {
@@ -1349,15 +1531,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             AccountStatus = "正在刷新设备证书...";
             var refreshed = await AccountApi.RefreshCertAsync(
-                AccountServer, _accountDeviceId, _accountDeviceRefreshToken, hostKey);
-            if (!await Hosting.WriteAccountCertificateAsync(refreshed.Cert, refreshed.DeviceId))
+                AccountServer, _hostEnrollment.DeviceId, _hostEnrollment.RefreshToken, hostKey);
+            if (!await Hosting.WriteAccountCertificateAsync(
+                    refreshed.Cert, refreshed.DeviceId, _hostEnrollment.RefreshToken))
             {
                 AccountStatus = Hosting.LastError ?? "写入设备证书失败";
                 return;
             }
 
-            _accountDeviceId = refreshed.DeviceId;
-            _accountDeviceCertExpiresAt = refreshed.CertExpiresAt;
+            _hostEnrollment = new HostEnrollmentStatus(
+                refreshed.DeviceId, refreshed.CertExpiresAt, _hostEnrollment.RefreshToken);
             SaveSettings();
             UpdateAccountHostRegistrationText();
             AccountStatus = "设备证书已刷新";
@@ -1383,21 +1566,46 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (AccountHostBusy)
             return;
-
         AccountHostBusy = true;
         try
         {
+            await RefreshHostEnrollmentAsync();
+            if (_hostEnrollment.Enrolled)
+            {
+                if (!AccountSignedIn || _accountToken.Length == 0)
+                {
+                    AccountStatus = "请先登录账号，再解除绑定：服务器上的设备记录需要账号授权删除";
+                    return;
+                }
+                try
+                {
+                    AccountStatus = "正在删除服务器上的设备记录...";
+                    await AccountApi.DeleteDeviceAsync(
+                        AccountServer, _accountToken, _hostEnrollment.DeviceId);
+                }
+                catch (AccountException error)
+                {
+                    // 404 means the server record is already gone, so local
+                    // cleanup can still complete. Anything else (auth or
+                    // network) would leave an orphan, so stop instead.
+                    if (error.Status != 404)
+                    {
+                        AccountStatus = error.Message;
+                        return;
+                    }
+                }
+            }
+
             if (!await Hosting.ClearAccountCertificateAsync())
             {
                 AccountStatus = Hosting.LastError ?? "解除账号绑定失败";
                 return;
             }
 
-            _accountDeviceId = "";
-            _accountDeviceRefreshToken = "";
-            _accountDeviceCertExpiresAt = 0;
+            _hostEnrollment = HostEnrollmentStatus.None;
             SaveSettings();
             UpdateAccountHostRegistrationText();
+            await RefreshAccountDevicesAsync();
             AccountStatus = "已解除本机账号绑定";
             if (ShareRunning)
             {
@@ -1448,9 +1656,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var ordered = new List<(DateTime Seen, DeviceEntry Entry)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        // Account devices are device-ID rows; without a relay they cannot be
-        // reached, so they are not part of the direct-only list.
-        if (RelayEnabled)
+        // Account devices are device-ID rows. They need both a relay and an
+        // account-enabled master; otherwise they cannot be reached.
+        if (ShowAccountDevices)
         {
             foreach (var account in AccountDevices)
             {
@@ -1614,7 +1822,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         SheetPrimaryText = "连接";
         Host = entry.Host;
         PortText = entry.PortText;
-        DeviceId = RelayEnabled ? entry.DeviceId : "";
+        DeviceId = entry.DeviceId;
+        ConnectByDeviceId = entry.IsDeviceId;
         Password = CachedPassword(entry.Key) ?? "";
         ForceRelay = RelayEnabled && Settings.ConnectForceRelay;
         _sheetPrimary = ConnectFromSheetAsync;
@@ -1634,8 +1843,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         SheetTarget = "";
         SheetPrimaryText = "连接";
         Password = "";
-        if (!RelayEnabled)
-            DeviceId = "";
+        ConnectByDeviceId = RelayEnabled && ConnectionTarget.ValidDeviceId(DeviceId.Trim());
         _sheetPrimary = ConnectFromSheetAsync;
         ShowSheet(connect: false, quick: true, share: false, confirm: false);
     }
@@ -1779,41 +1987,44 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void AddDevice()
     {
-        var target = NewDeviceId.Trim();
+        var targetText = NewDeviceId.Trim();
         var name = NewDeviceName.Trim();
         var group = NewDeviceGroup.Trim();
-        if (target.Length == 0)
+        if (targetText.Length == 0)
         {
-            DeviceError = RelayEnabled
-                ? "填设备 ID（9 位数字），或局域网主机地址（如 192.168.1.20）"
+            DeviceError = NewDeviceByDeviceId
+                ? "填 9 位设备 ID"
                 : "填局域网主机地址（如 192.168.1.20）";
             return;
         }
 
-        // A 9-digit target is a device ID (cross-network via the relay);
-        // anything else is a LAN address stored with its port.
-        if (target.Length == 9 && target.All(char.IsAsciiDigit))
+        if (NewDeviceByDeviceId)
         {
             if (!RelayEnabled)
             {
-                DeviceError = "未配置中继，不能使用设备 ID；请填局域网主机地址，或先在「设置 → 连接方式」配置中继";
+                DeviceError = "未配置中继，不能使用设备 ID；请改用 IP 直连，或先在「设置 → 连接方式」配置中继";
                 return;
             }
-            var existing = Devices.FirstOrDefault(d => d.Id == target);
+            if (!ConnectionTarget.ValidDeviceId(targetText))
+            {
+                DeviceError = "设备 ID 必须是 9 位数字";
+                return;
+            }
+            var existing = Devices.FirstOrDefault(d => d.Id == targetText);
             if (existing is null)
-                Devices.Add(new ManagedDevice { Id = target, Name = name, Group = group });
+                Devices.Add(new ManagedDevice { Id = targetText, Name = name, Group = group });
             else
             {
                 existing.Name = name;
                 existing.Group = group;
                 RefreshDeviceEntries();
             }
-            Notice = $"已添加设备 {target}";
+            Notice = $"已添加设备 {targetText}";
             FinishAddingDevice();
             return;
         }
 
-        if (!TryParseLanTarget(target, out var host, out var explicitPort))
+        if (!TryParseLanTarget(targetText, out var host, out var explicitPort))
         {
             DeviceError = "主机地址不能包含空格；端口请填在下面的端口栏";
             return;
@@ -1946,17 +2157,36 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (IsBusy || InSession)
             return;
         Error = "";
-        var host = Host.Trim();
-        var id = RelayEnabled ? DeviceId.Trim() : "";
-        if (host.Length == 0 && id.Length == 0)
+        ConnectionTarget target;
+        if (ConnectByDeviceId)
         {
-            Error = RelayEnabled ? "请输入主机地址或设备 ID" : "请输入主机地址";
-            return;
+            if (!RelayEnabled)
+            {
+                Error = "未配置中继，不能使用设备 ID；请改用 IP 直连";
+                return;
+            }
+            var deviceId = DeviceId.Trim();
+            if (!ConnectionTarget.ValidDeviceId(deviceId))
+            {
+                Error = "设备 ID 必须是 9 位数字";
+                return;
+            }
+            target = ConnectionTarget.ForDeviceId(deviceId);
         }
-        if (!int.TryParse(PortText, out var port) || port is < 1 or > 65535)
+        else
         {
-            Error = "端口必须在 1–65535 之间";
-            return;
+            var host = Host.Trim();
+            if (host.Length == 0)
+            {
+                Error = "请输入主机地址";
+                return;
+            }
+            if (!int.TryParse(PortText, out var port) || port is < 1 or > 65535)
+            {
+                Error = "端口必须在 1–65535 之间";
+                return;
+            }
+            target = ConnectionTarget.ForAddress(host, port);
         }
         if (Password.Length is < 4 or > 32)
         {
@@ -1967,10 +2197,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         IsBusy = true;
         Status = "正在启动...";
         byte[]? accountTicket = null;
-        if (AccountSignedIn && id.Length > 0)
+        if (AccountSignedIn && target.IsDeviceId)
         {
             Status = "正在申请会话票据...";
-            accountTicket = await GetAccountTicketAsync(id, false);
+            accountTicket = await GetAccountTicketAsync(target.DeviceId, false);
             if (accountTicket is null)
             {
                 IsBusy = false;
@@ -1986,13 +2216,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         var profile = new ConnectionProfile
         {
-            Host = host,
-            Port = port,
+            Host = target.Host,
+            Port = target.Port,
             Password = Password,
-            Relay = RelayEnabled ? Relay : "",
-            RelayKey = RelayEnabled ? MasterKey.Trim() : "",
-            DeviceId = id,
-            ForceRelay = RelayEnabled && ForceRelay,
+            Relay = target.IsDeviceId ? Relay : "",
+            RelayKey = target.IsDeviceId ? RelayKey.Trim() : "",
+            DeviceId = target.DeviceId,
+            ForceRelay = target.IsDeviceId && ForceRelay,
             CodecCaps = CodecCaps,
             AccountTicket = accountTicket,
         };
@@ -2022,7 +2252,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _closing = false;
         _autoAcceptedFingerprint = null;
         _accountTicketInUse = accountTicket is not null;
-        TargetText = id.Length > 0 ? $"设备 {id}" : $"{host}:{port}";
+        TargetText = target.IsDeviceId ? $"设备 {target.DeviceId}" : $"{target.Host}:{target.Port}";
         Status = "正在连接…";
         _connectStartedUtc = DateTime.UtcNow;
         _deadline = _connectStartedUtc.AddSeconds(25);
@@ -2456,7 +2686,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var id = Environment.GetEnvironmentVariable("REMOTEFLASH_DEVICE_ID");
         var relay = Environment.GetEnvironmentVariable("REMOTEFLASH_RELAY");
         var relayKey = Environment.GetEnvironmentVariable("REMOTEFLASH_RELAY_KEY");
-        var accountServer = Environment.GetEnvironmentVariable("REMOTEFLASH_ACCOUNT_SERVER");
         var accountEmail = Environment.GetEnvironmentVariable("REMOTEFLASH_ACCOUNT_EMAIL");
         var accountPassword = Environment.GetEnvironmentVariable("REMOTEFLASH_ACCOUNT_PASSWORD");
         if (string.IsNullOrEmpty(host) && string.IsNullOrEmpty(id))
@@ -2468,13 +2697,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!string.IsNullOrEmpty(password))
             Password = password;
         if (!string.IsNullOrEmpty(id))
+        {
             DeviceId = id;
+            ConnectByDeviceId = true;
+        }
         if (!string.IsNullOrEmpty(relay))
-            MasterAddress = ControlSettings.NormalizeMasterAddress(relay);
-        else if (!string.IsNullOrEmpty(accountServer))
-            MasterAddress = ControlSettings.HostFromAccountUrl(accountServer);
+            RelayAddress = ControlSettings.NormalizeRelayAddress(relay);
         if (!string.IsNullOrEmpty(relayKey))
-            MasterKey = relayKey;
+            RelayKey = relayKey;
         if (!string.IsNullOrEmpty(accountEmail))
             AccountEmail = accountEmail;
         if (!string.IsNullOrEmpty(accountPassword))

@@ -3,6 +3,7 @@
 
 import hashlib
 import hmac
+import json
 import os
 import shutil
 import socket
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 MAGIC = b"TFR3"
 REGISTER, REGISTER_ACK, LOOKUP, REPLY, PAIROFFER, BIND = 1, 2, 3, 4, 9, 10
@@ -65,6 +67,7 @@ def main() -> int:
     temp = tempfile.mkdtemp(prefix="rf-access-")
     master_port = 47940
     forwarder_port = 47941
+    admin_port = 18083
     procs = []
     try:
         master_exe = os.path.join(bin_dir, "master", "remoteflash_master" + exe)
@@ -82,7 +85,7 @@ def main() -> int:
                 "--state-file",
                 os.path.join(temp, "master.state"),
                 "--admin-addr",
-                "",
+                f"127.0.0.1:{admin_port}",
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -105,7 +108,15 @@ def main() -> int:
         )
         procs.append(forwarder)
         wait_port(master_port)
+        wait_port(admin_port)
         time.sleep(1.0)
+
+        # /v1/meta reports the deployment capability without authentication.
+        with urllib.request.urlopen(f"http://127.0.0.1:{admin_port}/v1/meta", timeout=10) as response:
+            meta = json.load(response)
+        assert meta["account"] is False, meta
+        assert meta["account_auth"] is False, meta
+        assert meta["access_key"] is True, meta
 
         host_key = os.urandom(32)
         base = MAGIC + bytes([REGISTER]) + ID + host_key

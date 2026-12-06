@@ -37,6 +37,13 @@ public sealed class DeviceEntry
     public bool IsAccount => Account is not null;
     public bool CanShare => Account is not null;
 
+    // Reachability is explicit: account and saved-by-ID rows are device-ID
+    // targets, everything else is a direct address.
+    public ConnectionTargetKind TargetKind =>
+        DeviceId.Length > 0 ? ConnectionTargetKind.DeviceId : ConnectionTargetKind.Direct;
+    public bool IsDeviceId => TargetKind == ConnectionTargetKind.DeviceId;
+    public string TargetLabel => IsDeviceId ? "设备 ID" : "IP 直连";
+
     // Saved devices and recent-only connections can both be taken off the list;
     // account devices are owned by the account, not by this client.
     public bool CanDelete => Saved is not null || Recent is not null;

@@ -599,6 +599,7 @@ const auditKinds = {
   login_fail: ['登录失败', 'bad'],
   login_blocked: ['登录封禁', 'bad'],
   signup: ['注册', 'account'],
+  device_delete: ['设备删除', 'warn'],
   admin: ['管理员操作', 'warn'],
 };
 

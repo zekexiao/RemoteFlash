@@ -62,8 +62,18 @@ def post(url: str, body: dict, token: str = "", admin: str = "") -> dict:
         return json.load(response)
 
 
-def get(url: str, token: str = "") -> dict:
+def get(url: str, token: str = "", admin: str = "") -> dict:
     request = urllib.request.Request(url)
+    if token:
+        request.add_header("Authorization", "Bearer " + token)
+    if admin:
+        request.add_header("X-Admin-Key", admin)
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.load(response)
+
+
+def delete(url: str, token: str = "") -> dict:
+    request = urllib.request.Request(url, method="DELETE")
     if token:
         request.add_header("Authorization", "Bearer " + token)
     with urllib.request.urlopen(request, timeout=10) as response:
@@ -135,6 +145,11 @@ def main() -> int:
         time.sleep(1.0)
 
         base = f"http://127.0.0.1:{account_port}"
+        meta = get(base + "/v1/meta")
+        assert meta["account"] is True, meta
+        assert meta["account_auth"] is True, meta
+        assert meta["access_key"] is False, meta
+        assert meta["ticket_ttl"] > 0 and meta["enrollment_ttl"] > 0, meta
         signup = post(
             base + "/v1/signup",
             {"email": "e2e@example.com", "password": "password123"},
@@ -155,6 +170,49 @@ def main() -> int:
         cert = base64.b64decode(claim["cert"])
         assert len(cert) == 140, len(cert)
         assert claim["device_id"] == ID.decode()
+
+        # Owner deletion removes the device record, frees the plan slot and
+        # writes a revocation cutoff. Claim a temporary device first so the
+        # main id used by the relay checks below is untouched.
+        temp_enrollment = post(base + "/v1/enrollments", {"name": "temp host"}, token)
+        temp_claim = post(
+            base + "/v1/claim",
+            {
+                "code": temp_enrollment["code"],
+                "host_key": base64.b64encode(host_key).decode(),
+                "device_id": "223456789",
+            },
+            token,
+        )
+        assert temp_claim["device_id"] == "223456789"
+        temp_base = MAGIC + bytes([REGISTER]) + b"223456789" + host_key
+        with socket.create_connection(("127.0.0.1", master_port), timeout=5) as temp_host:
+            temp_host.sendall(frame(identity.registration(temp_base, base64.b64decode(temp_claim["cert"]))))
+            assert read_record(temp_host)[5] == 0
+        assert get(base + "/api/status", admin="test-admin")["bindings"] == 1
+        delete(base + "/v1/devices/223456789", token)
+        # Deleting the account device also drops the relay binding, so the id
+        # stops resolving instead of pointing at a revoked certificate.
+        assert get(base + "/api/status", admin="test-admin")["bindings"] == 0
+        remaining = get(base + "/v1/devices", token)["devices"]
+        assert [d["device_id"] for d in remaining] == [ID.decode()], remaining
+        try:
+            post(base + "/v1/devices/223456789/ticket", {}, token)
+            raise AssertionError("deleted device still issued a ticket")
+        except urllib.error.HTTPError as error:
+            assert error.code == 404, error.code
+        # The freed slot can be used again (free allows two devices).
+        third_enrollment = post(base + "/v1/enrollments", {"name": "third host"}, token)
+        post(
+            base + "/v1/claim",
+            {
+                "code": third_enrollment["code"],
+                "host_key": base64.b64encode(host_key).decode(),
+                "device_id": "323456789",
+            },
+            token,
+        )
+        assert len(get(base + "/v1/devices", token)["devices"]) == 2
 
         # Anonymous registration is refused with Unauthorized.
         host = socket.create_connection(("127.0.0.1", master_port), timeout=5)

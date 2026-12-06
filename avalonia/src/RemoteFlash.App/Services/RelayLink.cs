@@ -12,9 +12,9 @@ namespace RemoteFlash.App.Services;
 // The compact form is the canonical output because it is short enough for a
 // chat message; the URI form mirrors remoteflash://connect links and keeps the
 // key separate from the endpoint when it contains punctuation.
-public sealed record MasterRegistration(string Address, string Key);
+public sealed record RelayLink(string Address, string Key);
 
-public static class MasterRegistrationLink
+public static class RelayLinkFormat
 {
     public const string UriPrefix = "remoteflash://master?";
     public const int DefaultPort = 47810;
@@ -31,15 +31,15 @@ public static class MasterRegistrationLink
         return key.Length == 0 ? endpoint : $"{endpoint}#{key}";
     }
 
-    public static bool TryParse(string text, out MasterRegistration registration, out string error)
+    public static bool TryParse(string text, out RelayLink link, out string error)
     {
-        registration = new MasterRegistration("", "");
+        link = new RelayLink("", "");
         error = "";
 
         var value = (text ?? "").Trim();
         if (value.Length == 0)
         {
-            error = "注册串为空";
+            error = "中继连接串为空";
             return false;
         }
 
@@ -53,7 +53,7 @@ public static class MasterRegistrationLink
                 var pair = part.Split('=', 2);
                 if (pair.Length != 2)
                 {
-                    error = "注册串参数缺少值";
+                    error = "中继连接串参数缺少值";
                     return false;
                 }
 
@@ -69,7 +69,7 @@ public static class MasterRegistrationLink
                 {
                     if (!TryPort(parameter.Trim(), out var parsed))
                     {
-                        error = "注册串端口无效";
+                        error = "中继连接串端口无效";
                         return false;
                     }
                     port = parsed;
@@ -83,7 +83,7 @@ public static class MasterRegistrationLink
                 }
                 else
                 {
-                    error = $"注册串包含未知参数 {name}";
+                    error = $"中继连接串包含未知参数 {name}";
                     return false;
                 }
             }
@@ -101,7 +101,7 @@ public static class MasterRegistrationLink
 
         if (string.IsNullOrWhiteSpace(host))
         {
-            error = "注册串缺少服务器地址";
+            error = "中继连接串缺少服务器地址";
             return false;
         }
 
@@ -116,27 +116,27 @@ public static class MasterRegistrationLink
         }
         else if (!TryParseAddress(host, DefaultPort, out parsedHost, out parsedPort))
         {
-            error = "注册串的服务器地址无效";
+            error = "中继连接串的服务器地址无效";
             return false;
         }
 
         if (!ValidHost(parsedHost))
         {
-            error = "注册串的服务器地址无效";
+            error = "中继连接串的服务器地址无效";
             return false;
         }
 
         key ??= "";
         if (key.Any(char.IsWhiteSpace))
         {
-            error = "注册串里的访问密钥不能包含空格";
+            error = "中继连接串里的访问密钥不能包含空格";
             return false;
         }
 
         var address = parsedHost.Contains(':')
             ? $"[{parsedHost}]:{parsedPort}"
             : $"{parsedHost}:{parsedPort}";
-        registration = new MasterRegistration(address, key);
+        link = new RelayLink(address, key);
         return true;
     }
 
