@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -33,6 +34,8 @@ public partial class SessionView : UserControl
     private bool _suppressIme;
     private Func<SessionController, Control>? _pendingVideo;
     private ICursorOverlay? _cursorOverlay;
+    private TopLevel? _topLevel;
+    private Border? _transparencyFallback;
 
     public SessionView()
     {
@@ -46,6 +49,21 @@ public partial class SessionView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        // Android composites the picture behind Avalonia's rendering surface,
+        // so anything opaque painted here would hide it. Avalonia's white
+        // transparency fallback covers the whole top level whenever the
+        // platform reports no window transparency (always on Android); the
+        // session page and the video row have their own backgrounds. The
+        // desktop video is a child window over the page and keeps them.
+        if (OperatingSystem.IsAndroid() && TopLevel.GetTopLevel(this) is { } topLevel)
+        {
+            _topLevel = topLevel;
+            _transparencyFallback = topLevel.GetVisualDescendants().OfType<Border>()
+                .FirstOrDefault(border => border.Name == "PART_TransparencyFallback");
+            SessionPage.Background = Brushes.Transparent;
+            VideoArea.Background = Brushes.Transparent;
+        }
+        UpdateSessionTransparency();
         // The view instance can outlive a session (Android recreates it), so
         // start every session with the chrome in its default state.
         ActionStrip.IsVisible = false;
@@ -133,6 +151,8 @@ public partial class SessionView : UserControl
             model.PropertyChanged -= OnViewModelPropertyChanged;
         RemoteCursor.SizeChanged -= OnCursorSizeChanged;
         _window = null;
+        _topLevel = null;
+        _transparencyFallback = null;
         if (VideoSlot.Content is IDisposable disposable)
             disposable.Dispose();
         VideoSlot.Content = null;
@@ -150,6 +170,7 @@ public partial class SessionView : UserControl
         }
         if (e.PropertyName == nameof(MainViewModel.InSession))
         {
+            UpdateSessionTransparency();
             // A failed or timed-out connection ends the session without
             // deactivating the window, and CloseSessionAsync turns the native
             // hook off directly. Keep the cached state in step so the next
@@ -201,6 +222,29 @@ public partial class SessionView : UserControl
 
         RemoteCursor.Update(vm.CursorX, vm.CursorY, vm.CursorVisible, vm.CursorShape,
             vm.VideoWidth, vm.VideoHeight);
+    }
+
+    // The top level paints two full-page layers behind the content: its own
+    // themed background and the white transparency fallback. While a session
+    // runs the picture sits behind Avalonia's surface, so both have to be clear
+    // (the chrome rows still paint their own brushes). Leaving the session
+    // clears the local values so the theme takes over again.
+    private void UpdateSessionTransparency()
+    {
+        if (_topLevel is null)
+            return;
+        if (Vm?.InSession == true)
+        {
+            _topLevel.Background = Brushes.Transparent;
+            _topLevel.TransparencyBackgroundFallback = Brushes.Transparent;
+        }
+        else
+        {
+            _topLevel.ClearValue(BackgroundProperty);
+            _topLevel.ClearValue(TopLevel.TransparencyBackgroundFallbackProperty);
+        }
+        if (_transparencyFallback is not null)
+            _transparencyFallback.Background = _topLevel.TransparencyBackgroundFallback;
     }
 
     private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)

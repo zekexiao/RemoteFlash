@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace RemoteFlash.Native;
@@ -6,30 +5,11 @@ namespace RemoteFlash.Native;
 // One P/Invoke surface for both native implementations:
 //   Windows -> remoteflash_ffi.dll   (avalonia/native/win)
 //   Android -> libremoteflash_ffi.so (avalonia/native/android/rf_ffi.cpp)
-// The resolver tries the platform names in order so the shared assembly does
-// not need a per-platform compile.
+// Each runtime expands the bare name the way its platform expects, so no
+// DllImport resolver is needed.
 internal static class NativeMethods
 {
-    private const string Library = "remoteflash";
-
-    static NativeMethods()
-    {
-        NativeLibrary.SetDllImportResolver(typeof(NativeMethods).Assembly, Resolve);
-    }
-
-    private static IntPtr Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
-    {
-        if (name != Library)
-            return IntPtr.Zero;
-        foreach (var candidate in new[] { "remoteflash_ffi", "libremoteflash_ffi.so" })
-        {
-            if (NativeLibrary.TryLoad(candidate, assembly, searchPath, out var handle))
-                return handle;
-            if (NativeLibrary.TryLoad(candidate, out handle))
-                return handle;
-        }
-        return IntPtr.Zero;
-    }
+    private const string Library = "remoteflash_ffi";
 
     [DllImport(Library)]
     internal static extern IntPtr rf_create();

@@ -8,8 +8,9 @@ using RemoteFlash.Native;
 namespace RemoteFlash.Android;
 
 // Hosts the MediaCodec output surface. Avalonia's Android backend adds this
-// SurfaceView as a sibling of its own rendering surface, so the video is
-// composited behind the shared Avalonia UI chrome.
+// SurfaceView as a sibling of its own rendering surface; MainActivity puts that
+// surface on the media-overlay layer so the picture stays behind the shared
+// Avalonia UI chrome instead of covering it.
 public sealed class AndroidVideoHost : NativeControlHost, IDisposable
 {
     private readonly SessionController _session;

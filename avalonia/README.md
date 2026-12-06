@@ -44,6 +44,7 @@ base64 -w0 remoteflash.keystore > remoteflash.keystore.b64
 ## 限制与注意事项
 
 - Avalonia 不能把控件画在外来的子 HWND 上：统计信息放在视频区域外；Windows 远端光标用独立的 click-through owner 窗口绘制，Android 画在 Avalonia 叠加层。
+- Android 的视频 `SurfaceView` 和 Avalonia 自己的渲染 `SurfaceView` 是同一个窗口里的两个 surface，同层时顺序未定义（实际上后加的在上）。`MainActivity` 在窗口 attach 前把 Avalonia 层提到 media overlay 层，会话页和顶层背景在会话期间必须保持透明，否则会盖住画面。
 - 桌面 head 在 `NativeControlHost` 中创建 `HTTRANSPARENT` 子窗口，鼠标/键盘仍由 Avalonia 接收。
 - 键盘钩子只在视频有焦点且窗口激活时安装，失焦、最小化或断开时必须释放。
 - 输入用 HID usage：Avalonia 的 `PhysicalKey` 直接映射，不依赖 Windows 扫描码和键盘布局。

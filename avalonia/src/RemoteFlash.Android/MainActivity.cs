@@ -32,6 +32,7 @@ public class MainActivity : AvaloniaMainActivity
         PlatformFeatures.ShowSoftKeyboard = ShowSoftKeyboard;
         PlatformFeatures.HideSoftKeyboard = HideSoftKeyboard;
         base.OnCreate(savedInstanceState);
+        PromoteAvaloniaSurface();
         // Keep the session viewport above the soft keyboard instead of letting
         // the IME cover the bottom toolbar.
         Window?.SetSoftInputMode(SoftInput.AdjustResize);
@@ -56,6 +57,38 @@ public class MainActivity : AvaloniaMainActivity
     {
         UnregisterNetworkMonitor();
         base.OnDestroy();
+    }
+
+    // Avalonia composites its whole UI into a SurfaceView of its own, and the
+    // video host adds a second SurfaceView next to it. SurfaceView only defines
+    // an order between different composition layers: two regular surface views
+    // have an undefined relative order (in practice the later one wins), so the
+    // picture ended up above every Avalonia overlay - toolbars, in-app sheets,
+    // the on-screen keyboard and the remote cursor. Moving Avalonia's surface to
+    // the media-overlay layer puts it back on top of the picture. Android only
+    // honours the call while the window is still detached (the activity has not
+    // been resumed yet), which is why this runs from OnCreate.
+    private void PromoteAvaloniaSurface() =>
+        FindFirstSurfaceView(Window?.DecorView)?.SetZOrderMediaOverlay(true);
+
+    // The AvaloniaView renders through the first SurfaceView in the window;
+    // the video host is only created once a session connects, so it cannot be
+    // the one found here.
+    private static SurfaceView? FindFirstSurfaceView(View? view)
+    {
+        switch (view)
+        {
+            case SurfaceView surface:
+                return surface;
+            case ViewGroup group:
+                for (var i = 0; i < group.ChildCount; i++)
+                {
+                    if (FindFirstSurfaceView(group.GetChildAt(i)) is { } found)
+                        return found;
+                }
+                break;
+        }
+        return null;
     }
 
     // Prefer codecs that have a hardware implementation, and tell the host

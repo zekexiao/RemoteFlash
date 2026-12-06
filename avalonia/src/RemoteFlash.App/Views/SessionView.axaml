@@ -10,7 +10,8 @@
        The whole page runs in a dark ThemeVariantScope and always uses the
        session brushes, so the picture stays the brightest thing on screen. -->
   <ThemeVariantScope RequestedThemeVariant="Dark">
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto" Background="{DynamicResource SessionBackgroundBrush}">
+    <Grid Name="SessionPage" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto"
+          Background="{DynamicResource SessionBackgroundBrush}">
 
       <Border Grid.Row="0" Name="ChromeBar" Background="{DynamicResource SessionBarBrush}"
               BorderBrush="{DynamicResource SessionHairlineBrush}" BorderThickness="0,0,0,1" Padding="14,8">
@@ -72,7 +73,9 @@
 
       <!-- The native video surface fills the picture rect; the rest is the
            letterbox the input mapper assumes. The cursor overlay is drawn by
-           Avalonia above the native surface and never receives pointer events. -->
+           Avalonia above the native surface and never receives pointer events.
+           On Android the picture is composited behind this page, so the page
+           and this row go transparent there (see SessionView.axaml.cs). -->
       <Border Grid.Row="4" Name="VideoArea" Background="Black" ClipToBounds="True" Focusable="True"
               PointerMoved="VideoArea_PointerMoved"
               PointerPressed="VideoArea_PointerPressed"
