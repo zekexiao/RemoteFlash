@@ -47,7 +47,7 @@ remoteflash 是远程桌面项目：Windows 主机 C++20，Windows/Android 控�
 
 ## 构建和验证
 
-Windows 首次配置和部署见 [README.md](README.md)。[dobuild.ps1](dobuild.ps1) 配置/构建 `win-release`、运行 CTest 并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写 `build_log.txt`；输出被占用时先关闭当前用户的 `remoteflash*` 进程（不提权），已安装的服务默认不动，服务二进制被锁时直接失败并提示先手动停服务，加 `-Elevate` 才经 UAC 停止服务。master 由 CMake 调用 `dotnet publish` 输出到 `bin/master`，避免与自包含 Avalonia 运行时的 hostfxr 混放；只构建 forwarder 可设 `-DREMOTEFLASH_BUILD_MASTER=OFF`。C++ 风格用 `python tools/format.py`（`--check` 只检查），CI 要求 clang-format 21。
+Windows 首次配置和部署见 [README.md](README.md)。[build.ps1](build.ps1) 配置/构建 `win-release`、运行 CTest 并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写 `build_log.txt`；输出被占用时先关闭当前用户的 `remoteflash*` 进程（不提权），已安装的服务默认不动，服务二进制被锁时直接失败并提示先手动停服务，加 `-Elevate` 才经 UAC 停止服务。master 由 CMake 调用 `dotnet publish` 输出到 `bin/master`，避免与自包含 Avalonia 运行时的 hostfxr 混放；只构建 forwarder 可设 `-DREMOTEFLASH_BUILD_MASTER=OFF`。C++ 风格用 `python tools/format.py`（`--check` 只检查），CI 要求 clang-format 21。
 
 | 改动范围 | 对应检查 |
 |---|---|

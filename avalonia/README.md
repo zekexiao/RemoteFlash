@@ -8,7 +8,7 @@ Windows 和 Android 控制端共用一套 Avalonia 12 + .NET 11 UI，通过 `rf_
 - Android 先 `dotnet workload install android`，再用 `avalonia/native/android` 生成 `libremoteflash_ffi.so` 放进 `src/RemoteFlash.Android/lib/arm64-v8a/`；x86_64 模拟器包放 `lib/x86_64/` 并用 `-p:RuntimeIdentifier=android-x64` 覆盖。
 - 不要把 `RuntimeIdentifiers` 作为 `-p:` 全局属性传给 `publish`：它会传播到 `net11.0` 的 `RemoteFlash.App`/`RemoteFlash.Native` 项目并触发 `MSB3030`。
 - 最低支持 Android 9.0（API 28）：vcpkg 的 `arm64-android` triplet 按 API 28 构建 libsodium/libuv，原生库必须用同一 `ANDROID_PLATFORM` 链接，否则报 undefined symbol。
-- 仓库根目录的 [dobuild.ps1](../dobuild.ps1) 在 CTest 之后发布桌面端，只改 C++ 时加 `-SkipAvalonia`。
+- 仓库根目录的 [build.ps1](../build.ps1) 在 CTest 之后发布桌面端，只改 C++ 时加 `-SkipAvalonia`。
 
 ## Android 发布签名
 

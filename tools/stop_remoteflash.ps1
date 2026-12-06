@@ -8,7 +8,7 @@ never needs elevation. The installed service runs as LocalSystem and keeps its o
 binary open, so only an administrator can stop it; -IncludeService re-launches this
 script through UAC when that is actually necessary.
 
-dobuild.ps1 calls this first without -IncludeService after a build fails on a locked
+build.ps1 calls this first without -IncludeService after a build fails on a locked
 output, and only escalates with -IncludeService when the service binary is the one
 still locked. A build that does not relink anything therefore never prompts for UAC.
 #>
@@ -58,11 +58,11 @@ if ($IncludeService -and -not (Test-Administrator) -and
             '-NoProfile', '-ExecutionPolicy', 'Bypass',
             '-File', ('"{0}"' -f $PSCommandPath), '-IncludeService')
     } catch {
-        Write-Host 'Failed to elevate. Run dobuild.ps1 as administrator to stop the remoteflash service.'
+        Write-Host 'Failed to elevate. Run build.ps1 as administrator to stop the remoteflash service.'
         exit 1
     }
     if ($child.ExitCode -ne 0) {
-        Write-Host 'Failed to stop the remoteflash service. Run dobuild.ps1 as administrator.'
+        Write-Host 'Failed to stop the remoteflash service. Run build.ps1 as administrator.'
     }
     exit $child.ExitCode
 }
@@ -103,12 +103,12 @@ if ($leftover.Count -gt 0) {
     $names = ($leftover | ForEach-Object { $_.ProcessName }) -join ', '
     if (-not $IncludeService -and (Get-SystemProcesses).Count -eq $leftover.Count) {
         # Only the service-owned host is left. It exits once the last control
-        # center disconnects; dobuild.ps1 retries with -IncludeService if its
+        # center disconnects; build.ps1 retries with -IncludeService if its
         # binary is still locked.
         Write-Host ('Still running (owned by the service): {0}' -f $names)
         exit 0
     }
-    Write-Host ('Still running: {0}. Run dobuild.ps1 as administrator.' -f $names)
+    Write-Host ('Still running: {0}. Run build.ps1 as administrator.' -f $names)
     exit 1
 }
 
