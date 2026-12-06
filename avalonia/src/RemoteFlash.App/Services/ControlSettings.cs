@@ -54,6 +54,9 @@ public sealed class ControlSettings
     public int DefaultQuality { get; set; } = 1;
     public bool RememberPasswords { get; set; } = true;
 
+    // 0 follows the system appearance, 1 pins light, 2 pins dark.
+    public int Appearance { get; set; }
+
     // Optional account control plane. The token and cached session ticket are
     // stored as keystore blobs, never as plaintext.
     public bool AccountEnabled { get; set; }

@@ -1,373 +1,521 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <Styles.Resources>
-    <Color x:Key="AppBackgroundColor">#F3F5F9</Color>
-    <Color x:Key="SurfaceColor">#FFFFFF</Color>
-    <Color x:Key="SurfaceRaisedColor">#F5F7FA</Color>
-    <Color x:Key="SidebarColor">#FFFFFF</Color>
-    <Color x:Key="AccentColor">#2E7CF6</Color>
-    <Color x:Key="AccentHoverColor">#4B90FA</Color>
-    <Color x:Key="AccentPressedColor">#2468D6</Color>
-    <Color x:Key="AccentDisabledColor">#A9C6F5</Color>
-    <Color x:Key="MutedTextColor">#8A9099</Color>
-    <Color x:Key="NavTextColor">#4E5969</Color>
-    <Color x:Key="NavSelectedColor">#EAF2FF</Color>
-    <Color x:Key="TextColor">#1F2329</Color>
-    <Color x:Key="DangerColor">#E5484D</Color>
-    <Color x:Key="ControlBorderColor">#D7DCE5</Color>
-    <Color x:Key="ControlBorderHoverColor">#B6C0CF</Color>
-    <Color x:Key="ControlHoverColor">#F1F4F8</Color>
-    <Color x:Key="ControlPressedColor">#EAF0F7</Color>
-    <Color x:Key="ControlDisabledColor">#F5F7FA</Color>
-    <Color x:Key="ControlDisabledBorderColor">#E6E8EB</Color>
-    <Color x:Key="ControlDisabledTextColor">#A9B0BA</Color>
-    <SolidColorBrush x:Key="AppBackgroundBrush" Color="{StaticResource AppBackgroundColor}" />
-    <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}" />
-    <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="{StaticResource SurfaceRaisedColor}" />
-    <SolidColorBrush x:Key="SidebarBrush" Color="{StaticResource SidebarColor}" />
-    <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource AccentColor}" />
-    <SolidColorBrush x:Key="AccentHoverBrush" Color="{StaticResource AccentHoverColor}" />
-    <SolidColorBrush x:Key="AccentPressedBrush" Color="{StaticResource AccentPressedColor}" />
-    <SolidColorBrush x:Key="AccentDisabledBrush" Color="{StaticResource AccentDisabledColor}" />
-    <SolidColorBrush x:Key="MutedTextBrush" Color="{StaticResource MutedTextColor}" />
-    <SolidColorBrush x:Key="NavTextBrush" Color="{StaticResource NavTextColor}" />
-    <SolidColorBrush x:Key="NavSelectedBrush" Color="{StaticResource NavSelectedColor}" />
-    <SolidColorBrush x:Key="TextBrush" Color="{StaticResource TextColor}" />
-    <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource DangerColor}" />
-    <SolidColorBrush x:Key="HairlineBrush" Color="#E6E8EB" />
-    <SolidColorBrush x:Key="ControlBorderBrush" Color="{StaticResource ControlBorderColor}" />
-    <SolidColorBrush x:Key="ControlBorderHoverBrush" Color="{StaticResource ControlBorderHoverColor}" />
-    <SolidColorBrush x:Key="ControlHoverBrush" Color="{StaticResource ControlHoverColor}" />
-    <SolidColorBrush x:Key="ControlPressedBrush" Color="{StaticResource ControlPressedColor}" />
-    <SolidColorBrush x:Key="ControlDisabledBrush" Color="{StaticResource ControlDisabledColor}" />
-    <SolidColorBrush x:Key="ControlDisabledBorderBrush" Color="{StaticResource ControlDisabledBorderColor}" />
-    <SolidColorBrush x:Key="ControlDisabledTextBrush" Color="{StaticResource ControlDisabledTextColor}" />
+  <!-- Component styles only. Colours come from the semantic brushes in App.axaml
+       (DynamicResource, so they follow the theme variant) and the built-in
+       controls keep Fluent's own templates: text boxes, combo boxes, check boxes
+       and switches are shaped by the setters and Fluent resource overrides, not
+       by hand-written templates. The window keeps the platform's own title bar;
+       nothing here restyles window chrome. -->
 
-    <!-- Keep Fluent's accent, check boxes, focus rings and selections on the
-         same blue as the rest of the app. -->
-    <Color x:Key="SystemAccentColor">#2E7CF6</Color>
-    <Color x:Key="SystemAccentColorLight1">#4B90FA</Color>
-    <Color x:Key="SystemAccentColorLight2">#6AA3FB</Color>
-    <Color x:Key="SystemAccentColorLight3">#8FB8FC</Color>
-    <Color x:Key="SystemAccentColorDark1">#2468D6</Color>
-    <Color x:Key="SystemAccentColorDark2">#1C55B8</Color>
-    <Color x:Key="SystemAccentColorDark3">#164596</Color>
-    <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
-    <CornerRadius x:Key="OverlayCornerRadius">8</CornerRadius>
-
-    <!-- Fluent button theme resources. Overriding these keeps template-internal
-         buttons (text box clear/reveal, scroll bars, spinners) on their own
-         compact themes. -->
-    <Thickness x:Key="ButtonPadding">14,8</Thickness>
-    <SolidColorBrush x:Key="ButtonBackground" Color="{StaticResource SurfaceColor}" />
-    <SolidColorBrush x:Key="ButtonForeground" Color="{StaticResource TextColor}" />
-    <SolidColorBrush x:Key="ButtonBorderBrush" Color="{StaticResource ControlBorderColor}" />
-    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="{StaticResource ControlHoverColor}" />
-    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="{StaticResource ControlBorderHoverColor}" />
-    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="{StaticResource TextColor}" />
-    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="{StaticResource ControlPressedColor}" />
-    <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="{StaticResource ControlBorderHoverColor}" />
-    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="{StaticResource TextColor}" />
-    <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="{StaticResource ControlDisabledColor}" />
-    <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="{StaticResource ControlDisabledBorderColor}" />
-    <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="{StaticResource ControlDisabledTextColor}" />
-
-    <!-- Spin box arrows share the input hover/pressed fills. -->
-    <SolidColorBrush x:Key="RepeatButtonBackgroundPointerOver" Color="{StaticResource ControlHoverColor}" />
-    <SolidColorBrush x:Key="RepeatButtonBackgroundPressed" Color="{StaticResource ControlPressedColor}" />
-
-    <!-- Shared input metrics for TextBox, NumericUpDown and other
-         TextControl-based controls. -->
-    <x:Double x:Key="TextControlThemeMinHeight">36</x:Double>
-    <Thickness x:Key="TextControlThemePadding">10,7</Thickness>
-    <x:Double x:Key="ComboBoxMinHeight">36</x:Double>
-    <Thickness x:Key="ComboBoxPadding">12,7,0,7</Thickness>
-    <Thickness x:Key="ComboBoxDropdownBorderPadding">4</Thickness>
-    <Thickness x:Key="ComboBoxDropdownBorderThickness">1</Thickness>
-    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="{StaticResource SurfaceColor}" />
-    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="{StaticResource ControlBorderColor}" />
-  </Styles.Resources>
-
-  <Style Selector="TextBlock">
-    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-  </Style>
-
-  <Style Selector="TextBlock.muted">
-    <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
-    <Setter Property="FontSize" Value="12" />
-  </Style>
-
+  <!-- Text. Sizes are one scale: 22 title, 15 sheet title, 13 body, 12 secondary,
+       11 label. -->
   <Style Selector="TextBlock.title">
-    <Setter Property="FontSize" Value="24" />
+    <Setter Property="FontSize" Value="22" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="TextBlock.sheetTitle">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="TextBlock.subtitle">
+    <Setter Property="FontSize" Value="13" />
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
   <Style Selector="TextBlock.section">
-    <Setter Property="FontSize" Value="13" />
-    <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.muted">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.secondary">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.grp">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}" />
+    <Setter Property="Margin" Value="2,0,2,8" />
   </Style>
 
   <Style Selector="TextBlock.error">
-    <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
 
-  <Style Selector="Border.card">
-    <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource HairlineBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="14" />
-    <Setter Property="Padding" Value="20" />
-    <Setter Property="BoxShadow" Value="0 2 10 0 #0F1F2329" />
+  <Style Selector="TextBlock.mono">
+    <Setter Property="FontFamily" Value="Consolas, Menlo, monospace" />
   </Style>
 
-  <!-- Buttons: the surface, border and state colours come from the Fluent
-       resource overrides above, so text box clear buttons, scroll bars and
-       spin box arrows keep their own compact templates. -->
+  <Style Selector="TextBlock.code">
+    <Setter Property="FontFamily" Value="Consolas, Menlo, monospace" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <!-- Icons: 24 grid, 1.7 stroke, round caps. The stroke colour follows the
+       container, so a tile or a nav item can recolour its icon. -->
+  <Style Selector="Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="StrokeThickness" Value="1.7" />
+    <Setter Property="StrokeLineCap" Value="Round" />
+    <Setter Property="Fill" Value="Transparent" />
+  </Style>
+
+  <!-- Base controls. -->
   <Style Selector="Button">
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="Padding" Value="14,0" />
     <Setter Property="FontSize" Value="13" />
-    <Setter Property="FontWeight" Value="Medium" />
-  </Style>
-
-  <Style Selector="Button.primary">
-    <Setter Property="Background" Value="{StaticResource AccentBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-    <Setter Property="Foreground" Value="White" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Padding" Value="18,8" />
-  </Style>
-
-  <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource AccentHoverBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" />
-    <Setter Property="Foreground" Value="White" />
-  </Style>
-
-  <Style Selector="Button.primary:pressed /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource AccentPressedBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentPressedBrush}" />
-    <Setter Property="Foreground" Value="White" />
-  </Style>
-
-  <Style Selector="Button.primary:disabled /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource AccentDisabledBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentDisabledBrush}" />
-    <Setter Property="Foreground" Value="White" />
-  </Style>
-
-  <!-- Sidebar navigation: full-width flat buttons that mirror the
-       SelectedTabIndex state through Classes.active. -->
-  <Style Selector="Button.nav">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Padding" Value="12,10" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-    <Setter Property="HorizontalContentAlignment" Value="Left" />
-    <Setter Property="FontSize" Value="14" />
-  </Style>
-
-  <Style Selector="Button.nav TextBlock">
-    <Setter Property="Foreground" Value="{StaticResource NavTextBrush}" />
-    <Setter Property="FontSize" Value="14" />
-  </Style>
-
-  <Style Selector="Button.nav Path">
-    <Setter Property="Fill" Value="{StaticResource NavTextBrush}" />
-  </Style>
-
-  <Style Selector="Button.nav:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource ControlHoverBrush}" />
-  </Style>
-
-  <Style Selector="Button.nav.active /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-  </Style>
-
-  <Style Selector="Button.nav.active:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-  </Style>
-
-  <Style Selector="Button.nav.active TextBlock">
-    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-  </Style>
-
-  <Style Selector="Button.nav.active Path">
-    <Setter Property="Fill" Value="{StaticResource AccentBrush}" />
-  </Style>
-
-  <!-- Android icon rail: labels are hidden, so center the icon. -->
-  <Style Selector="StackPanel.android Button.nav">
+    <Setter Property="CornerRadius" Value="7" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="Padding" Value="0" />
-  </Style>
-
-  <!-- Inputs: one 36px height, 8px radius, white surface and hairline border
-       across text boxes, combo boxes and spin boxes. Focus switches the border
-       to the accent colour. -->
-  <Style Selector="TextBox">
-    <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource ControlBorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-    <Setter Property="PlaceholderForeground" Value="{StaticResource MutedTextBrush}" />
-    <Setter Property="MinHeight" Value="36" />
-    <Setter Property="Padding" Value="10,7" />
-    <Setter Property="FontSize" Value="13" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
   </Style>
 
-  <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
-    <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource ControlBorderHoverBrush}" />
-  </Style>
-
-  <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
-    <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+  <Style Selector="TextBox">
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="Padding" Value="12,6" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Background" Value="{DynamicResource ControlFillBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="1" />
   </Style>
 
-  <Style Selector="TextBox:disabled /template/ Border#PART_BorderElement">
-    <Setter Property="Background" Value="{StaticResource ControlDisabledBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource ControlDisabledBorderBrush}" />
+  <Style Selector="TextBox:pointerover">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
   </Style>
 
-  <Style Selector="TextBox:disabled">
-    <Setter Property="Foreground" Value="{StaticResource ControlDisabledTextBrush}" />
+  <Style Selector="TextBox:focus">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
   </Style>
 
   <Style Selector="ComboBox">
-    <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource ControlBorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-    <Setter Property="PlaceholderForeground" Value="{StaticResource MutedTextBrush}" />
-    <Setter Property="MinHeight" Value="36" />
-    <Setter Property="Padding" Value="12,7,0,7" />
-    <Setter Property="FontSize" Value="13" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-  </Style>
-
-  <Style Selector="ComboBox /template/ PathIcon#DropDownGlyph">
-    <Setter Property="Foreground" Value="{StaticResource NavTextBrush}" />
-  </Style>
-
-  <Style Selector="ComboBox:pointerover /template/ Border#Background">
-    <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource ControlBorderHoverBrush}" />
-  </Style>
-
-  <Style Selector="ComboBox:pressed /template/ Border#Background">
-    <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource ControlBorderHoverBrush}" />
-  </Style>
-
-  <Style Selector="ComboBox:focus-visible /template/ Border#HighlightBackground">
-    <Setter Property="IsVisible" Value="True" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-  </Style>
-
-  <Style Selector="ComboBox:disabled /template/ Border#Background">
-    <Setter Property="Background" Value="{StaticResource ControlDisabledBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource ControlDisabledBorderBrush}" />
-  </Style>
-
-  <Style Selector="ComboBox:disabled /template/ PathIcon#DropDownGlyph">
-    <Setter Property="Foreground" Value="{StaticResource ControlDisabledTextBrush}" />
-  </Style>
-
-  <Style Selector="ComboBox:disabled">
-    <Setter Property="Foreground" Value="{StaticResource ControlDisabledTextBrush}" />
-  </Style>
-
-  <Style Selector="ComboBoxItem">
-    <Setter Property="Padding" Value="10,7" />
-    <Setter Property="CornerRadius" Value="6" />
     <Setter Property="MinHeight" Value="32" />
+    <Setter Property="Padding" Value="12,6,0,6" />
     <Setter Property="FontSize" Value="13" />
-    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-  </Style>
-
-  <Style Selector="ComboBoxItem:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource ControlHoverBrush}" />
-    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-  </Style>
-
-  <Style Selector="ComboBoxItem:pressed /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource ControlPressedBrush}" />
-    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-  </Style>
-
-  <Style Selector="ComboBoxItem:selected /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-  </Style>
-
-  <Style Selector="ComboBoxItem:selected:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="#E1ECFF" />
-    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-  </Style>
-
-  <Style Selector="ComboBoxItem:disabled /template/ ContentPresenter">
-    <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
-  </Style>
-
-  <Style Selector="NumericUpDown">
-    <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource ControlBorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-    <Setter Property="PlaceholderForeground" Value="{StaticResource MutedTextBrush}" />
-    <Setter Property="MinHeight" Value="36" />
-    <Setter Property="Padding" Value="10,7" />
-    <Setter Property="FontSize" Value="13" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <!-- Switches carry no On/Off labels: the row already says what they toggle. -->
+  <Style Selector="ToggleSwitch">
+    <Setter Property="OnContent" Value="" />
+    <Setter Property="OffContent" Value="" />
+  </Style>
+
+  <!-- Surfaces. A card is the page structure; insets sit inside it; list rows are
+       separated by a hairline on top, so the first one is hidden by the card clip. -->
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="BoxShadow" Value="{DynamicResource CardShadow}" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+
+  <Style Selector="Border.inset">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="Padding" Value="12,14" />
+  </Style>
+
+  <!-- Cards hold either rows (which bring their own padding) or stacked content,
+       which gets the card padding from this modifier. -->
+  <Style Selector="Border.pad">
+    <Setter Property="Padding" Value="16,18" />
+  </Style>
+
+  <Style Selector="Border.listrow">
+    <Setter Property="Padding" Value="12,18" />
+    <Setter Property="MinHeight" Value="56" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+  </Style>
+
+  <Style Selector="Border.sheet">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="Padding" Value="20" />
+    <Setter Property="BoxShadow" Value="{DynamicResource SheetShadow}" />
+  </Style>
+
+  <Style Selector="Border.pill">
+    <Setter Property="Background" Value="{DynamicResource ControlFillBrush}" />
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="MinHeight" Value="20" />
+  </Style>
+
+  <Style Selector="Border.pillAccent">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+  </Style>
+
+  <Style Selector="Border.pillSuccess">
+    <Setter Property="Background" Value="{DynamicResource SuccessSoftBrush}" />
+  </Style>
+
+  <Style Selector="Border.tile">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Width" Value="38" />
+    <Setter Property="Height" Value="38" />
+  </Style>
+
+  <Style Selector="Border.tileSuccess">
+    <Setter Property="Background" Value="{DynamicResource SuccessSoftBrush}" />
+  </Style>
+
+  <Style Selector="Border.tileSuccess Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource SuccessBrush}" />
+  </Style>
+
+  <Style Selector="Border.orb">
+    <Setter Property="Background" Value="{DynamicResource ControlFillBrush}" />
+    <Setter Property="CornerRadius" Value="30" />
+    <Setter Property="Width" Value="60" />
+    <Setter Property="Height" Value="60" />
+  </Style>
+
+  <Style Selector="Border.orb Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource MutedTextBrush}" />
+  </Style>
+
+  <!-- Segmented control: one track, the selected segment is a raised pill. -->
+  <Style Selector="Border.segmentGroup">
+    <Setter Property="Background" Value="{DynamicResource ControlFillBrush}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="2" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+
+  <Style Selector="Button.segment">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+  </Style>
+
+  <Style Selector="Button.segment TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+
+  <Style Selector="Button.segment:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+  </Style>
+
+  <Style Selector="Button.segment.active /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <Style Selector="Button.segment.active TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- Button variants on top of Fluent's template. -->
+  <Style Selector="Button.primary">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Button.primary TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+  </Style>
+
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}" />
+  </Style>
+
+  <Style Selector="Button.primary:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentPressedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentPressedBrush}" />
+  </Style>
+
+  <Style Selector="Button.primary:disabled /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentDisabledBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentDisabledBrush}" />
+  </Style>
+
+  <Style Selector="Button.ghost">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+
+  <Style Selector="Button.ghost TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+
+  <Style Selector="Button.ghost:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentSoftBrush}" />
+  </Style>
+
+  <Style Selector="Button.ghost:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlPressedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ControlPressedBrush}" />
+  </Style>
+
+  <Style Selector="Button.ghost:disabled /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource DisabledTextBrush}" />
+  </Style>
+
+  <!-- Destructive actions never look like the default action. -->
+  <Style Selector="Button.danger">
+    <Setter Property="Background" Value="{DynamicResource DangerSoftBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Button.danger TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+  </Style>
+
+  <Style Selector="Button.danger:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource DangerSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+  </Style>
+
+  <Style Selector="Button.danger:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlPressedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+  </Style>
+
+  <Style Selector="Button.danger:disabled /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlFillBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource DisabledTextBrush}" />
+  </Style>
+
+  <Style Selector="Button.sm">
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+
+  <!-- Sidebar navigation: full-width flat rows; the selected page is a soft
+       accent pill with accent text, never a solid block. -->
+  <Style Selector="Button.nav">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="MinHeight" Value="34" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="Margin" Value="0,1" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource NavTextBrush}" />
   </Style>
 
-  <Style Selector="NumericUpDown:pointerover /template/ ButtonSpinner#PART_Spinner">
-    <Setter Property="BorderBrush" Value="{StaticResource ControlBorderHoverBrush}" />
+  <Style Selector="Button.nav TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource NavTextBrush}" />
+    <Setter Property="FontSize" Value="13" />
   </Style>
 
-  <Style Selector="NumericUpDown:focus-within /template/ ButtonSpinner#PART_Spinner">
-    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+  <Style Selector="Button.nav Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource SecondaryTextBrush}" />
   </Style>
 
-  <Style Selector="NumericUpDown:disabled /template/ ButtonSpinner#PART_Spinner">
-    <Setter Property="Background" Value="{StaticResource ControlDisabledBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource ControlDisabledBorderBrush}" />
+  <Style Selector="Button.nav:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
   </Style>
 
-  <Style Selector="NumericUpDown:disabled">
-    <Setter Property="Foreground" Value="{StaticResource ControlDisabledTextBrush}" />
+  <Style Selector="Button.nav.active /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource NavSelectedBrush}" />
   </Style>
 
-  <!-- The inner editor of these composite controls draws no chrome of its own;
-       the outer TextBox frame already provides it. -->
-  <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox">
+  <Style Selector="Button.nav.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource NavSelectedBrush}" />
+  </Style>
+
+  <Style Selector="Button.nav.active TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource NavSelectedTextBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Button.nav.active Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource NavSelectedTextBrush}" />
+  </Style>
+
+  <!-- Phone navigation: a bottom bar of icon-over-label buttons. -->
+  <Style Selector="Button.tab">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="8" />
     <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="8,6" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource NavTextBrush}" />
   </Style>
 
-  <Style Selector="ComboBox /template/ TextBox#PART_EditableTextBox">
+  <Style Selector="Button.tab TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource NavTextBrush}" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+
+  <Style Selector="Button.tab Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource SecondaryTextBrush}" />
+  </Style>
+
+  <Style Selector="Button.tab.active /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+  </Style>
+
+  <Style Selector="Button.tab.active TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+
+  <Style Selector="Button.tab.active Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource AccentBrush}" />
+  </Style>
+
+  <!-- Collapsible rows (share links, fingerprint, log): a full-width row with a
+       chevron that turns when the row is open. The selector names ToggleButton
+       on purpose: Avalonia type selectors match the control's StyleKey only, so
+       "Button.fold" would never reach a ToggleButton and the row would keep
+       Fluent's grey, left-aligned default. The theme also paints the presenter
+       itself per state, so every state is restated here. -->
+  <Style Selector="ToggleButton.fold">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="MinHeight" Value="44" />
+    <Setter Property="Padding" Value="18,0" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
-  <Style Selector="TabItem">
-    <Setter Property="FontSize" Value="14" />
-    <Setter Property="Padding" Value="14,8" />
-    <Setter Property="MinHeight" Value="0" />
+  <Style Selector="ToggleButton.fold TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+
+  <Style Selector="ToggleButton.fold /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+  </Style>
+
+  <Style Selector="ToggleButton.fold:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+  </Style>
+
+  <Style Selector="ToggleButton.fold:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+  </Style>
+
+  <Style Selector="ToggleButton.fold:checked /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <Style Selector="ToggleButton.fold:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+  </Style>
+
+  <Style Selector="ToggleButton.fold:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+  </Style>
+
+  <Style Selector="ToggleButton.fold Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource MutedTextBrush}" />
+    <Setter Property="RenderTransform">
+      <RotateTransform Angle="0" />
+    </Setter>
+  </Style>
+
+  <Style Selector="ToggleButton.fold:checked Path.icon">
+    <Setter Property="RenderTransform">
+      <RotateTransform Angle="90" />
+    </Setter>
+  </Style>
+
+  <!-- Session chrome: quiet chips that never compete with the picture. The
+       session page runs inside a dark ThemeVariantScope and always uses the
+       session brushes, whatever the app appearance is. -->
+  <Style Selector="Button.chrome">
+    <Setter Property="Background" Value="{DynamicResource SessionChipBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource SessionTextBrush}" />
+  </Style>
+
+  <Style Selector="Button.chrome TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource SessionTextBrush}" />
+  </Style>
+
+  <Style Selector="Button.chrome:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#1CFFFFFF" />
+  </Style>
+
+  <Style Selector="Button.chromeDanger">
+    <Setter Property="Background" Value="{DynamicResource SessionChipBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource SessionDangerBrush}" />
+  </Style>
+
+  <Style Selector="Button.chromeDanger TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource SessionDangerBrush}" />
+  </Style>
+
+  <Style Selector="Button.chromeDanger:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#1CFFFFFF" />
+  </Style>
+
+  <Style Selector="ComboBox.chrome">
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="10,0,0,0" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Background" Value="{DynamicResource SessionChipBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource SessionTextBrush}" />
   </Style>
 </Styles>

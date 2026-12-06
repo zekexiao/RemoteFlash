@@ -25,6 +25,22 @@ base64 -w0 remoteflash.keystore > remoteflash.keystore.b64
 
 在仓库 Settings → Secrets and variables → Actions 中配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`，以及可选的 `ANDROID_CERT_SHA256`（设置后签名校验会比对 `apksigner verify --print-certs` 输出的 `Signer #1 certificate SHA-256 digest`）。本地签名构建把密码经环境变量传入，避免出现在命令行和日志里；`pull_request` 构建不读 secret，继续用 debug 签名。配置签名后需要先卸载旧的 debug 安装包才能覆盖升级。
 
+## 界面结构
+
+- 控制中心只有三个目的地：「设备」（默认落地页，账号设备、已保存设备和最近连接合并成一个列表，按最近连接排序）、「共享本机」、「设置」（账号、连接方式、本机共享参数、客户端、关于）。桌面用左侧栏，手机用底部栏；`MainViewModel.SelectedTabIndex` 是唯一导航状态，0/1/2 对应这三页。
+- 所有提示（连接密码、快速连接、分享设备、断开确认）都是 `MainView` 里的页内弹层，不开 `Window` 对话框：Android 没有独立对话框窗口。指纹确认同样在页内。
+- 会话页的统计、进度和操作条都是围绕视频的独立行，不能覆盖视频矩形；工具栏可隐藏，全屏时自动隐藏，通过顶部手柄恢复。
+- 视频宿主（`NativeControlHost`）在握手完成且没有待确认指纹时才创建，创建后立即请求关键帧；握手期间提前创建会让原生子窗口挡住指纹确认。
+- 剪贴板按钮只在 Android 显示（桌面自动同步）；断开按钮是危险样式，不是主按钮。
+
+## 外观与主题
+
+- 语义色放在 `App.axaml` 的 `ThemeDictionaries`（浅色、深色各一套），页面和样式只用 `DynamicResource`，所以切换外观只换变量、不换样式。「设置 → 外观与显示」写入 `ControlSettings.Appearance`（0 跟随系统 / 1 浅色 / 2 深色）；`REMOTEFLASH_APPEARANCE=light|dark|system` 只覆盖运行时，不写设置。
+- 控件外观交给 Fluent 模板，组件样式在 `Styles/AppStyles.axaml` 里用选择器 + setter 和 Fluent 资源键覆盖（`ToggleSwitch*`、`Button*` 等），不手写整套控件模板。会话页在 `ThemeVariantScope` 里固定深色并使用 `Session*` 画刷，不跟应用外观。
+- 窗口标题栏、边框和缩放保持各系统原生：不设 `ExtendClientAreaToDecorationsHint`，也不自绘交通灯；只有会话期间把窗口透明级别降到 `None`。
+- 桌面侧栏用 `ExperimentalAcrylicBorder`（`BackgroundSource="Digger"`），根 Grid 不画背景，只有页面列画不透明底。
+- Avalonia 类型选择器只匹配控件的 `StyleKey`，不匹配派生类型：`Button.fold` 不会命中 `Avalonia.Controls.Primitives.ToggleButton`，要写 `ToggleButton.fold`（或 `:is(Button)`）。Fluent 的 ToggleButton 主题还会按状态直接给 `PART_ContentPresenter` 设背景并默认左对齐，样式里要按状态重述。
+
 ## 限制与注意事项
 
 - Avalonia 不能把控件画在外来的子 HWND 上：统计信息放在视频区域外；Windows 远端光标用独立的 click-through owner 窗口绘制，Android 画在 Avalonia 叠加层。

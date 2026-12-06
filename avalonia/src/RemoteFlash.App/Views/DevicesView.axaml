@@ -1,16 +1,30 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RemoteFlash.App.ViewModels"
-             xmlns:services="using:RemoteFlash.App.Services"
              x:Class="RemoteFlash.App.Views.DevicesView"
              x:DataType="vm:MainViewModel">
   <ScrollViewer>
-    <StackPanel MaxWidth="940" Margin="24" Spacing="16">
-      <TextBlock Text="设备" Classes="title" />
+    <StackPanel MaxWidth="900" Margin="30,26,30,30" Spacing="18">
 
-      <Border Classes="card">
+      <!-- What the page is for, and the two ways to add a computer. -->
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+        <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+          <TextBlock Text="设备" Classes="title" />
+          <TextBlock Text="点击连接，输入被控电脑的访问密码。" Classes="muted" />
+        </StackPanel>
+        <!-- The design keeps both actions in the header in every state, including
+             the first-run empty state, so the page reads the same throughout. -->
+        <Button Grid.Column="1" Content="快速连接" Classes="ghost" VerticalAlignment="Center"
+                Command="{Binding OpenQuickConnectCommand}" />
+        <Button Grid.Column="2" Content="添加设备" Classes="primary" VerticalAlignment="Center"
+                Click="ToggleAddPanel_Click" />
+      </Grid>
+
+      <Border Classes="card pad" IsVisible="{Binding AddPanelOpen}">
         <StackPanel Spacing="12">
-          <TextBlock Text="添加设备" FontSize="16" FontWeight="SemiBold" />
+          <TextBlock Text="添加设备" Classes="subtitle" />
+          <TextBlock Text="设备 ID 是被控电脑「共享本机」页显示的 9 位数字。跨网络连接还需要在「设置」里填好中继地址。"
+                     Classes="muted" TextWrapping="Wrap" />
           <Grid ColumnDefinitions="*,12,*">
             <StackPanel Grid.Column="0" Spacing="6">
               <TextBlock Text="设备 ID" Classes="section" />
@@ -22,38 +36,116 @@
             </StackPanel>
           </Grid>
           <StackPanel Spacing="6">
-            <TextBlock Text="分组" Classes="section" />
-            <TextBox Text="{Binding NewDeviceGroup}" PlaceholderText="可选" />
+            <TextBlock Text="分组（可选）" Classes="section" />
+            <TextBox Text="{Binding NewDeviceGroup}" PlaceholderText="例如：家里、公司" />
           </StackPanel>
-          <TextBlock Text="{Binding ShareError}" Classes="error" />
-          <Button Content="添加" Command="{Binding AddDeviceCommand}" Classes="primary"
-                  HorizontalAlignment="Left" />
+          <TextBlock Text="{Binding DeviceError}" Classes="error"
+                     IsVisible="{Binding DeviceError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="添加" Classes="primary" Command="{Binding AddDeviceCommand}" />
+            <Button Content="取消" Classes="ghost" Click="ToggleAddPanel_Click" />
+          </StackPanel>
         </StackPanel>
       </Border>
 
-      <Border Classes="card">
-        <StackPanel Spacing="8">
-          <TextBlock Text="已保存设备" FontSize="16" FontWeight="SemiBold" />
-          <ItemsControl ItemsSource="{Binding Devices}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="services:ManagedDevice">
-                <Grid ColumnDefinitions="*,Auto" Margin="0,6">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
-                               IsVisible="{Binding Name, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    <TextBlock Text="{Binding Id}" FontFamily="Consolas" />
-                    <TextBlock Text="{Binding Group}" Classes="muted" />
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding HasAnyDevices}">
+        <Grid Grid.Column="0">
+          <TextBox Text="{Binding DeviceFilter}" PlaceholderText="搜索名称、设备 ID 或分组" Padding="34,6,12,6" />
+          <Path Classes="icon" Width="15" Height="15" Stretch="Uniform" IsHitTestVisible="False"
+                HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0"
+                Stroke="{DynamicResource MutedTextBrush}"
+                Data="M11 11m-6 0a6 6 0 1 0 12 0a6 6 0 1 0-12 0 M16 16l4.5 4.5" />
+        </Grid>
+        <Button Grid.Column="1" Content="刷新账号设备" Classes="ghost" VerticalAlignment="Center"
+                Command="{Binding RefreshAccountDevicesCommand}"
+                IsVisible="{Binding AccountSignedIn}" IsEnabled="{Binding !AccountBusy}" />
+      </Grid>
+
+      <TextBlock Text="{Binding Error}" Classes="error"
+                 IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <TextBlock Text="{Binding Notice}" Classes="secondary" TextWrapping="Wrap"
+                 IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+      <!-- First run: explain where a device ID comes from instead of showing an
+           empty list. -->
+      <StackPanel Spacing="10" Margin="0,40" IsVisible="{Binding !HasAnyDevices}">
+        <Border Classes="orb" HorizontalAlignment="Center">
+          <Path Classes="icon" Width="26" Height="26" Stretch="Uniform" HorizontalAlignment="Center"
+                VerticalAlignment="Center" StrokeJoin="Round"
+                Data="M3 4h12v9H3z M9 13v3 M6 16h6 M17 8h4v10h-4z" />
+        </Border>
+        <TextBlock Text="还没有设备" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,6,0,0" />
+        <TextBlock Text="添加一台被控电脑，或者用设备 ID 直接连一次，之后它会出现在这里。"
+                   Classes="muted" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="380"
+                   HorizontalAlignment="Center" />
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,10,0,0">
+          <Button Content="添加设备" Classes="primary" Click="ToggleAddPanel_Click" />
+          <Button Content="快速连接" Command="{Binding OpenQuickConnectCommand}" />
+        </StackPanel>
+      </StackPanel>
+
+      <TextBlock Text="没有匹配的设备" Classes="secondary" HorizontalAlignment="Center" Margin="0,12"
+                 IsVisible="{Binding NoMatches}" />
+
+      <!-- One card, one row per computer. Rows carry a hairline on top; the card
+           clips the first one so it lands on the card's own border. -->
+      <Border Classes="card" IsVisible="{Binding HasDevices}">
+        <ItemsControl ItemsSource="{Binding DeviceEntries}" Margin="0,-1,0,0">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:DeviceEntry">
+              <Border Classes="listrow">
+                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="14">
+                  <Border Grid.Column="0" Classes="tile" VerticalAlignment="Center">
+                    <Path Classes="icon" Width="19" Height="19" Stretch="Uniform" HorizontalAlignment="Center"
+                          VerticalAlignment="Center" StrokeJoin="Round"
+                          Data="M3 4h12v9H3z M9 13v3 M6 16h6 M17 8h4v10h-4z" />
+                  </Border>
+
+                  <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Subtitle}" Classes="secondary" />
+                    <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+                      <Border Classes="pill pillAccent" Margin="0,0,6,0">
+                        <TextBlock Text="{Binding Source}" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
+                      </Border>
+                      <Border Classes="pill pillSuccess" Margin="0,0,6,0" IsVisible="{Binding HasSavedPassword}">
+                        <TextBlock Text="已记住密码" FontSize="11" Foreground="{DynamicResource SuccessBrush}" />
+                      </Border>
+                      <Border Classes="pill" IsVisible="{Binding ShowLastSeen}">
+                        <TextBlock Text="{Binding LastSeenText}" FontSize="11"
+                                   Foreground="{DynamicResource SecondaryTextBrush}" />
+                      </Border>
+                    </WrapPanel>
                   </StackPanel>
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
-                              VerticalAlignment="Center">
-                    <Button Content="连接" Click="ConnectDevice_Click" />
-                    <Button Content="删除" Click="DeleteDevice_Click" />
+
+                  <Button Grid.Column="2" Content="连接" Classes="primary sm" VerticalAlignment="Center"
+                          Click="Connect_Click" IsVisible="{Binding Compact}" />
+
+                  <!-- Desktop has the width to keep every action on one line. -->
+                  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                              IsVisible="{Binding !Compact}">
+                    <Button Content="分享" Classes="ghost sm" Click="Share_Click" IsVisible="{Binding CanShare}" />
+                    <Button Content="清除密码" Classes="ghost sm" Click="ForgetPassword_Click"
+                            IsVisible="{Binding HasSavedPassword}" />
+                    <Button Content="移除" Classes="ghost sm" Click="Delete_Click" IsVisible="{Binding CanDelete}" />
+                    <Button Content="连接" Classes="primary sm" Click="Connect_Click" />
+                  </StackPanel>
+
+                  <!-- Phone: the secondary actions move under the entry. -->
+                  <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal"
+                              HorizontalAlignment="Right" Spacing="6" Margin="0,8,0,0"
+                              IsVisible="{Binding Compact}">
+                    <Button Content="分享" Classes="ghost sm" Click="Share_Click" IsVisible="{Binding CanShare}" />
+                    <Button Content="清除密码" Classes="ghost sm" Click="ForgetPassword_Click"
+                            IsVisible="{Binding HasSavedPassword}" />
+                    <Button Content="移除" Classes="ghost sm" Click="Delete_Click" IsVisible="{Binding CanDelete}" />
                   </StackPanel>
                 </Grid>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
       </Border>
     </StackPanel>
   </ScrollViewer>

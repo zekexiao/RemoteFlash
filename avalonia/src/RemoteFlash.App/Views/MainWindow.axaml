@@ -4,9 +4,14 @@
         x:Class="RemoteFlash.App.Views.MainWindow"
         Title="remoteflash"
         Icon="avares://RemoteFlash.App/Assets/appicon.png"
-        Width="1120" Height="760"
+        Width="960" Height="640"
         MinWidth="720" MinHeight="520"
-        Background="{DynamicResource AppBackgroundBrush}"
+        Background="Transparent"
+        TransparencyLevelHint="AcrylicBlur, Blur, None"
         WindowStartupLocation="CenterScreen">
+  <!-- The window keeps the platform's own title bar, frame and resize grips: each
+       system keeps its own window conventions. Only the client area is restyled,
+       and its transparent root lets the sidebar's acrylic sample what is behind
+       the window. MainView turns transparency off while a session is running. -->
   <views:MainView />
 </Window>

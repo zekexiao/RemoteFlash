@@ -4,7 +4,9 @@ using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using Avalonia;
 using Avalonia.Media.Imaging;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -90,19 +92,51 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _promptFingerprint = "";
     [ObservableProperty] private int _selectedTabIndex;
 
-    // The sidebar switches content views by index; expose one bool per page so
-    // the XAML can toggle visibility without an int converter.
-    public bool IsHomeTab => SelectedTabIndex == 0;
-    public bool IsDevicesTab => SelectedTabIndex == 1;
+    // Navigation switches pages by index; one bool per page keeps the XAML free
+    // of an int converter. Devices is the landing page: connecting to a
+    // computer the user already knows is what the app is opened for.
+    public bool IsDevicesTab => SelectedTabIndex == 0;
+    public bool IsShareTab => SelectedTabIndex == 1;
     public bool IsSettingsTab => SelectedTabIndex == 2;
-    public bool IsAccountTab => SelectedTabIndex == 3;
 
     partial void OnSelectedTabIndexChanged(int value)
     {
-        OnPropertyChanged(nameof(IsHomeTab));
         OnPropertyChanged(nameof(IsDevicesTab));
+        OnPropertyChanged(nameof(IsShareTab));
         OnPropertyChanged(nameof(IsSettingsTab));
-        OnPropertyChanged(nameof(IsAccountTab));
+    }
+
+    // Appearance: follow the system, or pin one variant. The app re-skins itself
+    // from the theme dictionaries in App.axaml, so this only flips
+    // Application.RequestedThemeVariant.
+    public IReadOnlyList<string> AppearanceOptions { get; } = ["跟随系统", "浅色", "深色"];
+    [ObservableProperty] private int _selectedAppearance;
+
+    public bool IsAppearanceSystem => SelectedAppearance == 0;
+    public bool IsAppearanceLight => SelectedAppearance == 1;
+    public bool IsAppearanceDark => SelectedAppearance == 2;
+
+    partial void OnSelectedAppearanceChanged(int value)
+    {
+        var clamped = Math.Clamp(value, 0, 2);
+        Settings.Appearance = clamped;
+        Settings.Save();
+        ApplyAppearance(clamped);
+        OnPropertyChanged(nameof(IsAppearanceSystem));
+        OnPropertyChanged(nameof(IsAppearanceLight));
+        OnPropertyChanged(nameof(IsAppearanceDark));
+    }
+
+    private static void ApplyAppearance(int value)
+    {
+        if (Application.Current is not { } app)
+            return;
+        app.RequestedThemeVariant = value switch
+        {
+            1 => ThemeVariant.Light,
+            2 => ThemeVariant.Dark,
+            _ => ThemeVariant.Default,
+        };
     }
 
     // Session presentation and quality.
@@ -159,6 +193,43 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _newDeviceName = "";
     [ObservableProperty] private string _newDeviceGroup = "";
 
+    // Unified device list (account devices, saved devices and recents) with a
+    // text filter. DeviceEntries is the filtered view the page binds to.
+    [ObservableProperty] private string _deviceFilter = "";
+    [ObservableProperty] private string _deviceError = "";
+    [ObservableProperty] private bool _addPanelOpen;
+    [ObservableProperty] private bool _sessionConnected;
+    [ObservableProperty] private string _notice = "";
+    private int _deviceCount;
+
+    public ObservableCollection<DeviceEntry> DeviceEntries { get; } = [];
+
+    public bool HasDevices => DeviceEntries.Count > 0;
+    public bool HasAnyDevices => _deviceCount > 0;
+    public bool NoMatches => _deviceCount > 0 && DeviceEntries.Count == 0;
+    public string DeviceCountText => _deviceCount == 0 ? "" : _deviceCount.ToString(CultureInfo.InvariantCulture);
+
+    // In-app modal sheet. Avalonia's Android lifetime has no separate dialog
+    // windows, so every prompt (access password, quick connect, share device,
+    // confirm disconnect) is an overlay on the shared view instead of a Window.
+    [ObservableProperty] private bool _sheetVisible;
+    [ObservableProperty] private bool _sheetIsConnect;
+    [ObservableProperty] private bool _sheetIsQuick;
+    [ObservableProperty] private bool _sheetIsShare;
+    [ObservableProperty] private bool _sheetIsConfirm;
+    [ObservableProperty] private bool _sheetIsDanger;
+    [ObservableProperty] private string _sheetTitle = "";
+    [ObservableProperty] private string _sheetMessage = "";
+    [ObservableProperty] private string _sheetTarget = "";
+    [ObservableProperty] private string _sheetInput = "";
+    [ObservableProperty] private string _sheetError = "";
+    [ObservableProperty] private string _sheetPrimaryText = "确认";
+    private Func<Task>? _sheetPrimary;
+    private AccountDevice? _sheetShareDevice;
+
+    public string AppVersion { get; } =
+        typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+
     public string ShareAddress =>
         string.IsNullOrEmpty(LocalAddresses) ? "本机地址未知" : LocalAddresses;
 
@@ -183,10 +254,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     public string AccountServerDisplay =>
-        AccountServer.Length == 0 ? "未设置 Master 地址" : AccountServer;
+        AccountServer.Length == 0 ? "未设置中继地址，账号服务地址会从它推导" : $"账号服务：{AccountServer}";
 
     public string RelayDisplay => Relay.Length == 0
-        ? "尚未设置 Master 地址（在「账号」页填写）"
+        ? "尚未设置中继地址（在「设置 → 连接方式」里填写），目前只能在局域网内按 IP 直连"
         : $"经由 {Relay}";
 
     partial void OnMasterAddressChanged(string value)
@@ -254,6 +325,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Recents.Add(recent);
         LoadSettingsIntoFields();
         LocalAddresses = GetLocalAddresses();
+        Devices.CollectionChanged += (_, _) => RefreshDeviceEntries();
+        Recents.CollectionChanged += (_, _) => RefreshDeviceEntries();
+        AccountDevices.CollectionChanged += (_, _) => RefreshDeviceEntries();
+        RefreshDeviceEntries();
 
         HostStatus = Hosting.Available
             ? HostManager.ServiceInstalled
@@ -301,6 +376,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ForceRelay = Settings.ConnectForceRelay;
         RememberPasswords = Settings.RememberPasswords;
         SelectedQuality = Math.Clamp(Settings.DefaultQuality, 0, QualityOptions.Count - 1);
+        SelectedAppearance = Math.Clamp(Settings.Appearance, 0, AppearanceOptions.Count - 1);
 
         AccountEmail = Settings.AccountEmail;
         AccountPlan = Settings.AccountPlan;
@@ -527,7 +603,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         SelectedTabIndex = 0;
-        Status = "已填入分享链接，请补充访问密码";
+        OpenQuickConnect();
+        SheetMessage = "已从分享链接填入连接信息，补充访问密码即可连接。";
+        Notice = "已填入分享链接，请补充访问密码";
         return true;
     }
 
@@ -863,6 +941,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!RememberPasswords || string.IsNullOrEmpty(password))
         {
             Settings.PasswordBlobs.Remove(target);
+            RefreshDeviceEntries();
             return;
         }
         // Without a protector the password cannot be stored at all; leave any
@@ -874,6 +953,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Settings.PasswordBlobs.Remove(target);
         else
             Settings.PasswordBlobs[target] = blob;
+        RefreshDeviceEntries();
     }
 
     private bool CachedTicketValid(string deviceId) =>
@@ -1249,6 +1329,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!AccountSignedIn)
         {
             AccountStatus = "请先登录账号";
+            Notice = AccountStatus;
             return;
         }
         try
@@ -1260,28 +1341,278 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             await HandleAccountAuthFailureAsync(error);
         }
+        Notice = AccountStatus;
+    }
+
+    // ------------------------------------------------------------------
+    // Unified device list
+    // ------------------------------------------------------------------
+
+    // Account devices, saved devices and recent connections all describe "a
+    // computer I connect to". One list keeps the connect action in one place,
+    // most recently used first, and hides which storage a row came from.
+    private void RefreshDeviceEntries()
+    {
+        var lastSeen = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        foreach (var recent in Recents)
+            lastSeen[recent.Target] = recent.LastSeen;
+
+        var ordered = new List<(DateTime Seen, DeviceEntry Entry)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var account in AccountDevices)
+        {
+            if (account.DeviceId.Length == 0 || !seen.Add(account.DeviceId))
+                continue;
+            ordered.Add((lastSeen.GetValueOrDefault(account.DeviceId), new DeviceEntry
+            {
+                Key = account.DeviceId,
+                Title = account.Name.Length > 0 ? account.Name : $"设备 {account.DeviceId}",
+                Subtitle = account.DeviceId,
+                Source = account.Owner ? "账号设备" : "他人分享",
+                LastSeenText = DescribeLastSeen(lastSeen.GetValueOrDefault(account.DeviceId)),
+                HasSavedPassword = Settings.PasswordBlobs.ContainsKey(account.DeviceId),
+                DeviceId = account.DeviceId,
+                Account = account,
+            }));
+        }
+
+        foreach (var device in Devices)
+        {
+            if (device.Id.Length == 0 || !seen.Add(device.Id))
+                continue;
+            ordered.Add((lastSeen.GetValueOrDefault(device.Id), new DeviceEntry
+            {
+                Key = device.Id,
+                Title = device.Name.Length > 0 ? device.Name : $"设备 {device.Id}",
+                Subtitle = device.Id,
+                Source = device.Group.Length > 0 ? device.Group : "已保存",
+                LastSeenText = DescribeLastSeen(lastSeen.GetValueOrDefault(device.Id)),
+                HasSavedPassword = Settings.PasswordBlobs.ContainsKey(device.Id),
+                DeviceId = device.Id,
+                Saved = device,
+            }));
+        }
+
+        foreach (var recent in Recents)
+        {
+            if (recent.Target.Length == 0 || !seen.Add(recent.Target))
+                continue;
+            var byId = recent.DeviceId.Length > 0;
+            ordered.Add((recent.LastSeen, new DeviceEntry
+            {
+                Key = recent.Target,
+                Title = byId ? $"设备 {recent.DeviceId}" : recent.Host,
+                Subtitle = byId ? recent.DeviceId : $"局域网直连 · 端口 {recent.Port}",
+                Source = "最近连接",
+                LastSeenText = DescribeLastSeen(recent.LastSeen),
+                HasSavedPassword = Settings.PasswordBlobs.ContainsKey(recent.Target),
+                DeviceId = recent.DeviceId,
+                Host = recent.Host,
+                PortText = recent.Port.ToString(CultureInfo.InvariantCulture),
+                Recent = recent,
+            }));
+        }
+
+        var filter = DeviceFilter.Trim();
+        _deviceCount = ordered.Count;
+        DeviceEntries.Clear();
+        foreach (var (_, entry) in ordered
+                     .OrderByDescending(item => item.Seen == default ? DateTime.MinValue : item.Seen))
+        {
+            if (filter.Length > 0 &&
+                !entry.Title.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
+                !entry.Subtitle.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
+                !entry.Source.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                continue;
+            DeviceEntries.Add(entry);
+        }
+
+        OnPropertyChanged(nameof(HasDevices));
+        OnPropertyChanged(nameof(HasAnyDevices));
+        OnPropertyChanged(nameof(NoMatches));
+        OnPropertyChanged(nameof(DeviceCountText));
+    }
+
+    private static string DescribeLastSeen(DateTime when)
+    {
+        if (when == default)
+            return "";
+        var span = DateTime.Now - when;
+        if (span < TimeSpan.FromMinutes(1))
+            return "刚刚连接过";
+        if (span < TimeSpan.FromHours(1))
+            return $"{(int)span.TotalMinutes} 分钟前连接";
+        if (span < TimeSpan.FromDays(1))
+            return $"{(int)span.TotalHours} 小时前连接";
+        if (span < TimeSpan.FromDays(2))
+            return "昨天连接过";
+        return $"{when.ToString("MM-dd", CultureInfo.CurrentCulture)} 连接过";
+    }
+
+    partial void OnDeviceFilterChanged(string value) => RefreshDeviceEntries();
+
+    // ------------------------------------------------------------------
+    // In-app sheet
+    // ------------------------------------------------------------------
+
+    private void ShowSheet(bool connect, bool quick, bool share, bool confirm)
+    {
+        SheetIsConnect = connect;
+        SheetIsQuick = quick;
+        SheetIsShare = share;
+        SheetIsConfirm = confirm;
+        SheetError = "";
+        SheetVisible = true;
     }
 
     [RelayCommand]
-    private void ConnectAccountDevice(AccountDevice? device)
+    private void OpenConnectSheet(DeviceEntry? entry)
     {
-        if (device is null)
+        if (entry is null)
             return;
-        DeviceId = device.DeviceId;
-        Host = "";
-        Password = CachedPassword(device.DeviceId) ?? "";
-        SelectedTabIndex = 0;
-        Status = "输入访问密码后点击连接";
+        SheetIsDanger = false;
+        SheetTitle = entry.Title;
+        SheetMessage = "输入这台电脑的访问密码，密码显示在被控电脑的「共享本机」页。";
+        SheetTarget = entry.Subtitle;
+        SheetPrimaryText = "连接";
+        Host = entry.Host;
+        PortText = entry.PortText;
+        DeviceId = entry.DeviceId;
+        Password = CachedPassword(entry.Key) ?? "";
+        ForceRelay = Settings.ConnectForceRelay;
+        _sheetPrimary = ConnectFromSheetAsync;
+        ShowSheet(connect: true, quick: false, share: false, confirm: false);
     }
 
     [RelayCommand]
-    private void ForgetAccountDevicePassword(AccountDevice? device)
+    private void OpenQuickConnect()
     {
-        if (device is null)
+        SheetIsDanger = false;
+        SheetTitle = "快速连接";
+        SheetMessage = "临时连接一台电脑，不保存到设备列表。跨网络填设备 ID，局域网填主机地址。";
+        SheetTarget = "";
+        SheetPrimaryText = "连接";
+        Password = "";
+        _sheetPrimary = ConnectFromSheetAsync;
+        ShowSheet(connect: false, quick: true, share: false, confirm: false);
+    }
+
+    [RelayCommand]
+    private void OpenShareSheet(DeviceEntry? entry)
+    {
+        if (entry?.Account is not { } device)
             return;
-        Settings.PasswordBlobs.Remove(device.DeviceId);
+        _sheetShareDevice = device;
+        SheetIsDanger = false;
+        SheetTitle = $"分享 {entry.Title}";
+        SheetMessage = "对方用自己的账号登录后，就能在设备列表里看到这台电脑。";
+        SheetInput = "";
+        SheetPrimaryText = "分享";
+        _sheetPrimary = ShareFromSheetAsync;
+        ShowSheet(connect: false, quick: false, share: true, confirm: false);
+    }
+
+    public void ConfirmDisconnect()
+    {
+        if (!InSession)
+            return;
+        SheetIsDanger = true;
+        SheetTitle = "断开连接？";
+        SheetMessage = "远控会话将结束并返回设备列表，被控电脑的共享不受影响。";
+        SheetPrimaryText = "断开";
+        _sheetPrimary = () => CloseSessionAsync(false);
+        ShowSheet(connect: false, quick: false, share: false, confirm: true);
+    }
+
+    [RelayCommand]
+    private async Task SheetPrimaryAsync()
+    {
+        if (_sheetPrimary is not { } action)
+            return;
+        var primary = _sheetPrimary;
+        _sheetPrimary = null;
+        await primary();
+    }
+
+    [RelayCommand]
+    private void SheetCancel()
+    {
+        _sheetPrimary = null;
+        SheetVisible = false;
+    }
+
+    private async Task ConnectFromSheetAsync()
+    {
+        if (Host.Trim().Length == 0 && DeviceId.Trim().Length == 0)
+        {
+            SheetError = "请输入设备 ID 或主机地址";
+            return;
+        }
+        if (!int.TryParse(PortText, out var port) || port is < 1 or > 65535)
+        {
+            SheetError = "端口必须在 1–65535 之间";
+            return;
+        }
+        if (Password.Length is < 4 or > 32)
+        {
+            SheetError = "访问密码需为 4–32 个字符";
+            return;
+        }
+        SheetVisible = false;
+        Notice = "";
+        Error = "";
+        await ConnectAsync();
+    }
+
+    private async Task ShareFromSheetAsync()
+    {
+        var email = SheetInput.Trim();
+        if (email.Length == 0 || !email.Contains('@'))
+        {
+            SheetError = "请输入对方账号邮箱";
+            return;
+        }
+        SheetVisible = false;
+        if (_sheetShareDevice is { } device)
+            await ShareAccountDeviceAsync(device, email, "control");
+    }
+
+    [RelayCommand]
+    private void DeleteEntry(DeviceEntry? entry)
+    {
+        if (entry is null)
+            return;
+        if (entry.Saved is { } device)
+        {
+            DeleteDevice(device);
+        }
+        else if (entry.Recent is { } recent)
+        {
+            // A recent-only row is just a remembered connection: dropping it also
+            // drops the cached password so the row does not come back with a
+            // password attached.
+            Recents.Remove(recent);
+            Settings.PasswordBlobs.Remove(recent.Target);
+            SaveSettings();
+            RefreshDeviceEntries();
+        }
+        else
+        {
+            return;
+        }
+        Notice = $"已从设备列表移除 {entry.Title}";
+    }
+
+    [RelayCommand]
+    private void ForgetEntryPassword(DeviceEntry? entry)
+    {
+        if (entry is null || entry.Key.Length == 0)
+            return;
+        Settings.PasswordBlobs.Remove(entry.Key);
         SaveSettings();
-        AccountStatus = $"已清除设备 {device.DeviceId} 的缓存密码";
+        Notice = $"已清除 {entry.Title} 的缓存密码";
+        RefreshDeviceEntries();
     }
 
     // ------------------------------------------------------------------
@@ -1294,8 +1625,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var id = NewDeviceId.Trim();
         if (id.Length != 9 || !id.All(char.IsAsciiDigit))
         {
-            ShareError = "设备 ID 必须是 9 位数字";
-            SelectedTabIndex = 1;
+            DeviceError = "设备 ID 是被控电脑「共享本机」页显示的 9 位数字";
             return;
         }
         var existing = Devices.FirstOrDefault(d => d.Id == id);
@@ -1307,12 +1637,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             existing.Name = NewDeviceName.Trim();
             existing.Group = NewDeviceGroup.Trim();
+            RefreshDeviceEntries();
         }
         NewDeviceId = "";
         NewDeviceName = "";
         NewDeviceGroup = "";
-        ShareError = "";
+        DeviceError = "";
+        AddPanelOpen = false;
         SaveSettings();
+        Notice = $"已添加设备 {id}";
     }
 
     [RelayCommand]
@@ -1323,34 +1656,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Devices.Remove(device);
         Settings.PasswordBlobs.Remove(device.Id);
         SaveSettings();
-    }
-
-    [RelayCommand]
-    private void ConnectDevice(ManagedDevice? device)
-    {
-        if (device is null)
-            return;
-        DeviceId = device.Id;
-        Host = "";
-        Password = CachedPassword(device.Id) ?? "";
-        SelectedTabIndex = 0;
-        Status = "输入访问密码后点击连接";
-    }
-
-    [RelayCommand]
-    private void ConnectRecent(RecentConnection? recent)
-    {
-        if (recent is null)
-            return;
-        Host = recent.Host;
-        PortText = recent.Port.ToString(CultureInfo.InvariantCulture);
-        DeviceId = recent.DeviceId;
-        var target = !string.IsNullOrEmpty(recent.DeviceId)
-            ? recent.DeviceId
-            : $"{recent.Host}:{recent.Port}";
-        Password = CachedPassword(target) ?? "";
-        SelectedTabIndex = 0;
-        Status = "输入访问密码后点击连接";
+        RefreshDeviceEntries();
     }
 
     [RelayCommand]
@@ -1358,6 +1664,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         Recents.Clear();
         SaveSettings();
+        RefreshDeviceEntries();
+        Status = "已清空最近连接";
     }
 
     [RelayCommand]
@@ -1386,6 +1694,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Settings.PasswordBlobs.Clear();
         SaveSettings();
         Status = "已清除所有缓存密码";
+        RefreshDeviceEntries();
     }
 
     private void RecordRecent(ConnectionProfile profile)
@@ -1477,6 +1786,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         InSession = true;
         _connected = false;
+        SessionConnected = false;
         _closing = false;
         _autoAcceptedFingerprint = null;
         _accountTicketInUse = accountTicket is not null;
@@ -1575,6 +1885,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (!_connected)
             {
                 _connected = true;
+                SessionConnected = true;
                 Status = "已连接";
                 Error = "";
                 if (_activeProfile is { } profile)
@@ -1672,6 +1983,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         IsBusy = false;
         PromptVisible = false;
         _connected = false;
+        SessionConnected = false;
         _accountTicketInUse = false;
         CursorVisible = false;
         StatsText = "";
@@ -1694,6 +2006,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // driving the UI. Unset variables keep the interactive defaults.
     public bool ApplyEnvironment()
     {
+        // Appearance override for screenshots and smoke tests; not persisted.
+        var appearance = Environment.GetEnvironmentVariable("REMOTEFLASH_APPEARANCE");
+        if (!string.IsNullOrEmpty(appearance))
+            ApplyAppearance(appearance.ToLowerInvariant() switch
+            {
+                "light" => 1,
+                "dark" => 2,
+                _ => 0,
+            });
         var permanent = Environment.GetEnvironmentVariable("REMOTEFLASH_PERMANENT_PASSWORD");
         if (!string.IsNullOrEmpty(permanent))
             PermanentPassword = permanent;

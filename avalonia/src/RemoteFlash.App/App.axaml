@@ -1,7 +1,240 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="RemoteFlash.App.App"
-             RequestedThemeVariant="Light">
+             x:Class="RemoteFlash.App.App">
+  <Application.Resources>
+    <ResourceDictionary>
+      <!-- Semantic palette, one dictionary per appearance. Views and styles only
+           reference these brush keys, so changing Application.RequestedThemeVariant
+           re-skins the whole app. Theme-dictionary resources must be consumed with
+           DynamicResource (StaticResource cannot see them), which is what the
+           styles and views use. -->
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="AppBackgroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="SidebarBrush" Color="#F3F4F7" />
+          <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="#F6F6F8" />
+          <SolidColorBrush x:Key="ControlFillBrush" Color="#0D000000" />
+          <SolidColorBrush x:Key="ControlHoverBrush" Color="#14000000" />
+          <SolidColorBrush x:Key="ControlPressedBrush" Color="#1F000000" />
+          <SolidColorBrush x:Key="HairlineBrush" Color="#16000000" />
+          <SolidColorBrush x:Key="HairlineStrongBrush" Color="#29000000" />
+          <SolidColorBrush x:Key="TextBrush" Color="#1D1D1F" />
+          <SolidColorBrush x:Key="SecondaryTextBrush" Color="#58585D" />
+          <SolidColorBrush x:Key="MutedTextBrush" Color="#8E8E93" />
+          <SolidColorBrush x:Key="DisabledTextBrush" Color="#A3A3A8" />
+          <SolidColorBrush x:Key="NavTextBrush" Color="#1D1D1F" />
+          <SolidColorBrush x:Key="NavSelectedBrush" Color="#1C0A7AFF" />
+          <SolidColorBrush x:Key="NavSelectedTextBrush" Color="#0A7AFF" />
+          <SolidColorBrush x:Key="AccentBrush" Color="#0A7AFF" />
+          <SolidColorBrush x:Key="AccentHoverBrush" Color="#1E88FF" />
+          <SolidColorBrush x:Key="AccentPressedBrush" Color="#0066DB" />
+          <SolidColorBrush x:Key="AccentDisabledBrush" Color="#A9CDFF" />
+          <SolidColorBrush x:Key="AccentSoftBrush" Color="#1C0A7AFF" />
+          <SolidColorBrush x:Key="AccentForegroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="DangerBrush" Color="#DC342B" />
+          <SolidColorBrush x:Key="DangerHoverBrush" Color="#E5483F" />
+          <SolidColorBrush x:Key="DangerPressedBrush" Color="#C22B23" />
+          <SolidColorBrush x:Key="DangerSoftBrush" Color="#1ADC342B" />
+          <SolidColorBrush x:Key="DangerForegroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="SuccessBrush" Color="#23A046" />
+          <SolidColorBrush x:Key="SuccessSoftBrush" Color="#1F23A046" />
+          <SolidColorBrush x:Key="WarningBrush" Color="#D97E00" />
+          <SolidColorBrush x:Key="WarningSoftBrush" Color="#1FD97E00" />
+          <SolidColorBrush x:Key="ScrimBrush" Color="#4D000000" />
+          <BoxShadows x:Key="CardShadow">0 1 2 0 #0D000000, 0 8 18 -12 #24000000</BoxShadows>
+          <BoxShadows x:Key="SheetShadow">0 30 70 -24 #73101E32, 0 8 20 -10 #40101E32</BoxShadows>
+
+          <!-- Sidebar vibrancy: a light tint over whatever is behind the window,
+               kept brighter than the page so the two read as different surfaces. -->
+          <ExperimentalAcrylicMaterial x:Key="SidebarAcrylicMaterial"
+                                        BackgroundSource="Digger"
+                                        TintColor="#F4F5F8" TintOpacity="0.86"
+                                        FallbackColor="#F3F4F7" MaterialOpacity="1" />
+
+          <!-- Fluent internals follow the same palette. -->
+          <Color x:Key="SystemAccentColor">#0A7AFF</Color>
+          <Color x:Key="SystemAccentColorLight1">#1E88FF</Color>
+          <Color x:Key="SystemAccentColorLight2">#4DA3FF</Color>
+          <Color x:Key="SystemAccentColorLight3">#7DBBFF</Color>
+          <Color x:Key="SystemAccentColorDark1">#0066DB</Color>
+          <Color x:Key="SystemAccentColorDark2">#0052B0</Color>
+          <Color x:Key="SystemAccentColorDark3">#003E86</Color>
+          <SolidColorBrush x:Key="ButtonBackground" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ButtonForeground" Color="#1D1D1F" />
+          <SolidColorBrush x:Key="ButtonBorderBrush" Color="#29000000" />
+          <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#F4F4F6" />
+          <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#3D000000" />
+          <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#1D1D1F" />
+          <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#E9E9EC" />
+          <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#3D000000" />
+          <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#1D1D1F" />
+          <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="#F6F6F8" />
+          <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="#16000000" />
+          <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="#A3A3A8" />
+          <SolidColorBrush x:Key="RepeatButtonBackgroundPointerOver" Color="#14000000" />
+          <SolidColorBrush x:Key="RepeatButtonBackgroundPressed" Color="#1F000000" />
+          <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#29000000" />
+
+          <!-- Fluent's ToggleSwitch, recoloured to the same palette: a grey track
+               with a white knob when off, the accent when on, no On/Off labels. -->
+          <SolidColorBrush x:Key="ToggleSwitchFillOff" Color="#1F000000" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOffPointerOver" Color="#26000000" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOffPressed" Color="#2E000000" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOffDisabled" Color="#14000000" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOffPointerOver" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOffPressed" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOffDisabled" Color="Transparent" />
+          <Thickness x:Key="ToggleSwitchOuterBorderStrokeThickness">0</Thickness>
+          <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#0A7AFF" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#1E88FF" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#0066DB" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOnDisabled" Color="#A9CDFF" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOnDisabled" Color="Transparent" />
+          <Thickness x:Key="ToggleSwitchOnStrokeThickness">0</Thickness>
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOnDisabled" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPointerOver" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPressed" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOffDisabled" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchContainerBackground" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchContainerBackgroundPointerOver" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchContainerBackgroundPressed" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchContentForeground" Color="#1D1D1F" />
+          <SolidColorBrush x:Key="ToggleSwitchHeaderForegroundDisabled" Color="#A3A3A8" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="AppBackgroundBrush" Color="#1B1B1D" />
+          <SolidColorBrush x:Key="SidebarBrush" Color="#2C2C30" />
+          <SolidColorBrush x:Key="SurfaceBrush" Color="#252527" />
+          <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="#2F2F32" />
+          <SolidColorBrush x:Key="ControlFillBrush" Color="#12FFFFFF" />
+          <SolidColorBrush x:Key="ControlHoverBrush" Color="#1CFFFFFF" />
+          <SolidColorBrush x:Key="ControlPressedBrush" Color="#26FFFFFF" />
+          <SolidColorBrush x:Key="HairlineBrush" Color="#17FFFFFF" />
+          <SolidColorBrush x:Key="HairlineStrongBrush" Color="#2EFFFFFF" />
+          <SolidColorBrush x:Key="TextBrush" Color="#F5F5F7" />
+          <SolidColorBrush x:Key="SecondaryTextBrush" Color="#A9A9AE" />
+          <SolidColorBrush x:Key="MutedTextBrush" Color="#7E7E84" />
+          <SolidColorBrush x:Key="DisabledTextBrush" Color="#6E6E73" />
+          <SolidColorBrush x:Key="NavTextBrush" Color="#F5F5F7" />
+          <SolidColorBrush x:Key="NavSelectedBrush" Color="#2E3D94FF" />
+          <SolidColorBrush x:Key="NavSelectedTextBrush" Color="#3D94FF" />
+          <SolidColorBrush x:Key="AccentBrush" Color="#3D94FF" />
+          <SolidColorBrush x:Key="AccentHoverBrush" Color="#5AA9FF" />
+          <SolidColorBrush x:Key="AccentPressedBrush" Color="#2A7FE8" />
+          <SolidColorBrush x:Key="AccentDisabledBrush" Color="#2F425C" />
+          <SolidColorBrush x:Key="AccentSoftBrush" Color="#2E3D94FF" />
+          <SolidColorBrush x:Key="AccentForegroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="DangerBrush" Color="#FF5A50" />
+          <SolidColorBrush x:Key="DangerHoverBrush" Color="#FF6E65" />
+          <SolidColorBrush x:Key="DangerPressedBrush" Color="#E0483F" />
+          <SolidColorBrush x:Key="DangerSoftBrush" Color="#29FF5A50" />
+          <SolidColorBrush x:Key="DangerForegroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="SuccessBrush" Color="#35D058" />
+          <SolidColorBrush x:Key="SuccessSoftBrush" Color="#2935D058" />
+          <SolidColorBrush x:Key="WarningBrush" Color="#FFB020" />
+          <SolidColorBrush x:Key="WarningSoftBrush" Color="#29FFB020" />
+          <SolidColorBrush x:Key="ScrimBrush" Color="#66000000" />
+          <BoxShadows x:Key="CardShadow">0 1 2 0 #4D000000, 0 8 18 -12 #80000000</BoxShadows>
+          <BoxShadows x:Key="SheetShadow">0 30 70 -24 #B3000000, 0 8 20 -10 #66000000</BoxShadows>
+
+          <ExperimentalAcrylicMaterial x:Key="SidebarAcrylicMaterial"
+                                        BackgroundSource="Digger"
+                                        TintColor="#2C2C30" TintOpacity="0.86"
+                                        FallbackColor="#2C2C30" MaterialOpacity="1" />
+
+          <Color x:Key="SystemAccentColor">#3D94FF</Color>
+          <Color x:Key="SystemAccentColorLight1">#5AA9FF</Color>
+          <Color x:Key="SystemAccentColorLight2">#7DBBFF</Color>
+          <Color x:Key="SystemAccentColorLight3">#A3CEFF</Color>
+          <Color x:Key="SystemAccentColorDark1">#2A7FE8</Color>
+          <Color x:Key="SystemAccentColorDark2">#1F66C2</Color>
+          <Color x:Key="SystemAccentColorDark3">#184E96</Color>
+          <SolidColorBrush x:Key="ButtonBackground" Color="#252527" />
+          <SolidColorBrush x:Key="ButtonForeground" Color="#F5F5F7" />
+          <SolidColorBrush x:Key="ButtonBorderBrush" Color="#2EFFFFFF" />
+          <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#2F2F32" />
+          <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#40FFFFFF" />
+          <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#F5F5F7" />
+          <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#1F1F21" />
+          <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#40FFFFFF" />
+          <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#F5F5F7" />
+          <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="#1F1F21" />
+          <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="#17FFFFFF" />
+          <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="#6E6E73" />
+          <SolidColorBrush x:Key="RepeatButtonBackgroundPointerOver" Color="#1CFFFFFF" />
+          <SolidColorBrush x:Key="RepeatButtonBackgroundPressed" Color="#26FFFFFF" />
+          <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#252527" />
+          <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#2EFFFFFF" />
+
+          <SolidColorBrush x:Key="ToggleSwitchFillOff" Color="#26FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOffPointerOver" Color="#2EFFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOffPressed" Color="#36FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOffDisabled" Color="#1AFFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOffPointerOver" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOffPressed" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOffDisabled" Color="Transparent" />
+          <Thickness x:Key="ToggleSwitchOuterBorderStrokeThickness">0</Thickness>
+          <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#3D94FF" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#5AA9FF" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#2A7FE8" />
+          <SolidColorBrush x:Key="ToggleSwitchFillOnDisabled" Color="#2F425C" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchStrokeOnDisabled" Color="Transparent" />
+          <Thickness x:Key="ToggleSwitchOnStrokeThickness">0</Thickness>
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOnDisabled" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPointerOver" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPressed" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchKnobFillOffDisabled" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ToggleSwitchContainerBackground" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchContainerBackgroundPointerOver" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchContainerBackgroundPressed" Color="Transparent" />
+          <SolidColorBrush x:Key="ToggleSwitchContentForeground" Color="#F5F5F7" />
+          <SolidColorBrush x:Key="ToggleSwitchHeaderForegroundDisabled" Color="#6E6E73" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+
+      <!-- The session page is always dark, whatever the app appearance is. -->
+      <SolidColorBrush x:Key="SessionBackgroundBrush" Color="#0B0B0C" />
+      <SolidColorBrush x:Key="SessionBarBrush" Color="#17171A" />
+      <SolidColorBrush x:Key="SessionChipBrush" Color="#12FFFFFF" />
+      <SolidColorBrush x:Key="SessionHairlineBrush" Color="#14FFFFFF" />
+      <SolidColorBrush x:Key="SessionTextBrush" Color="#F5F5F7" />
+      <SolidColorBrush x:Key="SessionMutedBrush" Color="#A9A9AE" />
+      <SolidColorBrush x:Key="SessionDangerBrush" Color="#FF5A50" />
+
+      <!-- One scale for shape and size. Nothing else in the app picks its own
+           corner radius or control height. -->
+      <CornerRadius x:Key="ControlCornerRadius">7</CornerRadius>
+      <CornerRadius x:Key="OverlayCornerRadius">8</CornerRadius>
+      <CornerRadius x:Key="TextControlCornerRadius">8</CornerRadius>
+      <Thickness x:Key="ButtonPadding">14,0</Thickness>
+      <x:Double x:Key="TextControlThemeMinHeight">32</x:Double>
+      <Thickness x:Key="TextControlThemePadding">12,6</Thickness>
+      <x:Double x:Key="ComboBoxMinHeight">32</x:Double>
+      <Thickness x:Key="ComboBoxPadding">12,6,0,6</Thickness>
+      <Thickness x:Key="ComboBoxDropdownBorderPadding">4</Thickness>
+      <Thickness x:Key="ComboBoxDropdownBorderThickness">1</Thickness>
+    </ResourceDictionary>
+  </Application.Resources>
+
   <Application.Styles>
     <FluentTheme />
     <StyleInclude Source="avares://RemoteFlash.App/Styles/AppStyles.axaml" />

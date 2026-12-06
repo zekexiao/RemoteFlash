@@ -50,7 +50,7 @@ public partial class App : Application
         // leave these variables unset.
         var autoConnect = Main.ApplyEnvironment();
         if (int.TryParse(Environment.GetEnvironmentVariable("REMOTEFLASH_START_TAB"), out var tab))
-            Main.SelectedTabIndex = Math.Clamp(tab, 0, 3);
+            Main.SelectedTabIndex = Math.Clamp(tab, 0, 2);
         if (Environment.GetEnvironmentVariable("REMOTEFLASH_AUTOSTART_SHARE") == "1")
             _ = StartShareThenConnectAsync(Main, autoConnect);
         else if (autoConnect)

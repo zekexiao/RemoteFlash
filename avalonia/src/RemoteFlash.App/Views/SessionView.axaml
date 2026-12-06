@@ -4,75 +4,128 @@
              xmlns:controls="using:RemoteFlash.App.Controls"
              x:Class="RemoteFlash.App.Views.SessionView"
              x:DataType="vm:MainViewModel">
-  <Grid RowDefinitions="Auto,*,Auto,Auto">
-    <Border Grid.Row="0" Padding="16,10"
-            BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,0,1">
-      <Grid ColumnDefinitions="*,Auto">
-        <StackPanel Orientation="Horizontal" Spacing="10">
-          <TextBlock Text="{Binding TargetText}" FontWeight="SemiBold" VerticalAlignment="Center" />
-          <TextBlock Text="{Binding Status}" Classes="muted" VerticalAlignment="Center" />
-        </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-          <Button Content="键盘" Click="Keyboard_Click" IsVisible="{Binding IsAndroid}" />
-          <Button Content="全键盘" Click="FullKeyboard_Click" IsVisible="{Binding IsAndroid}" />
-          <Button Content="快捷键" Click="Shortcuts_Click" IsVisible="{Binding IsAndroid}" />
-          <ComboBox ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}"
-                    MinWidth="96" VerticalAlignment="Center" />
-          <Button Content="全屏" Click="FullScreen_Click" />
-          <Button Content="发送文件" Click="SendFile_Click" IsVisible="{Binding CanSendFile}" />
-          <Button Content="关键帧" Click="RequestKeyFrame_Click" />
-          <Button Content="释放按键" Click="ReleaseKeys_Click" />
-          <Button Content="断开并返回" Click="Disconnect_Click" Classes="primary" />
-        </StackPanel>
-      </Grid>
-    </Border>
+  <!-- Nothing here is drawn on top of the picture. On Windows the video is a
+       child HWND that always wins against Avalonia content in the same rect,
+       so every panel is its own row around the video instead of an overlay.
+       The whole page runs in a dark ThemeVariantScope and always uses the
+       session brushes, so the picture stays the brightest thing on screen. -->
+  <ThemeVariantScope RequestedThemeVariant="Dark">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto" Background="{DynamicResource SessionBackgroundBrush}">
 
-    <!-- The native video surface fills the picture rect; the rest is the
-         letterbox the input mapper assumes. The cursor overlay is drawn by
-         Avalonia above the native surface and never receives pointer events. -->
-    <Border Grid.Row="1" Name="VideoArea" Background="Black" ClipToBounds="True" Focusable="True"
-            PointerMoved="VideoArea_PointerMoved"
-            PointerPressed="VideoArea_PointerPressed"
-            PointerReleased="VideoArea_PointerReleased"
-            PointerWheelChanged="VideoArea_PointerWheelChanged"
-            KeyDown="VideoArea_KeyDown"
-            KeyUp="VideoArea_KeyUp"
-            GotFocus="VideoArea_GotFocus"
-            TextInput="VideoArea_TextInput"
-            LostFocus="VideoArea_LostFocus">
-      <Grid>
-        <controls:VideoAspectPanel AspectRatio="{Binding VideoAspect}">
-          <ContentControl Name="VideoSlot"
-                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-        </controls:VideoAspectPanel>
-        <controls:CursorOverlay Name="RemoteCursor" IsHitTestVisible="False" />
+      <Border Grid.Row="0" Name="ChromeBar" Background="{DynamicResource SessionBarBrush}"
+              BorderBrush="{DynamicResource SessionHairlineBrush}" BorderThickness="0,0,0,1" Padding="14,8">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <Border Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center"
+                    Background="{DynamicResource SuccessBrush}" IsVisible="{Binding SessionConnected}" />
+            <Border Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center"
+                    Background="{DynamicResource MutedTextBrush}" IsVisible="{Binding !SessionConnected}" />
+            <TextBlock Text="{Binding TargetText}" FontWeight="SemiBold" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SessionTextBrush}" />
+            <TextBlock Text="{Binding Status}" FontSize="12" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SessionMutedBrush}" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <ComboBox Classes="chrome" ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}"
+                      MinWidth="96" VerticalAlignment="Center" IsVisible="{Binding !IsAndroid}" />
+            <Button Classes="chrome" Content="全屏" Click="FullScreen_Click" IsVisible="{Binding !IsAndroid}" />
+            <Button Classes="chrome" Content="更多" Click="More_Click" />
+            <Button Classes="chromeDanger" Content="断开" Click="Disconnect_Click" />
+          </StackPanel>
+        </Grid>
+      </Border>
 
-        <!-- A 1x1 offscreen TextBox is how Avalonia's Android backend raises
-             the soft keyboard. Its committed text is diffed against the last
-             snapshot and sent as one ordered edit stream. -->
-        <TextBox Name="ImeBox" Width="1" Height="1" Opacity="0.01"
-                 IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top"
-                 TextChanged="ImeBox_TextChanged" />
-      </Grid>
-    </Border>
+      <!-- With the chrome hidden (full screen, or on request) this is the way
+           back. It lives in the bar's row so it never covers the picture. -->
+      <Border Grid.Row="0" Name="ChromeHandle" IsVisible="False" Height="14" Background="Transparent"
+              Cursor="Hand" PointerPressed="ChromeHandle_PointerPressed">
+        <Border Width="72" Height="5" CornerRadius="3" Background="#59FFFFFF"
+                HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Border>
 
-    <!-- On-screen PC keyboard / shortcuts panel. Living in its own row keeps
-         the video viewport above it instead of covering the picture. -->
-    <controls:VirtualKeyboardView Grid.Row="2" Name="KeyboardPanel" IsVisible="False" />
+      <ProgressBar Grid.Row="1" IsIndeterminate="True" Height="3" MinHeight="3"
+                   Foreground="{DynamicResource AccentBrush}" Background="Transparent"
+                   IsVisible="{Binding !SessionConnected}" />
 
-    <StackPanel Grid.Row="3" Margin="16,8" Spacing="8">
-      <TextBlock Text="{Binding StatsText}" FontFamily="Consolas" FontSize="11"
-                 Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
-      <TextBlock Text="{Binding FileProgressText}" FontSize="11"
-                 Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
-      <Grid ColumnDefinitions="Auto,*">
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <Button Content="读取远端剪贴板" Click="CopyClipboard_Click" />
-          <Button Content="发送本机剪贴板" Click="SendClipboard_Click" />
-        </StackPanel>
-        <TextBlock Grid.Column="1" Text="{Binding Error}" Classes="error"
-                   VerticalAlignment="Center" HorizontalAlignment="Right" />
-      </Grid>
-    </StackPanel>
-  </Grid>
+      <Border Grid.Row="2" Name="ActionStrip" IsVisible="False" Background="{DynamicResource SessionBarBrush}"
+              BorderBrush="{DynamicResource SessionHairlineBrush}" BorderThickness="0,0,0,1" Padding="14,8">
+        <WrapPanel Orientation="Horizontal">
+          <Button Classes="chrome" Content="读取远端剪贴板" Click="CopyClipboard_Click" Margin="0,0,6,0"
+                  IsVisible="{Binding IsAndroid}" />
+          <Button Classes="chrome" Content="发送本机剪贴板" Click="SendClipboard_Click" Margin="0,0,6,0"
+                  IsVisible="{Binding IsAndroid}" />
+          <Button Classes="chrome" Content="发送文件" Click="SendFile_Click" Margin="0,0,6,0" />
+          <Button Classes="chrome" Content="请求关键帧" Click="RequestKeyFrame_Click" Margin="0,0,6,0" />
+          <Button Classes="chrome" Content="释放所有按键" Click="ReleaseKeys_Click" Margin="0,0,6,0" />
+          <Button Classes="chrome" Content="显示统计信息" Click="Stats_Click" Margin="0,0,6,0" />
+          <Button Classes="chrome" Content="隐藏工具栏" Click="HideChrome_Click" Margin="0,0,6,0" />
+          <ComboBox Classes="chrome" ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}"
+                    MinWidth="96" Margin="0,0,6,0" IsVisible="{Binding IsAndroid}" />
+        </WrapPanel>
+      </Border>
+
+      <Border Grid.Row="3" Name="StatsStrip" IsVisible="False" Background="{DynamicResource SessionBarBrush}"
+              BorderBrush="{DynamicResource SessionHairlineBrush}" BorderThickness="0,0,0,1" Padding="14,9">
+        <TextBlock Text="{Binding StatsText}" FontFamily="Consolas, Menlo, monospace" FontSize="11"
+                   Foreground="{DynamicResource SessionMutedBrush}" />
+      </Border>
+
+      <!-- The native video surface fills the picture rect; the rest is the
+           letterbox the input mapper assumes. The cursor overlay is drawn by
+           Avalonia above the native surface and never receives pointer events. -->
+      <Border Grid.Row="4" Name="VideoArea" Background="Black" ClipToBounds="True" Focusable="True"
+              PointerMoved="VideoArea_PointerMoved"
+              PointerPressed="VideoArea_PointerPressed"
+              PointerReleased="VideoArea_PointerReleased"
+              PointerWheelChanged="VideoArea_PointerWheelChanged"
+              KeyDown="VideoArea_KeyDown"
+              KeyUp="VideoArea_KeyUp"
+              GotFocus="VideoArea_GotFocus"
+              TextInput="VideoArea_TextInput"
+              LostFocus="VideoArea_LostFocus">
+        <Grid>
+          <controls:VideoAspectPanel AspectRatio="{Binding VideoAspect}">
+            <ContentControl Name="VideoSlot"
+                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+          </controls:VideoAspectPanel>
+          <controls:CursorOverlay Name="RemoteCursor" IsHitTestVisible="False" />
+
+          <!-- A 1x1 offscreen TextBox is how Avalonia's Android backend raises
+               the soft keyboard. Its committed text is diffed against the last
+               snapshot and sent as one ordered edit stream. -->
+          <TextBox Name="ImeBox" Width="1" Height="1" Opacity="0.01"
+                   IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top"
+                   TextChanged="ImeBox_TextChanged" />
+        </Grid>
+      </Border>
+
+      <Border Grid.Row="5" Background="{DynamicResource SessionBarBrush}" Padding="14,8"
+              IsVisible="{Binding FileProgressText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <TextBlock Text="{Binding FileProgressText}" FontSize="12"
+                   Foreground="{DynamicResource SessionTextBrush}" />
+      </Border>
+
+      <!-- On-screen PC keyboard / shortcuts panel. Living in its own row keeps
+           the video viewport above it instead of covering the picture. -->
+      <controls:VirtualKeyboardView Grid.Row="6" Name="KeyboardPanel" IsVisible="False" />
+
+      <!-- Phone toolbar: the actions a thumb needs while watching the picture.
+           Clipboard has two directions, so it opens the action strip. -->
+      <Border Grid.Row="7" IsVisible="{Binding IsAndroid}" Background="{DynamicResource SessionBarBrush}"
+              BorderBrush="{DynamicResource SessionHairlineBrush}" BorderThickness="0,1,0,0" Padding="6">
+        <Grid ColumnDefinitions="*,*,*,*,*">
+          <Button Grid.Column="0" Classes="chrome" Content="键盘" Click="Keyboard_Click"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <Button Grid.Column="1" Classes="chrome" Content="全键盘" Click="FullKeyboard_Click"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <Button Grid.Column="2" Classes="chrome" Content="快捷键" Click="Shortcuts_Click"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <Button Grid.Column="3" Classes="chrome" Content="剪贴板" Click="More_Click"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <Button Grid.Column="4" Classes="chrome" Content="文件" Click="SendFile_Click"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+        </Grid>
+      </Border>
+    </Grid>
+  </ThemeVariantScope>
 </UserControl>

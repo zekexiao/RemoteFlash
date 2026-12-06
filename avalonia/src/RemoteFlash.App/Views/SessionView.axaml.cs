@@ -46,14 +46,11 @@ public partial class SessionView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (VideoSlot.Content is null && VideoHostFactory.Create is { } create && Vm is { })
-        {
-            // Creating the native child window during the first layout pass can
-            // run before the top-level HWND exists (notably for headless
-            // auto-connect). Defer until the window has been shown.
-            _pendingVideo = create;
-            Dispatcher.UIThread.Post(CreateVideoHost, DispatcherPriority.Loaded);
-        }
+        // The view instance can outlive a session (Android recreates it), so
+        // start every session with the chrome in its default state.
+        ActionStrip.IsVisible = false;
+        StatsStrip.IsVisible = false;
+        SetChromeHidden(false);
         _window = TopLevel.GetTopLevel(this) as Window;
         if (_window is not null)
         {
@@ -69,7 +66,10 @@ public partial class SessionView : UserControl
             }
         }
         if (Vm is { } model)
+        {
             model.PropertyChanged += OnViewModelPropertyChanged;
+            RequestVideoHost();
+        }
         RemoteCursor.SizeChanged += OnCursorSizeChanged;
         // Android reads and writes the clipboard only from the explicit
         // buttons; a background poll would upload the phone clipboard without
@@ -78,12 +78,31 @@ public partial class SessionView : UserControl
             _clipboardTimer.Start();
     }
 
+    // The native video surface is created only once the session is connected.
+    // Until then the page is pure Avalonia, so the connecting state and the
+    // first-contact fingerprint prompt are visible instead of being covered by
+    // the child HWND (Windows) or SurfaceView (Android) that owns the picture.
+    private void RequestVideoHost()
+    {
+        if (VideoSlot.Content is not null || Vm is not { SessionConnected: true, PromptVisible: false } ||
+            VideoHostFactory.Create is not { } create)
+            return;
+        // Creating the native child window during the first layout pass can
+        // run before the top-level HWND exists (notably for headless
+        // auto-connect). Defer until the window has been shown.
+        _pendingVideo = create;
+        Dispatcher.UIThread.Post(CreateVideoHost, DispatcherPriority.Loaded);
+    }
+
     private void CreateVideoHost()
     {
         if (_pendingVideo is not { } create || VideoSlot.Content is not null || Vm is not { } vm)
             return;
         _pendingVideo = null;
         VideoSlot.Content = create(vm.Session);
+        // A fresh decoder has no reference frame yet; ask the host for one
+        // instead of waiting for its periodic key frame.
+        vm.Session.RequestKeyFrame();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -94,6 +113,9 @@ public partial class SessionView : UserControl
             _fullScreen = false;
             PlatformFeatures.SetFullscreen(false);
         }
+        ActionStrip.IsVisible = false;
+        StatsStrip.IsVisible = false;
+        SetChromeHidden(false);
         PlatformFeatures.HideSoftKeyboard?.Invoke();
         _clipboardTimer.Stop();
         _imeTimer.Stop();
@@ -121,6 +143,11 @@ public partial class SessionView : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(MainViewModel.SessionConnected) or nameof(MainViewModel.PromptVisible))
+        {
+            RequestVideoHost();
+            return;
+        }
         if (e.PropertyName == nameof(MainViewModel.InSession))
         {
             // A failed or timed-out connection ends the session without
@@ -397,21 +424,69 @@ public partial class SessionView : UserControl
         Vm?.Session.ReleaseAll();
     }
 
-    private void RequestKeyFrame_Click(object? sender, RoutedEventArgs e) => Vm?.Session.RequestKeyFrame();
+    private void RequestKeyFrame_Click(object? sender, RoutedEventArgs e)
+    {
+        Vm?.Session.RequestKeyFrame();
+        CloseMore();
+    }
+
+    private void More_Click(object? sender, RoutedEventArgs e)
+    {
+        ActionStrip.IsVisible = !ActionStrip.IsVisible;
+        // The overflow panel is chrome, not a place to type: keep the keyboard
+        // going to the host.
+        VideoArea.Focus();
+    }
+
+    private void CloseMore()
+    {
+        ActionStrip.IsVisible = false;
+        VideoArea.Focus();
+    }
+
+    private void Stats_Click(object? sender, RoutedEventArgs e)
+    {
+        StatsStrip.IsVisible = !StatsStrip.IsVisible;
+        CloseMore();
+    }
+
+    private void HideChrome_Click(object? sender, RoutedEventArgs e)
+    {
+        ActionStrip.IsVisible = false;
+        SetChromeHidden(true);
+        VideoArea.Focus();
+    }
+
+    private void ChromeHandle_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        SetChromeHidden(false);
+        VideoArea.Focus();
+        e.Handled = true;
+    }
+
+    private void SetChromeHidden(bool hidden)
+    {
+        ChromeBar.IsVisible = !hidden;
+        ChromeHandle.IsVisible = hidden;
+    }
 
     private void FullScreen_Click(object? sender, RoutedEventArgs e)
     {
+        ActionStrip.IsVisible = false;
         if (OperatingSystem.IsAndroid())
         {
             _fullScreen = !_fullScreen;
             PlatformFeatures.SetFullscreen(_fullScreen);
+            SetChromeHidden(_fullScreen);
             return;
         }
         if (_window is null)
             return;
-        _window.WindowState = _window.WindowState == WindowState.FullScreen
-            ? WindowState.Normal
-            : WindowState.FullScreen;
+        var enter = _window.WindowState != WindowState.FullScreen;
+        _window.WindowState = enter ? WindowState.FullScreen : WindowState.Normal;
+        // Full screen is for the picture; the bar comes back on exit.
+        SetChromeHidden(enter);
+        VideoArea.Focus();
     }
 
     private void Keyboard_Click(object? sender, RoutedEventArgs e)
@@ -509,6 +584,7 @@ public partial class SessionView : UserControl
 
     private async void SendFile_Click(object? sender, RoutedEventArgs e)
     {
+        ActionStrip.IsVisible = false;
         if (Vm is not { } vm)
             return;
         var top = TopLevel.GetTopLevel(this);
@@ -544,29 +620,27 @@ public partial class SessionView : UserControl
         {
             vm.ReportStatus("无法打开文件选择器");
         }
+        VideoArea.Focus();
     }
 
     private void ReleaseKeys_Click(object? sender, RoutedEventArgs e)
     {
         _heldUsages.Clear();
         Vm?.Session.ReleaseAll();
+        CloseMore();
     }
 
-    private async void Disconnect_Click(object? sender, RoutedEventArgs e)
+    private void Disconnect_Click(object? sender, RoutedEventArgs e)
     {
-        if (Vm is not { } vm)
-            return;
-        // Avalonia's Android lifetime has no separate dialog windows; the
-        // session page disconnects directly there and keeps the desktop
-        // confirmation for the windowed head.
-        if (!OperatingSystem.IsAndroid() && _window is not null &&
-            !await ConfirmDialog.ShowAsync(_window, "断开连接？", "当前远程会话仍在运行，断开后将返回主页。"))
-            return;
-        await vm.DisconnectCommand.ExecuteAsync(null);
+        ActionStrip.IsVisible = false;
+        // The confirmation is the shared in-app sheet, so phone and desktop
+        // behave the same and no dialog window is needed.
+        Vm?.ConfirmDisconnect();
     }
 
     private async void CopyClipboard_Click(object? sender, RoutedEventArgs e)
     {
+        CloseMore();
         if (Vm is not { } vm)
             return;
         var text = vm.TakeRemoteClipboard();
@@ -587,6 +661,7 @@ public partial class SessionView : UserControl
 
     private async void SendClipboard_Click(object? sender, RoutedEventArgs e)
     {
+        CloseMore();
         if (Vm is not { } vm)
             return;
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
