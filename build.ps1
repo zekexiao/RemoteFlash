@@ -148,6 +148,9 @@ function Invoke-Native {
 
     $lines = New-Object 'System.Collections.Generic.List[string]'
     $exitCode = 0
+    # StrictMode treats $LASTEXITCODE as unset until a native command ran;
+    # default it so a PowerShell-based $FilePath cannot trip the read below.
+    $LASTEXITCODE = 0
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
@@ -203,10 +206,12 @@ function Resolve-VCVars {
     if ($vswhereRoot) {
         $vswhere = Join-Path $vswhereRoot 'Microsoft Visual Studio\Installer\vswhere.exe'
         if (Test-Path -LiteralPath $vswhere) {
-            $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
-                Select-Object -First 1
-            if ($LASTEXITCODE -eq 0 -and $install) {
-                $candidate = Join-Path $install.Trim() 'VC\Auxiliary\Build\vcvars64.bat'
+            # Run vswhere to completion before picking a line: piping into
+            # Select-Object -First 1 stops the pipeline early, and under
+            # Set-StrictMode reading $LASTEXITCODE before it is assigned throws.
+            $installs = @(& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+            if ($LASTEXITCODE -eq 0 -and $installs.Count -gt 0) {
+                $candidate = Join-Path $installs[0].Trim() 'VC\Auxiliary\Build\vcvars64.bat'
                 if (Test-Path -LiteralPath $candidate) {
                     return $candidate
                 }
@@ -430,12 +435,27 @@ try {
         throw (New-BuildException '-Installer needs the Avalonia publish; drop -SkipAvalonia or -Installer.')
     }
 
-    # A pinned MSBuildSDKsPath makes MSBuild load one SDK's targets with another
-    # SDK's task assemblies (MSB4062) and breaks again after an SDK update.
+    # A pinned MSBuildSDKsPath that points at a different SDK than the dotnet
+    # host would use makes MSBuild load one SDK's targets with another SDK's
+    # task assemblies (MSB4062) after an SDK update. A pin that does point at
+    # the host's own SDK has to stay: some installs (the Scoop SDK here) only
+    # resolve Microsoft.NET.Sdk through it, and dropping it makes every dotnet
+    # call fail with MSB4236.
     $pinnedSdk = [Environment]::GetEnvironmentVariable('MSBuildSDKsPath')
     if ($pinnedSdk) {
-        Write-Log ("Ignoring the pinned MSBuildSDKsPath ({0}); dotnet resolves its own SDK." -f $pinnedSdk) -Color Yellow
-        [Environment]::SetEnvironmentVariable('MSBuildSDKsPath', $null)
+        $ownSdk = $null
+        if ($dotnetHost = Resolve-Dotnet) {
+            $ownSdk = Join-Path (Split-Path -Parent $dotnetHost) 'sdk'
+        }
+        $keepPin = $false
+        if ($ownSdk -and (Test-Path -LiteralPath $pinnedSdk)) {
+            $pinRoot = Split-Path -Parent (Split-Path -Parent $pinnedSdk)
+            $keepPin = [IO.Path]::GetFullPath($pinRoot) -eq [IO.Path]::GetFullPath($ownSdk)
+        }
+        if (-not $keepPin) {
+            Write-Log ("Ignoring the pinned MSBuildSDKsPath ({0}); dotnet resolves its own SDK." -f $pinnedSdk) -Color Yellow
+            [Environment]::SetEnvironmentVariable('MSBuildSDKsPath', $null)
+        }
     }
 
     Import-MsvcEnvironment -Path $VCVars
