@@ -155,6 +155,21 @@
     <Setter Property="BoxShadow" Value="{DynamicResource SheetShadow}" />
   </Style>
 
+  <!-- Device detail: a second column beside the list. It is part of the
+       layout, not an overlay, so opening it squeezes the list instead of
+       covering it with a scrim. -->
+  <Style Selector="Border.detailSheet">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
+    <Setter Property="BorderThickness" Value="1,0,0,0" />
+  </Style>
+
+  <!-- With the detail pane open the row keeps only its primary Connect action;
+       share, remove and password actions are in the pane. -->
+  <Style Selector="Grid.detailOpen StackPanel.rowSecondary">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
   <Style Selector="Border.pill">
     <Setter Property="Background" Value="{DynamicResource ControlFillBrush}" />
     <Setter Property="CornerRadius" Value="999" />
@@ -320,6 +335,34 @@
     <Setter Property="MinHeight" Value="26" />
     <Setter Property="Padding" Value="10,0" />
     <Setter Property="FontSize" Value="12" />
+  </Style>
+
+  <!-- Rows in the device detail sheet: one icon, a title and a one-line
+       explanation, and a chevron. They read as destinations, not toolbar
+       buttons, so they stretch across the sheet. -->
+  <Style Selector="Button.actionRow">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="12" />
+    <Setter Property="MinHeight" Value="58" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+  </Style>
+
+  <Style Selector="Button.actionRow TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+
+  <Style Selector="Button.actionRow:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+  </Style>
+
+  <Style Selector="Button.actionRow:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlPressedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
   </Style>
 
   <!-- Sidebar navigation: full-width flat rows; the selected page is a soft

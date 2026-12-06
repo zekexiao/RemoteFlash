@@ -25,11 +25,15 @@
                        TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SessionTextBrush}" />
             <TextBlock Text="{Binding Status}" FontSize="12" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SessionMutedBrush}" />
+            <Border Classes="pill pillAccent" VerticalAlignment="Center" IsVisible="{Binding WatchMode}">
+              <TextBlock Text="观看中" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
+            </Border>
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
             <ComboBox Classes="chrome" ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}"
                       MinWidth="96" VerticalAlignment="Center" IsVisible="{Binding !IsAndroid}" />
             <Button Classes="chrome" Content="全屏" Click="FullScreen_Click" IsVisible="{Binding !IsAndroid}" />
+            <Button Classes="chrome" Content="接管控制" Click="TakeControl_Click" IsVisible="{Binding WatchMode}" />
             <Button Classes="chrome" Content="更多" Click="More_Click" />
             <Button Classes="chromeDanger" Content="断开" Click="Disconnect_Click" />
           </StackPanel>
@@ -114,7 +118,7 @@
 
       <!-- Phone toolbar: the actions a thumb needs while watching the picture.
            Clipboard has two directions, so it opens the action strip. -->
-      <Border Grid.Row="7" IsVisible="{Binding IsAndroid}" Background="{DynamicResource SessionBarBrush}"
+      <Border Grid.Row="7" IsVisible="{Binding ShowMobileToolbar}" Background="{DynamicResource SessionBarBrush}"
               BorderBrush="{DynamicResource SessionHairlineBrush}" BorderThickness="0,1,0,0" Padding="6">
         <Grid ColumnDefinitions="*,*,*,*,*">
           <Button Grid.Column="0" Classes="chrome" Content="键盘" Click="Keyboard_Click"

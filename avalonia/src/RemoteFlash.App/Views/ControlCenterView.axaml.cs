@@ -24,6 +24,10 @@ public partial class ControlCenterView : UserControl
         if (ViewModel is { } viewModel)
         {
             viewModel.SelectedTabIndex = index;
+            // The detail sheet belongs to the device page; leaving it would
+            // otherwise leave the panel open when the user comes back.
+            if (index != 0)
+                viewModel.CloseDeviceDetail();
         }
     }
 }

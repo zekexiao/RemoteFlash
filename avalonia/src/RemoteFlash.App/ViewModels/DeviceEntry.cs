@@ -2,6 +2,16 @@ using RemoteFlash.App.Services;
 
 namespace RemoteFlash.App.ViewModels;
 
+// How the user picked this device on the detail sheet. Watch and Files both
+// establish a normal session first; they only change what the client does
+// with it (suppress input, or open the file picker once connected).
+public enum DeviceConnectMode
+{
+    Control,
+    Watch,
+    Files,
+}
+
 // One row of the unified device list. Account devices, saved devices and
 // recent connections are three storage shapes for the same user intent
 // ("connect to a computer I know"), so the list shows them side by side and

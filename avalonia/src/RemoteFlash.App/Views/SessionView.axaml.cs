@@ -86,6 +86,7 @@ public partial class SessionView : UserControl
         if (Vm is { } model)
         {
             model.PropertyChanged += OnViewModelPropertyChanged;
+            model.SendFileRequested += OnSendFileRequested;
             RequestVideoHost();
         }
         RemoteCursor.SizeChanged += OnCursorSizeChanged;
@@ -163,6 +164,8 @@ public partial class SessionView : UserControl
         RemoteCursor.IsVisible = true;
         if (Vm is { } model)
             model.PropertyChanged -= OnViewModelPropertyChanged;
+        if (Vm is { } detached)
+            detached.SendFileRequested -= OnSendFileRequested;
         RemoteCursor.SizeChanged -= OnCursorSizeChanged;
         _window = null;
         _topLevel = null;
@@ -182,6 +185,24 @@ public partial class SessionView : UserControl
         {
             RequestVideoHost();
             UpdateVideoHostVisibility();
+            return;
+        }
+        if (e.PropertyName == nameof(MainViewModel.WatchMode))
+        {
+            // Leaving watch mode should put the keyboard and pointer back on the
+            // picture; entering it must drop anything currently held on the host.
+            if (Vm is { WatchMode: true })
+            {
+                _heldUsages.Clear();
+                CloseIme();
+                ActionStrip.IsVisible = false;
+                KeyboardPanel.IsVisible = false;
+                SetKeyboardCapture(false);
+            }
+            else
+            {
+                VideoArea.Focus();
+            }
             return;
         }
         if (e.PropertyName == nameof(MainViewModel.InSession))
@@ -294,7 +315,7 @@ public partial class SessionView : UserControl
     {
         if (_clipboardBusy || OperatingSystem.IsAndroid())
             return;
-        if (Vm is not { InSession: true } vm)
+        if (Vm is not { InSession: true, WatchMode: false } vm)
         {
             if (_wasInSession)
             {
@@ -348,7 +369,7 @@ public partial class SessionView : UserControl
 
     private void UpdateKeyboardCapture()
     {
-        var want = Vm?.InSession == true && _windowActive && VideoArea.IsFocused && !_imeOn;
+        var want = Vm is { InSession: true, WatchMode: false } && _windowActive && VideoArea.IsFocused && !_imeOn;
         SetKeyboardCapture(want);
     }
 
@@ -398,7 +419,7 @@ public partial class SessionView : UserControl
 
     private void VideoArea_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (Vm is not { } vm || InjectedInput.IsEcho())
+        if (Vm is not { } vm || vm.WatchMode || InjectedInput.IsEcho())
             return;
         VideoArea.Focus();
         e.Pointer.Capture(VideoArea);
@@ -412,7 +433,7 @@ public partial class SessionView : UserControl
 
     private void VideoArea_PointerMoved(object? sender, PointerEventArgs e)
     {
-        if (Vm is not { } vm || InjectedInput.IsEcho())
+        if (Vm is not { } vm || vm.WatchMode || InjectedInput.IsEcho())
             return;
         if (MapPoint(e.GetPosition(VideoArea)) is { } p)
             vm.Session.MouseMove(p.X, p.Y);
@@ -420,7 +441,7 @@ public partial class SessionView : UserControl
 
     private void VideoArea_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (Vm is not { } vm || InjectedInput.IsEcho())
+        if (Vm is not { } vm || vm.WatchMode || InjectedInput.IsEcho())
             return;
         var point = e.GetCurrentPoint(VideoArea);
         var button = ButtonFor(point.Properties.PointerUpdateKind);
@@ -431,7 +452,7 @@ public partial class SessionView : UserControl
 
     private void VideoArea_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
-        if (Vm is not { } vm || InjectedInput.IsEcho())
+        if (Vm is not { } vm || vm.WatchMode || InjectedInput.IsEcho())
             return;
         var point = e.GetCurrentPoint(VideoArea);
         if (MapPoint(point.Position) is not { } p)
@@ -446,7 +467,7 @@ public partial class SessionView : UserControl
 
     private void VideoArea_KeyDown(object? sender, KeyEventArgs e)
     {
-        if (Vm is not { } vm)
+        if (Vm is not { } vm || vm.WatchMode)
             return;
         var usage = PhysicalKeyMap.ToHidUsage(e.PhysicalKey);
         if (usage == 0)
@@ -458,7 +479,7 @@ public partial class SessionView : UserControl
 
     private void VideoArea_KeyUp(object? sender, KeyEventArgs e)
     {
-        if (Vm is not { } vm)
+        if (Vm is not { } vm || vm.WatchMode)
             return;
         var usage = PhysicalKeyMap.ToHidUsage(e.PhysicalKey);
         if (usage == 0)
@@ -474,7 +495,7 @@ public partial class SessionView : UserControl
         // this path for platforms whose IME delivers TextInput directly.
         if (!OperatingSystem.IsAndroid() || _imeOn)
             return;
-        if (Vm is { } vm && !string.IsNullOrEmpty(e.Text))
+        if (Vm is { } vm && !vm.WatchMode && !string.IsNullOrEmpty(e.Text))
             vm.Session.PostText(e.Text);
         e.Handled = true;
     }
@@ -489,6 +510,14 @@ public partial class SessionView : UserControl
     {
         Vm?.Session.RequestKeyFrame();
         CloseMore();
+    }
+
+    private void TakeControl_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm)
+            return;
+        vm.WatchMode = false;
+        VideoArea.Focus();
     }
 
     private void More_Click(object? sender, RoutedEventArgs e)
@@ -635,12 +664,23 @@ public partial class SessionView : UserControl
     private void FlushIme()
     {
         _imeTimer.Stop();
-        if (!_imeOn || Vm is not { } vm)
+        if (!_imeOn || Vm is not { WatchMode: false } vm)
             return;
         var edit = TextSync.BuildEdit(_typedSoFar, _pendingImeText);
         foreach (var chunk in TextSync.Chunk(edit))
             vm.Session.PostText(chunk);
         _typedSoFar = _pendingImeText;
+    }
+
+    private void OnSendFileRequested()
+    {
+        // The request is raised from the connection poll, before the native
+        // surface has necessarily been created; let that pass finish first.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Vm is { InSession: true })
+                SendFile_Click(this, new RoutedEventArgs());
+        }, DispatcherPriority.Background);
     }
 
     private async void SendFile_Click(object? sender, RoutedEventArgs e)

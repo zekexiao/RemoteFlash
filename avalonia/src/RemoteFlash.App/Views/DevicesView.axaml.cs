@@ -1,5 +1,8 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using RemoteFlash.App.ViewModels;
 
 namespace RemoteFlash.App.Views;
@@ -26,6 +29,54 @@ public partial class DevicesView : UserControl
     {
         if (Entry(sender) is { } entry)
             Vm?.OpenConnectSheetCommand.Execute(entry);
+    }
+
+    private void Detail_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Entry(sender) is { } entry)
+            Vm?.OpenDeviceDetail(entry);
+    }
+
+    private void Row_Tapped(object? sender, TappedEventArgs e)
+    {
+        if (Vm is not { } vm || sender is not Control row)
+            return;
+        // The row also hosts connect/share/remove buttons; only a tap on the
+        // row itself opens the detail sheet.
+        if (e.Source is Visual source && source.FindAncestorOfType<Button>() is not null)
+            return;
+        if (row.DataContext is DeviceEntry entry)
+            vm.OpenDeviceDetail(entry);
+    }
+
+    private void CloseDetail_Click(object? sender, RoutedEventArgs e) => Vm?.CloseDeviceDetail();
+
+    private void DetailConnect_Click(object? sender, RoutedEventArgs e) =>
+        Vm?.StartDeviceMode(DeviceConnectMode.Control);
+
+    private void DetailWatch_Click(object? sender, RoutedEventArgs e) =>
+        Vm?.StartDeviceMode(DeviceConnectMode.Watch);
+
+    private void DetailFiles_Click(object? sender, RoutedEventArgs e) =>
+        Vm?.StartDeviceMode(DeviceConnectMode.Files);
+
+    private void DetailShare_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { SelectedDevice: { } entry } vm)
+            return;
+        vm.OpenShareSheetCommand.Execute(entry);
+    }
+
+    private void DetailForgetPassword_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is { SelectedDevice: { } entry } vm)
+            vm.ForgetEntryPasswordCommand.Execute(entry);
+    }
+
+    private void DetailDelete_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is { SelectedDevice: { } entry } vm)
+            vm.DeleteEntryCommand.Execute(entry);
     }
 
     private void Share_Click(object? sender, RoutedEventArgs e)

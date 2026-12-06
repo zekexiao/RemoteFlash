@@ -57,8 +57,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private string _accountDeviceId = "";
     private string _accountDeviceRefreshToken = "";
     private long _accountDeviceCertExpiresAt;
+    private DeviceConnectMode _pendingConnectMode = DeviceConnectMode.Control;
+    private bool _pendingFileTransfer;
 
     public SessionController Session { get; } = new();
+
+    // Raised once a file-transfer connect reaches the host; the session page
+    // owns the platform file picker, so the view model only asks for it.
+    public event Action? SendFileRequested;
     public HostManager Hosting { get; } = new();
     public ControlSettings Settings { get; }
     public ObservableCollection<ManagedDevice> Devices { get; } = [];
@@ -160,6 +166,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _cursorVisible;
     [ObservableProperty] private int _cursorShape;
 
+    // Watch mode keeps the media session but drops every input path, so the
+    // user can observe a machine without taking its mouse or keyboard.
+    [ObservableProperty] private bool _watchMode;
+
+    public bool ShowMobileToolbar => IsAndroid && !WatchMode;
+
+    partial void OnWatchModeChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowMobileToolbar));
+        if (!value)
+            return;
+        Session.ReleaseAll();
+        Session.SetKeyboardCapture(false);
+    }
+
     // Account control plane.
     [ObservableProperty] private string _accountEmail = "";
     [ObservableProperty] private string _accountPassword = "";
@@ -211,7 +232,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _addPanelOpen;
     [ObservableProperty] private bool _sessionConnected;
     [ObservableProperty] private string _notice = "";
+    [ObservableProperty] private DeviceEntry? _selectedDevice;
+    [ObservableProperty] private bool _deviceDetailOpen;
     private int _deviceCount;
+
+    // The detail pane is a fixed second column on desktop and nearly the whole
+    // page on phones, where the list has no room to stay visible beside it.
+    public double DeviceDetailWidth => IsAndroid ? 340 : 400;
 
     public ObservableCollection<DeviceEntry> DeviceEntries { get; } = [];
 
@@ -1467,14 +1494,47 @@ public partial class MainViewModel : ObservableObject, IDisposable
         SheetVisible = true;
     }
 
-    [RelayCommand]
-    private void OpenConnectSheet(DeviceEntry? entry)
+    // Selecting a row opens the detail pane; the mode buttons then feed the
+    // same password prompt the inline Connect button uses. Selecting another
+    // row only swaps SelectedDevice, so the pane stays put.
+    public void OpenDeviceDetail(DeviceEntry? entry)
     {
         if (entry is null)
             return;
+        SelectedDevice = entry;
+        DeviceDetailOpen = true;
+    }
+
+    public void CloseDeviceDetail() => DeviceDetailOpen = false;
+
+    public void StartDeviceMode(DeviceConnectMode mode)
+    {
+        if (SelectedDevice is not { } entry)
+            return;
+        // Keep the pane in place while the password prompt is open, so
+        // cancelling returns to the same detail instead of a collapsed list.
+        OpenConnectSheetFor(entry, mode);
+    }
+
+    [RelayCommand]
+    private void OpenConnectSheet(DeviceEntry? entry) => OpenConnectSheetFor(entry, DeviceConnectMode.Control);
+
+    private void OpenConnectSheetFor(DeviceEntry? entry, DeviceConnectMode mode)
+    {
+        if (entry is null)
+            return;
+        _pendingConnectMode = mode;
+        SelectedDevice = entry;
         SheetIsDanger = false;
         SheetTitle = entry.Title;
-        SheetMessage = "输入这台电脑的访问密码，密码显示在被控电脑的「共享本机」页。";
+        SheetMessage = mode switch
+        {
+            DeviceConnectMode.Watch =>
+                "输入这台电脑的访问密码。连接成功后只显示画面，不会向主机发送鼠标或键盘输入。",
+            DeviceConnectMode.Files =>
+                "输入这台电脑的访问密码。连接成功后会自动打开文件选择器，把文件发送到主机。",
+            _ => "输入这台电脑的访问密码，密码显示在被控电脑的「共享本机」页。",
+        };
         SheetTarget = entry.Subtitle;
         SheetPrimaryText = "连接";
         Host = entry.Host;
@@ -1492,6 +1552,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenQuickConnect()
     {
+        _pendingConnectMode = DeviceConnectMode.Control;
         SheetIsDanger = false;
         SheetTitle = "快速连接";
         SheetMessage = "临时连接一台电脑，不保存到设备列表。跨网络填设备 ID，局域网填主机地址。";
@@ -1552,6 +1613,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void SheetCancel()
     {
         _sheetPrimary = null;
+        _pendingConnectMode = DeviceConnectMode.Control;
+        _pendingFileTransfer = false;
         SheetVisible = false;
     }
 
@@ -1596,6 +1659,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (entry is null)
             return;
+        if (SelectedDevice == entry)
+            DeviceDetailOpen = false;
         if (entry.Saved is { } device)
         {
             DeleteDevice(device);
@@ -1622,6 +1687,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (entry is null || entry.Key.Length == 0)
             return;
+        if (SelectedDevice == entry)
+            DeviceDetailOpen = false;
         Settings.PasswordBlobs.Remove(entry.Key);
         SaveSettings();
         Notice = $"已清除 {entry.Title} 的缓存密码";
@@ -1829,6 +1896,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
+        var mode = _pendingConnectMode;
+        _pendingConnectMode = DeviceConnectMode.Control;
+        _pendingFileTransfer = mode == DeviceConnectMode.Files;
+
         var profile = new ConnectionProfile
         {
             Host = host,
@@ -1853,12 +1924,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
         IsBusy = false;
         if (!started)
         {
+            _pendingFileTransfer = false;
+            WatchMode = false;
             Error = "无法启动会话（网络套接字创建失败）";
             Status = "未连接";
             return;
         }
 
         InSession = true;
+        WatchMode = mode == DeviceConnectMode.Watch;
         _connected = false;
         SessionConnected = false;
         _closing = false;
@@ -1976,6 +2050,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 _nextRestartUtc = DateTime.MaxValue;
                 if (_activeProfile is { } profile)
                     RecordRecent(profile);
+                if (_pendingFileTransfer)
+                {
+                    _pendingFileTransfer = false;
+                    SendFileRequested?.Invoke();
+                }
                 if (Environment.GetEnvironmentVariable("REMOTEFLASH_AUTOTEST_INPUT") == "1" &&
                     !_inputSelfTestStarted)
                 {
@@ -2241,6 +2320,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _accountTicketInUse = false;
         CursorVisible = false;
         StatsText = "";
+        WatchMode = false;
+        _pendingFileTransfer = false;
+        _pendingConnectMode = DeviceConnectMode.Control;
         Session.SetKeyboardCapture(false);
         Session.ReleaseAll();
         await Session.StopAsync();

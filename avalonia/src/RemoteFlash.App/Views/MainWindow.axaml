@@ -4,8 +4,8 @@
         x:Class="RemoteFlash.App.Views.MainWindow"
         Title="remoteflash"
         Icon="avares://RemoteFlash.App/Assets/appicon.png"
-        Width="960" Height="640"
-        MinWidth="720" MinHeight="520"
+        Width="1120" Height="680"
+        MinWidth="900" MinHeight="560"
         Background="Transparent"
         TransparencyLevelHint="AcrylicBlur, Blur, None"
         WindowStartupLocation="CenterScreen">
