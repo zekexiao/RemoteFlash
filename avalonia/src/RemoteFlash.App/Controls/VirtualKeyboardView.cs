@@ -9,6 +9,16 @@ namespace RemoteFlash.App.Controls;
 // On-screen PC keyboard for Android. Scan codes are Set-1; extended keys carry
 // 0xE0 in the high byte, matching the host injector. Modifiers are sticky:
 // arming Ctrl and then tapping C sends Ctrl+C once and disarms.
+//
+// The keys share one column grid instead of flowing into a WrapPanel, so every
+// row is fixed the way a physical keyboard is: QWERTY always keeps its ten
+// keys and never spills into an extra row when the phone is narrow. Keys take
+// a whole number of the grid's half-units, so they stretch with the available
+// width while wider keys (Tab, Shift, Space) stay wider than letters.
+//
+// The function row is the exception: Esc and Del are pinned to the edges and
+// the F-keys plus the arrow cluster scroll horizontally between them. Those
+// arrow keys are what keeps the bottom letter row on its standard stagger.
 public sealed class VirtualKeyboardView : UserControl
 {
     private const int ScanEsc = 0x01;
@@ -19,12 +29,28 @@ public sealed class VirtualKeyboardView : UserControl
     private const int ScanShift = 0x2A;
     private const int ScanAlt = 0x38;
     private const int ScanSpace = 0x39;
+    private const int ScanCapsLock = 0x3A;
     private const int ScanWin = 0xE05B;
     private const int ScanLeft = 0xE04B;
     private const int ScanUp = 0xE048;
     private const int ScanRight = 0xE04D;
     private const int ScanDown = 0xE050;
     private const int ScanDelete = 0xE053;
+
+    // Column grid shared by every row. A letter key is two half-units wide, so
+    // the grid is 26 half-units; every row adds up to the same 13 full units
+    // and the rows stay aligned like a physical keyboard. Half-units let the
+    // side keys (Tab, Caps, Enter, Shift) be wider without wasting a full unit.
+    private const int Columns = 26;
+    private const double UnitColumns = Columns / 2.0;
+    private const double KeyMargin = 1.5;
+    private const double MinKeyHeight = 24;
+    private const double MaxKeyHeight = 42;
+    private const int KeyRows = 6;
+    // The panel shares the page with the picture; on a landscape phone the
+    // rows may only take less than half the window before the video gets
+    // unusable.
+    private const double MaxHeightShare = 0.45;
 
     private static readonly Dictionary<char, int> Letters = new()
     {
@@ -57,13 +83,29 @@ public sealed class VirtualKeyboardView : UserControl
     ];
 
     private readonly HashSet<int> _armed = [];
-    private readonly Grid _root = new() { RowDefinitions = new("Auto,Auto"), RowSpacing = 4 };
-    private readonly WrapPanel _keyboard = new() { Orientation = Orientation.Horizontal };
+    private readonly List<Button> _keyButtons = [];
+    private readonly List<(Button Button, double Units)> _stripKeys = [];
+    private readonly StackPanel _functionKeys = new() { Orientation = Orientation.Horizontal };
+    private readonly ScrollViewer _functionStrip = new()
+    {
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        Padding = new Thickness(0),
+        BorderThickness = new Thickness(0),
+    };
+    private readonly Grid _keyboard = new() { RowDefinitions = new("Auto,Auto,Auto,Auto,Auto,Auto") };
     private readonly WrapPanel _shortcutPanel = new() { Orientation = Orientation.Horizontal };
+    private readonly Grid _root = new() { RowDefinitions = new("Auto,Auto"), RowSpacing = 4 };
     private SessionController? _session;
+    private double _keyHeight = 34;
+    private double _keyWidth;
 
     public VirtualKeyboardView()
     {
+        for (var i = 0; i < Columns; i++)
+            _keyboard.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        _functionStrip.Content = _functionKeys;
         Content = _root;
         _root.Children.Add(_keyboard);
         _root.Children.Add(_shortcutPanel);
@@ -71,6 +113,7 @@ public sealed class VirtualKeyboardView : UserControl
         BuildKeyboard();
         BuildShortcuts();
         _shortcutPanel.IsVisible = false;
+        _keyboard.SizeChanged += (_, _) => UpdateKeySizes();
     }
 
     public SessionController? Session
@@ -89,34 +132,63 @@ public sealed class VirtualKeyboardView : UserControl
         }
     }
 
-    private Button Key(string label, int scan)
+    private void Add(Control control, int row, int column, int span)
+    {
+        Grid.SetRow(control, row);
+        Grid.SetColumn(control, column);
+        Grid.SetColumnSpan(control, span);
+        _keyboard.Children.Add(control);
+    }
+
+    private Button CreateButton(string label)
     {
         var button = new Button
         {
             Content = label,
-            Tag = scan,
-            Width = 34,
-            Height = 34,
-            Margin = new Thickness(2),
+            Margin = new Thickness(KeyMargin),
             Padding = new Thickness(0),
-            FontSize = 11,
+            MinHeight = 0,
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
-        button.Click += (_, _) => Tap(scan);
+        button.Height = _keyHeight;
+        _keyButtons.Add(button);
         return button;
     }
 
-    private ToggleButton Modifier(string label, int scan)
+    private void Key(string label, int scan, int row, int column, int span = 1)
+    {
+        var button = CreateButton(label);
+        button.Click += (_, _) => Tap(scan);
+        Add(button, row, column, span);
+    }
+
+    // Keys inside the scrolling function strip: they are not placed on the
+    // column grid, so their width is kept in unit multiples and refreshed with
+    // the rest of the keyboard.
+    private void FunctionKey(string label, int scan, double units)
+    {
+        var button = CreateButton(label);
+        button.Width = units * 26;
+        button.Click += (_, _) => Tap(scan);
+        _functionKeys.Children.Add(button);
+        _stripKeys.Add((button, units));
+    }
+
+    private void Modifier(string label, int scan, int row, int column, int span = 1)
     {
         var button = new ToggleButton
         {
             Content = label,
-            Width = 44,
-            Height = 34,
-            Margin = new Thickness(2),
+            Margin = new Thickness(KeyMargin),
             Padding = new Thickness(0),
-            FontSize = 11,
+            MinHeight = 0,
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
@@ -127,39 +199,74 @@ public sealed class VirtualKeyboardView : UserControl
             else
                 _armed.Remove(scan);
         };
-        return button;
+        button.Height = _keyHeight;
+        _keyButtons.Add(button);
+        Add(button, row, column, span);
     }
 
     private void BuildKeyboard()
     {
-        _keyboard.Children.Add(Key("Esc", ScanEsc));
-        _keyboard.Children.Add(Key("Tab", ScanTab));
-        _keyboard.Children.Add(Key("F1", 0x3B));
-        _keyboard.Children.Add(Key("F2", 0x3C));
-        _keyboard.Children.Add(Key("F3", 0x3D));
-        _keyboard.Children.Add(Key("F4", 0x3E));
-        _keyboard.Children.Add(Key("Del", ScanDelete));
-        _keyboard.Children.Add(Key("⌫", ScanBackspace));
+        // Function row: Esc and Del stay pinned to the edges. The F-keys and
+        // the arrow cluster live in a strip between them and scroll sideways,
+        // so a narrow phone can still reach all of them.
+        Key("Esc", ScanEsc, 0, 0, 4);
+        Add(_functionStrip, 0, 4, 16);
+        Key("Del", ScanDelete, 0, 20, 6);
+        FunctionKey("F1", 0x3B, 1.75);
+        FunctionKey("F2", 0x3C, 1.75);
+        FunctionKey("F3", 0x3D, 1.75);
+        FunctionKey("F4", 0x3E, 1.75);
+        FunctionKey("←", ScanLeft, 1.5);
+        FunctionKey("↑", ScanUp, 1.5);
+        FunctionKey("↓", ScanDown, 1.5);
+        FunctionKey("→", ScanRight, 1.5);
 
+        // Number row: Tab + ten digits + Backspace = 13 units.
+        Key("Tab", ScanTab, 1, 0, 3);
+        var digitColumn = 3;
         foreach (var ch in "1234567890")
-            _keyboard.Children.Add(Key(ch.ToString(), ch == '0' ? 0x0B : ch - '0' + 1));
-        foreach (var ch in "qwertyuiop")
-            _keyboard.Children.Add(Key(ch.ToString(), Letters[ch]));
-        foreach (var ch in "asdfghjkl")
-            _keyboard.Children.Add(Key(ch.ToString(), Letters[ch]));
-        _keyboard.Children.Add(Key("⏎", ScanEnter));
-        foreach (var ch in "zxcvbnm")
-            _keyboard.Children.Add(Key(ch.ToString(), Letters[ch]));
-        _keyboard.Children.Add(Key("←", ScanLeft));
-        _keyboard.Children.Add(Key("↑", ScanUp));
-        _keyboard.Children.Add(Key("↓", ScanDown));
-        _keyboard.Children.Add(Key("→", ScanRight));
+        {
+            Key(ch.ToString(), ch == '0' ? 0x0B : ch - '0' + 1, 1, digitColumn, 2);
+            digitColumn += 2;
+        }
+        Key("⌫", ScanBackspace, 1, 23, 3);
 
-        _keyboard.Children.Add(Modifier("Ctrl", ScanCtrl));
-        _keyboard.Children.Add(Modifier("Shift", ScanShift));
-        _keyboard.Children.Add(Modifier("Alt", ScanAlt));
-        _keyboard.Children.Add(Modifier("Win", ScanWin));
-        _keyboard.Children.Add(Key("Space", ScanSpace));
+        // QWERTY row: Caps + ten keys + Enter = 13 units.
+        Key("Caps", ScanCapsLock, 2, 0, 3);
+        var qwertyColumn = 3;
+        foreach (var ch in "qwertyuiop")
+        {
+            Key(ch.ToString(), Letters[ch], 2, qwertyColumn, 2);
+            qwertyColumn += 2;
+        }
+        Key("⏎", ScanEnter, 2, 23, 3);
+
+        // Home row: Shift + nine keys + a second Enter = 13 units.
+        Modifier("Shift", ScanShift, 3, 0, 4);
+        var homeColumn = 4;
+        foreach (var ch in "asdfghjkl")
+        {
+            Key(ch.ToString(), Letters[ch], 3, homeColumn, 2);
+            homeColumn += 2;
+        }
+        Key("⏎", ScanEnter, 3, 22, 4);
+
+        // Bottom letter row: standard stagger — Shift, then zxcvbnm starting
+        // under the a/s gap, with a thumb-side Backspace on the right.
+        Modifier("Shift", ScanShift, 4, 0, 5);
+        var bottomColumn = 5;
+        foreach (var ch in "zxcvbnm")
+        {
+            Key(ch.ToString(), Letters[ch], 4, bottomColumn, 2);
+            bottomColumn += 2;
+        }
+        Key("⌫", ScanBackspace, 4, 19, 7);
+
+        // Modifier row: Ctrl, Alt, Win and a wide Space = 13 units.
+        Modifier("Ctrl", ScanCtrl, 5, 0, 4);
+        Modifier("Alt", ScanAlt, 5, 4, 4);
+        Modifier("Win", ScanWin, 5, 8, 4);
+        Key("Space", ScanSpace, 5, 12, 14);
     }
 
     private void BuildShortcuts()
@@ -176,6 +283,34 @@ public sealed class VirtualKeyboardView : UserControl
             button.Click += (_, _) => Combo(mods, key);
             _shortcutPanel.Children.Add(button);
         }
+    }
+
+    // The keyboard stretches to the panel width, so the key height follows the
+    // column width: narrow phones keep every row inside the screen, wide
+    // tablets do not end up with paper-thin keys. A landscape window caps the
+    // height as well so the rows never crowd out the picture.
+    private void UpdateKeySizes()
+    {
+        var width = _keyboard.Bounds.Width;
+        if (width <= 0)
+            return;
+        var maxHeight = MaxKeyHeight;
+        if (TopLevel.GetTopLevel(this) is { } top && top.ClientSize.Height > 0)
+            maxHeight = Math.Min(maxHeight, top.ClientSize.Height * MaxHeightShare / KeyRows);
+        var height = Math.Round(Math.Clamp(width / UnitColumns * 1.3, Math.Min(MinKeyHeight, maxHeight), maxHeight));
+        if (Math.Abs(height - _keyHeight) < 0.5 && Math.Abs(width - _keyWidth) < 0.5)
+            return;
+        _keyHeight = height;
+        _keyWidth = width;
+        var fontSize = Math.Clamp(height * 0.34, 10, 15);
+        foreach (var button in _keyButtons)
+        {
+            button.Height = height;
+            button.FontSize = fontSize;
+        }
+        var unitWidth = width / UnitColumns;
+        foreach (var (button, units) in _stripKeys)
+            button.Width = Math.Max(1, units * unitWidth - 2 * KeyMargin);
     }
 
     private void Tap(int scan)
