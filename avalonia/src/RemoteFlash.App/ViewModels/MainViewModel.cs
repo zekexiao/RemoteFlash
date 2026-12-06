@@ -536,12 +536,27 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (SecretStore.Available)
         {
             Settings.AccountTokenBlob = ProtectSetting(_accountToken, Settings.AccountTokenBlob);
-            Settings.AccountTicketBlob = _cachedTicket is { Length: > 0 }
-                ? ProtectSetting(Convert.ToBase64String(_cachedTicket), Settings.AccountTicketBlob)
-                : "";
+            if (_cachedTicket is { Length: > 0 })
+            {
+                // Keep the ticket blob and its metadata as one consistent
+                // snapshot. If encryption fails, preserving the old blob but
+                // writing the new device/expiry would make the next launch use
+                // that old ticket for the wrong device.
+                var ticketBlob = SecretStore.Protect(Convert.ToBase64String(_cachedTicket));
+                if (ticketBlob is not null)
+                {
+                    Settings.AccountTicketBlob = ticketBlob;
+                    Settings.AccountTicketDevice = _cachedTicketDevice;
+                    Settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
+                }
+            }
+            else
+            {
+                Settings.AccountTicketBlob = "";
+                Settings.AccountTicketDevice = "";
+                Settings.AccountTicketExpiresAt = 0;
+            }
         }
-        Settings.AccountTicketDevice = _cachedTicketDevice;
-        Settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
         Settings.AccountDeviceId = _accountDeviceId;
         if (SecretStore.Available)
             Settings.AccountDeviceRefreshBlob = ProtectSetting(_accountDeviceRefreshToken, Settings.AccountDeviceRefreshBlob);
