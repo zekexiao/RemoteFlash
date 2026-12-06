@@ -49,9 +49,10 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
-      - name: Install ffmpeg build tools
-        if: matrix.arch == 'x64'
-        run: brew install nasm
+      - name: Install vcpkg build tools
+        run: |
+          brew install autoconf autoconf-archive automake libtool
+          if [ '${{ matrix.arch }}' = x64 ]; then brew install nasm; fi
 
       - name: Setup vcpkg
         shell: bash
