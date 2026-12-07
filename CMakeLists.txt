@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
 project(remoteflash VERSION 0.2.2 LANGUAGES CXX)
 
+if(APPLE)
+  list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+  enable_language(OBJCXX)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -15,12 +20,18 @@ endif()
 # All executables and their runtime DLLs land in one directory so the output
 # is directly usable/shippable; debug symbols are kept apart.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_PDB_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/symbols)
 
 option(REMOTEFLASH_BUILD_HOST "Build the host (controlled side)" ${WIN32})
 option(REMOTEFLASH_BUILD_TESTS "Build unit tests" ON)
 # Avalonia client: the native C ABI library the .NET UI loads.
-option(REMOTEFLASH_BUILD_AVALONIA_FFI "Build the Avalonia C ABI library (Windows)" ${WIN32})
+if(WIN32 OR APPLE)
+  set(REMOTEFLASH_AVALONIA_FFI_DEFAULT ON)
+else()
+  set(REMOTEFLASH_AVALONIA_FFI_DEFAULT OFF)
+endif()
+option(REMOTEFLASH_BUILD_AVALONIA_FFI "Build the Avalonia C ABI library" ${REMOTEFLASH_AVALONIA_FFI_DEFAULT})
 
 # The C++ forwarder only needs the header-only relay protocol, so it builds
 # without the core library and its libsodium dependency - that is what makes
@@ -32,14 +43,17 @@ if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_TESTS OR REMOTEFLASH_BUILD_AVALON
 endif()
 
 if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_AVALONIA_FFI)
-  find_package(FFMPEG REQUIRED)
+  find_package(FFMPEG CONFIG QUIET)
+  if(NOT FFMPEG_FOUND)
+    find_package(FFMPEG MODULE REQUIRED)
+  endif()
   add_library(remoteflash_ffmpeg INTERFACE)
   target_include_directories(remoteflash_ffmpeg SYSTEM INTERFACE ${FFMPEG_INCLUDE_DIRS})
   target_link_directories(remoteflash_ffmpeg INTERFACE ${FFMPEG_LIBRARY_DIRS})
   target_link_libraries(remoteflash_ffmpeg INTERFACE ${FFMPEG_LIBRARIES})
 endif()
 
-if(REMOTEFLASH_BUILD_AVALONIA_FFI AND WIN32)
+if(REMOTEFLASH_BUILD_AVALONIA_FFI AND (WIN32 OR APPLE))
   add_subdirectory(avalonia/native)
 endif()
 
