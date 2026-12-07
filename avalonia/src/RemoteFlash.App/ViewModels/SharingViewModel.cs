@@ -33,6 +33,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
             {
                 SharePassword = "";
                 RelayState = 0;
+                _connectedClients = 0;
+                _streaming = false;
             }
         });
     }
@@ -48,6 +50,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
 
     private readonly List<string> _logLines = [];
     private readonly object _logLock = new();
+    private int _connectedClients;
+    private bool _streaming;
     public HostManager Hosting { get; } = new();
     public bool CanShareHost => OperatingSystem.IsWindows();
 
@@ -288,13 +292,39 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                     break;
                 }
                 break;
+            case "clients":
+                if (int.TryParse(value, out var count) && count >= 0)
+                {
+                    _connectedClients = count;
+                    if (count == 0)
+                    {
+                        _streaming = false;
+                        HostStatus = "等待客户端连接";
+                    }
+                    else
+                    {
+                        HostStatus = _streaming
+                            ? count > 1 ? $"正在推流（{count} 个客户端）" : "正在推流"
+                            : count > 1 ? $"已连接 {count} 个客户端" : "客户端已连接";
+                    }
+                }
+                break;
             case "state":
+                if (value == "listening")
+                {
+                    _connectedClients = 0;
+                    _streaming = false;
+                }
+                else if (value == "streaming")
+                {
+                    _streaming = true;
+                }
                 HostStatus = value switch
                 {
                     "capturing" => "正在初始化采集",
                     "listening" => "等待客户端连接",
-                    "connected" => "客户端已连接",
-                    "streaming" => "正在推流",
+                    "connected" => _connectedClients > 1 ? $"已连接 {_connectedClients} 个客户端" : "客户端已连接",
+                    "streaming" => _connectedClients > 1 ? $"正在推流（{_connectedClients} 个客户端）" : "正在推流",
                     _ => HostStatus,
                 };
                 break;

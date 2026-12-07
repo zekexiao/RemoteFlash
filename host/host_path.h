@@ -54,6 +54,8 @@ struct HostPath : remoteflash::PathLink {
     uint64_t lastHelloUs = 0;
     std::optional<remoteflash::AllowUpdateMsg> stagedAllow;
 
-    bool active = false;
+    // Nonzero while this path is the active transport for a HostSession.
+    uint64_t sessionId = 0;
+    bool isActive() const { return sessionId != 0; }
     bool drop = false;
 };

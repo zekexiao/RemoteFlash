@@ -11,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "remoteflash/clock.h"
@@ -18,6 +19,7 @@
 #include "remoteflash/handshake.h"
 #include "remoteflash/packetizer.h"
 #include "remoteflash/protocol.h"
+#include "remoteflash/session_state.h"
 #include "remoteflash/uv_socket.h"
 #include "remoteflash/uv_tcp.h"
 
@@ -55,7 +57,6 @@ struct SendStore {
         uint32_t frameSize = 0;
         uint16_t fragCount = 0;
         std::vector<uint8_t> data;
-        std::vector<uint64_t> nackedAtUs;
     };
 
     std::mutex m;
@@ -68,14 +69,16 @@ struct SendStore {
         f.frameSize = static_cast<uint32_t>(data.size());
         f.fragCount = static_cast<uint16_t>((data.size() + kMaxVideoPayload - 1) / kMaxVideoPayload);
         f.data.assign(data.begin(), data.end());
-        f.nackedAtUs.assign(f.fragCount, 0);
         while (frames.size() > 64)
             frames.pop_front();
     }
 
-    // Retransmits every missing fragment once. Returns how many were sent.
+    // Retransmits every missing fragment once for one client. `nackedAtUs` is
+    // per-session so two clients losing the same fragment do not suppress each
+    // other's retransmit. Returns how many were sent.
     int retransmit(uint32_t frameId, uint16_t fragCount, std::span<const uint8_t> bitmap, const VideoSink& sink,
-                   UvSocket& sock, uint16_t session, std::atomic<uint64_t>& seq, const CryptoKey& key) {
+                   UvSocket& sock, uint16_t session, std::atomic<uint64_t>& seq, const CryptoKey& key,
+                   std::unordered_map<uint64_t, uint64_t>& nackedAtUs) {
         std::lock_guard lk(m);
         for (auto& f : frames) {
             if (f.info.frameId != frameId)
@@ -90,15 +93,25 @@ struct SendStore {
                     continue;
                 // A retransmit may itself be lost; allow another one once the
                 // previous one has had time to arrive.
-                if (f.nackedAtUs[i] != 0 && now - f.nackedAtUs[i] < 5'000)
+                const uint64_t nackKey = (static_cast<uint64_t>(frameId) << 16) | i;
+                auto& lastAt = nackedAtUs[nackKey];
+                if (lastAt != 0 && now - lastAt < 5'000)
                     continue;
-                f.nackedAtUs[i] = now;
+                lastAt = now;
                 const size_t n = buildFragment(buf, f.info, f.frameSize, i, f.fragCount, session, seq++, f.data);
                 uint8_t encrypted[kMaxDatagram];
                 const size_t encryptedLen = n ? encryptDatagram(encrypted, {buf, n}, key) : 0;
                 if (encryptedLen) {
                     sendVideoDatagram(sink, sock, {encrypted, encryptedLen});
                     ++sent;
+                }
+            }
+            if (nackedAtUs.size() > 512) {
+                for (auto it = nackedAtUs.begin(); it != nackedAtUs.end();) {
+                    if (now - it->second > 5'000'000)
+                        it = nackedAtUs.erase(it);
+                    else
+                        ++it;
                 }
             }
             retransmits += static_cast<uint64_t>(sent);
@@ -109,20 +122,25 @@ struct SendStore {
     }
 };
 
-struct ClientState {
-    std::mutex m;
-    std::optional<Endpoint> endpoint;
-    uint64_t lastHelloUs = 0;
-    bool keyRequested = false;
-    std::optional<uint32_t> lastFrameId;
-    bool active = false;     // a SessionOpen claimed this session
-    bool encrypted = false;  // the active path has authenticated traffic
+// One active client's video fan-out destination and media metadata.
+struct VideoTarget {
+    uint64_t sessionId = 0;
+    bool encrypted = false;
+    VideoSink sink;
     CryptoKey txKey{};
+    std::shared_ptr<std::atomic<uint64_t>> videoSeq;
+    uint64_t lastHelloUs = 0;
+    std::optional<uint32_t> lastFrameId;
     Feedback feedback{};
     uint64_t feedbackSeq = 0;
-    uint8_t codecCaps = 0;    // kCodecCap* bitmask from the client's hello; 0 = unknown
-    uint8_t clientNatType = 0;  // remoteflash::NatType from the client's hello; 0 = unknown
-    VideoSink sink;           // where video datagrams go for the active session
+    ClientMediaNeed media{};
+    uint8_t clientNatType = 0;
+};
+
+struct ClientState {
+    std::mutex m;
+    std::vector<VideoTarget> targets;
+    bool keyRequested = false;
 };
 
 constexpr uint64_t kClientTimeoutUs = 3'000'000;
@@ -133,6 +151,6 @@ constexpr uint64_t kClientTimeoutUs = 3'000'000;
 using HostIdentity = IdentityKey;
 
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
-                   std::atomic<uint64_t>& videoSeq, RECT monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
-                   std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity,
-                   std::string relayKey = {}, std::vector<uint8_t> accountCert = {}, MediaInfoMsg mediaInfo = {});
+                   RECT monRect, Passwords& passwords, std::optional<Endpoint> relayEp, std::string deviceId,
+                   bool forceRelay, ClipboardState& clip, const HostIdentity& identity, std::string relayKey = {},
+                   std::vector<uint8_t> accountCert = {}, MediaInfoMsg mediaInfo = {});

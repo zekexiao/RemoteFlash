@@ -52,6 +52,9 @@ constexpr size_t kPendingAppMax = 64;
 constexpr size_t kPendingAppBytesMax = 256 * 1024;
 constexpr uint64_t kPendingAppAgeUs = 5'000'000;
 
+// Maximum number of concurrent active client sessions on one host.
+constexpr size_t kMaxSessions = 8;
+
 // A plaintext Hello carries no proof of its source, so replacing an
 // authenticated client principal on a path needs both silence and a throttle.
 // The interval gives a real client a full window to finish the handshake that
@@ -66,22 +69,65 @@ constexpr uint64_t kPrincipalSwapIntervalUs = 10'000'000;
 constexpr uint32_t kHostCaps = remoteflash::kCapsDefined;
 constexpr uint32_t kHostAllow = remoteflash::kCapsDefined;
 
+// Per-client session state. Multiple clients may be active concurrently; each
+// owns its own authorization ledger, input sequence space, clipboard clock,
+// video sequence counter, and NACK throttle while sharing the host's capture /
+// encode pipeline and OS desktop.
+struct HostSession {
+    uint64_t id = 0;
+    uint64_t nonce = 0;  // client-chosen, from the accepted SessionOpen
+    HostPath* activePath = nullptr;
+    std::shared_ptr<std::atomic<uint64_t>> videoSeq = std::make_shared<std::atomic<uint64_t>>(1);
+
+    // Session authorization mirrored from SessionOpen/AllowUpdate, plus the
+    // activation slot that handles retries on this session's claiming path.
+    HostActivationSlot slot;
+    RemoteAuthz clientAuthz;
+    uint32_t hostAllow = kHostAllow;
+    uint64_t hostAllowRev = 1;
+    uint64_t lastConfigRev = 0;
+    ClientMediaNeed media;
+
+    // Ordered input execution and the pointer move waiting behind it.
+    InputPipeline inputPipe;
+    uint64_t lastConsumedSeq = 0;
+    uint64_t lastPointerSeq = 0;
+    std::optional<PointerMoveMsg> pendingMove;
+
+    // Application messages deferred until their authorization revision arrives.
+    std::deque<PendingApp> pendingApps;
+
+    // Outgoing clipboard versioning (clock, origin, last reported status).
+    ClipClock clipClock{ClipOrigin::Host};
+    uint64_t currentClipClock = 0;
+    uint8_t currentClipOrigin = 0;
+    uint8_t currentClipStatus = 0;
+
+    bool cursorSent = false;
+    std::unordered_map<uint64_t, uint64_t> nackedAtUs;
+};
+
 // The host network state machine. Everything here runs on the UvSocket loop
 // thread (receive callback, housekeeping timer and posted tasks), except
 // run(), which owns the socket lifetime from the network thread.
 class HostNetwork final : private RelayHost {
 public:
-    HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
-                std::atomic<uint64_t>& videoSeq, RECT monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
-                std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity,
-                std::string relayKey, std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo);
+    HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session, RECT monRect,
+                Passwords& passwords, std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay,
+                ClipboardState& clip, const HostIdentity& identity, std::string relayKey,
+                std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo);
 
     // Binds the session socket and runs until g_shared.run goes false.
     void run();
 
 private:
     // --- Shared helpers (host_network.cpp) ---------------------------------
-    uint32_t effective();
+    uint32_t effective(const HostSession& s) const;
+    HostSession* sessionForPath(const HostPath& p);
+    HostSession* sessionById(uint64_t id);
+    HostSession* sessionForNonce(uint64_t nonce);
+    void syncVideoTarget(const HostSession& s, bool requestKey = false);
+    void removeVideoTarget(uint64_t sessionId);
     bool sendTo(HostPath& p, std::span<const uint8_t> payload, bool encrypt);
     template <typename Msg>
     bool sendMessage(HostPath& p, const Msg& msg, bool encrypt = true);
@@ -90,10 +136,10 @@ private:
 
     // --- Session and path lifecycle (host_network.cpp) ---------------------
     void resetPathKeys(HostPath& p);
-    void endActiveSession(const char* why, bool announce = true, bool keepFiles = false);
+    void endSession(HostSession& s, const char* why, bool announce = true, bool keepFiles = false);
     void dropPath(HostPath& p, const char* why);
     void terminatePath(HostPath& p, const char* why);
-    bool activatePath(HostPath& p, const SessionOpenMsg& request);
+    bool activatePath(HostSession& s, HostPath& p, const SessionOpenMsg& request);
 
     // --- Receive path: handshake and control channel (host_transport.cpp) --
     void updateHelloMeta(HostPath& p, const Hello& h);
@@ -112,23 +158,24 @@ private:
     void handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg);
     void handleAllowUpdate(HostPath& p, std::vector<uint8_t>& msg);
     void dispatchApp(HostPath& p, std::vector<uint8_t>& msg);
-    void flushPendingApps();
-    bool stashFuture(const std::vector<uint8_t>& msg, uint64_t now);
-    void handleFileMessage(std::vector<uint8_t>& msg, bool meta);
-    void queueFileResume(HostPath& p, uint32_t fileId);
-    void handleClipUpdate(std::vector<uint8_t>& msg);
-    void queueClipResult(uint64_t clock, ClipStatus status);
-    void pumpClipboard(HostPath& p);
+    void flushPendingApps(HostSession& s);
+    bool stashFuture(HostSession& s, const std::vector<uint8_t>& msg, uint64_t now);
+    void handleFileMessage(HostSession& s, std::vector<uint8_t>& msg, bool meta);
+    void queueFileResume(HostSession& s, uint32_t fileId);
+    void handleClipUpdate(HostSession& s, std::vector<uint8_t>& msg);
+    void queueClipResult(HostSession& s, uint64_t clock, ClipStatus status);
+    void publishClipToSession(HostSession& s, uint8_t mode, const std::string& utf8);
+    void pumpClipboard();
 
     // --- Ordered input pipeline (host_input.cpp) ---------------------------
-    void clearPendingInput();
-    void applyPendingMove();
-    void executeOp(const std::vector<uint8_t>& msg);
-    InputPipeline::Verdict gate(uint64_t seq, const std::vector<uint8_t>& msg);
-    void runInputPipeline(uint64_t now);
+    void clearPendingInput(HostSession& s);
+    void applyPendingMove(HostSession& s);
+    void executeOp(HostSession& s, const std::vector<uint8_t>& msg);
+    InputPipeline::Verdict gate(const HostSession& s, uint64_t seq, const std::vector<uint8_t>& msg) const;
+    void runInputPipeline(HostSession& s, uint64_t now);
     void handlePointerMove(HostPath& p, const PointerMoveMsg& move);
-    void queuePasteResult(uint64_t seq, PasteStatus status);
-    PasteStatus doPaste(uint64_t clock);
+    void queuePasteResult(HostSession& s, uint64_t seq, PasteStatus status);
+    PasteStatus doPaste(const HostSession& s, uint64_t clock);
 
     // --- RelayHost: what RelayLink may ask of the session (host_relay.cpp) -
     void forwarderPaired(const uint8_t* token, const uint8_t* mac, const Endpoint& forwarder, bool tcp) override;
@@ -144,43 +191,23 @@ private:
     ClientState& state;
     SendStore& store;
     const uint16_t session;
-    std::atomic<uint64_t>& videoSeq;
     const RECT monRect;
     Passwords& passwords;
     ClipboardState& clip;
     const HostIdentity& identity;
 
-    // Candidate paths. Exactly one is active; the rest are handshaking or
-    // measured standbys kept for a path switch.
+    // Transport candidates (active paths plus handshaking/standby paths).
     std::vector<std::shared_ptr<HostPath>> paths;
-    HostPath* activePath = nullptr;
     uint64_t nextPathId = 1;
-    uint64_t sessionNonce = 0;  // client-chosen, from the accepted SessionOpen
+
+    // Concurrent active client sessions.
+    std::vector<std::unique_ptr<HostSession>> sessions;
+    uint64_t nextSessionId = 1;
     const MediaInfoMsg mediaInfo;  // advertised to every activated session
 
-    // Session authorization mirrored from SessionOpen/AllowUpdate, plus the
-    // single activation slot that decides which candidate owns the session.
-    HostActivationSlot slot;
-    RemoteAuthz clientAuthz;
-    uint32_t hostAllow = kHostAllow;
-    uint64_t hostAllowRev = 1;
-    uint64_t lastConfigRev = 0;
-
-    // Ordered input execution and the pointer move waiting behind it.
-    InputPipeline inputPipe;
-    uint64_t lastConsumedSeq = 0;
-    uint64_t lastPointerSeq = 0;
-    std::optional<PointerMoveMsg> pendingMove;
-
-    // Uploads and application messages deferred until their authorization.
-    std::unordered_map<uint32_t, IncomingFile> files;
-    std::deque<PendingApp> pendingApps;
-
-    // Outgoing clipboard versioning (clock, origin, last reported status).
-    ClipClock clipClock{ClipOrigin::Host};
-    uint64_t currentClipClock = 0;
-    uint8_t currentClipOrigin = 0;
-    uint8_t currentClipStatus = 0;
+    // Incoming file uploads keyed by (sessionNonce, fileId), retained across
+    // brief disconnects for resume without collisions between clients.
+    IncomingFileMap files;
 
     // Cursor shape/position mirror, throttled by housekeeping.
     uint64_t lastCursorPollUs = 0, lastCursorSendUs = 0;

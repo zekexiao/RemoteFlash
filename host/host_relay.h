@@ -89,7 +89,14 @@ private:
     NatProbe natProbe;
     bool natTypeLogged = false;
 
+    struct PunchTarget {
+        Endpoint ep;
+        uint64_t untilUs = 0;
+        uint64_t lastPunchUs = 0;
+    };
+
     std::optional<Endpoint> forwarderEp;
+    std::vector<Endpoint> allowedForwarders;
     uint8_t pairToken[remoteflash::relay::kTokenSize] = {};
     uint8_t pairMac[remoteflash::relay::kRelayTokenMacSize] = {};
     bool hasPairMac = false;
@@ -98,8 +105,7 @@ private:
     uint64_t lastRegisterUs = 0;
     std::optional<remoteflash::relay::Status> lastRegisterStatus;
     uint64_t lastDailyCheckUs = 0;
-    std::optional<Endpoint> punchEp;
-    uint64_t punchUntilUs = 0, lastPunchUs = 0;
+    std::vector<PunchTarget> punches;
 
     std::shared_ptr<TcpConn> masterTcp;
     bool masterReady = false;

@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -230,13 +231,20 @@ void waitUntilUs(uint64_t deadlineUs) {
 }
 
 struct HostPipeline {
+    struct SessionAdapt {
+        AdaptiveController adaptive;
+        uint64_t seenFeedbackSeq = 0;
+        uint64_t hostBytesSinceFeedback = 0;
+        uint16_t fecGroupSize = 0;
+        explicit SessionAdapt(const AdaptiveConfig& cfg) : adaptive(cfg) {}
+    };
+
     const Options& opt;
     UvSocket& sock;
     ClientState& state;
     SendStore& store;
     SendStore* storePtr;
     const uint16_t session;
-    std::atomic<uint64_t>& videoSeq;
     std::unique_ptr<FrameSource> capture;
     std::unique_ptr<PixelConverter> converter;
     std::unique_ptr<VideoEncoder> encoder;
@@ -260,7 +268,9 @@ struct HostPipeline {
     const EncoderCaps encoderCaps;
     const int hostMaxFps;
     const uint64_t maxBitrate;
-    AdaptiveController adaptive;
+    const AdaptiveConfig adaptiveCfg;
+    std::unordered_map<uint64_t, SessionAdapt> sessionAdapt;
+    ClientMediaNeed aggregatedMedia;
     uint64_t targetBitrate;
     int targetFps;
     uint16_t fecGroupSize = 0;  // 0 = no parity; data fragments per parity group
@@ -268,8 +278,6 @@ struct HostPipeline {
     EncoderConfig encoderCfg;
     uint64_t encoderBitrate = 0;
     int encoderFps = 0;
-    uint64_t seenFeedbackSeq = 0;
-    uint64_t hostBytesSinceFeedback = 0;
 
     uint64_t statFrames = 0, statBytes = 0, statEncodeUs = 0, statSendFailures = 0, statConvertUs = 0, statDrops = 0,
              statStartUs = nowUs();
@@ -285,122 +293,145 @@ struct HostPipeline {
 
     HostPipeline(const Options& options, std::unique_ptr<FrameSource> capture_,
                  std::unique_ptr<PixelConverter> converter_, std::unique_ptr<VideoEncoder> encoder_, UvSocket& sock_,
-                 ClientState& state_, SendStore& store_, uint16_t session_, std::atomic<uint64_t>& videoSeq_,
-                 EncoderCaps caps, int maxFps)
+                 ClientState& state_, SendStore& store_, uint16_t session_, EncoderCaps caps, int maxFps)
         : opt(options),
           sock(sock_),
           state(state_),
           store(store_),
           storePtr(&store_),
           session(session_),
-          videoSeq(videoSeq_),
           capture(std::move(capture_)),
           converter(std::move(converter_)),
           encoder(std::move(encoder_)),
           encoderCaps(caps),
           hostMaxFps(maxFps),
           maxBitrate(opt.bitrateMbps > 0 ? static_cast<uint64_t>(opt.bitrateMbps) * 1'000'000 : kAutoBitrateCeiling),
-          adaptive(makeAdaptiveConfig(maxBitrate, maxFps)),
-          targetBitrate(opt.adaptive ? adaptive.bitrate() : maxBitrate),
+          adaptiveCfg(makeAdaptiveConfig(maxBitrate, maxFps)),
+          targetBitrate(opt.adaptive ? adaptiveCfg.initialBitrate : maxBitrate),
           targetFps(hostMaxFps),
           frameIntervalUs(1'000'000 / static_cast<uint64_t>(targetFps)) {}
 
     void run() {
+        std::vector<VideoTarget> targets;
         while (g_shared.run) {
-            VideoSink sink;
-            CryptoKey clientTxKey{};
-            bool clientEncrypted = false;
-            Feedback feedback{};
-            uint64_t feedbackSeq = 0;
-            if (!snapshotSession(sink, clientTxKey, clientEncrypted, feedback, feedbackSeq))
+            if (!snapshotSessions(targets))
                 continue;
-            updateTargets(feedback, feedbackSeq);
+            updateTargets(targets);
             if (!adaptEncoder())
                 continue;
             if (!ensurePipeline())
                 continue;
             captureAndSubmit();
-            drainEncoder(sink, clientTxKey);
+            drainEncoder(targets);
             printStats();
         }
     }
 
-    bool snapshotSession(VideoSink& sink, CryptoKey& clientTxKey, bool& clientEncrypted, Feedback& feedback,
-                         uint64_t& feedbackSeq) {
+    bool snapshotSessions(std::vector<VideoTarget>& targets) {
+        targets.clear();
         {
             std::lock_guard lk(state.m);
             const uint64_t now = nowUs();
-            if (!state.active || !state.encrypted || !state.sink.valid()) {
+            for (const auto& t : state.targets) {
+                if (t.encrypted && t.sink.valid() && t.videoSeq)
+                    targets.push_back(t);
+            }
+            if (targets.empty()) {
                 hadClient = false;
             } else {
-                sink = state.sink;
-                clientEncrypted = state.encrypted;
-                clientTxKey = state.txKey;
-                feedback = state.feedback;
-                feedbackSeq = state.feedbackSeq;
                 hadClient = true;
                 pendingKey |= std::exchange(state.keyRequested, false);
                 // Heal a lost tail frame: the screen went static, yet a Hello
-                // sent after our last frame says the client never got it.
-                if (lastSentId && state.lastFrameId != lastSentId && state.lastHelloUs > lastSendUs + 50'000 &&
-                    now - lastHealUs > 500'000) {
-                    pendingKey = true;
-                    lastHealUs = now;
+                // sent after our last frame says some client never got it.
+                if (lastSentId && now - lastHealUs > 500'000) {
+                    for (const auto& t : targets) {
+                        if (t.lastFrameId != lastSentId && t.lastHelloUs > lastSendUs + 50'000) {
+                            pendingKey = true;
+                            lastHealUs = now;
+                            break;
+                        }
+                    }
                 }
             }
         }
-        if (!hadClient || !clientEncrypted) {
+        if (!hadClient || targets.empty()) {
+            sessionAdapt.clear();
             Sleep(20);
             return false;
         }
-
+        std::vector<ClientMediaNeed> needs;
+        needs.reserve(targets.size());
+        for (const auto& t : targets)
+            needs.push_back(t.media);
+        aggregatedMedia = aggregateMediaNeeds(needs);
         return true;
     }
 
-    void updateTargets(const Feedback& feedback, uint64_t feedbackSeq) {
-        if (opt.adaptive && feedbackSeq != seenFeedbackSeq) {
-            seenFeedbackSeq = feedbackSeq;
-            Feedback sample = feedback;
-            const uint64_t reportedTotal = static_cast<uint64_t>(sample.packetsReceived) + sample.packetsLost;
-            if (reportedTotal < 10 && hostBytesSinceFeedback > 100'000) {
-                // A static screen and a blackholed video path both look like
-                // "no packets" on the client. The host knows whether it actually
-                // emitted video; if it did, treat the silence as severe loss.
-                sample.packetsReceived = static_cast<uint32_t>(reportedTotal);
-                sample.packetsLost = static_cast<uint32_t>(reportedTotal + 100);
-            }
-            hostBytesSinceFeedback = 0;
-            adaptive.update(sample, nowUs());
-            // FEC level follows the downlink loss the client reports. Parity
-            // repairs isolated loss without waiting the retransmit RTT, which
-            // is what latency-sensitive input on a lossy link needs.
-            {
+    void updateTargets(const std::vector<VideoTarget>& targets) {
+        // Drop adaptive state for sessions that have disconnected.
+        for (auto it = sessionAdapt.begin(); it != sessionAdapt.end();) {
+            const uint64_t sid = it->first;
+            const bool alive =
+                std::any_of(targets.begin(), targets.end(), [sid](const VideoTarget& t) { return t.sessionId == sid; });
+            if (!alive)
+                it = sessionAdapt.erase(it);
+            else
+                ++it;
+        }
+
+        uint64_t wantBitrate = maxBitrate;
+        int wantFps = hostMaxFps;
+        uint16_t strongestFec = 0;
+
+        for (const auto& t : targets) {
+            auto [it, inserted] = sessionAdapt.try_emplace(t.sessionId, adaptiveCfg);
+            SessionAdapt& sa = it->second;
+            if (opt.adaptive && t.feedbackSeq != sa.seenFeedbackSeq) {
+                sa.seenFeedbackSeq = t.feedbackSeq;
+                Feedback sample = t.feedback;
+                const uint64_t reportedTotal = static_cast<uint64_t>(sample.packetsReceived) + sample.packetsLost;
+                if (reportedTotal < 10 && sa.hostBytesSinceFeedback > 100'000) {
+                    // A static screen and a blackholed video path both look like
+                    // "no packets" on the client. The host knows whether it actually
+                    // emitted video; if it did, treat the silence as severe loss.
+                    sample.packetsReceived = static_cast<uint32_t>(reportedTotal);
+                    sample.packetsLost = static_cast<uint32_t>(reportedTotal + 100);
+                }
+                sa.hostBytesSinceFeedback = 0;
+                sa.adaptive.update(sample, nowUs());
+                // FEC level follows the downlink loss the client reports. Parity
+                // repairs isolated loss without waiting the retransmit RTT, which
+                // is what latency-sensitive input on a lossy link needs.
                 const uint64_t reported = static_cast<uint64_t>(sample.packetsReceived) + sample.packetsLost;
                 const uint32_t permille =
                     reported ? static_cast<uint32_t>(static_cast<uint64_t>(sample.packetsLost) * 1000 / reported) : 0;
-                fecGroupSize = permille >= 100 ? 4 : permille >= 40 ? 6 : permille >= 10 ? 10 : 0;
+                sa.fecGroupSize = permille >= 100 ? 4 : permille >= 40 ? 6 : permille >= 10 ? 10 : 0;
+            }
+            if (opt.adaptive) {
+                wantBitrate = std::min(wantBitrate, sa.adaptive.bitrate());
+                wantFps = std::min(wantFps, sa.adaptive.fps());
+                if (sa.fecGroupSize != 0 && (strongestFec == 0 || sa.fecGroupSize < strongestFec))
+                    strongestFec = sa.fecGroupSize;
             }
         }
+        fecGroupSize = strongestFec;
 
-        // The client's requirement is a ceiling, never a floor: it can only
-        // tighten what the host is willing to produce. Recomputing it every
-        // tick also restores the host ceiling as soon as the client removes a
-        // cap, including in --no-adaptive mode.
-        const uint32_t capMbps = g_shared.clientCapBitrateMbps.load();
+        // Client requirements are ceilings, never floors: take the tightest
+        // ceiling across all active clients so no client is overwhelmed.
+        const uint32_t capMbps = aggregatedMedia.capBitrateMbps;
         const uint64_t bitrateCeiling =
             capMbps ? std::min<uint64_t>(maxBitrate, static_cast<uint64_t>(capMbps) * 1'000'000) : maxBitrate;
-        const int capFps = g_shared.clientCapFps.load();
+        const int capFps = aggregatedMedia.capFps;
         const int fpsCeiling = capFps > 0 ? std::min(hostMaxFps, capFps) : hostMaxFps;
-        const uint64_t wantBitrate = opt.adaptive ? adaptive.bitrate() : maxBitrate;
-        const int wantFps = opt.adaptive ? adaptive.fps() : hostMaxFps;
         const uint64_t newBitrate = std::min(wantBitrate, bitrateCeiling);
         const int newFps = std::min(wantFps, fpsCeiling);
         if (newBitrate != targetBitrate || newFps != targetFps) {
             targetBitrate = newBitrate;
             targetFps = newFps;
             frameIntervalUs = 1'000'000 / static_cast<uint64_t>(targetFps);
-            remoteflash::log::info("media target: %.1f Mbps @ %d fps (client ceiling %u Mbps / %d fps)\n",
-                                   static_cast<double>(targetBitrate) / 1e6, targetFps, capMbps, capFps);
+            remoteflash::log::info("media target: %.1f Mbps @ %d fps (client ceiling %u Mbps / %d fps, %zu clients)\n",
+                                   static_cast<double>(targetBitrate) / 1e6, targetFps, capMbps, capFps,
+                                   targets.size());
         }
     }
 
@@ -454,13 +485,9 @@ struct HostPipeline {
     }
 
     void mediaRequirement(Codec& codec, ChromaMode& chroma) {
-        uint8_t caps = 0;
-        {
-            std::lock_guard lk(state.m);
-            caps = state.codecCaps;
-        }
-        codec = resolveCodec(opt, encoderCaps, caps, g_shared.clientCodecPref.load());
-        chroma = resolveChroma(opt, encoderCaps, caps, g_shared.clientChromaPref.load(), !chroma444Unavailable);
+        codec = resolveCodec(opt, encoderCaps, aggregatedMedia.codecCaps, aggregatedMedia.codecPref);
+        chroma = resolveChroma(opt, encoderCaps, aggregatedMedia.codecCaps, aggregatedMedia.chromaPref,
+                               !chroma444Unavailable);
     }
 
     bool adaptEncoder() {
@@ -569,8 +596,8 @@ struct HostPipeline {
         return true;
     }
 
-    void sendPacket(std::span<const uint8_t> data, bool key, uint64_t captureTsUs, const VideoSink& sink,
-                    const CryptoKey& clientTxKey) {
+    void sendPacket(std::span<const uint8_t> data, bool key, uint64_t captureTsUs,
+                    const std::vector<VideoTarget>& targets) {
         const uint32_t id = nextFrameId++;
         const FrameInfo info{id, key ? FrameType::Key : FrameType::Delta, encoderCfg.codec, captureTsUs};
         store.push(info, data);
@@ -578,23 +605,32 @@ struct HostPipeline {
         // the whole frame into the socket at once: bursts overflow the
         // queues of anything slower than a LAN switch.
         const uint64_t paceRate = std::max(targetBitrate, encoderBitrate) * 5 / 4;  // 25% headroom
+        std::atomic<uint64_t> templateSeq{0};
         packetizeFrame(
-            info, data, session, videoSeq,
+            info, data, session, templateSeq,
             [&](std::span<const uint8_t> d) {
-                uint8_t encrypted[kMaxDatagram];
-                const size_t encryptedLen = encryptDatagram(encrypted, d, clientTxKey);
-                if (!encryptedLen) {
-                    ++statSendFailures;
+                uint8_t plainBuf[kMaxDatagram];
+                if (d.size() > sizeof(plainBuf))
                     return;
-                }
-                const uint64_t intervalUs = static_cast<uint64_t>(encryptedLen) * 8 * 1'000'000 / paceRate;
+                std::memcpy(plainBuf, d.data(), d.size());
+                const uint64_t intervalUs = static_cast<uint64_t>(d.size() + kAeadTagSize) * 8 * 1'000'000 / paceRate;
                 waitUntilUs(nextSendUs);
-                if (!sendVideoDatagram(sink, sock, {encrypted, encryptedLen})) {
-                    ++statSendFailures;
-                    // A backpressured TCP queue means this frame cannot complete;
-                    // resync from a key frame once the queue drains.
-                    std::lock_guard lk(state.m);
-                    state.keyRequested = true;
+                for (const auto& t : targets) {
+                    const uint64_t seq = t.videoSeq->fetch_add(1, std::memory_order_relaxed);
+                    rewritePacketSeq({plainBuf, d.size()}, seq);
+                    uint8_t encrypted[kMaxDatagram];
+                    const size_t encryptedLen = encryptDatagram(encrypted, {plainBuf, d.size()}, t.txKey);
+                    if (!encryptedLen) {
+                        ++statSendFailures;
+                        continue;
+                    }
+                    if (!sendVideoDatagram(t.sink, sock, {encrypted, encryptedLen})) {
+                        ++statSendFailures;
+                        // A backpressured TCP queue means this frame cannot complete;
+                        // resync from a key frame once the queue drains.
+                        std::lock_guard lk(state.m);
+                        state.keyRequested = true;
+                    }
                 }
                 nextSendUs = std::max<uint64_t>(nowUs(), nextSendUs) + intervalUs;
             },
@@ -603,7 +639,10 @@ struct HostPipeline {
         lastSendUs = nowUs();
         ++statFrames;
         statBytes += data.size();
-        hostBytesSinceFeedback += data.size();
+        for (const auto& t : targets) {
+            if (auto it = sessionAdapt.find(t.sessionId); it != sessionAdapt.end())
+                it->second.hostBytesSinceFeedback += data.size();
+        }
         statEncodeUs += lastSendUs - captureTsUs;
     }
 
@@ -659,9 +698,9 @@ struct HostPipeline {
         }
     }
 
-    void drainEncoder(const VideoSink& sink, const CryptoKey& clientTxKey) {
+    void drainEncoder(const std::vector<VideoTarget>& targets) {
         const auto onPacket = [&](std::span<const uint8_t> data, bool key, uint64_t captureTsUs) {
-            sendPacket(data, key, captureTsUs, sink, clientTxKey);
+            sendPacket(data, key, captureTsUs, targets);
         };
         if (pipelineReady && !encoder->poll(onPacket))
             pipelineReady = false;
@@ -894,15 +933,14 @@ int main(int argc, char** argv) {
     std::thread clipThread(clipboardThread, std::ref(clipState));
     // A fresh session id per run tells the client that frame ids restarted.
     const uint16_t session = static_cast<uint16_t>(nowUs() | 1);
-    std::atomic<uint64_t> videoSeq{0};
     const DisplayBounds bounds = media.capture->format().bounds;
     const RECT monitorRect{bounds.left, bounds.top, bounds.right, bounds.bottom};
-    std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session,
-                    std::ref(videoSeq), monitorRect, std::ref(passwords), relayEp, deviceId, opt.forceRelay,
-                    std::ref(clipState), std::cref(identity), opt.relayKey, std::move(accountCert), mediaInfo);
+    std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session, monitorRect,
+                    std::ref(passwords), relayEp, deviceId, opt.forceRelay, std::ref(clipState), std::cref(identity),
+                    opt.relayKey, std::move(accountCert), mediaInfo);
 
     HostPipeline pipeline(opt, std::move(media.capture), std::move(media.converter), std::move(media.encoder), sock,
-                          state, store, session, videoSeq, encoderCaps, hostMaxFps);
+                          state, store, session, encoderCaps, hostMaxFps);
     pipeline.run();
 
     pipeline.lastFrame.reset();

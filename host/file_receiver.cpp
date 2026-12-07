@@ -116,8 +116,7 @@ bool reopenForResume(IncomingFile& f) {
 
 }  // namespace
 
-FileOpResult handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, uint64_t sessionNonce,
-                            std::span<const uint8_t> p) {
+FileOpResult handleFileMeta(IncomingFileMap& files, uint64_t sessionNonce, std::span<const uint8_t> p) {
     // auth(16) fileId(4) chunkCount(4) fileSize(8) nameLen(2) name(utf8)
     FileOpResult result;
     result.part = kFileResultMetaPart;
@@ -147,7 +146,8 @@ FileOpResult handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, u
     if (chunkCount != expectedChunks)
         return result;
 
-    if (const auto existing = files.find(result.fileId); existing != files.end()) {
+    const FileKey key{sessionNonce, result.fileId};
+    if (const auto existing = files.find(key); existing != files.end()) {
         IncomingFile& f = existing->second;
         const bool same = f.chunkCount == chunkCount && f.fileSize == fileSize && f.displayName == name;
         const bool owned = f.ownerNonce == sessionNonce;
@@ -192,17 +192,16 @@ FileOpResult handleFileMeta(std::unordered_map<uint32_t, IncomingFile>& files, u
     }
     remoteflash::log::info("file transfer: receiving %s (%llu bytes, %u chunks) -> %ls\n", name.c_str(),
                            static_cast<unsigned long long>(fileSize), chunkCount, path.filename().wstring().c_str());
-    files[result.fileId] = std::move(f);
+    files[key] = std::move(f);
     if (chunkCount == 0) {
-        files[result.fileId].out.close();
+        files[key].out.close();
         remoteflash::log::info("file transfer: %s complete (empty file)\n", name.c_str());
     }
     result.status = FileStatus::Accepted;
     return result;
 }
 
-FileOpResult handleFileChunk(std::unordered_map<uint32_t, IncomingFile>& files, uint64_t sessionNonce,
-                             std::span<const uint8_t> p) {
+FileOpResult handleFileChunk(IncomingFileMap& files, uint64_t sessionNonce, std::span<const uint8_t> p) {
     // auth(16) fileId(4) chunkIndex(4) data(...)
     FileOpResult result;
     result.status = FileStatus::Rejected;
@@ -214,7 +213,7 @@ FileOpResult handleFileChunk(std::unordered_map<uint32_t, IncomingFile>& files, 
     const uint8_t* b = p.data() + kAllowAuthSize;
     std::memcpy(&result.fileId, b, 4);
     std::memcpy(&result.part, b + 4, 4);
-    const auto it = files.find(result.fileId);
+    const auto it = files.find(FileKey{sessionNonce, result.fileId});
     if (it == files.end())
         return result;
     IncomingFile& f = it->second;
@@ -254,22 +253,27 @@ FileOpResult handleFileChunk(std::unordered_map<uint32_t, IncomingFile>& files, 
     return result;
 }
 
-void closeIncomingFiles(std::unordered_map<uint32_t, IncomingFile>& files) {
-    for (auto& [id, f] : files) {
-        (void)id;
+void closeIncomingFiles(IncomingFileMap& files, uint64_t ownerNonce) {
+    for (auto it = files.begin(); it != files.end();) {
+        if (it->first.ownerNonce != ownerNonce) {
+            ++it;
+            continue;
+        }
+        IncomingFile& f = it->second;
         if (f.out.is_open()) {
             if (f.received != f.chunkCount)
                 remoteflash::log::warn("file transfer: %s incomplete, authorization ended - keeping partial file\n",
                                        f.displayName.c_str());
             f.out.close();
         }
+        it = files.erase(it);
     }
-    files.clear();
 }
 
-void retireIncomingFiles(std::unordered_map<uint32_t, IncomingFile>& files, uint64_t nowUs) {
-    for (auto& [id, f] : files) {
-        (void)id;
+void retireIncomingFiles(IncomingFileMap& files, uint64_t ownerNonce, uint64_t nowUs) {
+    for (auto& [key, f] : files) {
+        if (key.ownerNonce != ownerNonce)
+            continue;
         if (f.out.is_open())
             f.out.close();
         f.retiredAtUs = nowUs;

@@ -41,13 +41,20 @@ void HostNetwork::sendKeyReply(HostPath& p, const KeyReply& reply) {
 void HostNetwork::updateHelloMeta(HostPath& p, const Hello& h) {
     p.hello = h;
     p.lastHelloUs = nowUs();
-    if (&p != activePath && activePath)
+    HostSession* s = sessionForPath(p);
+    if (!s)
         return;
+    s->media.codecCaps = h.codecCaps;
     std::lock_guard lk(state.m);
-    state.codecCaps = h.codecCaps;
-    state.clientNatType = h.natType;
-    state.lastHelloUs = p.lastHelloUs;
-    state.lastFrameId = (h.flags & kHelloHasLastFrame) ? std::optional<uint32_t>(h.lastFrameId) : std::nullopt;
+    for (auto& t : state.targets) {
+        if (t.sessionId == s->id) {
+            t.media.codecCaps = h.codecCaps;
+            t.clientNatType = h.natType;
+            t.lastHelloUs = p.lastHelloUs;
+            t.lastFrameId = (h.flags & kHelloHasLastFrame) ? std::optional<uint32_t>(h.lastFrameId) : std::nullopt;
+            break;
+        }
+    }
     if (h.flags & kHelloRequestKeyFrame)
         state.keyRequested = true;
 }
@@ -75,18 +82,6 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
     // unauthenticated source from steering a half-established path.
     if (!(h.flags & kHelloHasKey))
         return;
-    // A Hello is plaintext, so its source address is unauthenticated. Only let
-    // it move the path's *reply* endpoint while it belongs to the handshake
-    // this path already committed to (or before any keys exist). A different
-    // principal must never be able to redirect our replies to an address of
-    // its choice: otherwise one forged datagram could take over the control
-    // channel of a path that is still handshaking, and a live session that
-    // went quiet for two seconds could be steered away from its real client.
-    // Rate limiting and logging still follow the true source below, so a
-    // forged Hello keeps spending its own budget instead of the real peer's.
-    // Each UDP path is keyed by its source endpoint, so a Hello cannot move a
-    // path to an address of its choosing. `peerIp` only feeds the auth
-    // limiter and logs.
     if (from) {
         p.peerIp = from->ip;
         p.udp = *from;
@@ -124,9 +119,14 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         if (!allowPrincipalSwap(p, now))
             return;
         resetPathKeys(p);
-        if (p.active) {
+        if (p.isActive()) {
             std::lock_guard lk(state.m);
-            state.encrypted = false;
+            for (auto& t : state.targets) {
+                if (t.sessionId == p.sessionId) {
+                    t.encrypted = false;
+                    break;
+                }
+            }
         }
     } else if (p.haveKeys && p.clientPublic != h.publicKey) {
         if (now - p.handshakeStartedUs < kPrincipalSwapSilenceUs)
@@ -168,9 +168,6 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         p.handshakeEstablished = false;
         p.trialsLeft = 3;
         p.ch.resetStreams();
-        // The endpoint is not adopted here when the key changed: this Hello's
-        // source may be whoever forced the reset. The real peer's next Hello
-        // carries the same key and then updates the address (one round trip).
     }
     sendKeyReply(p, makeKeyReply(p, identity));
     updateHelloMeta(p, h);
@@ -189,20 +186,30 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
     if (moved) {
         p.udp = *from;
         p.peerIp = from->ip;
-        if (&p == activePath) {
+        if (p.isActive()) {
             std::lock_guard lk(state.m);
-            state.sink.udp = *from;
+            for (auto& t : state.targets) {
+                if (t.sessionId == p.sessionId) {
+                    t.sink.udp = *from;
+                    break;
+                }
+            }
         }
         remoteflash::log::info("path %llu moved to %s (nat rebinding)\n", static_cast<unsigned long long>(p.id),
                                from->toString().c_str());
     }
     ++p.rxRecords;
     p.lastValidUs = nowUs();
-    if (&p == activePath) {
+    if (p.isActive()) {
         std::lock_guard lk(state.m);
-        if (!state.encrypted) {
-            state.encrypted = true;
-            state.txKey = p.ch.keys.tx;
+        for (auto& t : state.targets) {
+            if (t.sessionId == p.sessionId) {
+                if (!t.encrypted) {
+                    t.encrypted = true;
+                    t.txKey = p.ch.keys.tx;
+                }
+                break;
+            }
         }
     }
     switch (static_cast<ControlType>(r.get<uint8_t>())) {
@@ -233,13 +240,14 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         const SwitchPathMsg m = readSwitchPath(r);
         if (!r.ok())
             break;
-        const bool accepted = m.nonce != 0 && m.nonce == sessionNonce;
-        if (accepted && &p != activePath) {
-            HostPath* old = activePath;
+        HostSession* owner = m.nonce != 0 ? sessionForNonce(m.nonce) : nullptr;
+        const bool accepted = owner != nullptr;
+        if (accepted && owner->activePath != &p) {
+            HostPath* old = owner->activePath;
             // Keep the old path alive as a standby so the client can move back
             // if the new one turns out worse. The app epoch restarts with the
             // SessionOpen that follows.
-            endActiveSession("path switch", /*announce=*/false, /*keepFiles=*/true);
+            endSession(*owner, "path switch", /*announce=*/false, /*keepFiles=*/true);
             if (old)
                 old->ch.rtx.reset();
             remoteflash::log::info("session handed over to path %llu\n", static_cast<unsigned long long>(p.id));
@@ -252,19 +260,27 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         const Feedback f = readFeedback(r);
         if (!r.ok())
             break;
-        if (&p == activePath) {
+        if (p.isActive()) {
             std::lock_guard lk(state.m);
-            state.feedback = f;
-            ++state.feedbackSeq;
+            for (auto& t : state.targets) {
+                if (t.sessionId == p.sessionId) {
+                    t.feedback = f;
+                    ++t.feedbackSeq;
+                    break;
+                }
+            }
         }
         break;
     }
     case ControlType::Nack: {
         const Nack nack = readNack(r);
-        if (r.ok() && &p == activePath && p.kind == HostPath::Kind::Udp) {
-            VideoSink sink;
-            sink.udp = p.udp;
-            store.retransmit(nack.frameId, nack.fragCount, nack.bitmap, sink, sock, session, videoSeq, p.ch.keys.tx);
+        if (r.ok() && p.kind == HostPath::Kind::Udp) {
+            if (HostSession* s = sessionForPath(p)) {
+                VideoSink sink;
+                sink.udp = p.udp;
+                store.retransmit(nack.frameId, nack.fragCount, nack.bitmap, sink, sock, session, *s->videoSeq,
+                                 p.ch.keys.tx, s->nackedAtUs);
+            }
         }
         break;
     }
@@ -292,7 +308,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
     }
     case ControlType::ProbeRequest: {
         const ProbeRequestMsg req = readProbeRequest(r);
-        if (!r.ok() || &p != activePath || p.kind != HostPath::Kind::Udp)
+        if (!r.ok() || !p.isActive() || p.kind != HostPath::Kind::Udp)
             break;
         uint8_t payload[kMaxDatagram];
         const size_t full = writeProbeData({payload, sizeof(payload)}, req.id);
@@ -329,11 +345,6 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
             sendMessage(p, legacy, false);
             return true;
         }
-        // The slice length is fixed by the shape its count selects. Accepting
-        // only that exact length keeps an encrypted record whose first
-        // ciphertext byte happens to be the Hello type from being read as a
-        // partial key, while still allowing both slices of a keyed Hello (the
-        // second one is shorter than a full datagram).
         if (n < kPacketHeaderSize + 1 + kHandshakePartHeaderSize || n > kHandshakePartDatagramSize)
             return false;
         ByteReader r({data + kPacketHeaderSize, n - kPacketHeaderSize});
@@ -442,7 +453,7 @@ HostPath* HostNetwork::rebindPath(const Endpoint& from, const uint8_t* data, siz
 }
 
 HostPath* HostNetwork::createUdpPath(const Endpoint& from) {
-    constexpr size_t kMaxUdpPaths = 4;
+    constexpr size_t kMaxUdpPaths = 32;
     size_t udpPaths = 0;
     HostPath* disposable = nullptr;
     for (auto& sp : paths) {
@@ -451,7 +462,7 @@ HostPath* HostNetwork::createUdpPath(const Endpoint& from) {
         ++udpPaths;
         // Only an unauthenticated candidate may be evicted: replacing a live
         // encrypted standby would let a spoofed source degrade the client.
-        if (!sp->active && !sp->ch.encrypted && (!disposable || sp->lastValidUs < disposable->lastValidUs))
+        if (!sp->isActive() && !sp->ch.encrypted && (!disposable || sp->lastValidUs < disposable->lastValidUs))
             disposable = sp.get();
     }
     if (udpPaths >= kMaxUdpPaths) {
@@ -471,7 +482,7 @@ HostPath* HostNetwork::createUdpPath(const Endpoint& from) {
 }
 
 void HostNetwork::pollCursor() {
-    if (!activePath || !activePath->ch.encrypted)
+    if (sessions.empty())
         return;
     const uint64_t now = nowUs();
     if (now - lastCursorPollUs < 33'000)
@@ -495,9 +506,19 @@ void HostNetwork::pollCursor() {
     pos.shape = systemCursorShape(cursorInfo.hCursor);
     const bool changed = pos.x != lastCursorX || pos.y != lastCursorY || pos.visible != lastCursorVisible ||
                          pos.shape != lastCursorShape;
-    if (!changed && now - lastCursorSendUs < 500'000)
-        return;
-    if (sendMessage(*activePath, pos)) {
+    const bool periodic = now - lastCursorSendUs >= 500'000;
+    bool sentAny = false;
+    for (auto& s : sessions) {
+        if (!s->activePath || !s->activePath->ch.encrypted)
+            continue;
+        if (!changed && !periodic && s->cursorSent)
+            continue;
+        if (sendMessage(*s->activePath, pos)) {
+            s->cursorSent = true;
+            sentAny = true;
+        }
+    }
+    if (sentAny && (changed || periodic)) {
         lastCursorX = pos.x;
         lastCursorY = pos.y;
         lastCursorVisible = pos.visible;

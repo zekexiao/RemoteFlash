@@ -22,21 +22,36 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
         dropPath(p, "SessionOpen allow outside caps");
         return;
     }
-    const auto verdict = slot.tryActivate(p.id, msg);
-    if (verdict == ActivationVerdict::Ignored)
-        return;
-    if (verdict == ActivationVerdict::Error) {
-        dropPath(p, "conflicting SessionOpen on the claiming candidate");
-        return;
-    }
-    if (verdict == ActivationVerdict::Replay) {
-        if (!slot.reply().empty())
-            p.ch.rtx.queue(slot.reply());
+    if (HostSession* existing = sessionForPath(p)) {
+        const auto verdict = existing->slot.tryActivate(p.id, msg);
+        if (verdict == ActivationVerdict::Error) {
+            dropPath(p, "conflicting SessionOpen on the claiming candidate");
+            return;
+        }
+        if (verdict == ActivationVerdict::Replay && !existing->slot.reply().empty())
+            p.ch.rtx.queue(existing->slot.reply());
         return;
     }
-    if (!activatePath(p, request))
+    // A second candidate from a client whose session is already active on
+    // another path must use SwitchPath rather than opening a duplicate session.
+    if (request.nonce != 0 && sessionForNonce(request.nonce) != nullptr)
         return;
-    sessionNonce = request.nonce;
+    if (sessions.size() >= kMaxSessions) {
+        remoteflash::log::warn("host session limit (%zu) reached, ignoring SessionOpen on path %llu\n", kMaxSessions,
+                               static_cast<unsigned long long>(p.id));
+        return;
+    }
+
+    auto created = std::make_unique<HostSession>();
+    created->id = nextSessionId++;
+    HostSession* s = created.get();
+    if (s->slot.tryActivate(p.id, msg) != ActivationVerdict::Claimed)
+        return;
+    sessions.push_back(std::move(created));
+
+    if (!activatePath(*s, p, request))
+        return;
+    s->nonce = request.nonce;
     // Rotation happens once, when the host first accepts this candidate's
     // SessionOpen - not on the handshake proof.
     if (p.sessionUsedTemp) {
@@ -48,46 +63,49 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
         }
     }
     uint8_t reply[24];
-    const size_t n = buildSessionOpen(reply, kHostCaps, hostAllow, request.nonce);
+    const size_t n = buildSessionOpen(reply, kHostCaps, s->hostAllow, request.nonce);
     if (!n) {
         dropPath(p, "cannot build SessionOpen reply");
         return;
     }
-    slot.setReply({reply, n});
+    s->slot.setReply({reply, n});
     p.ch.rtx.queue({reply, n});
     // Capabilities follow the SessionOpen reply in the same ordered stream, so
     // the client has them before it picks its first media requirement.
     uint8_t info[16];
     if (const size_t infoLen = buildMediaInfo(info, mediaInfo); infoLen)
         p.ch.rtx.queue({info, infoLen});
-    flushPendingApps();
+    flushPendingApps(*s);
 }
 
 void HostNetwork::handleAllowUpdate(HostPath& p, std::vector<uint8_t>& msg) {
     AllowUpdateMsg upd;
     if (!parseAllowUpdate(msg, upd))
         return;
-    if (&p != activePath) {
+    HostSession* s = sessionForPath(p);
+    if (!s) {
         if (!p.stagedAllow || upd.revision > p.stagedAllow->revision)
             p.stagedAllow = upd;
         return;
     }
     bool reset = false;
-    const auto verdict = clientAuthz.applyUpdate(upd.revision, upd.allow, reset);
+    const auto verdict = s->clientAuthz.applyUpdate(upd.revision, upd.allow, reset);
     if (verdict == NegotiationVerdict::ProtocolError) {
         terminatePath(p, "invalid AllowUpdate");
         return;
     }
     if (reset) {
-        clearPendingInput();
+        clearPendingInput(*s);
         {
             std::lock_guard lk(clip.m);
-            clip.incoming.clear();
-            clip.outgoing.clear();
+            const uint64_t sid = s->id;
+            clip.incoming.erase(std::remove_if(clip.incoming.begin(), clip.incoming.end(),
+                                               [sid](const IncomingClip& c) { return c.sessionId == sid; }),
+                                clip.incoming.end());
         }
-        if (!(effective() & kCapFileUpload))
-            closeIncomingFiles(files);
-        flushPendingApps();
+        if (!(effective(*s) & kCapFileUpload) && s->nonce != 0)
+            closeIncomingFiles(files, s->nonce);
+        flushPendingApps(*s);
     }
 }
 
@@ -103,33 +121,35 @@ void HostNetwork::dispatchApp(HostPath& p, std::vector<uint8_t>& msg) {
         handleAllowUpdate(p, msg);
         return;
     }
-    if (&p != activePath)
+    HostSession* s = sessionForPath(p);
+    if (!s)
         return;  // candidates may handshake, but never execute business
     switch (tag) {
     case ReliableApp::SessionConfig: {
         SessionConfigMsg cfg;
         if (!parseSessionConfig(msg, cfg))
             return;
-        if (cfg.revision <= lastConfigRev)
+        if (cfg.revision <= s->lastConfigRev)
             return;
-        lastConfigRev = cfg.revision;
+        s->lastConfigRev = cfg.revision;
         // Full overwrite: every field replaces the previous requirement, so a
         // value that becomes 0 really removes the cap instead of freezing it.
         const uint32_t bitrate = cfg.bitrateCapMbps <= 1000 ? cfg.bitrateCapMbps : 0;
         const int fps = cfg.fpsCap <= 240 ? cfg.fpsCap : 0;
         const uint8_t codec = cfg.codec <= static_cast<uint8_t>(Codec::Hevc) ? cfg.codec : kMediaCodecAuto;
         const uint8_t chroma = cfg.chroma <= kMediaChromaGray ? cfg.chroma : kMediaChromaAuto;
-        g_shared.clientCapBitrateMbps.store(bitrate);
-        g_shared.clientCapFps.store(fps);
-        g_shared.clientCodecPref.store(codec);
-        g_shared.clientChromaPref.store(chroma);
+        s->media.capBitrateMbps = bitrate;
+        s->media.capFps = fps;
+        s->media.codecPref = codec;
+        s->media.chromaPref = chroma;
+        syncVideoTarget(*s);
         const char* codecName = codec == kMediaCodecAuto ? "auto" : codec == 0 ? "h264" : "hevc";
         const char* chromaName = chroma == kMediaChromaAuto     ? "auto"
                                  : chroma == kMediaChromaYuv444 ? "444"
                                  : chroma == kMediaChromaGray   ? "gray"
                                                                 : "420";
-        remoteflash::log::info("session config: %u Mbps cap, %d fps cap, codec %s, chroma %s\n", bitrate, fps,
-                               codecName, chromaName);
+        remoteflash::log::info("session %llu config: %u Mbps cap, %d fps cap, codec %s, chroma %s\n",
+                               static_cast<unsigned long long>(s->id), bitrate, fps, codecName, chromaName);
         return;
     }
     case ReliableApp::ClipResult: {
@@ -137,8 +157,9 @@ void HostNetwork::dispatchApp(HostPath& p, std::vector<uint8_t>& msg) {
         if (!parseClipResult(msg, res))
             return;
         if (res.status != static_cast<uint8_t>(ClipStatus::Applied))
-            remoteflash::log::warn("clipboard: client could not apply clock %llu (status %u)\n",
-                                   static_cast<unsigned long long>(res.clock), res.status);
+            remoteflash::log::warn("clipboard: client %llu could not apply clock %llu (status %u)\n",
+                                   static_cast<unsigned long long>(s->id), static_cast<unsigned long long>(res.clock),
+                                   res.status);
         return;
     }
     case ReliableApp::InputOp: {
@@ -146,49 +167,54 @@ void HostNetwork::dispatchApp(HostPath& p, std::vector<uint8_t>& msg) {
         if (!parseInputOp(msg, op))
             return;
         std::vector<std::vector<uint8_t>> executed;
-        if (!inputPipe.push(
-                op.seq, msg, nowUs(), [this](uint64_t s, const std::vector<uint8_t>& m) { return gate(s, m); },
-                executed)) {
+        if (!s->inputPipe.push(
+                op.seq, msg, nowUs(),
+                [this, s](uint64_t seq, const std::vector<uint8_t>& m) { return gate(*s, seq, m); }, executed)) {
             terminatePath(p, "input sequencing failure");
             return;
         }
         for (const auto& m : executed)
-            executeOp(m);
-        lastConsumedSeq = std::max(lastConsumedSeq, inputPipe.nextSeq() - 1);
-        applyPendingMove();
+            executeOp(*s, m);
+        s->lastConsumedSeq = std::max(s->lastConsumedSeq, s->inputPipe.nextSeq() - 1);
+        applyPendingMove(*s);
         return;
     }
-    case ReliableApp::ClipUpdate: handleClipUpdate(msg); return;
-    case ReliableApp::FileMeta: handleFileMessage(msg, true); return;
-    case ReliableApp::FileChunk: handleFileMessage(msg, false); return;
+    case ReliableApp::ClipUpdate: handleClipUpdate(*s, msg); return;
+    case ReliableApp::FileMeta: handleFileMessage(*s, msg, true); return;
+    case ReliableApp::FileChunk: handleFileMessage(*s, msg, false); return;
     default: return;  // tx-only tags never arrive inbound
     }
 }
 
-void HostNetwork::flushPendingApps() {
-    if (pendingApps.empty() || !activePath)
+void HostNetwork::flushPendingApps(HostSession& s) {
+    if (s.pendingApps.empty() || !s.activePath)
         return;
-    auto pending = std::move(pendingApps);
-    pendingApps.clear();
-    for (auto& item : pending)
-        dispatchApp(*activePath, item.msg);
+    const uint64_t sid = s.id;
+    auto pending = std::move(s.pendingApps);
+    s.pendingApps.clear();
+    for (auto& item : pending) {
+        HostSession* live = sessionById(sid);
+        if (!live || !live->activePath)
+            return;
+        dispatchApp(*live->activePath, item.msg);
+    }
 }
 
-bool HostNetwork::stashFuture(const std::vector<uint8_t>& msg, uint64_t now) {
+bool HostNetwork::stashFuture(HostSession& s, const std::vector<uint8_t>& msg, uint64_t now) {
     size_t bytes = msg.size();
-    for (const auto& p : pendingApps)
-        bytes += p.msg.size();
-    if (pendingApps.size() >= kPendingAppMax || bytes > kPendingAppBytesMax ||
-        (!pendingApps.empty() && now - pendingApps.front().receivedUs > kPendingAppAgeUs)) {
-        if (activePath)
-            terminatePath(*activePath, "authorization staging overflow");
+    for (const auto& item : s.pendingApps)
+        bytes += item.msg.size();
+    if (s.pendingApps.size() >= kPendingAppMax || bytes > kPendingAppBytesMax ||
+        (!s.pendingApps.empty() && now - s.pendingApps.front().receivedUs > kPendingAppAgeUs)) {
+        if (s.activePath)
+            terminatePath(*s.activePath, "authorization staging overflow");
         return false;
     }
-    pendingApps.push_back({now, msg});
+    s.pendingApps.push_back({now, msg});
     return true;
 }
 
-void HostNetwork::handleFileMessage(std::vector<uint8_t>& msg, bool meta) {
+void HostNetwork::handleFileMessage(HostSession& s, std::vector<uint8_t>& msg, bool meta) {
     FileOpResult r;
     AllowAuth auth{};
     if (msg.size() >= 1 + kAllowAuthSize) {
@@ -203,32 +229,34 @@ void HostNetwork::handleFileMessage(std::vector<uint8_t>& msg, bool meta) {
             std::memcpy(&r.part, msg.data() + 1 + kAllowAuthSize + 4, 4);
         }
     }
-    if (auth.senderAllowRev > clientAuthz.revision()) {
-        stashFuture(msg, nowUs());
+    if (auth.senderAllowRev > s.clientAuthz.revision()) {
+        stashFuture(s, msg, nowUs());
         return;
     }
-    if (auth.senderAllowRev < clientAuthz.revision() || auth.receiverAllowRev < hostAllowRev) {
+    if (auth.senderAllowRev < s.clientAuthz.revision() || auth.receiverAllowRev < s.hostAllowRev) {
         r.status = FileStatus::Rejected;
-    } else if (!(effective() & kCapFileUpload)) {
+    } else if (!(effective(s) & kCapFileUpload)) {
         r.status = FileStatus::Rejected;
     } else {
-        r = meta ? handleFileMeta(files, sessionNonce, {msg.data() + 1, msg.size() - 1})
-                 : handleFileChunk(files, sessionNonce, {msg.data() + 1, msg.size() - 1});
+        r = meta ? handleFileMeta(files, s.nonce, {msg.data() + 1, msg.size() - 1})
+                 : handleFileChunk(files, s.nonce, {msg.data() + 1, msg.size() - 1});
     }
-    if (!activePath)
+    if (!s.activePath)
         return;
     uint8_t out[32];
     const size_t n = buildFileResult(out, r.fileId, r.part, r.status);
     if (n)
-        activePath->ch.rtx.queue({out, n});
+        s.activePath->ch.rtx.queue({out, n});
     if (meta && r.status == FileStatus::Accepted)
-        queueFileResume(*activePath, r.fileId);
+        queueFileResume(s, r.fileId);
 }
 
 // Tells the client which chunks are already on disk. Older clients ignore it
 // and resend everything; duplicate chunks are accepted.
-void HostNetwork::queueFileResume(HostPath& p, uint32_t fileId) {
-    const auto it = files.find(fileId);
+void HostNetwork::queueFileResume(HostSession& s, uint32_t fileId) {
+    if (!s.activePath)
+        return;
+    const auto it = files.find(FileKey{s.nonce, fileId});
     if (it == files.end())
         return;
     const IncomingFile& f = it->second;
@@ -239,68 +267,83 @@ void HostNetwork::queueFileResume(HostPath& p, uint32_t fileId) {
         std::vector<uint8_t> msg(1 + kFileResumeHeaderSize + len);
         const size_t n = buildFileResume(msg, fileId, static_cast<uint32_t>(off), off + len == bitmap.size(),
                                          {bitmap.data() + off, len});
-        if (!n || !p.ch.rtx.queue({msg.data(), n}))
+        if (!n || !s.activePath->ch.rtx.queue({msg.data(), n}))
             remoteflash::log::warn("file transfer: cannot queue resume bitmap for %s\n", f.displayName.c_str());
         off += len;
     } while (off < bitmap.size());
 }
 
-void HostNetwork::handleClipUpdate(std::vector<uint8_t>& msg) {
+void HostNetwork::handleClipUpdate(HostSession& s, std::vector<uint8_t>& msg) {
     ClipUpdateMsg update;
     if (!parseClipUpdate(msg, update))
         return;
-    if (update.auth.senderAllowRev > clientAuthz.revision()) {
-        stashFuture(msg, nowUs());
+    if (update.auth.senderAllowRev > s.clientAuthz.revision()) {
+        stashFuture(s, msg, nowUs());
         return;
     }
     ClipStatus status = ClipStatus::Applied;
     bool apply = true;
-    if (update.auth.senderAllowRev < clientAuthz.revision() || update.auth.receiverAllowRev < hostAllowRev) {
+    if (update.auth.senderAllowRev < s.clientAuthz.revision() || update.auth.receiverAllowRev < s.hostAllowRev) {
         status = ClipStatus::Stale;
         apply = false;
-    } else if (!(effective() & kCapClipToHost)) {
+    } else if (!(effective(s) & kCapClipToHost)) {
         status = ClipStatus::Denied;
         apply = false;
     }
-    if (apply && currentClipClock != 0) {
-        if (update.clock == currentClipClock && currentClipOrigin == ClipOrigin::Client) {
-            status = static_cast<ClipStatus>(currentClipStatus);  // repeat the earlier result
+    if (apply && s.currentClipClock != 0) {
+        if (update.clock == s.currentClipClock && s.currentClipOrigin == ClipOrigin::Client) {
+            status = static_cast<ClipStatus>(s.currentClipStatus);  // repeat the earlier result
             apply = false;
-        } else if (!ClipClock::newer(update.clock, ClipOrigin::Client, currentClipClock, currentClipOrigin)) {
+        } else if (!ClipClock::newer(update.clock, ClipOrigin::Client, s.currentClipClock, s.currentClipOrigin)) {
             status = ClipStatus::Stale;  // the local clipboard is already newer
             apply = false;
         }
     }
     if (apply) {
-        clipClock.observeRemote(update.clock);
-        currentClipClock = update.clock;
-        currentClipOrigin = ClipOrigin::Client;
-        currentClipStatus = static_cast<uint8_t>(ClipStatus::Applied);
+        s.clipClock.observeRemote(update.clock);
+        s.currentClipClock = update.clock;
+        s.currentClipOrigin = ClipOrigin::Client;
+        s.currentClipStatus = static_cast<uint8_t>(ClipStatus::Applied);
         std::lock_guard lk(clip.m);
-        clip.incoming.push_back({update.clock, update.mode,
+        clip.incoming.push_back({s.id, update.clock, update.mode,
                                  std::string(reinterpret_cast<const char*>(update.data.data()), update.data.size())});
-        while (clip.incoming.size() > 4)
+        while (clip.incoming.size() > 8)
             clip.incoming.pop_front();
-        remoteflash::log::info("clipboard: received clock %llu mode %u (%zu bytes)\n",
-                               static_cast<unsigned long long>(update.clock), update.mode, update.data.size());
+        remoteflash::log::info("clipboard: received from session %llu clock %llu mode %u (%zu bytes)\n",
+                               static_cast<unsigned long long>(s.id), static_cast<unsigned long long>(update.clock),
+                               update.mode, update.data.size());
         return;  // ClipResult follows after the OS write
     }
-    queueClipResult(update.clock, status);
+    queueClipResult(s, update.clock, status);
 }
 
-void HostNetwork::queueClipResult(uint64_t clock, ClipStatus status) {
-    if (!activePath)
+void HostNetwork::queueClipResult(HostSession& s, uint64_t clock, ClipStatus status) {
+    if (!s.activePath)
         return;
     uint8_t m[32];
     const size_t n = buildClipResult(m, clock, status);
     if (n)
-        activePath->ch.rtx.queue({m, n});
+        s.activePath->ch.rtx.queue({m, n});
 }
 
-void HostNetwork::pumpClipboard(HostPath& p) {
-    if (&p != activePath)
+void HostNetwork::publishClipToSession(HostSession& s, uint8_t mode, const std::string& utf8) {
+    if (!s.activePath || !(effective(s) & kCapClipFromHost))
         return;
-    const uint32_t eff = effective();
+    const uint64_t clock = s.clipClock.publish();
+    s.currentClipClock = clock;
+    s.currentClipOrigin = ClipOrigin::Host;
+    s.currentClipStatus = static_cast<uint8_t>(ClipStatus::Applied);
+    std::vector<uint8_t> m(1 + kAllowAuthSize + 8 + 1 + utf8.size());
+    const AllowAuth auth{s.hostAllowRev, s.clientAuthz.revision()};
+    const size_t n = buildClipUpdate(m, auth, clock, static_cast<ClipMode>(mode),
+                                     {reinterpret_cast<const uint8_t*>(utf8.data()), utf8.size()});
+    if (n)
+        s.activePath->ch.rtx.queue(std::span<const uint8_t>(m.data(), n));
+}
+
+void HostNetwork::pumpClipboard() {
+    if (sessions.empty())
+        return;
     for (;;) {
         LocalClip item;
         {
@@ -310,18 +353,8 @@ void HostNetwork::pumpClipboard(HostPath& p) {
             item = std::move(clip.outgoing.front());
             clip.outgoing.pop_front();
         }
-        if (!(eff & kCapClipFromHost))
-            continue;  // local authorization off: no version ever leaves
-        const uint64_t clock = clipClock.publish();
-        currentClipClock = clock;
-        currentClipOrigin = ClipOrigin::Host;
-        currentClipStatus = static_cast<uint8_t>(ClipStatus::Applied);
-        std::vector<uint8_t> m(1 + kAllowAuthSize + 8 + 1 + item.utf8.size());
-        const AllowAuth auth{hostAllowRev, clientAuthz.revision()};
-        const size_t n = buildClipUpdate(m, auth, clock, static_cast<ClipMode>(item.mode),
-                                         {reinterpret_cast<const uint8_t*>(item.utf8.data()), item.utf8.size()});
-        if (n)
-            p.ch.rtx.queue(std::span<const uint8_t>(m.data(), n));
+        for (auto& s : sessions)
+            publishClipToSession(*s, item.mode, item.utf8);
     }
     for (;;) {
         ClipApplyResult result;
@@ -329,12 +362,16 @@ void HostNetwork::pumpClipboard(HostPath& p) {
             std::lock_guard lk(clip.m);
             if (clip.results.empty())
                 break;
-            result = clip.results.front();
+            result = std::move(clip.results.front());
             clip.results.pop_front();
         }
-        uint8_t m[32];
-        const size_t n = buildClipResult(m, result.clock, static_cast<ClipStatus>(result.status));
-        if (n)
-            p.ch.rtx.queue({m, n});
+        if (HostSession* origin = sessionById(result.sessionId))
+            queueClipResult(*origin, result.clock, static_cast<ClipStatus>(result.status));
+        if (result.status == static_cast<uint8_t>(ClipStatus::Applied)) {
+            for (auto& other : sessions) {
+                if (other->id != result.sessionId)
+                    publishClipToSession(*other, result.mode, result.utf8);
+            }
+        }
     }
 }
