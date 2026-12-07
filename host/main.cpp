@@ -682,6 +682,9 @@ int main(int argc, char** argv) {
             remoteflash::state::hardenAcl(remoteflash::state::dir());
         logDir = std::filesystem::path(opt.stateDir) / "logs";
     }
+#ifndef _WIN32
+    remoteflash::state::restrictToOwner(remoteflash::state::dir());
+#endif
     remoteflash::log::init("host", logDir);
     remoteflash::host_platform::initProcess(g_shared.run);
 

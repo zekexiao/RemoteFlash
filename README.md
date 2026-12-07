@@ -1,11 +1,12 @@
 # remoteflash
 
-RemoteFlash 可从 Windows 或 Android 控制 Windows 电脑。局域网可通过 IP 直连，跨网可通过 9 位设备 ID 和自建中继连接。中继可部署在 Linux 上。
+RemoteFlash 可从 Windows、Linux（X11）或 Android 控制 Windows 或 Linux（X11）电脑。局域网可通过 IP 直连，跨网可通过 9 位设备 ID 和自建中继连接。中继可部署在 Linux 上。
 
 ## 架构与平台
 
-- **Windows / Android 控制中心**（`avalonia/`）是统一的 Avalonia 12 + .NET 11 客户端：桌面端和 Android 共用一套 C# UI，分「设备」「共享本机」「设置」三个页面，会话在控制中心窗口内打开，共享主机在断开后继续运行。
+- **Windows / Linux / Android 控制中心**（`avalonia/`）是统一的 Avalonia 12 + .NET 11 客户端：桌面端和 Android 共用一套 C# UI，分「设备」「共享本机」「设置」三个页面，会话在控制中心窗口内打开，共享主机在断开后继续运行。
 - **Windows 共享主机**（`host/`）使用 DXGI 采集，使用 AMF 或 NVENC 编码 HEVC/H.264。Windows 控制端使用 D3D11VA 解码，Android 控制端使用 MediaCodec 解码。构建和运行见 [avalonia/README.md](avalonia/README.md)。
+- **Linux 共享主机和控制端**目前只支持 X11：主机用 XShm + XDamage 采集，XTest 注入输入，X11 `CLIPBOARD` 同步文本，XFixes 上报光标，FFmpeg 编码（依次尝试 NVENC、VAAPI、libx264/libx265）；控制端用 FFmpeg 解码（先试 VAAPI，失败回退软解），画面画进 X11 子窗口。Wayland 会话尚未支持，见 [TODO.md](TODO.md)。
 - **中继**由 `remoteflash_master`（.NET 11，`relay/master/`）负责发现、注册、配对和管理控制台，`remoteflash_forwarder`（C++，`relay/forwarder/`）转发会话流量。可以部署多个转发服务，master 在可用转发服务之间轮询分配新配对。Windows 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
 - **账号控制面**（可选）随 master 一起运行，提供账号、设备证书、设备列表、共享和会话票据。master 在转发路径上只离线验证 ed25519 签名；只想要账号认证、不需要账号管理的部署也可以用 `--account-pubkey` 验证外部签发的票据，自建单用户部署则可以只用中继访问密钥。
 
@@ -133,6 +134,30 @@ dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
 [构建预设](CMakePresets.json)使用系统 vcpkg（`VCPKG_ROOT`），vcpkg 依赖见[清单](vcpkg.json)。首次配置完成后可运行 [build.ps1](build.ps1)（`powershell -ExecutionPolicy Bypass -File build.ps1`）构建、测试并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写入 `build_log.txt`；它会先关闭占用构建输出的当前用户 `remoteflash*` 进程，这一步不需要提权。已安装的服务以 LocalSystem 运行，只能由管理员停止，脚本默认不去动它：服务二进制被锁时构建直接失败并提示先手动停服务，加 `-Elevate` 才会经 UAC 停止服务。没有 CMake 缓存时会自动配置；加 `-Configure` 可强制重新配置，加 `-Installer` 可继续生成安装包（需要先发布客户端），只改 C++ 时加 `-SkipAvalonia`，不想跑测试时加 `-SkipTests`。
 
 从 `build/win-release/app/` 启动 `remoteflash.exe`。便携分发时保留整个目录，目标机器需安装 x64 Microsoft Visual C++ Redistributable。CI 在 `main` 推送时维护 `alpha` 预发行版（Windows 安装包与 arm64 APK 挂在同一处），`v*` 标签触发正式发布。
+
+## 构建 Linux 端（X11）
+
+需要 GCC 13 或 Clang 17 以上、CMake 3.24 以上、Ninja、pkg-config、vcpkg 和 .NET 11 SDK。FFmpeg 和 X11 用发行版的包，libsodium（需要 Xwing KEM，发行版的版本太旧）、libuv 和 spdlog 由 vcpkg 构建。以 Ubuntu 24.04 为例：
+
+```bash
+sudo apt-get install ninja-build pkg-config autoconf automake libtool autoconf-archive \
+  libavcodec-dev libavutil-dev libswscale-dev libva-dev \
+  libx11-dev libxext-dev libxtst-dev libxfixes-dev libxrandr-dev libxdamage-dev clang zlib1g-dev
+export VCPKG_ROOT=$HOME/vcpkg
+cmake --preset linux-release -DREMOTEFLASH_BUILD_MASTER=OFF
+cmake --build --preset linux-release
+ctest --preset linux-release
+dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj -c Release -r linux-x64 -o build/linux-release/app
+```
+
+`build/linux-release/app/remoteflash` 是控制中心，`remoteflash_host` 和 `libremoteflash_ffi.so` 在同一目录。主机采集 `$DISPLAY` 指向的 X 屏幕，状态和日志写 `$XDG_CONFIG_HOME/remoteflash`（默认 `~/.config/remoteflash`），收到的文件存到 `$XDG_DOWNLOAD_DIR` 或 `~/Downloads`。控制中心把 `control.json` 里的凭据用 `~/.config/remoteflash/secret.key`（权限 0600）里的随机密钥做 AES-GCM 加密。
+
+Linux 端的限制：
+
+- 只支持 X11；Wayland 桌面上客户端经 XWayland 运行，主机无法采集 Wayland 会话。
+- 没有服务模式：主机作为当前用户的进程运行，采集不到登录界面和锁屏。
+- 远端光标由客户端直接画进视频帧，目前只区分箭头和文本光标两种形状。
+- 同一个 X 显示上同时运行主机和控制端会造成输入回显（XTest 注入的事件没有来源标记），环回测试时把主机放到另一个显示上，例如 `Xvfb :1` 加 `DISPLAY=:1 remoteflash_host`。
 
 ## 共享和连接
 

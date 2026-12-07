@@ -914,7 +914,7 @@ public sealed class HostManager : IDisposable
         // the override keeps sandboxed runs away from an unwritable APPDATA.
         var stateRoot = Environment.GetEnvironmentVariable("REMOTEFLASH_HOST_APPDATA");
         if (!string.IsNullOrEmpty(stateRoot))
-            psi.Environment["APPDATA"] = stateRoot;
+            psi.Environment[OperatingSystem.IsWindows() ? "APPDATA" : "XDG_CONFIG_HOME"] = stateRoot;
 
         // The relay access key is a deployment secret. Hand it to the host
         // through the environment instead of the command line, where any
