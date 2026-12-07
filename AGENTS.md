@@ -2,7 +2,8 @@
 
 remoteflash 是远程桌面项目：Windows 主机 C++20，Windows/macOS/Android 控制端 Avalonia 12 + .NET 11，中继为 master（.NET）+ forwarder（C++）。
 
-- [README.md](README.md)：用户安装、构建、部署中继和连接设备。
+- [README.md](README.md)：用户安装和连接设备。
+- [构建与部署参考](docs/build-and-deploy.md)：源码构建、部署中继和发布。
 - [TODO.md](TODO.md)：待实现和待验证的工作。
 - [avalonia/README.md](avalonia/README.md)、[relay/master/README.md](relay/master/README.md)：各自的构建要点和限制。
 
@@ -47,7 +48,7 @@ remoteflash 是远程桌面项目：Windows 主机 C++20，Windows/macOS/Android
 
 ## 构建和验证
 
-Windows 首次配置和部署见 [README.md](README.md)。[build.ps1](build.ps1) 配置/构建 `win-release`、运行 CTest 并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写 `build_log.txt`；输出被占用时先关闭当前用户的 `remoteflash*` 进程（不提权），已安装的服务默认不动，服务二进制被锁时直接失败并提示先手动停服务，加 `-Elevate` 才经 UAC 停止服务。开发期间可以直接运行 `build.ps1`：它停掉本机正在运行的客户端/主机是预期行为，不需要先手动关闭，也不要因为它会杀进程而留到单独一步。master 由 CMake 调用 `dotnet publish` 输出到 `bin/master`，与 Avalonia 客户端分开；客户端带 `-r` 时默认自包含 JIT 发布。只构建 forwarder 可设 `-DREMOTEFLASH_BUILD_MASTER=OFF`。C++ 风格用 `python tools/format.py`（`--check` 只检查），CI 要求 clang-format 21。
+Windows 首次配置和中继部署见[构建与部署参考](docs/build-and-deploy.md)。[build.ps1](build.ps1) 配置/构建 `win-release`、运行 CTest 并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写 `build_log.txt`；输出被占用时先关闭当前用户的 `remoteflash*` 进程（不提权），已安装的服务默认不动，服务二进制被锁时直接失败并提示先手动停服务，加 `-Elevate` 才经 UAC 停止服务。开发期间可以直接运行 `build.ps1`：它停掉本机正在运行的客户端/主机是预期行为，不需要先手动关闭，也不要因为它会杀进程而留到单独一步。master 由 CMake 调用 `dotnet publish` 输出到 `bin/master`，与 Avalonia 客户端分开；客户端带 `-r` 时默认自包含 JIT 发布。只构建 forwarder 可设 `-DREMOTEFLASH_BUILD_MASTER=OFF`。C++ 风格用 `python tools/format.py`（`--check` 只检查），CI 要求 clang-format 21。
 
 | 改动范围 | 对应检查 |
 |---|---|
