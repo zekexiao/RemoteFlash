@@ -117,7 +117,6 @@ void HostNetwork::resetPathKeys(HostPath& p) {
     p.altKeys.clear();
     p.sessionUsedTemp = false;
     p.tempKeyGen = 0;
-    p.switchAuthorizedNonce = 0;
     p.stagedAllow.reset();
     p.trialsLeft = 0;
 }
