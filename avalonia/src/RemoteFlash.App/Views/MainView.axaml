@@ -32,7 +32,8 @@
             <Border Classes="inset">
               <StackPanel Spacing="4">
                 <TextBlock Text="主机指纹" Classes="section" />
-                <SelectableTextBlock Text="{Binding PromptFingerprint}" Classes="code" />
+                <SelectableTextBlock Text="{Binding PromptFingerprint}" FontFamily="Consolas, Menlo, monospace"
+                                     FontSize="12" TextWrapping="Wrap" />
               </StackPanel>
             </Border>
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
