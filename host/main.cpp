@@ -383,7 +383,10 @@ struct HostPipeline {
         int wantFps = hostMaxFps;
         uint16_t strongestFec = 0;
 
+        const uint8_t codecBit = encoderCfg.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
         for (const auto& t : targets) {
+            if (pipelineReady && t.media.codecCaps != 0 && !(t.media.codecCaps & codecBit))
+                continue;
             auto [it, inserted] = sessionAdapt.try_emplace(t.sessionId, adaptiveCfg);
             SessionAdapt& sa = it->second;
             if (opt.adaptive && t.feedbackSeq != sa.seenFeedbackSeq) {
@@ -642,7 +645,10 @@ struct HostPipeline {
         lastSendUs = nowUs();
         ++statFrames;
         statBytes += data.size();
+        const uint8_t sentCodecBit = encoderCfg.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
         for (const auto& t : targets) {
+            if (t.media.codecCaps != 0 && !(t.media.codecCaps & sentCodecBit))
+                continue;
             if (auto it = sessionAdapt.find(t.sessionId); it != sessionAdapt.end())
                 it->second.hostBytesSinceFeedback += data.size();
         }
