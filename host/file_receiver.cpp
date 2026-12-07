@@ -158,21 +158,24 @@ std::string sanitizeFileName(const std::string& raw) {
 }
 
 std::filesystem::path dedupePath(const std::filesystem::path& dir, const std::string& name) {
+    // A name whose status cannot be read counts as taken, so an existing file
+    // is never truncated; an empty result makes the following open fail.
+    const auto isFree = [](const std::filesystem::path& p) {
+        std::error_code ec;
+        return !std::filesystem::exists(p, ec) && !ec;
+    };
     const std::filesystem::path base = dir / nativeName(name);
-    // An unreadable directory reports an error instead of throwing; the open
-    // that follows then fails and the upload is refused.
-    std::error_code ec;
-    if (!std::filesystem::exists(base, ec))
+    if (isFree(base))
         return base;
     const auto stem = base.stem().native();
     const auto ext = base.extension().native();
     for (int i = 1; i < 100; ++i) {
         std::filesystem::path candidate =
             dir / std::filesystem::path(stem).concat(" (" + std::to_string(i) + ")").concat(ext);
-        if (!std::filesystem::exists(candidate, ec))
+        if (isFree(candidate))
             return candidate;
     }
-    return base;
+    return {};
 }
 
 bool reopenForResume(IncomingFile& f) {
