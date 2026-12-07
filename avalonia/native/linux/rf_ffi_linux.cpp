@@ -229,4 +229,20 @@ RF_API void rf_x11_destroy_video_window(unsigned long window) {
     }
 }
 
+RF_API void rf_x11_activate_window(unsigned long window) {
+    std::lock_guard lock(windowMutex);
+    Display* dpy = windowDisplay();
+    if (!dpy || !window)
+        return;
+    XEvent ev{};
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = window;
+    ev.xclient.message_type = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = 2;  // source indication: pager / user request
+    ev.xclient.data.l[1] = CurrentTime;
+    XSendEvent(dpy, DefaultRootWindow(dpy), False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+    XFlush(dpy);
+}
+
 }  // extern "C"

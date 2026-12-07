@@ -51,6 +51,9 @@ internal static class NativeMethods
     internal static extern void rf_x11_destroy_video_window(nuint window);
 
     [DllImport(Library)]
+    internal static extern void rf_x11_activate_window(nuint window);
+
+    [DllImport(Library)]
     internal static extern void rf_set_android_surface(IntPtr handle, IntPtr jniEnv, IntPtr surface);
 
     [DllImport(Library)]

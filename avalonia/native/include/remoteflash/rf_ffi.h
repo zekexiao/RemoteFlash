@@ -144,6 +144,11 @@ RF_API void rf_set_android_surface(void* h, void* jni_env, void* surface);
 RF_API unsigned long rf_x11_create_video_window(unsigned long parent);
 RF_API void rf_x11_destroy_video_window(unsigned long window);
 
+// Linux/X11: asks the window manager to raise and focus a top-level window
+// with a pager-sourced _NET_ACTIVE_WINDOW, which focus-stealing prevention
+// (KWin, Mutter) honours for single-instance activation.
+RF_API void rf_x11_activate_window(unsigned long window);
+
 // Android only: kCodecCap* bitmask for the platform's MediaCodec support.
 // The Avalonia Android head reports this before rf_start.
 RF_API int rf_android_codec_caps(void);

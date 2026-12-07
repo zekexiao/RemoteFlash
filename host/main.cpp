@@ -714,10 +714,11 @@ int main(int argc, char** argv) {
             remoteflash::state::hardenAcl(remoteflash::state::dir());
         logDir = std::filesystem::path(opt.stateDir) / "logs";
     }
+    remoteflash::log::init("host", logDir);
 #ifndef _WIN32
+    // After log::init so the logs directory it creates is covered too.
     remoteflash::state::restrictToOwner(remoteflash::state::dir());
 #endif
-    remoteflash::log::init("host", logDir);
     remoteflash::host_platform::initProcess(g_shared.run);
 
     if (!cryptoInit()) {

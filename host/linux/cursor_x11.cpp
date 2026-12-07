@@ -5,6 +5,8 @@
 // X.h defines CursorShape as a plain macro, which collides with the protocol enum.
 #undef CursorShape
 
+#include <algorithm>
+#include <cstdlib>
 #include <string_view>
 
 #include "remoteflash/protocol.h"
@@ -55,6 +57,35 @@ uint8_t shapeFromName(std::string_view n) {
     return static_cast<uint8_t>(s);
 }
 
+// Core-font cursors (XCreateFontCursor, e.g. stock xterm) carry no name, so
+// recognise the I-beam from its image: a tall, narrow glyph with the hotspot
+// in the middle and a serif as wide as the glyph on its top row. The
+// vertical double arrow has the same outline but tapers to a point.
+uint8_t shapeFromImage(const XFixesCursorImage& image) {
+    const int w = image.width, h = image.height;
+    int minX = w, minY = h, maxX = -1, maxY = -1;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            if (image.pixels[static_cast<size_t>(y) * w + x] >> 24) {
+                minX = std::min(minX, x);
+                maxX = std::max(maxX, x);
+                minY = std::min(minY, y);
+                maxY = std::max(maxY, y);
+            }
+    if (maxX < 0)
+        return static_cast<uint8_t>(CursorShape::Arrow);
+    const int boxW = maxX - minX + 1, boxH = maxY - minY + 1;
+    const bool centered =
+        std::abs(2 * image.xhot - (minX + maxX)) <= 2 && std::abs(2 * image.yhot - (minY + maxY)) <= 4;
+    int topRow = 0;
+    for (int x = minX; x <= maxX; ++x)
+        if (image.pixels[static_cast<size_t>(minY) * w + x] >> 24)
+            ++topRow;
+    if (centered && boxW * 3 <= boxH * 2 && topRow * 5 >= boxW * 3)
+        return static_cast<uint8_t>(CursorShape::IBeam);
+    return static_cast<uint8_t>(CursorShape::Arrow);
+}
+
 struct XCursorState {
     x11::DisplayConnection dpy;
     bool fixes = false;
@@ -78,7 +109,7 @@ struct XCursorState {
             return;
         if (image->cursor_serial != serial || !initialized) {
             serial = image->cursor_serial;
-            shape = image->name && *image->name ? shapeFromName(image->name) : static_cast<uint8_t>(CursorShape::Arrow);
+            shape = image->name && *image->name ? shapeFromName(image->name) : shapeFromImage(*image);
             initialized = true;
         }
         XFree(image);

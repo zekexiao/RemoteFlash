@@ -10,4 +10,8 @@ public static class X11VideoWindow
 
     public static void Destroy(IntPtr window) =>
         NativeMethods.rf_x11_destroy_video_window((nuint)(nint)window);
+
+    // Raises a top-level window past focus-stealing prevention.
+    public static void Activate(IntPtr window) =>
+        NativeMethods.rf_x11_activate_window((nuint)(nint)window);
 }

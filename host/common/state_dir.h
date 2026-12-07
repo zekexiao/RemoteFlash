@@ -96,10 +96,15 @@ inline void restrictToOwner(const std::string& path) {
     std::error_code ec;
     fs::create_directories(path, ec);
     fs::permissions(path, fs::perms::owner_all, fs::perm_options::replace, ec);
-    for (const auto& entry : fs::directory_iterator(path, ec))
-        if (entry.is_regular_file(ec))
+    for (const auto& entry : fs::recursive_directory_iterator(path, ec)) {
+        if (entry.is_symlink(ec))
+            continue;
+        if (entry.is_directory(ec))
+            fs::permissions(entry.path(), fs::perms::owner_all, fs::perm_options::replace, ec);
+        else if (entry.is_regular_file(ec))
             fs::permissions(entry.path(), fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace,
                             ec);
+    }
 #else
     (void)path;
 #endif

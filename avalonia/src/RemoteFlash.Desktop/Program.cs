@@ -6,6 +6,7 @@ using RemoteFlash.App;
 using RemoteFlash.App.Services;
 using RemoteFlash.App.ViewModels;
 using RemoteFlash.App.Views;
+using RemoteFlash.Native;
 using System.Net.NetworkInformation;
 using RfApp = RemoteFlash.App.App;
 
@@ -68,6 +69,10 @@ internal static class Program
                 { MainWindow: MainWindow window })
             {
                 window.ShowFromTray();
+                // Avalonia's Activate() is an application-sourced request that
+                // KWin downgrades to "demands attention" for a background app.
+                if (OperatingSystem.IsLinux() && window.TryGetPlatformHandle() is { } handle)
+                    X11VideoWindow.Activate(handle.Handle);
             }
         }));
 
