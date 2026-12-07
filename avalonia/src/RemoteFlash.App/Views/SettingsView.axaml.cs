@@ -26,24 +26,24 @@ public partial class SettingsView : UserControl
             vm.SelectedAppearance = value;
     }
 
-    private async void CopyMasterRegistration_Click(object? sender, RoutedEventArgs e)
+    private async void CopyRelayLink_Click(object? sender, RoutedEventArgs e)
     {
         if (Vm is not { } vm)
             return;
-        var link = vm.GetMasterRegistrationLink();
+        var link = vm.GetRelayLink();
         if (link.Length == 0)
         {
-            vm.MasterRegistrationStatus = "请先填写有效的中继地址";
+            vm.RelayLinkStatus = "请先填写有效的中继地址";
             return;
         }
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null)
             return;
         await clipboard.SetTextAsync(link);
-        vm.MasterRegistrationStatus = "注册串已复制到本机剪贴板";
+        vm.RelayLinkStatus = "中继连接串已复制到本机剪贴板";
     }
 
-    private async void PasteMasterRegistration_Click(object? sender, RoutedEventArgs e)
+    private async void PasteRelayLink_Click(object? sender, RoutedEventArgs e)
     {
         if (Vm is not { } vm)
             return;
@@ -53,10 +53,10 @@ public partial class SettingsView : UserControl
         var text = await clipboard.TryGetTextAsync();
         if (string.IsNullOrWhiteSpace(text))
         {
-            vm.MasterRegistrationStatus = "本机剪贴板没有文本";
+            vm.RelayLinkStatus = "本机剪贴板没有文本";
             return;
         }
-        vm.MasterRegistrationInput = text;
-        vm.ApplyMasterRegistration(text);
+        vm.RelayLinkInput = text;
+        vm.ApplyRelayLink(text);
     }
 }

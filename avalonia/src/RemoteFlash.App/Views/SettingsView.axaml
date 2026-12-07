@@ -93,7 +93,7 @@
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Content="登录" Classes="primary" Command="{Binding LoginAccountCommand}"
                           IsEnabled="{Binding !AccountBusy}" />
-                  <Button Content="创建账号" Command="{Binding SignupAccountCommand}"
+                  <Button Content="注册账号" Command="{Binding SignupAccountCommand}"
                           IsEnabled="{Binding !AccountBusy}" />
                 </StackPanel>
               </StackPanel>
@@ -103,11 +103,11 @@
                  lives with the account. Needs both a signed-in account and a host. -->
             <Border Classes="listrow" IsVisible="{Binding ShowHostRegistration}">
               <StackPanel Spacing="10">
-                <TextBlock Text="把本机注册到账号" Classes="subtitle" />
+                <TextBlock Text="把本机登记到账号" Classes="subtitle" />
                 <TextBlock Text="{Binding AccountHostRegistrationText}" Classes="secondary" TextWrapping="Wrap" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <TextBox Text="{Binding AccountHostName}" Width="220" PlaceholderText="例如：办公室电脑" />
-                  <Button Content="注册本机" Classes="primary sm" Command="{Binding RegisterHostCommand}"
+                  <Button Content="登记本机" Classes="primary sm" Command="{Binding RegisterHostCommand}"
                           IsEnabled="{Binding !AccountHostBusy}" />
                   <Button Content="刷新设备证书" Classes="sm" Command="{Binding RefreshHostCertificateCommand}"
                           IsEnabled="{Binding !AccountHostBusy}" />
@@ -129,33 +129,32 @@
           <StackPanel Spacing="14">
             <TextBlock Text="同一局域网内按 IP 直连不需要任何设置。要用设备 ID 跨网络连接，控制端和被控电脑都要填同一台中继服务器（master）的地址。"
                        Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding CapabilityText}" Classes="secondary" TextWrapping="Wrap" />
 
             <StackPanel Spacing="6">
-              <TextBlock Text="注册串（粘贴后自动填入地址和密钥）" Classes="section" />
+              <TextBlock Text="中继连接串（粘贴后自动填入地址和密钥）" Classes="section" />
               <Grid ColumnDefinitions="*,8,Auto,8,Auto">
-                <TextBox Grid.Column="0" Text="{Binding MasterRegistrationInput}" PasswordChar="●"
+                <TextBox Grid.Column="0" Text="{Binding RelayLinkInput}" PasswordChar="●"
                          PlaceholderText="relay.example.com:47810#访问密钥" />
-                <Button Grid.Column="2" Content="粘贴" Click="PasteMasterRegistration_Click" />
-                <Button Grid.Column="4" Content="填入" Command="{Binding ImportMasterRegistrationCommand}" />
+                <Button Grid.Column="2" Content="粘贴" Click="PasteRelayLink_Click" />
+                <Button Grid.Column="4" Content="填入" Command="{Binding ApplyRelayLinkFromInputCommand}" />
               </Grid>
-              <TextBlock Text="{Binding MasterRegistrationStatus}" Classes="muted" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding RelayLinkStatus}" Classes="muted" TextWrapping="Wrap" />
             </StackPanel>
 
-            <Grid ColumnDefinitions="*,12,*">
-              <StackPanel Grid.Column="0" Spacing="6">
-                <TextBlock Text="中继地址" Classes="section" />
-                <TextBox Text="{Binding MasterAddress}" PlaceholderText="relay.example.com:47810" />
-              </StackPanel>
-              <StackPanel Grid.Column="2" Spacing="6">
-                <TextBlock Text="中继访问密钥（自建中继且未启用账号时填写）" Classes="section" />
-                <TextBox Text="{Binding MasterKey}" PasswordChar="●" />
-              </StackPanel>
-            </Grid>
+            <StackPanel Spacing="6">
+              <TextBlock Text="中继地址" Classes="section" />
+              <TextBox Text="{Binding RelayAddress}" PlaceholderText="relay.example.com:47810" />
+            </StackPanel>
+            <StackPanel Spacing="6" IsVisible="{Binding ShowRelayKey}">
+              <TextBlock Text="中继访问密钥（服务器要求访问密钥时填写）" Classes="section" />
+              <TextBox Text="{Binding RelayKey}" PasswordChar="●" />
+            </StackPanel>
 
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Button Content="测试中继" Command="{Binding ProbeMasterRelayCommand}"
                       IsEnabled="{Binding !RelayProbeBusy}" />
-              <Button Content="复制注册串" Classes="ghost" Click="CopyMasterRegistration_Click" />
+              <Button Content="复制中继连接串" Classes="ghost" Click="CopyRelayLink_Click" />
               <TextBlock Text="{Binding RelayProbeText}" Classes="muted" VerticalAlignment="Center"
                          TextWrapping="Wrap" />
             </StackPanel>

@@ -56,7 +56,7 @@ void HostNetwork::resetPathKeys(HostPath& p) {
     p.trialsLeft = 0;
 }
 
-void HostNetwork::endActiveSession(const char* why, bool announce) {
+void HostNetwork::endActiveSession(const char* why, bool announce, bool keepFiles) {
     const bool hadSession = activePath != nullptr || slot.active();
     if (hadSession)
         remoteflash::log::info("session closed (%s)\n", why);
@@ -66,7 +66,11 @@ void HostNetwork::endActiveSession(const char* why, bool announce) {
     lastPointerSeq = 0;
     lastConsumedSeq = 0;
     pendingApps.clear();
-    closeIncomingFiles(files);
+    // Keep upload metadata across a real disconnect: the same client (same
+    // SessionOpen nonce) can reconnect and resume from the chunk bitmap. A
+    // path switch keeps the handles open and continues on the new path.
+    if (!keepFiles)
+        retireIncomingFiles(files, nowUs());
     clientAuthz.reset();
     hostAllow = kHostAllow;
     hostAllowRev = 1;
@@ -213,14 +217,18 @@ void HostNetwork::housekeeping() {
         if (now - lastClipSweepUs > 5'000'000) {
             lastClipSweepUs = now;
             activePath->ch.rrx.sweep(now);
+            constexpr uint64_t kLiveFileTtlUs = 60'000'000;
+            constexpr uint64_t kRetiredFileTtlUs = 10ull * 60 * 1000 * 1000;  // reconnect/resume window
             for (auto it = files.begin(); it != files.end();) {
-                if (now - it->second.lastTouchedUs > 60'000'000) {
+                const uint64_t ttl = it->second.retiredAtUs != 0 ? kRetiredFileTtlUs : kLiveFileTtlUs;
+                if (now - it->second.lastTouchedUs > ttl) {
                     if (it->second.received == it->second.chunkCount)
                         remoteflash::log::debug("file transfer: %s completion record expired\n",
                                                 it->second.displayName.c_str());
                     else
-                        remoteflash::log::warn("file transfer: %s incomplete, sender vanished - keeping partial file\n",
-                                               it->second.displayName.c_str());
+                        remoteflash::log::warn(
+                            "file transfer: %s incomplete, resume window expired - keeping partial file\n",
+                            it->second.displayName.c_str());
                     it->second.out.close();
                     it = files.erase(it);
                 } else {

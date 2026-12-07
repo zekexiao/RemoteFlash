@@ -1,16 +1,17 @@
 # Avalonia 客户端
 
-Windows、Linux（X11）和 Android 控制端共用一套 Avalonia 12 + .NET 11 UI，通过 `rf_*` C ABI 复用 `core/` + `session/` 的会话层；桌面入口是 `remoteflash.exe`。
+Windows、macOS、Linux（X11）和 Android 控制端共用一套 Avalonia 12 + .NET 11 UI，通过 `rf_*` C ABI 复用 `core/` + `session/` 的会话层；桌面入口在 Windows 是 `remoteflash.exe`，在 macOS 是 `remoteflash`/`RemoteFlash.app`，在 Linux 是 `remoteflash`。
 
 ## 构建要点
 
-- 桌面端先由 CMake 构建 `remoteflash_avalonia_ffi`（配置时加 `-DREMOTEFLASH_BUILD_AVALONIA_FFI=ON`）产出 `remoteflash_ffi.dll`。`RemoteFlash.Desktop.csproj` 把原生 DLL、主机和 FFmpeg 依赖声明为 publish 项，缺少时构建直接失败；使用其他构建目录时传 `-p:RemoteflashNativeDir=<bin 目录>`。
+- 桌面端先由 CMake 构建 `remoteflash_avalonia_ffi`（Windows/macOS 配置默认开启）产出 `remoteflash_ffi.dll` 或 `libremoteflash_ffi.dylib`。`RemoteFlash.Desktop.csproj` 把原生库、Windows 主机和 FFmpeg 依赖声明为 publish 项，缺少时构建直接失败；使用其他构建目录时传 `-p:RemoteflashNativeDir=<bin 目录>`。
 - 桌面端带 `-r win-x64` 发布时默认 NativeAOT（`PublishAot=true`），托管程序集编进 `remoteflash.exe`，发布目录只留原生 DLL；需要 MSVC x64 环境里的 `link.exe`，`build.ps1` 会自动导入，单独 `dotnet publish` 时先跑 `vcvars64.bat`。`-p:PublishAot=false` 可回到自包含 JIT 发布。`control.json` 的序列化和账号请求体使用 `JsonSerializerContext`/`JsonObject`，新增 JSON 类型时要保持 AOT 可序列化，不要用匿名类型反射序列化。
 - Android 先 `dotnet workload install android`，再用 `avalonia/native/android` 生成 `libremoteflash_ffi.so` 放进 `src/RemoteFlash.Android/lib/arm64-v8a/`；x86_64 模拟器包放 `lib/x86_64/` 并用 `-p:RuntimeIdentifier=android-x64` 覆盖。
 - 不要把 `RuntimeIdentifiers` 作为 `-p:` 全局属性传给 `publish`：它会传播到 `net11.0` 的 `RemoteFlash.App`/`RemoteFlash.Native` 项目并触发 `MSB3030`。
 - 最低支持 Android 9.0（API 28）：vcpkg 的 `arm64-android` triplet 按 API 28 构建 libsodium/libuv，原生库必须用同一 `ANDROID_PLATFORM` 链接，否则报 undefined symbol。
 - Linux 桌面端由 `cmake --preset linux-release` 产出 `libremoteflash_ffi.so` 和 `remoteflash_host`，在 Linux 上构建或用 `-r linux-x64` 发布时 `RemoteFlash.Desktop.csproj` 改为打包这两个文件，FFmpeg 和 X11 使用系统库。`Program` 在 Linux 上装 `LinuxSecretStore`、`LinuxVideoHost`（`NativeControlHost` 里的 X11 子窗口，由 `rf_x11_create_video_window` 创建）和空的光标叠加层，远端光标由原生呈现器画进视频帧。NativeAOT 发布需要 `clang` 和 `zlib1g-dev`。
-- 仓库根目录的 [build.ps1](../build.ps1) 在 CTest 之后发布桌面端，只改 C++ 时加 `-SkipAvalonia`。
+- 仓库根目录的 [build.ps1](../build.ps1) 在 Windows 的 CTest 之后发布桌面端，只改 C++ 时加 `-SkipAvalonia`。
+- macOS 本机开发用 Homebrew 依赖（`cmake ninja pkg-config libsodium libuv spdlog fmt ffmpeg`）配置 `mac-release` preset，再 `dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj -c Release -r osx-arm64`（Intel Mac 用 `osx-x64`）。CI 用 vcpkg 的 `arm64-osx`/`x64-osx` 静态 triplet 构建可分发依赖，`tools/macos/build_app_bundle.py` 把 NativeAOT publish 目录组装为 ad-hoc 签名的 `RemoteFlash.app` zip；未公证，首次打开仍会有 Gatekeeper 提示。
 
 ## Android 发布签名
 
@@ -46,10 +47,10 @@ base64 -w0 remoteflash.keystore > remoteflash.keystore.b64
 
 ## 限制与注意事项
 
-- Avalonia 不能把控件画在外来的子 HWND 上：统计信息放在视频区域外；Windows 远端光标用独立的 click-through owner 窗口绘制，Android 画在 Avalonia 叠加层。
+- Avalonia 不能把控件画在外来的原生视频窗口/视图上：统计信息放在视频区域外；Windows 远端光标用独立的 click-through owner 窗口绘制，Android 画在 Avalonia 叠加层，macOS 用忽略鼠标事件的独立 NSWindow 绘制远端光标。
 - Android 的视频 `SurfaceView` 和 Avalonia 自己的渲染 `SurfaceView` 是同一个窗口里的两个 surface，同层时顺序未定义（实际上后加的在上）。`MainActivity` 在窗口 attach 前把 Avalonia 层提到 media overlay 层，会话页和顶层背景在会话期间必须保持透明，否则会盖住画面。
 - Android 15 起应用强制 edge-to-edge，`AdjustResize` 不再缩小窗口，软键盘只以 `IInputPane` 的遮罩矩形上报。`MainView` 用 `InputPaneAwareDecorator`（`Behavior="Resize"`）把遮罩高度变成根内容的下内边距，整页和视频区跟着键盘动画一起上移；原生视频 surface 由 Avalonia 布局重新排布，所以画面是被挤压而不是被键盘盖住。旧设备仍由窗口自身缩放，遮罩矩形与页面不相交，不会重复扣减。
-- 桌面 head 在 `NativeControlHost` 中创建 `HTTRANSPARENT` 子窗口，鼠标/键盘仍由 Avalonia 接收。Avalonia 会在顶层窗口和视频子窗口之间插入一个 holder 子窗口；holder 也要置为命中测试透明（`WS_EX_TRANSPARENT` 加 `WM_NCHITTEST` 返回 `HTTRANSPARENT`），否则只有滚轮能到 Avalonia（滚轮发给焦点窗口），点击和指针移动会被 holder 吞掉。
+- Windows 桌面 head 在 `NativeControlHost` 中创建 `HTTRANSPARENT` 子窗口，鼠标/键盘仍由 Avalonia 接收。Avalonia 会在顶层窗口和视频子窗口之间插入一个 holder 子窗口；holder 也要置为命中测试透明（`WS_EX_TRANSPARENT` 加 `WM_NCHITTEST` 返回 `HTTRANSPARENT`），否则只有滚轮能到 Avalonia（滚轮发给焦点窗口），点击和指针移动会被 holder 吞掉。macOS 使用命中测试返回 `nil` 的 `NSView`，事件沿 responder chain 回到 Avalonia；普通按键可转发，但系统快捷键（Cmd+Tab、Mission Control 等）不能被普通应用捕获。
 - 键盘钩子只在视频有焦点且窗口激活时安装，失焦、最小化或断开时必须释放。
 - 输入用 HID usage：Avalonia 的 `PhysicalKey` 直接映射，不依赖 Windows 扫描码和键盘布局。
 - 自动化环回用的 `REMOTEFLASH_*` 环境变量只在测试时设置，常用项见 [AGENTS.md](../AGENTS.md) 的验证表。

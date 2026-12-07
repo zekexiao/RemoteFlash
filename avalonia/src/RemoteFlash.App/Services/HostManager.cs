@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -29,6 +30,16 @@ public enum HostMode
 {
     Portable,
     Service,
+}
+
+// The host state directory owns the enrollment: account.id, account.cert and
+// account.refresh. The control center reads this snapshot instead of keeping a
+// second copy in control.json, so resetting the host cannot leave the UI
+// claiming a registration that no longer exists.
+public sealed record HostEnrollmentStatus(string DeviceId, long CertExpiresAt, string RefreshToken)
+{
+    public static HostEnrollmentStatus None { get; } = new("", 0, "");
+    public bool Enrolled => DeviceId.Length == 9;
 }
 
 // Owns the shared host. When RemoteFlash is installed as a Windows service the
@@ -294,18 +305,19 @@ public sealed class HostManager : IDisposable
         return ReadPortablePublicKey();
     }
 
-    public async Task<bool> WriteAccountCertificateAsync(byte[] cert, string deviceId)
+    public async Task<bool> WriteAccountCertificateAsync(byte[] cert, string deviceId, string refreshToken)
     {
-        if (cert.Length != 140 || deviceId.Length != 9 || !deviceId.All(char.IsAsciiDigit))
+        if (cert.Length != 140 || deviceId.Length != 9 || !deviceId.All(char.IsAsciiDigit) ||
+            !ValidRefreshToken(refreshToken))
         {
-            LastError = "设备证书或设备 ID 无效";
+            LastError = "设备证书、设备 ID 或刷新凭据无效";
             return false;
         }
 
         if (UseServiceForAccount())
         {
             var result = await RunServiceAccountCommandAsync(
-                $"account-cert {Convert.ToBase64String(cert)} {deviceId}",
+                $"account-cert {Convert.ToBase64String(cert)} {deviceId} {refreshToken}",
                 value => value == "account-cert ok" || value.StartsWith("error ", StringComparison.Ordinal),
                 TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             if (result is not null)
@@ -322,7 +334,48 @@ public sealed class HostManager : IDisposable
             }
         }
 
-        return WritePortableAccountCertificate(cert, deviceId);
+        return WritePortableAccountCertificate(cert, deviceId, refreshToken);
+    }
+
+    // Reads account.id/account.cert/account.refresh from whichever state
+    // directory owns the host. LastError is set only when the state could not
+    // be read; an absent enrollment is a valid None snapshot.
+    public async Task<HostEnrollmentStatus> ReadAccountStatusAsync()
+    {
+        if (UseServiceForAccount())
+        {
+            var result = await RunServiceAccountCommandAsync(
+                "account-status",
+                value => value.StartsWith("account-status ", StringComparison.Ordinal) ||
+                         value.StartsWith("error ", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            if (result is not null)
+            {
+                if (!result.StartsWith("account-status ", StringComparison.Ordinal))
+                {
+                    LastError = result[6..];
+                    return HostEnrollmentStatus.None;
+                }
+                var parts = result["account-status ".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length != 3)
+                {
+                    LastError = "后台服务返回的账号登记状态无效";
+                    return HostEnrollmentStatus.None;
+                }
+                var deviceId = parts[0] == "-" ? "" : parts[0];
+                var refresh = parts[2] == "-" ? "" : parts[2];
+                _ = long.TryParse(parts[1], out var expires);
+                LastError = null;
+                return new HostEnrollmentStatus(deviceId, expires, refresh);
+            }
+            if (!PortableAccountFallbackAllowed())
+            {
+                LastError = "后台服务未运行，无法读取服务状态目录；请先启动服务或开始共享";
+                return HostEnrollmentStatus.None;
+            }
+        }
+
+        return ReadPortableAccountStatus();
     }
 
     public async Task<bool> ClearAccountCertificateAsync()
@@ -463,7 +516,7 @@ public sealed class HostManager : IDisposable
         }
     }
 
-    private bool WritePortableAccountCertificate(byte[] cert, string deviceId)
+    private bool WritePortableAccountCertificate(byte[] cert, string deviceId, string refreshToken)
     {
         try
         {
@@ -474,6 +527,7 @@ public sealed class HostManager : IDisposable
             File.WriteAllBytes(temp, cert);
             File.Move(temp, certPath, true);
             File.WriteAllText(Path.Combine(directory, "account.id"), deviceId, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(directory, "account.refresh"), refreshToken, new UTF8Encoding(false));
             LastError = null;
             return true;
         }
@@ -484,6 +538,53 @@ public sealed class HostManager : IDisposable
         }
     }
 
+    private HostEnrollmentStatus ReadPortableAccountStatus()
+    {
+        try
+        {
+            var directory = PortableStateDirectory;
+            var deviceId = ReadPortableText(Path.Combine(directory, "account.id"));
+            var refresh = ReadPortableText(Path.Combine(directory, "account.refresh"));
+            long expires = 0;
+            var certPath = Path.Combine(directory, "account.cert");
+            if (File.Exists(certPath))
+            {
+                var cert = File.ReadAllBytes(certPath);
+                // relay_protocol.h: device id (9) + host key (32) + tenant (16) +
+                // issued (8) + notAfter (8) after the type byte.
+                if (cert.Length == 140)
+                    expires = (long)BinaryPrimitives.ReadUInt64LittleEndian(cert.AsSpan(1 + 9 + 32 + 16 + 8));
+            }
+            LastError = null;
+            return new HostEnrollmentStatus(deviceId, expires, ValidRefreshToken(refresh) ? refresh : "");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            LastError = error.Message;
+            return HostEnrollmentStatus.None;
+        }
+    }
+
+    private static string ReadPortableText(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? File.ReadAllText(path).Trim() : "";
+        }
+        catch (IOException)
+        {
+            return "";
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return "";
+        }
+    }
+
+    private static bool ValidRefreshToken(string token) =>
+        token.Length is > 0 and <= 128 &&
+        token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
     private bool ClearPortableAccountCertificate()
     {
         try
@@ -491,6 +592,7 @@ public sealed class HostManager : IDisposable
             var directory = PortableStateDirectory;
             File.Delete(Path.Combine(directory, "account.cert"));
             File.Delete(Path.Combine(directory, "account.id"));
+            File.Delete(Path.Combine(directory, "account.refresh"));
             LastError = null;
             return true;
         }

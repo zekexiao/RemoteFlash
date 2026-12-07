@@ -221,6 +221,40 @@ public sealed class AccountTests : IDisposable
     }
 
     [Fact]
+    public void OwnerDeletionReleasesPlanSlot()
+    {
+        (AccountService service, Store store, _) = NewService();
+        try
+        {
+            (AccountUser owner, _) = service.Signup("owner-delete@example.com", "password123");
+            byte[] hostKey = TestKeys.HostKey();
+            AccountClaim first = service.Claim(
+                service.CreateEnrollment(owner.Id, "first pc"), hostKey, "323456789");
+            DeviceCertificate cert = Protocol.DecodeDeviceCert(Convert.FromBase64String(first.Cert))!;
+
+            // A shared grantee or a stranger cannot unregister someone else's
+            // device; the owner can, and deletion revokes the old credentials.
+            Assert.Throws<AccountException>(() =>
+                service.DeleteDeviceForOwner("0123456789abcdef0123456789abcdef", first.DeviceId));
+            Assert.False(service.RevokedCert(cert.DeviceId, cert.TenantId, cert.IssuedAt));
+            service.DeleteDeviceForOwner(owner.Id, first.DeviceId);
+            Assert.Empty(service.DevicesFor(owner.Id));
+            Assert.True(service.RevokedCert(cert.DeviceId, cert.TenantId, cert.IssuedAt));
+
+            // Free allows two devices; the deleted one no longer counts.
+            service.Claim(service.CreateEnrollment(owner.Id, "second pc"), hostKey, "");
+            service.Claim(service.CreateEnrollment(owner.Id, "third pc"), hostKey, "");
+            Assert.Equal(2, service.DevicesFor(owner.Id).Count);
+            Assert.Throws<AccountException>(() =>
+                service.Claim(service.CreateEnrollment(owner.Id, "fourth pc"), hostKey, ""));
+        }
+        finally
+        {
+            store.Dispose();
+        }
+    }
+
+    [Fact]
     public void RejectsMalformedInput()
     {
         (AccountService service, Store store, _) = NewService();

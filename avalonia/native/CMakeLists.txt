@@ -55,8 +55,31 @@ elseif(UNIX AND NOT APPLE AND NOT ANDROID)
     BUILD_RPATH "$ORIGIN"
     INSTALL_RPATH "$ORIGIN"
   )
+elseif(APPLE)
+  add_library(remoteflash_avalonia_ffi SHARED
+    mac/rf_ffi_mac.cpp
+    mac/mac_decoder.h mac/mac_decoder.cpp
+    mac/mac_video_view.mm
+  )
+
+  target_include_directories(remoteflash_avalonia_ffi PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/mac
+  )
+
+  target_link_libraries(remoteflash_avalonia_ffi PRIVATE
+    remoteflash_session
+    remoteflash_ffmpeg
+    "-framework AppKit"
+    "-framework QuartzCore"
+    "-framework CoreGraphics"
+    "-framework CoreFoundation"
+    "-framework CoreMedia"
+    "-framework CoreVideo"
+    "-framework VideoToolbox"
+  )
 else()
-  message(FATAL_ERROR "avalonia/native builds on Windows and Linux; Android uses avalonia/native/android")
+  message(FATAL_ERROR "avalonia/native builds on Windows, macOS and Linux; Android uses avalonia/native/android")
 endif()
 
 set_target_properties(remoteflash_avalonia_ffi PROPERTIES

@@ -1,6 +1,6 @@
 # remoteflash 开发指南
 
-remoteflash 是远程桌面项目：Windows/Linux（X11）主机 C++20，Windows/Linux/Android 控制端 Avalonia 12 + .NET 11，中继为 master（.NET）+ forwarder（C++）。
+remoteflash 是远程桌面项目：Windows/Linux（X11）主机 C++20，Windows/macOS/Linux/Android 控制端 Avalonia 12 + .NET 11，中继为 master（.NET）+ forwarder（C++）。
 
 - [README.md](README.md)：用户安装、构建、部署中继和连接设备。
 - [TODO.md](TODO.md)：待实现和待验证的工作。
@@ -62,8 +62,9 @@ Windows 首次配置和部署见 [README.md](README.md)。[build.ps1](build.ps1)
 | `core/`、线格式和会话状态 | `ctest --preset win-release --output-on-failure`；协议层核对固定字节样例。 |
 | master 或 forwarder | `relay_tcp_e2e`（需 Python 3 和空闲的 47810/47811）、`relay_access_key_e2e`、`account_e2e`、`admin_e2e`，以及 `relay_master_unit`。 |
 | Windows UI、渲染、主机 | 用测试凭据环回，检查会话激活、绘制、输入坐标和失焦行为。高帧率用 `python tests/video_fps_e2e.py`（`--min-fps` 默认 100）。Avalonia 环回用 `REMOTEFLASH_AUTOSTART_SHARE=1`、`REMOTEFLASH_HOST/PORT/PASSWORD`、`REMOTEFLASH_STATS_STDOUT=1`。 |
-| UDP 丢包、TCP 启动、上传 | 在独立测试进程中设 `REMOTEFLASH_DROP_PERCENT=5`、`REMOTEFLASH_TCP_ONLY=1` 或 `REMOTEFLASH_TEST_SEND_FILE`；端到端弱网用 `python tests/weak_network_e2e.py`。 |
+| UDP 丢包、TCP 启动、上传 | 在独立测试进程中设 `REMOTEFLASH_DROP_PERCENT=5`、`REMOTEFLASH_TCP_ONLY=1` 或 `REMOTEFLASH_TEST_SEND_FILE`；上传中切路径/重连用 `REMOTEFLASH_FORCE_SWITCH` / `REMOTEFLASH_FORCE_RECONNECT`；端到端弱网用 `python tests/weak_network_e2e.py`。 |
 | Linux 主机或控制端 | `cmake --preset linux-release -DREMOTEFLASH_BUILD_MASTER=OFF`、`ctest --preset linux-release`；主机在 `Xvfb :1` 上运行，控制端在另一个显示上连接 `127.0.0.1`，检查画面、点击/键盘、剪贴板双向和窗口缩放。 |
 | Android UI 或 FFI | 先用 `avalonia/native/android` 生成 `libremoteflash_ffi.so`，再 `dotnet workload install android` 构建 `avalonia/src/RemoteFlash.Android`；跨端原生行为做真机联调。 |
+| macOS UI、渲染、FFI | `ctest --preset mac-release --output-on-failure`，再 `dotnet publish ... -r osx-arm64` 或 `osx-x64` 启动客户端；真机连接 Windows 主机核对视频、输入、剪贴板和 Keychain。 |
 
 更新文档时：当前使用方式写 README，协议细节写 `protocol.h`、`relay_protocol.h` 和固定字节测试，后续工作写 TODO。

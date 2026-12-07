@@ -957,6 +957,7 @@ public sealed partial class AccountService
         }
     }
 
+    /// <summary>Admin deletion: removes any device by id.</summary>
     public void DeleteDevice(string deviceId)
     {
         lock (_gate)
@@ -965,14 +966,54 @@ public sealed partial class AccountService
             {
                 throw new AccountException(404, "not_found", "设备不存在");
             }
-            _data.RevokedDevices[deviceId] = Now() + 1;
-            _data.Devices.Remove(deviceId);
-            string prefix = deviceId + "/";
-            foreach (string key in _data.Shares.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToList())
-            {
-                _data.Shares.Remove(key);
-            }
+            DeleteDeviceLocked(deviceId);
             SaveLocked();
+        }
+    }
+
+    /// <summary>
+    /// Owner deletion from the client. A user may unregister a device they own,
+    /// which also frees the plan slot; shared grantees cannot delete it.
+    /// </summary>
+    public void DeleteDeviceForOwner(string userId, string deviceId)
+    {
+        lock (_gate)
+        {
+            if (!_data.Devices.TryGetValue(deviceId, out AccountDevice? device) || device.UserId != userId)
+            {
+                throw new AccountException(404, "not_found", "设备不存在");
+            }
+            DeleteDeviceLocked(deviceId);
+            SaveLocked();
+        }
+    }
+
+    /// <summary>
+    /// Admin cleanup used by --forget-id. Returns false when the device was
+    /// already absent so the caller can fall back to the relay binding.
+    /// </summary>
+    public bool TryDeleteDevice(string deviceId)
+    {
+        lock (_gate)
+        {
+            if (!_data.Devices.ContainsKey(deviceId))
+            {
+                return false;
+            }
+            DeleteDeviceLocked(deviceId);
+            SaveLocked();
+            return true;
+        }
+    }
+
+    private void DeleteDeviceLocked(string deviceId)
+    {
+        _data.RevokedDevices[deviceId] = Now() + 1;
+        _data.Devices.Remove(deviceId);
+        string prefix = deviceId + "/";
+        foreach (string key in _data.Shares.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+        {
+            _data.Shares.Remove(key);
         }
     }
 

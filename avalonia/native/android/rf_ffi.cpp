@@ -230,6 +230,11 @@ __attribute__((visibility("default"))) int rf_file_progress(void* h, int64_t* ou
     return 1;
 }
 
+__attribute__((visibility("default"))) int rf_file_fail_reason(void* h) {
+    auto s = acquireSession(h);
+    return s ? s->client.fileFailReason.load() : 0;
+}
+
 __attribute__((visibility("default"))) char* rf_current_file_name(void* h) {
     auto s = acquireSession(h);
     if (!s)

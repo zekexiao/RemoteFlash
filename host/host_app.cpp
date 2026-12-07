@@ -2,6 +2,7 @@
 // negotiation, authorization updates, session config, clipboard versions and
 // file uploads. These run only once a message is complete and ordered.
 
+#include <algorithm>
 #include <cstring>
 
 #include "clipboard_sync.h"
@@ -211,8 +212,8 @@ void HostNetwork::handleFileMessage(std::vector<uint8_t>& msg, bool meta) {
     } else if (!(effective() & kCapFileUpload)) {
         r.status = FileStatus::Rejected;
     } else {
-        r = meta ? handleFileMeta(files, {msg.data() + 1, msg.size() - 1})
-                 : handleFileChunk(files, {msg.data() + 1, msg.size() - 1});
+        r = meta ? handleFileMeta(files, sessionNonce, {msg.data() + 1, msg.size() - 1})
+                 : handleFileChunk(files, sessionNonce, {msg.data() + 1, msg.size() - 1});
     }
     if (!activePath)
         return;
@@ -220,6 +221,28 @@ void HostNetwork::handleFileMessage(std::vector<uint8_t>& msg, bool meta) {
     const size_t n = buildFileResult(out, r.fileId, r.part, r.status);
     if (n)
         activePath->ch.rtx.queue({out, n});
+    if (meta && r.status == FileStatus::Accepted)
+        queueFileResume(*activePath, r.fileId);
+}
+
+// Tells the client which chunks are already on disk. Older clients ignore it
+// and resend everything; duplicate chunks are accepted.
+void HostNetwork::queueFileResume(HostPath& p, uint32_t fileId) {
+    const auto it = files.find(fileId);
+    if (it == files.end())
+        return;
+    const IncomingFile& f = it->second;
+    const std::vector<uint8_t> bitmap = f.received ? incomingFileBitmap(f) : std::vector<uint8_t>();
+    size_t off = 0;
+    do {
+        const size_t len = std::min(kFileResumeSliceBytes, bitmap.size() - off);
+        std::vector<uint8_t> msg(1 + kFileResumeHeaderSize + len);
+        const size_t n = buildFileResume(msg, fileId, static_cast<uint32_t>(off), off + len == bitmap.size(),
+                                         {bitmap.data() + off, len});
+        if (!n || !p.ch.rtx.queue({msg.data(), n}))
+            remoteflash::log::warn("file transfer: cannot queue resume bitmap for %s\n", f.displayName.c_str());
+        off += len;
+    } while (off < bitmap.size());
 }
 
 void HostNetwork::handleClipUpdate(std::vector<uint8_t>& msg) {

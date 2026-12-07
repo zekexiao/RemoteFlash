@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -200,6 +201,34 @@ ChromaMode resolveChroma(const Options& opt, const EncoderCaps& caps, uint8_t cl
     }
 }
 
+// Waits until `deadlineUs` without a spin loop. Waits under a millisecond are
+// not worth sleeping for: the send pacer keeps a deadline accumulator, so
+// skipping one still preserves the average rate and at most releases a
+// millisecond worth of datagrams back to back. Longer waits use a high
+// resolution waitable timer, falling back to Sleep() (the process already
+// raised the timer resolution for the capture path).
+void waitUntilUs(uint64_t deadlineUs) {
+    const uint64_t now = nowUs();
+    if (deadlineUs <= now || deadlineUs - now < 1000)
+        return;
+    const uint64_t waitUs = deadlineUs - now;
+#ifdef _WIN32
+    static const HANDLE timer =
+        CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (timer) {
+        LARGE_INTEGER due;
+        due.QuadPart = -static_cast<LONGLONG>(waitUs) * 10;  // relative, 100 ns units
+        if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+            WaitForSingleObject(timer, INFINITE);
+            return;
+        }
+    }
+    Sleep(static_cast<DWORD>((waitUs + 999) / 1000));
+#else
+    std::this_thread::sleep_for(std::chrono::microseconds(waitUs));
+#endif
+}
+
 struct HostPipeline {
     const Options& opt;
     UvSocket& sock;
@@ -242,7 +271,7 @@ struct HostPipeline {
     uint64_t seenFeedbackSeq = 0;
     uint64_t hostBytesSinceFeedback = 0;
 
-    uint64_t statFrames = 0, statBytes = 0, statEncodeUs = 0, statSendFailures = 0, statConvertUs = 0,
+    uint64_t statFrames = 0, statBytes = 0, statEncodeUs = 0, statSendFailures = 0, statConvertUs = 0, statDrops = 0,
              statStartUs = nowUs();
 
     static AdaptiveConfig makeAdaptiveConfig(uint64_t maxBitrate, int maxFps) {
@@ -559,21 +588,15 @@ struct HostPipeline {
                     return;
                 }
                 const uint64_t intervalUs = static_cast<uint64_t>(encryptedLen) * 8 * 1'000'000 / paceRate;
-                uint64_t now = nowUs();
-                if (nextSendUs > now) {
-                    if (nextSendUs - now > 2000)
-                        sleepMs(static_cast<unsigned>((nextSendUs - now - 1000) / 1000));
-                    while ((now = nowUs()) < nextSendUs)
-                        remoteflash::host_platform::cpuRelax();
-                }
+                waitUntilUs(nextSendUs);
                 if (!sendVideoDatagram(sink, sock, {encrypted, encryptedLen})) {
                     ++statSendFailures;
-                // A backpressured TCP queue means this frame cannot complete;
-                // resync from a key frame once the queue drains.
+                    // A backpressured TCP queue means this frame cannot complete;
+                    // resync from a key frame once the queue drains.
                     std::lock_guard lk(state.m);
                     state.keyRequested = true;
                 }
-                nextSendUs = std::max<uint64_t>(now, nextSendUs) + intervalUs;
+                nextSendUs = std::max<uint64_t>(nowUs(), nextSendUs) + intervalUs;
             },
             fecGroupSize);
         lastSentId = id;
@@ -600,7 +623,16 @@ struct HostPipeline {
                 const uint64_t ts = nowUs();
                 lastCaptureUs = ts;
                 FramePtr frame = encoder->acquireFrame();
-                const bool ok = frame && converter->convert(*desktop, *frame);
+                if (!frame) {
+                    // The encoder still holds every texture in its pool. One
+                    // dropped desktop image costs a frame; rebuilding would
+                    // cost a key frame and a capture restart.
+                    desktop.reset();
+                    capture->release();
+                    ++statDrops;
+                    break;
+                }
+                const bool ok = converter->convert(*desktop, *frame);
                 desktop.reset();
                 capture->release();
                 statConvertUs += nowUs() - ts;
@@ -641,19 +673,19 @@ struct HostPipeline {
                 const double secs = static_cast<double>(now - statStartUs) / 1e6;
                 remoteflash::log::info(
                     "fps %.1f  %.1f Mbps  adapt %.1f Mbps @ %d fps  convert %.2f ms  capture->sent %.2f ms  send "
-                    "failures %llu  rtx %llu unk %llu  inp mov/btn/key %llu/%llu/%llu\n",
+                    "failures %llu  drop %llu  rtx %llu unk %llu  inp mov/btn/key %llu/%llu/%llu\n",
                     static_cast<double>(statFrames) / secs, static_cast<double>(statBytes) * 8 / 1e6 / secs,
                     static_cast<double>(targetBitrate) / 1e6, targetFps,
                     static_cast<double>(statConvertUs) / 1000.0 / static_cast<double>(statFrames),
                     static_cast<double>(statEncodeUs) / 1000.0 / static_cast<double>(statFrames),
-                    static_cast<unsigned long long>(statSendFailures),
+                    static_cast<unsigned long long>(statSendFailures), static_cast<unsigned long long>(statDrops),
                     static_cast<unsigned long long>(storePtr->retransmits.exchange(0)),
                     static_cast<unsigned long long>(storePtr->nacksUnknownFrame.exchange(0)),
                     static_cast<unsigned long long>(g_inpMoves.exchange(0)),
                     static_cast<unsigned long long>(g_inpButtons.exchange(0)),
                     static_cast<unsigned long long>(g_inpKeys.exchange(0)));
             }
-            statFrames = statBytes = statEncodeUs = statConvertUs = 0;
+            statFrames = statBytes = statEncodeUs = statConvertUs = statDrops = 0;
             statStartUs = now;
         }
     }

@@ -148,6 +148,12 @@ RF_API void rf_x11_destroy_video_window(unsigned long window);
 // The Avalonia Android head reports this before rf_start.
 RF_API int rf_android_codec_caps(void);
 
+// macOS: creates/destroys the hit-test-transparent NSView used by
+// NativeControlHost. The returned view is passed to rf_set_video_window.
+RF_API void* rf_mac_create_video_view(void* parent);
+RF_API void rf_mac_destroy_video_view(void* view);
+RF_API void rf_mac_display_frame(void* view, const uint8_t* bgra, int width, int height, int stride);
+
 #ifdef __cplusplus
 }
 #endif

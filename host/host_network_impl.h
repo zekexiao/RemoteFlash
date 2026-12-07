@@ -89,7 +89,7 @@ private:
 
     // --- Session and path lifecycle (host_network.cpp) ---------------------
     void resetPathKeys(HostPath& p);
-    void endActiveSession(const char* why, bool announce = true);
+    void endActiveSession(const char* why, bool announce = true, bool keepFiles = false);
     void dropPath(HostPath& p, const char* why);
     void terminatePath(HostPath& p, const char* why);
     bool activatePath(HostPath& p, const SessionOpenMsg& request);
@@ -114,6 +114,7 @@ private:
     void flushPendingApps();
     bool stashFuture(const std::vector<uint8_t>& msg, uint64_t now);
     void handleFileMessage(std::vector<uint8_t>& msg, bool meta);
+    void queueFileResume(HostPath& p, uint32_t fileId);
     void handleClipUpdate(std::vector<uint8_t>& msg);
     void queueClipResult(uint64_t clock, ClipStatus status);
     void pumpClipboard(HostPath& p);

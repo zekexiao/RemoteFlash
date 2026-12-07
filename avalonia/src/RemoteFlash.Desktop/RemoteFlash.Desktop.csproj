@@ -10,6 +10,7 @@
     <!-- Linux head: an explicit linux-* RID, or a RID-less build on Linux. -->
     <RemoteflashLinux Condition="$(RuntimeIdentifier.StartsWith('linux')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">true</RemoteflashLinux>
     <RemoteflashNativeDir Condition="'$(RemoteflashNativeDir)' == '' and '$(RemoteflashLinux)' == 'true'">$(MSBuildThisFileDirectory)..\..\..\build\linux-release\bin</RemoteflashNativeDir>
+    <RemoteflashNativeDir Condition="'$(RemoteflashNativeDir)' == '' and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('osx-'))">$(MSBuildThisFileDirectory)../../../build/mac-release/bin</RemoteflashNativeDir>
     <RemoteflashNativeDir Condition="'$(RemoteflashNativeDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\build\win-release\bin</RemoteflashNativeDir>
     <!-- Publish as NativeAOT whenever a runtime identifier is supplied, which is
          what build.ps1 and CI do (-r win-x64). The ~200 managed assemblies
@@ -82,6 +83,11 @@
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest"
           Condition="Exists('$(RemoteflashNativeDir)\uv.dll')" />
+    <None Include="$(RemoteflashNativeDir)/libremoteflash_ffi.dylib"
+          Link="libremoteflash_ffi.dylib"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)/libremoteflash_ffi.dylib')" />
   </ItemGroup>
 
   <!-- Linux links FFmpeg and X11 from the system; libsodium, libuv, fmt and
@@ -115,19 +121,21 @@
     <ItemGroup>
       <_RemoteflashAvCodec Include="$(RemoteflashNativeDir)\avcodec-*.dll" />
       <_RemoteflashAvUtil Include="$(RemoteflashNativeDir)\avutil-*.dll" />
-      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\remoteflash_ffi.dll" Condition="!Exists('$(RemoteflashNativeDir)\remoteflash_ffi.dll')" />
-      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\remoteflash_host.exe" Condition="!Exists('$(RemoteflashNativeDir)\remoteflash_host.exe')" />
-      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\fmt.dll" Condition="!Exists('$(RemoteflashNativeDir)\fmt.dll')" />
-      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\libsodium.dll" Condition="!Exists('$(RemoteflashNativeDir)\libsodium.dll')" />
-      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\libvpl.dll" Condition="!Exists('$(RemoteflashNativeDir)\libvpl.dll')" />
-      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\spdlog.dll" Condition="!Exists('$(RemoteflashNativeDir)\spdlog.dll')" />
-      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\uv.dll" Condition="!Exists('$(RemoteflashNativeDir)\uv.dll')" />
+      <_IsOsxRuntime Include="true" Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('osx-'))" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)/libremoteflash_ffi.dylib" Condition="'@(_IsOsxRuntime)' != '' and !Exists('$(RemoteflashNativeDir)/libremoteflash_ffi.dylib')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\remoteflash_ffi.dll" Condition="'@(_IsOsxRuntime)' == '' and !Exists('$(RemoteflashNativeDir)\remoteflash_ffi.dll')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\remoteflash_host.exe" Condition="'@(_IsOsxRuntime)' == '' and !Exists('$(RemoteflashNativeDir)\remoteflash_host.exe')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\fmt.dll" Condition="'@(_IsOsxRuntime)' == '' and !Exists('$(RemoteflashNativeDir)\fmt.dll')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\libsodium.dll" Condition="'@(_IsOsxRuntime)' == '' and !Exists('$(RemoteflashNativeDir)\libsodium.dll')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\libvpl.dll" Condition="'@(_IsOsxRuntime)' == '' and !Exists('$(RemoteflashNativeDir)\libvpl.dll')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\spdlog.dll" Condition="'@(_IsOsxRuntime)' == '' and !Exists('$(RemoteflashNativeDir)\spdlog.dll')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)\uv.dll" Condition="'@(_IsOsxRuntime)' == '' and !Exists('$(RemoteflashNativeDir)\uv.dll')" />
     </ItemGroup>
     <Error Condition="'@(_RemoteflashMissing)' != ''"
            Text="Native runtime files are missing from '$(RemoteflashNativeDir)': @(_RemoteflashMissing). Build the C++ targets first (cmake --build --preset win-release) or set RemoteflashNativeDir." />
-    <Error Condition="'@(_RemoteflashAvCodec)' == ''"
+    <Error Condition="'@(_RemoteflashAvCodec)' == '' and '@(_IsOsxRuntime)' == ''"
            Text="No avcodec-*.dll found in '$(RemoteflashNativeDir)'; build the C++ host/FFI targets first or set RemoteflashNativeDir." />
-    <Error Condition="'@(_RemoteflashAvUtil)' == ''"
+    <Error Condition="'@(_RemoteflashAvUtil)' == '' and '@(_IsOsxRuntime)' == ''"
            Text="No avutil-*.dll found in '$(RemoteflashNativeDir)'; build the C++ host/FFI targets first or set RemoteflashNativeDir." />
   </Target>
 

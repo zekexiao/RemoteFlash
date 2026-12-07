@@ -8,6 +8,12 @@
       "features": ["avcodec", "amf", "nvcodec", "qsv"],
       "platform": "windows"
     },
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": ["avcodec", "swscale"],
+      "platform": "osx"
+    },
     "libsodium",
     "libuv",
     "spdlog"

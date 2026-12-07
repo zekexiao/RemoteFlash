@@ -90,6 +90,9 @@ internal static class NativeMethods
     internal static extern int rf_file_progress(IntPtr handle, [Out] long[] counters);
 
     [DllImport(Library)]
+    internal static extern int rf_file_fail_reason(IntPtr handle);
+
+    [DllImport(Library)]
     internal static extern IntPtr rf_current_file_name(IntPtr handle);
 
     [DllImport(Library)]

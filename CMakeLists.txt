@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
 project(remoteflash VERSION 0.2.2 LANGUAGES CXX)
 
+if(APPLE)
+  list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+  enable_language(OBJCXX)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # The static core/session libraries are linked into the Linux FFI shared object.
@@ -19,7 +24,7 @@ endif()
 # All executables and their runtime DLLs land in one directory so the output
 # is directly usable/shippable; debug symbols are kept apart.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
-# Linux shared objects (libremoteflash_ffi.so) land beside the executables too.
+# Shared objects (libremoteflash_ffi.so/.dylib) land beside the executables too.
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_PDB_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/symbols)
 
@@ -32,7 +37,12 @@ endif()
 option(REMOTEFLASH_BUILD_HOST "Build the host (controlled side)" ${REMOTEFLASH_DESKTOP_DEFAULT})
 option(REMOTEFLASH_BUILD_TESTS "Build unit tests" ON)
 # Avalonia client: the native C ABI library the .NET UI loads.
-option(REMOTEFLASH_BUILD_AVALONIA_FFI "Build the Avalonia C ABI library (Windows, Linux)" ${REMOTEFLASH_DESKTOP_DEFAULT})
+if(APPLE OR REMOTEFLASH_DESKTOP_DEFAULT)
+  set(REMOTEFLASH_AVALONIA_FFI_DEFAULT ON)
+else()
+  set(REMOTEFLASH_AVALONIA_FFI_DEFAULT OFF)
+endif()
+option(REMOTEFLASH_BUILD_AVALONIA_FFI "Build the Avalonia C ABI library (Windows, macOS, Linux)" ${REMOTEFLASH_AVALONIA_FFI_DEFAULT})
 
 # The C++ forwarder only needs the header-only relay protocol, so it builds
 # without the core library and its libsodium dependency - that is what makes
@@ -45,8 +55,11 @@ endif()
 
 if(REMOTEFLASH_BUILD_HOST OR REMOTEFLASH_BUILD_AVALONIA_FFI)
   add_library(remoteflash_ffmpeg INTERFACE)
-  if(WIN32)
-    find_package(FFMPEG REQUIRED)
+  if(WIN32 OR APPLE)
+    find_package(FFMPEG CONFIG QUIET)
+    if(NOT FFMPEG_FOUND)
+      find_package(FFMPEG MODULE REQUIRED)
+    endif()
     target_include_directories(remoteflash_ffmpeg SYSTEM INTERFACE ${FFMPEG_INCLUDE_DIRS})
     target_link_directories(remoteflash_ffmpeg INTERFACE ${FFMPEG_LIBRARY_DIRS})
     target_link_libraries(remoteflash_ffmpeg INTERFACE ${FFMPEG_LIBRARIES})

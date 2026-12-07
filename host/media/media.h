@@ -142,6 +142,8 @@ public:
 
     // The returned frame is owned by the caller and belongs to the encoder's
     // texture pool. It may be submitted again later to resend a key frame.
+    // A null result means the pool is exhausted (frames are still in flight);
+    // the caller should drop this capture, not rebuild the pipeline.
     virtual FramePtr acquireFrame() = 0;
     virtual bool submit(Frame& frame, bool forceKey, uint64_t captureTsUs) = 0;
     virtual bool poll(const Output& output) = 0;

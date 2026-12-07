@@ -27,7 +27,11 @@
 //   permanent <password>          (bare "permanent" clears it)
 //   tempmode after-use|daily
 //   account-pubkey                 (replies with the host ed25519 public key)
-//   account-cert <base64> <id>     (writes account.cert/account.id)
+//   account-status                 (replies with account.id/account.cert/account.refresh)
+//   account-cert <base64> <id> <refresh>
+//                                   (writes account.cert/account.id/account.refresh;
+//                                    the refresh token stays on the host, not in
+//                                    the control center's settings)
 //   account-clear                  (removes the account enrollment)
 //   restart                        (stops and relaunches the host)
 //
@@ -35,6 +39,7 @@
 //   every host stdout line verbatim (ordinary log lines and @event lines), plus
 //   @event service starting|running|waiting-session|stopped|exited <code>|
 //           failed <reason>|error <text>|account-pubkey <base64>|
+//           account-status <id|-> <certExpiry|0> <refresh|->|
 //           account-cert ok|account-clear ok
 //
 // A start that would launch the host is refused for a non-elevated sender

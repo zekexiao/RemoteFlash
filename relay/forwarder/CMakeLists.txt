@@ -27,6 +27,15 @@ if(REMOTEFLASH_BUILD_MASTER)
     ${CMAKE_SOURCE_DIR}/relay/master/admin.html
     ${CMAKE_SOURCE_DIR}/global.json
   )
+  # The custom command must depend on every file dotnet publish embeds;
+  # otherwise a .cs-only edit is reported as "no work to do" and tests run
+  # against a stale master.
+  file(GLOB REMOTEFLASH_MASTER_CODE CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/relay/master/*.cs
+    ${CMAKE_SOURCE_DIR}/relay/master/*.js
+    ${CMAKE_SOURCE_DIR}/relay/master/*.css
+  )
+  list(APPEND REMOTEFLASH_MASTER_SOURCES ${REMOTEFLASH_MASTER_CODE})
   set(REMOTEFLASH_MASTER_OUTPUT_DIR ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/master)
   set(REMOTEFLASH_MASTER_OUTPUT
     ${REMOTEFLASH_MASTER_OUTPUT_DIR}/remoteflash_master${CMAKE_EXECUTABLE_SUFFIX})

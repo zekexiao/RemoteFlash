@@ -146,6 +146,11 @@ RF_API int rf_file_progress(void* h, int64_t* out) {
     return 1;
 }
 
+RF_API int rf_file_fail_reason(void* h) {
+    auto* c = rfClient(h);
+    return c ? c->fileFailReason.load() : 0;
+}
+
 RF_API char* rf_current_file_name(void* h) {
     auto* c = rfClient(h);
     if (!c)
