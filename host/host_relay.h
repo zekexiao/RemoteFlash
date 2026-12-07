@@ -33,6 +33,7 @@ public:
 
     // A live path still uses this forwarder, so its relay slot must stay warm.
     virtual bool udpPathAlive(const Endpoint& forwarder) = 0;
+    virtual bool udpForwarderBusy(const Endpoint& forwarder) = 0;
     virtual bool sessionActive() = 0;
     virtual bool shuttingDown() const = 0;
 };

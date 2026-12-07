@@ -136,7 +136,7 @@ void RelayLink::acceptPairOffer(const uint8_t* token, const uint8_t* mac, const 
         // while an active UDP path is already using it would hijack the first
         // client's traffic; the new client still has direct/hole-punch and TCP
         // relay paths available.
-        if (host.udpPathAlive(fwd)) {
+        if (host.udpForwarderBusy(fwd)) {
             remoteflash::log::info("udp forwarder %s already in use by an active path; keeping existing binding\n",
                                    fwd.toString().c_str());
             return;
@@ -402,6 +402,13 @@ void HostNetwork::forwarderPaired(const uint8_t* token, const uint8_t* mac, cons
 bool HostNetwork::udpPathAlive(const Endpoint& forwarder) {
     for (const auto& p : paths)
         if (!p->drop && p->kind == HostPath::Kind::Udp && p->udp == forwarder)
+            return true;
+    return false;
+}
+
+bool HostNetwork::udpForwarderBusy(const Endpoint& forwarder) {
+    for (const auto& p : paths)
+        if (!p->drop && p->isActive() && p->kind == HostPath::Kind::Udp && p->udp == forwarder)
             return true;
     return false;
 }

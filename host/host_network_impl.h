@@ -179,6 +179,7 @@ private:
     // --- RelayHost: what RelayLink may ask of the session (host_relay.cpp) -
     void forwarderPaired(const uint8_t* token, const uint8_t* mac, const Endpoint& forwarder, bool tcp) override;
     bool udpPathAlive(const Endpoint& forwarder) override;
+    bool udpForwarderBusy(const Endpoint& forwarder) override;
     bool sessionActive() override;
     bool shuttingDown() const override;
 
