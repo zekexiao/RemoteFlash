@@ -21,6 +21,7 @@ extern "C" {
 
 #include "remoteflash/log.h"
 #include "remoteflash/protocol.h"
+#include "remoteflash/x11_error_trap.h"
 
 namespace remoteflash {
 
@@ -218,8 +219,11 @@ bool X11VideoRenderer::ensureImage(int width, int height) {
             if (shm->shmid >= 0) {
                 shm->shmaddr = image_->data = static_cast<char*>(shmat(shm->shmid, nullptr, 0));
                 shm->readOnly = False;
-                const bool ok = XShmAttach(dpy_, shm);
-                XSync(dpy_, False);
+                bool ok;
+                {
+                    remoteflash::x11::ErrorTrap trap(dpy_);
+                    ok = XShmAttach(dpy_, shm) && !trap.failed();
+                }
                 shmctl(shm->shmid, IPC_RMID, nullptr);
                 if (ok) {
                     shm_ = shm;

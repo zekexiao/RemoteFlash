@@ -30,6 +30,7 @@ extern "C" {
 #include "media_backend.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/log.h"
+#include "remoteflash/x11_error_trap.h"
 
 namespace remoteflash::media {
 
@@ -106,11 +107,15 @@ public:
         }
         shm_.shmaddr = image_->data = static_cast<char*>(shmat(shm_.shmid, nullptr, 0));
         shm_.readOnly = False;
-        if (!XShmAttach(dpy_, &shm_)) {
-            destroyImage();
-            return false;
+        {
+            remoteflash::x11::ErrorTrap trap(dpy_);
+            if (!XShmAttach(dpy_, &shm_) || trap.failed()) {
+                remoteflash::log::error("capture: the X server refused the shared-memory segment\n");
+                shmctl(shm_.shmid, IPC_RMID, nullptr);
+                destroyImage();
+                return false;
+            }
         }
-        XSync(dpy_, False);
         // Mark for removal now; the segment lives until both sides detach.
         shmctl(shm_.shmid, IPC_RMID, nullptr);
         attached_ = true;
@@ -127,8 +132,15 @@ public:
             return CaptureStatus::DeviceLost;
         if (!waitForDamage(timeoutMs))
             return CaptureStatus::Timeout;
-        if (!XShmGetImage(dpy_, DefaultRootWindow(dpy_), image_, format_.bounds.left, format_.bounds.top, AllPlanes))
-            return CaptureStatus::DeviceLost;  // resolution change: the monitor no longer fits
+        {
+            // A shrunk screen makes the read fall outside the root window
+            // (BadMatch); recover by re-querying the monitor in restart().
+            remoteflash::x11::ErrorTrap trap(dpy_);
+            if (!XShmGetImage(dpy_, DefaultRootWindow(dpy_), image_, format_.bounds.left, format_.bounds.top,
+                              AllPlanes) ||
+                trap.failed())
+                return CaptureStatus::DeviceLost;
+        }
         frame = std::make_unique<ShmFrame>(image_->data, image_->bytes_per_line);
         return CaptureStatus::Captured;
     }
