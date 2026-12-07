@@ -112,6 +112,9 @@ jobs:
         run: |
           set -euo pipefail
           test -x build/mac-release/app/remoteflash
+          test -f build/mac-release/app/remoteflash.dll
+          test -f build/mac-release/app/libhostfxr.dylib
+          test -f build/mac-release/app/libcoreclr.dylib
           test -f build/mac-release/app/libremoteflash_ffi.dylib
           if otool -L build/mac-release/app/libremoteflash_ffi.dylib | grep -E 'lib(avcodec|avutil|swscale|sodium|uv|spdlog|fmt).*\.dylib'; then
             echo 'macOS FFI must not carry external dependency dylibs' >&2

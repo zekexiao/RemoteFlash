@@ -26,11 +26,6 @@
 .PARAMETER SkipAvalonia
     Build only the C++ targets and skip the Avalonia publish.
 
-.PARAMETER NoAot
-    Publish the Avalonia client as a normal JIT build instead of NativeAOT.
-    Slower startup and ~200 managed DLLs, but no C++ linker or AOT compile
-    step; useful when diagnosing an AOT-only failure.
-
 .PARAMETER Installer
     Build the Inno Setup installer after publishing. Requires the publish.
 
@@ -55,7 +50,6 @@ param(
     [switch]$Configure,
     [switch]$SkipTests,
     [switch]$SkipAvalonia,
-    [switch]$NoAot,
     [switch]$Installer,
     [switch]$Elevate,
     [ValidateSet('alpha', 'release')]
@@ -416,11 +410,6 @@ function Invoke-AvaloniaPublish {
         '--self-contained', 'true',
         '-o', $script:PublishDir
     )
-    if ($NoAot) {
-        Write-Log 'Publishing without NativeAOT (-NoAot).' -Color Yellow
-        $arguments += '-p:PublishAot=false'
-    }
-
     Clear-PublishDir
     $result = Invoke-Native -FilePath $dotnet -Arguments $arguments -Utf8Output
     if ($result.ExitCode -ne 0 -and (Test-LockedPublish $result.Lines)) {

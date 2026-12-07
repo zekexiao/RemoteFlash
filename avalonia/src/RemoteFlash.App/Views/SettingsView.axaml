@@ -2,7 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RemoteFlash.App.ViewModels"
              x:Class="RemoteFlash.App.Views.SettingsView"
-             x:DataType="vm:MainViewModel">
+             x:DataType="vm:SettingsViewModel">
   <ScrollViewer>
     <StackPanel MaxWidth="900" Margin="30,26,30,30" Spacing="18">
 
@@ -40,7 +40,7 @@
                   <TextBlock Text="连接时使用的画质档位，会话中可随时改" Classes="secondary" />
                 </StackPanel>
                 <ComboBox Grid.Column="1" MinWidth="150" VerticalAlignment="Center"
-                          ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}" />
+                          ItemsSource="{Binding Main.RemoteSession.QualityOptions}" SelectedIndex="{Binding Main.RemoteSession.SelectedQuality}" />
               </Grid>
             </Border>
           </StackPanel>
@@ -164,7 +164,7 @@
                 <TextBlock Text="本机共享时强制走中继" Classes="subtitle" />
                 <TextBlock Text="跳过直连尝试" Classes="secondary" />
               </StackPanel>
-              <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0" IsChecked="{Binding HostForceRelay}" />
+              <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0" IsChecked="{Binding Main.Sharing.HostForceRelay}" />
             </Grid>
           </StackPanel>
         </Border>
@@ -172,7 +172,7 @@
 
       <!-- Port and monitor belong to the sharing machine. Bitrate, fps, codec
            and chroma are chosen by each connected client. -->
-      <StackPanel Spacing="8" IsVisible="{Binding CanShareHost}">
+      <StackPanel Spacing="8" IsVisible="{Binding Main.Sharing.CanShareHost}">
         <TextBlock Text="本机共享" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="14">
@@ -181,11 +181,11 @@
             <Grid ColumnDefinitions="*,12,*">
               <StackPanel Grid.Column="0" Spacing="6">
                 <TextBlock Text="端口" Classes="section" />
-                <TextBox Text="{Binding HostPortText}" PlaceholderText="47800" />
+                <TextBox Text="{Binding Main.Sharing.HostPortText}" PlaceholderText="47800" />
               </StackPanel>
               <StackPanel Grid.Column="2" Spacing="6">
                 <TextBlock Text="显示器序号" Classes="section" />
-                <TextBox Text="{Binding HostMonitorText}" PlaceholderText="0" />
+                <TextBox Text="{Binding Main.Sharing.HostMonitorText}" PlaceholderText="0" />
               </StackPanel>
             </Grid>
 
@@ -194,30 +194,30 @@
                 <TextBlock Text="自适应码率" Classes="subtitle" />
                 <TextBlock Text="网络变差时自动降低画质" Classes="secondary" />
               </StackPanel>
-              <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0" IsChecked="{Binding HostAdaptive}" />
+              <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0" IsChecked="{Binding Main.Sharing.HostAdaptive}" />
             </Grid>
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
               <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
                 <TextBlock Text="临时密码每天轮换" Classes="subtitle" />
                 <TextBlock Text="默认在首次被使用后轮换" Classes="secondary" />
               </StackPanel>
-              <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0" IsChecked="{Binding TempPasswordDaily}" />
+              <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0" IsChecked="{Binding Main.Sharing.TempPasswordDaily}" />
             </Grid>
 
             <StackPanel Spacing="6">
               <TextBlock Text="永久密码（留空表示只用临时密码）" Classes="section" />
-              <TextBox Text="{Binding PermanentPassword}" PasswordChar="●" PlaceholderText="4–32 个字符"
+              <TextBox Text="{Binding Main.Sharing.PermanentPassword}" PasswordChar="●" PlaceholderText="4–32 个字符"
                        MaxWidth="320" HorizontalAlignment="Left" />
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Content="保存并应用" Classes="primary" Command="{Binding ApplyHostSettingsCommand}" />
-              <Button Content="应用永久密码" Command="{Binding ApplyPermanentPasswordCommand}" />
+              <Button Content="保存并应用" Classes="primary" Command="{Binding Main.Sharing.ApplyHostSettingsCommand}" />
+              <Button Content="应用永久密码" Command="{Binding Main.Sharing.ApplyPermanentPasswordCommand}" />
             </StackPanel>
 
-            <TextBlock Text="{Binding ShareError}" Classes="error"
-                       IsVisible="{Binding ShareError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-            <TextBlock Text="{Binding HostStatus}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding Main.Sharing.ShareError}" Classes="error"
+                       IsVisible="{Binding Main.Sharing.ShareError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Text="{Binding Main.Sharing.HostStatus}" Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
       </StackPanel>
@@ -244,21 +244,21 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                   <Button Content="清除指纹" Classes="ghost sm" Command="{Binding ClearKnownHostsCommand}" />
                   <Button Content="清除密码" Classes="ghost sm" Command="{Binding ClearSavedPasswordsCommand}" />
-                  <Button Content="清空最近连接" Classes="ghost sm" Command="{Binding ClearRecentsCommand}" />
+                  <Button Content="清空最近连接" Classes="ghost sm" Command="{Binding Main.DeviceList.ClearRecentsCommand}" />
                 </StackPanel>
               </Grid>
             </Border>
           </StackPanel>
         </Border>
-        <TextBlock Text="{Binding Status}" Classes="muted" TextWrapping="Wrap"
-                   IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <TextBlock Text="{Binding Main.RemoteSession.Status}" Classes="muted" TextWrapping="Wrap"
+                   IsVisible="{Binding Main.RemoteSession.Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
       </StackPanel>
 
       <StackPanel Spacing="8">
         <TextBlock Text="关于" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="2">
-            <TextBlock Text="{Binding AppVersion, StringFormat='RemoteFlash {0}'}" FontSize="13" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Main.AppVersion, StringFormat='RemoteFlash {0}'}" FontSize="13" FontWeight="SemiBold" />
             <TextBlock Text="会话内容端到端加密，中继服务器只负责转发流量。" Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
