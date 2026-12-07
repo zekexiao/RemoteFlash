@@ -14,7 +14,7 @@ void HostNetwork::clearPendingInput(HostSession& s) {
     s.pendingMove.reset();
     s.lastPointerSeq = 0;
     s.lastConsumedSeq = 0;
-    injectReleaseAllHeld();
+    injectReleaseAllHeld(s.id);
 }
 
 void HostNetwork::applyPendingMove(HostSession& s) {
@@ -34,7 +34,7 @@ void HostNetwork::executeOp(HostSession& s, const std::vector<uint8_t>& msg) {
         queuePasteResult(s, op.seq, doPaste(s, op.clock));
         return;
     }
-    injectInputOp(op, monRect);
+    injectInputOp(s.id, op, monRect);
     if (op.kind == InputOpKind::Button || op.kind == InputOpKind::Wheel) {
         s.lastPointerSeq = std::max(s.lastPointerSeq, op.pointerSeq);
         if (s.pendingMove && s.pendingMove->pointerSeq <= op.pointerSeq)

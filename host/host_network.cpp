@@ -126,7 +126,7 @@ void HostNetwork::endSession(HostSession& s, const char* why, bool announce, boo
     const uint64_t sid = s.id;
     const uint64_t nonce = s.nonce;
     remoteflash::log::info("session %llu closed (%s)\n", static_cast<unsigned long long>(sid), why);
-    injectReleaseAllHeld();
+    injectReleaseAllHeld(sid);
     s.inputPipe.reset();
     s.pendingMove.reset();
     s.lastPointerSeq = 0;

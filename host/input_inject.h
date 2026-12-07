@@ -17,15 +17,15 @@ extern std::atomic<uint64_t> g_inpKeys;
 // the host. Coordinates are normalized 0..65535 over the captured monitor
 // `mon` (pixel space shared with DXGI thanks to Per-Monitor V2 awareness).
 
-// One executed InputOp of the active session.
-void injectInputOp(const remoteflash::InputOpMsg& op, const RECT& mon);
+// One executed InputOp of a session.
+void injectInputOp(uint64_t sessionId, const remoteflash::InputOpMsg& op, const RECT& mon);
 
 // Realtime pointer move already normalized to 0..65535 over the monitor.
 void injectPointerMove(uint16_t x, uint16_t y, const RECT& mon);
 
-// Release every key/button the host currently holds down for the session
-// (activation change, session teardown).
-void injectReleaseAllHeld();
+// Release every key/button held down by `sessionId` that no other session still
+// holds (activation change, focus loss, session teardown).
+void injectReleaseAllHeld(uint64_t sessionId);
 
 // Ctrl+V for a validated versioned paste.
 void injectPasteShortcut();
