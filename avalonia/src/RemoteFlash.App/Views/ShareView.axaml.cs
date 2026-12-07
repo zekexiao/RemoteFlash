@@ -12,12 +12,12 @@ public partial class ShareView : UserControl
         InitializeComponent();
     }
 
-    private MainViewModel? Vm => DataContext as MainViewModel;
+    private SharingViewModel? Vm => DataContext as SharingViewModel;
 
     private void GoSettings_Click(object? sender, RoutedEventArgs e)
     {
         if (Vm is { } vm)
-            vm.SelectedTabIndex = 2;
+            vm.Main.SelectedTabIndex = 2;
     }
 
     private async void CopyPassword_Click(object? sender, RoutedEventArgs e) =>
@@ -40,6 +40,6 @@ public partial class ShareView : UserControl
         if (clipboard is null)
             return;
         await clipboard.SetTextAsync(text);
-        Vm?.ReportStatus($"已复制{what}");
+        Vm?.Main.RemoteSession.ReportStatus($"已复制{what}");
     }
 }

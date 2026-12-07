@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 using RemoteFlash.App.Services;
@@ -8,6 +9,7 @@ namespace RemoteFlash.Desktop;
 // under a random per-user key kept in $XDG_CONFIG_HOME/remoteflash/secret.key
 // (mode 0600). Like DPAPI's user scope this protects against copies of
 // control.json, not against code running as the same user.
+[SupportedOSPlatform("linux")]
 public sealed class LinuxSecretStore : ISecretStore
 {
     private const int NonceSize = 12;

@@ -11,12 +11,14 @@
        session picture (and every other page) above the keyboard. -->
   <InputPaneAwareDecorator Behavior="Resize">
     <Grid>
-      <views:ControlCenterView IsVisible="{Binding !InSession}" />
-      <views:SessionView IsVisible="{Binding InSession}" />
+      <views:ControlCenterView IsVisible="{Binding !RemoteSession.InSession}" />
+      <Panel IsVisible="{Binding RemoteSession.InSession}">
+        <views:SessionView DataContext="{Binding RemoteSession}" />
+      </Panel>
 
       <!-- First-contact direct connection: nothing encrypted leaves the
            process until the user compares this fingerprint. -->
-      <Border IsVisible="{Binding PromptVisible}" Background="{DynamicResource ScrimBrush}">
+      <Border IsVisible="{Binding RemoteSession.PromptVisible}" Background="{DynamicResource ScrimBrush}">
         <Border Classes="sheet" MaxWidth="440" VerticalAlignment="Center" HorizontalAlignment="Center"
                 Margin="24">
           <StackPanel Spacing="12">
@@ -26,18 +28,18 @@
             <Border Classes="inset">
               <StackPanel Spacing="4">
                 <TextBlock Text="目标" Classes="section" />
-                <TextBlock Text="{Binding PromptTarget}" Classes="code" />
+                <TextBlock Text="{Binding RemoteSession.PromptTarget}" Classes="code" />
               </StackPanel>
             </Border>
             <Border Classes="inset">
               <StackPanel Spacing="4">
                 <TextBlock Text="主机指纹" Classes="section" />
-                <SelectableTextBlock Text="{Binding PromptFingerprint}" Classes="code" />
+                <SelectableTextBlock Text="{Binding RemoteSession.PromptFingerprint}" Classes="code" />
               </StackPanel>
             </Border>
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
-              <Button Content="拒绝" Command="{Binding RejectFingerprintCommand}" />
-              <Button Content="信任并连接" Classes="primary" Command="{Binding AcceptFingerprintCommand}" />
+              <Button Content="拒绝" Command="{Binding RemoteSession.RejectFingerprintCommand}" />
+              <Button Content="信任并连接" Classes="primary" Command="{Binding RemoteSession.AcceptFingerprintCommand}" />
             </StackPanel>
           </StackPanel>
         </Border>
@@ -61,40 +63,40 @@
               </Border>
               <StackPanel Spacing="6">
                 <TextBlock Text="访问密码" Classes="section" />
-                <TextBox Name="SheetPassword" Text="{Binding Password}" PasswordChar="●"
+                <TextBox Name="SheetPassword" Text="{Binding RemoteSession.Password}" PasswordChar="●"
                          PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
               </StackPanel>
-              <CheckBox IsChecked="{Binding ForceRelay}" IsVisible="{Binding ConnectByDeviceId}"
+              <CheckBox IsChecked="{Binding RemoteSession.ForceRelay}" IsVisible="{Binding RemoteSession.ConnectByDeviceId}"
                         Content="强制经中继连接（跳过直连尝试）" />
             </StackPanel>
 
             <StackPanel Spacing="12" IsVisible="{Binding SheetIsQuick}">
               <StackPanel Orientation="Horizontal" Spacing="16">
                 <RadioButton GroupName="QuickTarget" Content="设备 ID（跨网络）"
-                             IsChecked="{Binding ConnectByDeviceId}" IsVisible="{Binding RelayEnabled}" />
+                             IsChecked="{Binding RemoteSession.ConnectByDeviceId}" IsVisible="{Binding Preferences.RelayEnabled}" />
                 <RadioButton GroupName="QuickTarget" Content="IP 直连（局域网）"
-                             IsChecked="{Binding ConnectByAddress}" />
+                             IsChecked="{Binding RemoteSession.ConnectByAddress}" />
               </StackPanel>
-              <StackPanel Spacing="6" IsVisible="{Binding ConnectByDeviceId}">
+              <StackPanel Spacing="6" IsVisible="{Binding RemoteSession.ConnectByDeviceId}">
                 <TextBlock Text="设备 ID" Classes="section" />
-                <TextBox Text="{Binding DeviceId}" PlaceholderText="123456789" />
+                <TextBox Text="{Binding RemoteSession.DeviceId}" PlaceholderText="123456789" />
               </StackPanel>
-              <Grid ColumnDefinitions="*,12,120" IsVisible="{Binding ConnectByAddress}">
+              <Grid ColumnDefinitions="*,12,120" IsVisible="{Binding RemoteSession.ConnectByAddress}">
                 <StackPanel Grid.Column="0" Spacing="6">
                   <TextBlock Text="主机地址（局域网）" Classes="section" />
-                  <TextBox Text="{Binding Host}" PlaceholderText="192.168.1.10" />
+                  <TextBox Text="{Binding RemoteSession.Host}" PlaceholderText="192.168.1.10" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Spacing="6">
                   <TextBlock Text="端口" Classes="section" />
-                  <TextBox Text="{Binding PortText}" PlaceholderText="47800" />
+                  <TextBox Text="{Binding RemoteSession.PortText}" PlaceholderText="47800" />
                 </StackPanel>
               </Grid>
               <StackPanel Spacing="6">
                 <TextBlock Text="访问密码" Classes="section" />
-                <TextBox Name="SheetQuickPassword" Text="{Binding Password}" PasswordChar="●"
+                <TextBox Name="SheetQuickPassword" Text="{Binding RemoteSession.Password}" PasswordChar="●"
                          PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
               </StackPanel>
-              <CheckBox IsChecked="{Binding ForceRelay}" IsVisible="{Binding ConnectByDeviceId}"
+              <CheckBox IsChecked="{Binding RemoteSession.ForceRelay}" IsVisible="{Binding RemoteSession.ConnectByDeviceId}"
                         Content="强制经中继连接（跳过直连尝试）" />
               <Button Content="粘贴分享链接" Classes="ghost" HorizontalAlignment="Left"
                       Click="PasteShareLink_Click" />
