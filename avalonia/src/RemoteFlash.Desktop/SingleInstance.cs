@@ -8,11 +8,43 @@ namespace RemoteFlash.Desktop;
 public static class SingleInstance
 {
     private const string MutexName = @"Local\remoteflash-avalonia";
-    private const string PipeName = "remoteflash-avalonia-activate";
+    private static readonly string PipeName = OperatingSystem.IsLinux()
+        ? Path.Combine(LinuxRuntimeDir(), "activate.sock")
+        : "remoteflash-avalonia-activate";
     private static Mutex? _mutex;
+    private static FileStream? _lock;
+
+    // .NET scopes Local\ mutexes to the POSIX session and puts relative pipe
+    // names under /tmp, so on Linux a per-user flock and a socket in the
+    // user's runtime directory give the same one-per-user semantics.
+    private static string LinuxRuntimeDir()
+    {
+        var runtime = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+        var dir = string.IsNullOrEmpty(runtime)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "remoteflash")
+            : Path.Combine(runtime, "remoteflash");
+        Directory.CreateDirectory(dir);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return dir;
+    }
 
     public static bool TryAcquire()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            try
+            {
+                _lock = new FileStream(Path.Combine(LinuxRuntimeDir(), "avalonia.lock"), FileMode.OpenOrCreate,
+                                       FileAccess.ReadWrite, FileShare.None);
+                return true;
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }
+
         _mutex = new Mutex(initiallyOwned: false, MutexName);
         try
         {
