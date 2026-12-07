@@ -44,7 +44,7 @@ public partial class SessionView : UserControl
         _imeTimer.Tick += (_, _) => FlushIme();
     }
 
-    private MainViewModel? Vm => DataContext as MainViewModel;
+    private SessionViewModel? Vm => DataContext as SessionViewModel;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -86,6 +86,7 @@ public partial class SessionView : UserControl
         if (Vm is { } model)
         {
             model.PropertyChanged += OnViewModelPropertyChanged;
+            model.Main.PropertyChanged += OnMainPropertyChanged;
             model.SendFileRequested += OnSendFileRequested;
             RequestVideoHost();
         }
@@ -135,7 +136,7 @@ public partial class SessionView : UserControl
     {
         if (VideoSlot.Content is not Control host)
             return;
-        host.IsVisible = Vm is not { } vm || (!vm.SheetVisible && !vm.PromptVisible);
+        host.IsVisible = Vm is not { } vm || (!vm.Main.SheetVisible && !vm.PromptVisible);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -163,9 +164,11 @@ public partial class SessionView : UserControl
         _cursorOverlay = null;
         RemoteCursor.IsVisible = true;
         if (Vm is { } model)
+        {
             model.PropertyChanged -= OnViewModelPropertyChanged;
-        if (Vm is { } detached)
-            detached.SendFileRequested -= OnSendFileRequested;
+            model.Main.PropertyChanged -= OnMainPropertyChanged;
+            model.SendFileRequested -= OnSendFileRequested;
+        }
         RemoteCursor.SizeChanged -= OnCursorSizeChanged;
         _window = null;
         _topLevel = null;
@@ -178,16 +181,23 @@ public partial class SessionView : UserControl
         base.OnDetachedFromVisualTree(e);
     }
 
+    private void OnMainPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(MainViewModel.SheetVisible))
+            return;
+        RequestVideoHost();
+        UpdateVideoHostVisibility();
+    }
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.SessionConnected) or nameof(MainViewModel.PromptVisible) or
-            nameof(MainViewModel.SheetVisible))
+        if (e.PropertyName is nameof(SessionViewModel.SessionConnected) or nameof(SessionViewModel.PromptVisible))
         {
             RequestVideoHost();
             UpdateVideoHostVisibility();
             return;
         }
-        if (e.PropertyName == nameof(MainViewModel.WatchMode))
+        if (e.PropertyName == nameof(SessionViewModel.WatchMode))
         {
             // Leaving watch mode should put the keyboard and pointer back on the
             // picture; entering it must drop anything currently held on the host.
@@ -205,7 +215,7 @@ public partial class SessionView : UserControl
             }
             return;
         }
-        if (e.PropertyName == nameof(MainViewModel.InSession))
+        if (e.PropertyName == nameof(SessionViewModel.InSession))
         {
             UpdateSessionTransparency();
             // A failed or timed-out connection ends the session without
@@ -219,9 +229,9 @@ public partial class SessionView : UserControl
                 UpdateKeyboardCapture();
             return;
         }
-        if (e.PropertyName is nameof(MainViewModel.CursorX) or nameof(MainViewModel.CursorY) or
-            nameof(MainViewModel.CursorVisible) or nameof(MainViewModel.CursorShape) or
-            nameof(MainViewModel.VideoWidth) or nameof(MainViewModel.VideoHeight))
+        if (e.PropertyName is nameof(SessionViewModel.CursorX) or nameof(SessionViewModel.CursorY) or
+            nameof(SessionViewModel.CursorVisible) or nameof(SessionViewModel.CursorShape) or
+            nameof(SessionViewModel.VideoWidth) or nameof(SessionViewModel.VideoHeight))
             UpdateCursor();
     }
 
@@ -235,7 +245,7 @@ public partial class SessionView : UserControl
         {
             if (!_windowActive || _window is not { IsVisible: true } || _window.WindowState == WindowState.Minimized ||
                 !VideoArea.IsAttachedToVisualTree() || VideoArea.Bounds.Width < 1 || VideoArea.Bounds.Height < 1 ||
-                vm.SheetVisible || vm.PromptVisible)
+                vm.Main.SheetVisible || vm.PromptVisible)
             {
                 _cursorOverlay.Hide();
                 return;
@@ -736,7 +746,7 @@ public partial class SessionView : UserControl
         ActionStrip.IsVisible = false;
         // The confirmation is the shared in-app sheet, so phone and desktop
         // behave the same and no dialog window is needed.
-        Vm?.ConfirmDisconnect();
+        Vm?.Main.ConfirmDisconnect();
     }
 
     private async void CopyClipboard_Click(object? sender, RoutedEventArgs e)

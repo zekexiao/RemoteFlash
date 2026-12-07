@@ -54,19 +54,19 @@ public partial class App : Application
         if (Environment.GetEnvironmentVariable("REMOTEFLASH_AUTOSTART_SHARE") == "1")
             _ = StartShareThenConnectAsync(Main, autoConnect);
         else if (autoConnect)
-            _ = Main.ConnectCommand.ExecuteAsync(null);
+            _ = Main.RemoteSession.ConnectCommand.ExecuteAsync(null);
 
         base.OnFrameworkInitializationCompleted();
     }
 
     private static async Task StartShareThenConnectAsync(MainViewModel main, bool autoConnect)
     {
-        await main.StartShareCommand.ExecuteAsync(null);
+        await main.Sharing.StartShareCommand.ExecuteAsync(null);
         if (!autoConnect)
             return;
         // The host needs a moment to bind the port and apply the permanent
         // password before a same-process loopback connect can authenticate.
         await Task.Delay(2500);
-        await main.ConnectCommand.ExecuteAsync(null);
+        await main.RemoteSession.ConnectCommand.ExecuteAsync(null);
     }
 }

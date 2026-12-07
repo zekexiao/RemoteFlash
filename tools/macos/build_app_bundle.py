@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assemble an unsigned/ad-hoc-signed macOS RemoteFlash.app zip.
 
-The publish directory must already be a complete NativeAOT layout containing
+The publish directory must already be a complete self-contained layout containing
 remoteflash and libremoteflash_ffi.dylib. Distribution signing/notarization is
 intentionally separate; CI ad-hoc signs so arm64 runs consistently.
 """

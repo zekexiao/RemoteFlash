@@ -5,12 +5,12 @@ Windows、macOS 和 Android 控制端共用一套 Avalonia 12 + .NET 11 UI，通
 ## 构建要点
 
 - 桌面端先由 CMake 构建 `remoteflash_avalonia_ffi`（Windows/macOS 配置默认开启）产出 `remoteflash_ffi.dll` 或 `libremoteflash_ffi.dylib`。`RemoteFlash.Desktop.csproj` 把原生库、Windows 主机和 FFmpeg 依赖声明为 publish 项，缺少时构建直接失败；使用其他构建目录时传 `-p:RemoteflashNativeDir=<bin 目录>`。
-- 桌面端带 `-r win-x64` 发布时默认 NativeAOT（`PublishAot=true`），托管程序集编进 `remoteflash.exe`，发布目录只留原生 DLL；需要 MSVC x64 环境里的 `link.exe`，`build.ps1` 会自动导入，单独 `dotnet publish` 时先跑 `vcvars64.bat`。`-p:PublishAot=false` 可回到自包含 JIT 发布。`control.json` 的序列化和账号请求体使用 `JsonSerializerContext`/`JsonObject`，新增 JSON 类型时要保持 AOT 可序列化，不要用匿名类型反射序列化。
+- 桌面端指定 `-r` 发布时默认自包含，运行时使用 JIT；发布目录包含 .NET 运行时、托管程序集和原生依赖。`control.json` 的序列化和账号请求体使用 `JsonSerializerContext`/`JsonObject`。
 - Android 先 `dotnet workload install android`，再用 `avalonia/native/android` 生成 `libremoteflash_ffi.so` 放进 `src/RemoteFlash.Android/lib/arm64-v8a/`；x86_64 模拟器包放 `lib/x86_64/` 并用 `-p:RuntimeIdentifier=android-x64` 覆盖。
 - 不要把 `RuntimeIdentifiers` 作为 `-p:` 全局属性传给 `publish`：它会传播到 `net11.0` 的 `RemoteFlash.App`/`RemoteFlash.Native` 项目并触发 `MSB3030`。
 - 最低支持 Android 9.0（API 28）：vcpkg 的 `arm64-android` triplet 按 API 28 构建 libsodium/libuv，原生库必须用同一 `ANDROID_PLATFORM` 链接，否则报 undefined symbol。
 - 仓库根目录的 [build.ps1](../build.ps1) 在 Windows 的 CTest 之后发布桌面端，只改 C++ 时加 `-SkipAvalonia`。
-- macOS 本机开发用 Homebrew 依赖（`cmake ninja pkg-config libsodium libuv spdlog fmt ffmpeg`）配置 `mac-release` preset，再 `dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj -c Release -r osx-arm64`（Intel Mac 用 `osx-x64`）。CI 用 vcpkg 的 `arm64-osx`/`x64-osx` 静态 triplet 构建可分发依赖，`tools/macos/build_app_bundle.py` 把 NativeAOT publish 目录组装为 ad-hoc 签名的 `RemoteFlash.app` zip；未公证，首次打开仍会有 Gatekeeper 提示。
+- macOS 本机开发用 Homebrew 依赖（`cmake ninja pkg-config libsodium libuv spdlog fmt ffmpeg`）配置 `mac-release` preset，再 `dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj -c Release -r osx-arm64`（Intel Mac 用 `osx-x64`）。CI 用 vcpkg 的 `arm64-osx`/`x64-osx` 静态 triplet 构建可分发依赖，`tools/macos/build_app_bundle.py` 把自包含发布目录组装为 ad-hoc 签名的 `RemoteFlash.app` zip；未公证，首次打开仍会有 Gatekeeper 提示。
 
 ## Android 发布签名
 
