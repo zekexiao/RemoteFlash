@@ -614,8 +614,11 @@ struct HostPipeline {
                     return;
                 std::memcpy(plainBuf, d.data(), d.size());
                 const uint64_t intervalUs = static_cast<uint64_t>(d.size() + kAeadTagSize) * 8 * 1'000'000 / paceRate;
+                const uint8_t codecBit = encoderCfg.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
                 waitUntilUs(nextSendUs);
                 for (const auto& t : targets) {
+                    if (t.media.codecCaps != 0 && !(t.media.codecCaps & codecBit))
+                        continue;
                     const uint64_t seq = t.videoSeq->fetch_add(1, std::memory_order_relaxed);
                     rewritePacketSeq({plainBuf, d.size()}, seq);
                     uint8_t encrypted[kMaxDatagram];

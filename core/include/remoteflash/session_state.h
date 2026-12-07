@@ -328,11 +328,14 @@ struct ClientMediaNeed {
     int capFps = 0;
     uint8_t codecPref = kMediaCodecAuto;
     uint8_t chromaPref = kMediaChromaAuto;
+    bool codecCapsConflict = false;  // set by aggregateMediaNeeds when clients have disjoint codec bits
 };
 
 // Combines media constraints across all active clients sharing one host encode
 // pipeline:
-// - codecCaps: intersection of all non-zero client capability masks (0 if none)
+// - codecCaps: intersection of non-zero client capability masks (0 if none);
+//   when two clients advertise disjoint codec bits, keeps the earlier mask
+//   instead of collapsing to 0 ("unrestricted") and sets codecCapsConflict.
 // - capBitrateMbps / capFps: smallest non-zero ceiling (0 if none)
 // - codecPref: H.264 wins over HEVC when clients disagree, so every client can
 //   decode; auto when no client specifies a preference
@@ -347,6 +350,7 @@ inline ClientMediaNeed aggregateMediaNeeds(std::span<const ClientMediaNeed> need
     if (needs.size() == 1)
         return needs[0];
 
+    constexpr uint8_t kCodecBits = kCodecCapH264 | kCodecCapHevc;
     bool hasCaps = false;
     uint8_t capsIntersect = 0xff;
     bool wantH264 = false;
@@ -357,8 +361,16 @@ inline ClientMediaNeed aggregateMediaNeeds(std::span<const ClientMediaNeed> need
 
     for (const auto& c : needs) {
         if (c.codecCaps != 0) {
-            capsIntersect = hasCaps ? static_cast<uint8_t>(capsIntersect & c.codecCaps) : c.codecCaps;
-            hasCaps = true;
+            if (!hasCaps) {
+                capsIntersect = c.codecCaps;
+                hasCaps = true;
+            } else {
+                const uint8_t next = static_cast<uint8_t>(capsIntersect & c.codecCaps);
+                if ((next & kCodecBits) == 0 && (capsIntersect & kCodecBits) != 0 && (c.codecCaps & kCodecBits) != 0)
+                    out.codecCapsConflict = true;
+                else
+                    capsIntersect = next;
+            }
         }
         if (c.capBitrateMbps > 0 && (out.capBitrateMbps == 0 || c.capBitrateMbps < out.capBitrateMbps))
             out.capBitrateMbps = c.capBitrateMbps;

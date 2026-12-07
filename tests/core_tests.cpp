@@ -2058,6 +2058,17 @@ static void testMultiClientMediaAggregation() {
         CHECK(res.codecCaps == (kCodecCapH264 | kCodecCapHevc));
         CHECK(res.capBitrateMbps == 15 && res.capFps == 0);
         CHECK(res.chromaPref == kMediaChromaGray);
+        CHECK(!res.codecCapsConflict);
+    }
+    // Disjoint codec caps do not collapse to 0 ("unrestricted") and flag conflict.
+    {
+        const std::vector<ClientMediaNeed> clients = {
+            {kCodecCapH264, 0, 0, kMediaCodecAuto, kMediaChromaAuto},
+            {kCodecCapHevc, 0, 0, kMediaCodecAuto, kMediaChromaAuto},
+        };
+        const auto res = aggregateMediaNeeds(clients);
+        CHECK(res.codecCaps == kCodecCapH264);
+        CHECK(res.codecCapsConflict);
     }
 }
 
