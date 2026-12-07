@@ -6,6 +6,7 @@
 // state machine, so every host network module can create and inspect
 // candidates without pulling in the whole class definition.
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -53,6 +54,11 @@ struct HostPath : remoteflash::PathLink {
     remoteflash::HandshakeAssembly helloAsm;
     uint64_t lastHelloUs = 0;
     std::optional<remoteflash::AllowUpdateMsg> stagedAllow;
+
+    // Video packet sequence counter bound to `ch.keys.tx`. Kept on the path
+    // rather than HostSession so switching away and back to a standby path
+    // that retains its keys never reuses a (txKey, seq) nonce.
+    std::shared_ptr<std::atomic<uint64_t>> videoSeq = std::make_shared<std::atomic<uint64_t>>(1);
 
     // Nonzero while this path is the active transport for a HostSession.
     uint64_t sessionId = 0;

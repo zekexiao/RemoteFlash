@@ -77,7 +77,6 @@ struct HostSession {
     uint64_t id = 0;
     uint64_t nonce = 0;  // client-chosen, from the accepted SessionOpen
     HostPath* activePath = nullptr;
-    std::shared_ptr<std::atomic<uint64_t>> videoSeq = std::make_shared<std::atomic<uint64_t>>(1);
 
     // Session authorization mirrored from SessionOpen/AllowUpdate, plus the
     // activation slot that handles retries on this session's claiming path.

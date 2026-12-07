@@ -278,7 +278,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
             if (HostSession* s = sessionForPath(p)) {
                 VideoSink sink;
                 sink.udp = p.udp;
-                store.retransmit(nack.frameId, nack.fragCount, nack.bitmap, sink, sock, session, *s->videoSeq,
+                store.retransmit(nack.frameId, nack.fragCount, nack.bitmap, sink, sock, session, *p.videoSeq,
                                  p.ch.keys.tx, s->nackedAtUs);
             }
         }

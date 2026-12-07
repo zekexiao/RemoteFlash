@@ -79,7 +79,7 @@ void HostNetwork::syncVideoTarget(const HostSession& s, bool requestKey) {
     }
     t->encrypted = p.ch.encrypted;
     t->txKey = p.ch.keys.tx;
-    t->videoSeq = s.videoSeq;
+    t->videoSeq = p.videoSeq;
     t->sink = {};
     if (p.kind == HostPath::Kind::Tcp)
         t->sink.tcp = p.tcp;
@@ -113,6 +113,7 @@ void HostNetwork::resetPathKeys(HostPath& p) {
     p.ciphertext = {};
     p.helloAsm.reset();
     p.ch.reset();
+    p.videoSeq = std::make_shared<std::atomic<uint64_t>>(1);
     p.altKeys.clear();
     p.sessionUsedTemp = false;
     p.stagedAllow.reset();
