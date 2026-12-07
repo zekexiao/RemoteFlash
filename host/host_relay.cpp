@@ -131,6 +131,16 @@ void RelayLink::acceptPairOffer(const uint8_t* token, const uint8_t* mac, const 
     // without a new rendezvous.
     remoteflash::log::info("pair offer (%s) via %s\n", tcp ? "tcp" : "udp", fwd.toString().c_str());
     if (!tcp) {
+        // The UDP forwarder maps the host's single UDP socket endpoint to one
+        // binding token at a time. Sending a second Bind to the same forwarder
+        // while an active UDP path is already using it would hijack the first
+        // client's traffic; the new client still has direct/hole-punch and TCP
+        // relay paths available.
+        if (host.udpPathAlive(fwd)) {
+            remoteflash::log::info("udp forwarder %s already in use by an active path; keeping existing binding\n",
+                                   fwd.toString().c_str());
+            return;
+        }
         std::memcpy(pairToken, token, remoteflash::relay::kTokenSize);
         hasPairMac = mac != nullptr;
         if (hasPairMac)
