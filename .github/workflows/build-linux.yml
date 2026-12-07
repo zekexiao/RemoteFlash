@@ -66,8 +66,12 @@ jobs:
           dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj
           -c Release -r linux-x64 -o build/linux-release/app
 
+      # upload-artifact drops the executable bit; a tarball keeps it.
+      - name: Package app
+        run: tar -czf build/remoteflash-linux-x64.tar.gz -C build/linux-release app
+
       - name: Upload app
         uses: actions/upload-artifact@v4
         with:
           name: remoteflash-linux-x64
-          path: build/linux-release/app
+          path: build/remoteflash-linux-x64.tar.gz
