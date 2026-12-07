@@ -97,13 +97,13 @@ jobs:
       - name: Start master and forwarder
         run: |
           set -euo pipefail
-          master=$(timeout 5 docker run --rm remoteflash-relay:smoke \
+          master=$(timeout 5 docker run --rm --init remoteflash-relay:smoke \
             remoteflash_master --port 47810 2>&1 || true)
           echo "$master"
           grep -q "listening on UDP 47810" <<<"$master"
           grep -q "listening on TCP 47810" <<<"$master"
 
-          forwarder=$(timeout 5 docker run --rm remoteflash-relay:smoke \
+          forwarder=$(timeout 5 docker run --rm --init remoteflash-relay:smoke \
             remoteflash_forwarder --master 127.0.0.1 2>&1 || true)
           echo "$forwarder"
           grep -q "listening on UDP 47811" <<<"$forwarder"
