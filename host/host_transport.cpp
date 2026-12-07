@@ -147,6 +147,8 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         p.handshakeStartedUs = now;
         p.altKeys.clear();
         p.sessionUsedTemp = false;
+        p.tempKeyGen = tempKeyGen;
+        p.switchAuthorizedNonce = 0;
         bool derived = false;
         for (const auto& candidate : passwords.validPasswords()) {
             SessionKeys ck;
@@ -247,6 +249,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
             // Keep the old path alive as a standby so the client can move back
             // if the new one turns out worse. The app epoch restarts with the
             // SessionOpen that follows.
+            p.switchAuthorizedNonce = m.nonce;
             endSession(*owner, "path switch", /*announce=*/false, /*keepFiles=*/true);
             if (old)
                 old->ch.rtx.reset();

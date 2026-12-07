@@ -116,6 +116,8 @@ void HostNetwork::resetPathKeys(HostPath& p) {
     p.videoSeq = std::make_shared<std::atomic<uint64_t>>(1);
     p.altKeys.clear();
     p.sessionUsedTemp = false;
+    p.tempKeyGen = 0;
+    p.switchAuthorizedNonce = 0;
     p.stagedAllow.reset();
     p.trialsLeft = 0;
 }

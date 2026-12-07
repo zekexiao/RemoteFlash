@@ -39,6 +39,8 @@ struct HostPath : remoteflash::PathLink {
     bool haveKeys = false;
     bool handshakeEstablished = false;
     bool sessionUsedTemp = false;
+    uint64_t tempKeyGen = 0;
+    uint64_t switchAuthorizedNonce = 0;
     int trialsLeft = 0;
     uint64_t handshakeStartedUs = 0;
     uint64_t lastPrincipalSwapUs = 0;

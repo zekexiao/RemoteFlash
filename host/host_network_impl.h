@@ -202,6 +202,7 @@ private:
     // Concurrent active client sessions.
     std::vector<std::unique_ptr<HostSession>> sessions;
     uint64_t nextSessionId = 1;
+    uint64_t tempKeyGen = 0;       // incremented each time the temp password rotates
     const MediaInfoMsg mediaInfo;  // advertised to every activated session
 
     // Incoming file uploads keyed by (sessionNonce, fileId), retained across

@@ -36,6 +36,10 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
     // another path must use SwitchPath rather than opening a duplicate session.
     if (request.nonce != 0 && sessionForNonce(request.nonce) != nullptr)
         return;
+    if (p.sessionUsedTemp && p.tempKeyGen != tempKeyGen && p.switchAuthorizedNonce != request.nonce) {
+        dropPath(p, "temporary password already rotated");
+        return;
+    }
     if (sessions.size() >= kMaxSessions) {
         remoteflash::log::warn("host session limit (%zu) reached, ignoring SessionOpen on path %llu\n", kMaxSessions,
                                static_cast<unsigned long long>(p.id));
@@ -58,6 +62,14 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
         p.sessionUsedTemp = false;
         p.altKeys.clear();
         if (const std::string rotated = passwords.rotateTempAfterUse(); !rotated.empty()) {
+            ++tempKeyGen;
+            for (auto& other : paths) {
+                if (other.get() == &p || other->drop)
+                    continue;
+                other->altKeys.erase(std::remove_if(other->altKeys.begin(), other->altKeys.end(),
+                                                    [](const HostPath::AltKey& ak) { return ak.isTemp; }),
+                                     other->altKeys.end());
+            }
             remoteflash::log::consoleOnly("access password: %s", rotated.c_str());
             remoteflash::log::event("password", rotated.c_str());
         }
