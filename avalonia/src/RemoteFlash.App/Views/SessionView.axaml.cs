@@ -104,7 +104,8 @@ public partial class SessionView : UserControl
     // the child HWND (Windows) or SurfaceView (Android) that owns the picture.
     private void RequestVideoHost()
     {
-        if (VideoSlot.Content is not null || Vm is not { SessionConnected: true, PromptVisible: false } ||
+        if (VideoSlot.Content is not null ||
+            Vm is not { InSession: true, SessionConnected: true, PromptVisible: false } ||
             VideoHostFactory.Create is not { } create)
             return;
         // Creating the native child window during the first layout pass can
@@ -116,9 +117,11 @@ public partial class SessionView : UserControl
 
     private void CreateVideoHost()
     {
-        if (_pendingVideo is not { } create || VideoSlot.Content is not null || Vm is not { } vm)
-            return;
+        var create = _pendingVideo;
         _pendingVideo = null;
+        if (create is null || VideoSlot.Content is not null ||
+            Vm is not { InSession: true, SessionConnected: true, PromptVisible: false } vm)
+            return;
         VideoSlot.Content = create(vm.Session);
         UpdateConnectionStatusPlacement();
         UpdateVideoHostVisibility();
@@ -142,7 +145,6 @@ public partial class SessionView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        _pendingVideo = null;
         if (_fullScreen)
         {
             _fullScreen = false;
@@ -174,13 +176,19 @@ public partial class SessionView : UserControl
         _window = null;
         _topLevel = null;
         _transparencyFallback = null;
+        ClearVideoHost();
+        _heldUsages.Clear();
+        CloseIme();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void ClearVideoHost()
+    {
+        _pendingVideo = null;
         if (VideoSlot.Content is IDisposable disposable)
             disposable.Dispose();
         VideoSlot.Content = null;
         UpdateConnectionStatusPlacement();
-        _heldUsages.Clear();
-        CloseIme();
-        base.OnDetachedFromVisualTree(e);
     }
 
     private void UpdateConnectionStatusPlacement()
@@ -233,7 +241,10 @@ public partial class SessionView : UserControl
             // session re-arms it, and re-evaluate right away when a session
             // starts while the video already has focus.
             if (Vm is { InSession: false })
+            {
                 _keyboardCapture = false;
+                ClearVideoHost();
+            }
             else
                 UpdateKeyboardCapture();
             return;
