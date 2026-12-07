@@ -10,6 +10,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
 
 #ifdef _WIN32
 #include "utf8_conv.h"
@@ -87,11 +90,44 @@ public:
     void* token() const { return nullptr; }
 };
 
+// XDG_DOWNLOAD_DIR from $XDG_CONFIG_HOME/user-dirs.dirs (xdg-user-dirs), which
+// holds localized or relocated folders as `XDG_DOWNLOAD_DIR="$HOME/..."`.
+std::filesystem::path xdgDownloadDir(const std::string& home) {
+    std::filesystem::path config;
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg)
+        config = xdg;
+    else if (!home.empty())
+        config = std::filesystem::path(home) / ".config";
+    else
+        return {};
+    std::ifstream in(config / "user-dirs.dirs");
+    std::string line;
+    while (std::getline(in, line)) {
+        constexpr std::string_view key = "XDG_DOWNLOAD_DIR=\"";
+        if (line.rfind(key, 0) != 0 || line.size() < key.size() + 1 || line.back() != '"')
+            continue;
+        std::string value = line.substr(key.size(), line.size() - key.size() - 1);
+        if (value.rfind("$HOME", 0) == 0) {
+            if (home.empty())
+                return {};
+            value = home + value.substr(5);
+        }
+        if (value.empty() || value.front() != '/')
+            return {};
+        return value;
+    }
+    return {};
+}
+
 std::filesystem::path receiveDir(void*) {
     std::filesystem::path dir;
+    const char* homeEnv = std::getenv("HOME");
+    const std::string home = homeEnv ? homeEnv : "";
     if (const char* xdg = std::getenv("XDG_DOWNLOAD_DIR"); xdg && *xdg)
         dir = xdg;
-    else if (const char* home = std::getenv("HOME"); home && *home)
+    else if (auto configured = xdgDownloadDir(home); !configured.empty())
+        dir = std::move(configured);
+    else if (!home.empty())
         dir = std::filesystem::path(home) / "Downloads";
     else
         dir = std::filesystem::temp_directory_path();
