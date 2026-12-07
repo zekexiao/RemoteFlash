@@ -128,7 +128,8 @@ std::filesystem::path dedupePath(const std::filesystem::path& dir, const std::st
     const auto stem = base.stem().native();
     const auto ext = base.extension().native();
     for (int i = 1; i < 100; ++i) {
-        std::filesystem::path candidate = dir / std::filesystem::path(stem).concat(" (" + std::to_string(i) + ")").concat(ext);
+        std::filesystem::path candidate =
+            dir / std::filesystem::path(stem).concat(" (" + std::to_string(i) + ")").concat(ext);
         if (!std::filesystem::exists(candidate))
             return candidate;
     }

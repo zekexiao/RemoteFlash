@@ -58,15 +58,32 @@ struct LinuxSession {
     void startDecoder() {
         if (!started || !renderer)
             return;
-        decoder->start([this] {
-            auto frame = decoder->frames.take();
-            if (!frame || !renderer || !renderer->render(**frame))
-                return;
-            ++client.stats.framesRendered;
-            const int64_t latency = static_cast<int64_t>(remoteflash::nowUs()) -
-                                    static_cast<int64_t>(client.toLocalUs((*frame)->captureTsUs));
-            client.stats.renderLatencyUs += static_cast<uint64_t>(std::max<int64_t>(latency, 0));
-        });
+        decoder->start(
+            [this] {
+                auto frame = decoder->frames.take();
+                if (!frame)
+                    return;
+                const uint64_t captureTsUs = (*frame)->captureTsUs;
+                if (!renderer || !renderer->render(std::move(*frame), cursor()))
+                    return;
+                ++client.stats.framesRendered;
+                const int64_t latency =
+                    static_cast<int64_t>(remoteflash::nowUs()) - static_cast<int64_t>(client.toLocalUs(captureTsUs));
+                client.stats.renderLatencyUs += static_cast<uint64_t>(std::max<int64_t>(latency, 0));
+            },
+            [this] {
+                if (renderer)
+                    renderer->refresh(cursor());
+            });
+    }
+
+    remoteflash::RemoteCursor cursor() const {
+        remoteflash::RemoteCursor c;
+        c.visible = client.stats.cursorVisible.load();
+        c.x = client.stats.cursorX.load() / 65535.0;
+        c.y = client.stats.cursorY.load() / 65535.0;
+        c.shape = static_cast<int>(client.stats.cursorShape.load());
+        return c;
     }
 
     void attachWindow(unsigned long xid) {

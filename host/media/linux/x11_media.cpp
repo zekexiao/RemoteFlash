@@ -91,14 +91,15 @@ public:
         if (!queryMonitor())
             return false;
         const int screen = DefaultScreen(dpy_);
-        image_ = XShmCreateImage(dpy_, DefaultVisual(dpy_, screen), DefaultDepth(dpy_, screen), ZPixmap, nullptr,
-                                 &shm_, static_cast<unsigned>(format_.width), static_cast<unsigned>(format_.height));
+        image_ = XShmCreateImage(dpy_, DefaultVisual(dpy_, screen), DefaultDepth(dpy_, screen), ZPixmap, nullptr, &shm_,
+                                 static_cast<unsigned>(format_.width), static_cast<unsigned>(format_.height));
         if (!image_ || image_->bits_per_pixel != 32) {
             remoteflash::log::error("capture: unsupported X visual (need a 24/32-bit TrueColor screen)\n");
             destroyImage();
             return false;
         }
-        shm_.shmid = shmget(IPC_PRIVATE, static_cast<size_t>(image_->bytes_per_line) * image_->height, IPC_CREAT | 0600);
+        shm_.shmid =
+            shmget(IPC_PRIVATE, static_cast<size_t>(image_->bytes_per_line) * image_->height, IPC_CREAT | 0600);
         if (shm_.shmid < 0) {
             destroyImage();
             return false;
@@ -407,9 +408,9 @@ public:
         kind_ = c.kind;
         width_ = config.width;
         height_ = config.height;
-        swFormat_ = yuv444 ? AV_PIX_FMT_YUV444P : (c.kind == EncoderKind::X264 || c.kind == EncoderKind::X265)
-                                                      ? AV_PIX_FMT_YUV420P
-                                                      : AV_PIX_FMT_NV12;
+        swFormat_ = yuv444                                                         ? AV_PIX_FMT_YUV444P
+                    : (c.kind == EncoderKind::X264 || c.kind == EncoderKind::X265) ? AV_PIX_FMT_YUV420P
+                                                                                   : AV_PIX_FMT_NV12;
         ctx_ = avcodec_alloc_context3(codec);
         ctx_->width = config.width;
         ctx_->height = config.height;

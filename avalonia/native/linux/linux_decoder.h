@@ -34,8 +34,10 @@ public:
     LinuxDecoder(const LinuxDecoder&) = delete;
     LinuxDecoder& operator=(const LinuxDecoder&) = delete;
 
-    // `onFrame` fires on the decode thread whenever a new picture is ready.
-    void start(std::function<void()> onFrame);
+    // `onFrame` fires on the decode thread whenever a new picture is ready;
+    // `onIdle` fires about every 16 ms while no frame arrives, so the
+    // presenter can move the remote pointer over a static picture.
+    void start(std::function<void()> onFrame, std::function<void()> onIdle);
     void stop();
 
     Mailbox<std::shared_ptr<CpuFrame>> frames;
@@ -47,6 +49,7 @@ private:
     std::thread th_;
     std::atomic<bool> run_{false};
     std::function<void()> onFrame_;
+    std::function<void()> onIdle_;
 };
 
 }  // namespace remoteflash

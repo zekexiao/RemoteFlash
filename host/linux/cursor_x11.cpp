@@ -38,11 +38,11 @@ uint8_t shapeFromName(std::string_view n) {
         s = CursorShape::No;
     else if (is({"fleur", "move", "all-scroll", "size_all"}))
         s = CursorShape::SizeAll;
-    else if (is({"sb_v_double_arrow", "ns-resize", "n-resize", "s-resize", "row-resize", "v_double_arrow",
-                 "size_ver", "top_side", "bottom_side"}))
+    else if (is({"sb_v_double_arrow", "ns-resize", "n-resize", "s-resize", "row-resize", "v_double_arrow", "size_ver",
+                 "top_side", "bottom_side"}))
         s = CursorShape::SizeNS;
-    else if (is({"sb_h_double_arrow", "ew-resize", "e-resize", "w-resize", "col-resize", "h_double_arrow",
-                 "size_hor", "left_side", "right_side"}))
+    else if (is({"sb_h_double_arrow", "ew-resize", "e-resize", "w-resize", "col-resize", "h_double_arrow", "size_hor",
+                 "left_side", "right_side"}))
         s = CursorShape::SizeWE;
     else if (is({"nwse-resize", "nw-resize", "se-resize", "size_fdiag", "top_left_corner", "bottom_right_corner"}))
         s = CursorShape::SizeNWSE;
@@ -78,8 +78,7 @@ struct XCursorState {
             return;
         if (image->cursor_serial != serial || !initialized) {
             serial = image->cursor_serial;
-            shape = image->name && *image->name ? shapeFromName(image->name)
-                                                : static_cast<uint8_t>(CursorShape::Arrow);
+            shape = image->name && *image->name ? shapeFromName(image->name) : static_cast<uint8_t>(CursorShape::Arrow);
             initialized = true;
         }
         XFree(image);
@@ -108,8 +107,8 @@ bool sampleCursor(CursorSample& out) {
     Window root = 0, child = 0;
     int rootX = 0, rootY = 0, winX = 0, winY = 0;
     unsigned mask = 0;
-    if (!XQueryPointer(state.dpy.get(), DefaultRootWindow(state.dpy.get()), &root, &child, &rootX, &rootY, &winX,
-                       &winY, &mask))
+    if (!XQueryPointer(state.dpy.get(), DefaultRootWindow(state.dpy.get()), &root, &child, &rootX, &rootY, &winX, &winY,
+                       &mask))
         return false;
     out.x = rootX;
     out.y = rootY;

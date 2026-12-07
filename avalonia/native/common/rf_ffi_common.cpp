@@ -111,8 +111,8 @@ RF_API void rf_set_config(void* h, int bitrate_mbps, int fps, int codec, int chr
     if (auto* c = rfClient(h)) {
         const uint8_t codecPref = codec < 0 ? remoteflash::kMediaCodecAuto : static_cast<uint8_t>(codec);
         const uint8_t chromaPref = chroma < 0 ? remoteflash::kMediaChromaAuto : static_cast<uint8_t>(chroma + 1);
-        c->setSessionConfig(bitrate_mbps > 0 ? static_cast<uint32_t>(bitrate_mbps) : 0, fps > 0 ? fps : 0,
-                                   codecPref, chromaPref);
+        c->setSessionConfig(bitrate_mbps > 0 ? static_cast<uint32_t>(bitrate_mbps) : 0, fps > 0 ? fps : 0, codecPref,
+                            chromaPref);
         c->setClipboardSyncEnabled(true);
     }
 }

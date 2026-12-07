@@ -39,7 +39,7 @@ void cpuRelax() {
 
 void initProcess(std::atomic<bool>& run) {
     g_run = &run;
-    struct sigaction sa {};
+    struct sigaction sa{};
     sa.sa_handler = onSignal;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGINT, &sa, nullptr);
@@ -53,7 +53,7 @@ void initProcess(std::atomic<bool>& run) {
 void shutdownProcess() {}
 
 bool stdinIsPipe() {
-    struct stat st {};
+    struct stat st{};
     return fstat(STDIN_FILENO, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode));
 }
 

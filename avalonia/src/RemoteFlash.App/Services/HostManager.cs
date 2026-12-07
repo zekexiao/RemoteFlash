@@ -71,7 +71,9 @@ public sealed class HostManager : IDisposable
 
     public HostManager()
     {
-        _job = CreateJob();
+        // Linux needs no job object: the host exits when its stdin pipe closes.
+        if (OperatingSystem.IsWindows())
+            _job = CreateJob();
     }
 
     public event Action<bool>? RunningChanged;
@@ -98,6 +100,8 @@ public sealed class HostManager : IDisposable
 
     public bool IsServiceMode => Mode == HostMode.Service;
 
+    public static string ExecutableName => OperatingSystem.IsWindows() ? "remoteflash_host.exe" : "remoteflash_host";
+
     public static string? ResolveExecutable()
     {
         var overridePath = Environment.GetEnvironmentVariable("REMOTEFLASH_HOST_EXE");
@@ -109,10 +113,11 @@ public sealed class HostManager : IDisposable
         {
             foreach (var candidate in new[]
                      {
-                         Path.Combine(dir.FullName, "remoteflash_host.exe"),
-                         Path.Combine(dir.FullName, "build", "win-release", "bin", "remoteflash_host.exe"),
-                         Path.Combine(dir.FullName, "bin", "remoteflash_host.exe"),
-                         Path.Combine(dir.FullName, "host", "remoteflash_host.exe"),
+                         Path.Combine(dir.FullName, ExecutableName),
+                         Path.Combine(dir.FullName, "build", OperatingSystem.IsWindows() ? "win-release" : "linux-release",
+                                      "bin", ExecutableName),
+                         Path.Combine(dir.FullName, "bin", ExecutableName),
+                         Path.Combine(dir.FullName, "host", ExecutableName),
                      })
             {
                 if (File.Exists(candidate))
@@ -857,7 +862,7 @@ public sealed class HostManager : IDisposable
         {
             LastError = ServiceInstalled
                 ? "后台服务未运行，且未找到便携主机；请以管理员身份启动 RemoteFlash 服务"
-                : "未找到 remoteflash_host.exe";
+                : "未找到 " + ExecutableName;
             SetRunning(false);
             return false;
         }

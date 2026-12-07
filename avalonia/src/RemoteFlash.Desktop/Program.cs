@@ -28,17 +28,32 @@ internal static class Program
             return;
         }
 
-        // Credentials in control.json are DPAPI-protected on the desktop head;
-        // Android installs its Keystore implementation in
-        // RemoteFlashApplication, before the shared view model is built.
-        SecretStore.Current = new DpapiSecretStore();
-        // The native video surface covers Avalonia controls; host the remote
-        // pointer in a click-through owner window above it.
-        PlatformFeatures.CursorOverlayFactory = window => new DesktopCursorOverlay(window);
+        if (OperatingSystem.IsLinux())
+        {
+            // Credentials in control.json are sealed with a per-user key file;
+            // without it the store stays uninstalled and blobs are left alone.
+            var secrets = new LinuxSecretStore();
+            if (secrets.Ready)
+                SecretStore.Current = secrets;
+            // The native presenter draws the remote pointer into the X11 video
+            // window and decodes into a child window of the NativeControlHost.
+            PlatformFeatures.CursorOverlayFactory = _ => new LinuxCursorOverlay();
+            VideoHostFactory.Create = session => new LinuxVideoHost(session);
+        }
+        else
+        {
+            // Credentials in control.json are DPAPI-protected on the desktop head;
+            // Android installs its Keystore implementation in
+            // RemoteFlashApplication, before the shared view model is built.
+            SecretStore.Current = new DpapiSecretStore();
+            // The native video surface covers Avalonia controls; host the remote
+            // pointer in a click-through owner window above it.
+            PlatformFeatures.CursorOverlayFactory = window => new DesktopCursorOverlay(window);
 
-        // The native session writes decoded NV12 frames into a child HWND that
-        // Avalonia's NativeControlHost places behind the shared UI.
-        VideoHostFactory.Create = session => new DesktopVideoHost(session);
+            // The native session writes decoded NV12 frames into a child HWND that
+            // Avalonia's NativeControlHost places behind the shared UI.
+            VideoHostFactory.Create = session => new DesktopVideoHost(session);
+        }
         SingleInstance.StartServer(() => Dispatcher.UIThread.Post(() =>
         {
             if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime

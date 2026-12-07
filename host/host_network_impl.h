@@ -70,9 +70,10 @@ constexpr uint32_t kHostAllow = remoteflash::kCapsDefined;
 class HostNetwork final : private RelayHost {
 public:
     HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
-                std::atomic<uint64_t>& videoSeq, remoteflash::media::DisplayBounds monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
-                std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity,
-                std::string relayKey, std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo);
+                std::atomic<uint64_t>& videoSeq, remoteflash::media::DisplayBounds monRect, Passwords& passwords,
+                std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip,
+                const HostIdentity& identity, std::string relayKey, std::vector<uint8_t> accountCert,
+                MediaInfoMsg mediaInfo);
 
     // Binds the session socket and runs until g_shared.run goes false.
     void run();

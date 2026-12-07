@@ -72,7 +72,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<AccountDevice> AccountDevices { get; } = [];
 
     public IReadOnlyList<string> QualityOptions { get; } = ["省流", "均衡", "原画", "精细", "极速"];
-    public bool CanShareHost => OperatingSystem.IsWindows();
+    public bool CanShareHost => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
     public bool CanSendFile => true;
     public bool IsAndroid => OperatingSystem.IsAndroid();
 

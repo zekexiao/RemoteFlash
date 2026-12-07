@@ -108,9 +108,10 @@ private:
 
 }  // namespace
 
-void LinuxDecoder::start(std::function<void()> onFrame) {
+void LinuxDecoder::start(std::function<void()> onFrame, std::function<void()> onIdle) {
     stop();
     onFrame_ = std::move(onFrame);
+    onIdle_ = std::move(onIdle);
     run_ = true;
     client_.requestKeyFrame();
     th_ = std::thread(&LinuxDecoder::loop, this);
@@ -135,8 +136,11 @@ void LinuxDecoder::loop() {
 
     while (run_) {
         CompleteFrame in;
-        if (!client_.popCompressedFrame(in, 50))
+        if (!client_.popCompressedFrame(in, 16)) {
+            if (onIdle_)
+                onIdle_();
             continue;
+        }
         if (!decoder.ready() || decoder.codec() != in.codec) {
             if (in.type != FrameType::Key) {
                 client_.requestKeyFrame();
