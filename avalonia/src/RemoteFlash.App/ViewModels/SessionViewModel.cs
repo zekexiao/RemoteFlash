@@ -662,7 +662,6 @@ public sealed partial class SessionViewModel : ObservableObject
         Main.DismissDisconnectConfirmation();
         StopPolling();
         Main.Preferences.StopAccountRefresh();
-        InSession = false;
         IsBusy = false;
         PromptVisible = false;
         _connected = false;
@@ -675,7 +674,10 @@ public sealed partial class SessionViewModel : ObservableObject
         _pendingConnectMode = DeviceConnectMode.Control;
         Session.SetKeyboardCapture(false);
         Session.ReleaseAll();
+        // Leaving the session releases the video surface on the UI thread.
+        // Stop the decoder first so it can finish presenting while that thread pumps messages.
         await Session.StopAsync();
+        InSession = false;
         Status = keepError ? "已断开" : "未连接";
         if (!keepError)
             Error = "";
