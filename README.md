@@ -1,12 +1,12 @@
 # remoteflash
 
-RemoteFlash 可从 Windows 或 Android 控制 Windows 电脑。局域网可通过 IP 直连，跨网可通过 9 位设备 ID 和自建中继连接。中继可部署在 Linux 上。
+RemoteFlash 可从 Windows、macOS 或 Android 控制 Windows 电脑。局域网可通过 IP 直连，跨网可通过 9 位设备 ID 和自建中继连接。中继可部署在 Linux 上。
 
 ## 架构与平台
 
-- **Windows / Android 控制中心**（`avalonia/`）是统一的 Avalonia 12 + .NET 11 客户端：桌面端和 Android 共用一套 C# UI，分「设备」「共享本机」「设置」三个页面，会话在控制中心窗口内打开，共享主机在断开后继续运行。
-- **Windows 共享主机**（`host/`）使用 DXGI 采集，使用 AMF 或 NVENC 编码 HEVC/H.264。Windows 控制端使用 D3D11VA 解码，Android 控制端使用 MediaCodec 解码。构建和运行见 [avalonia/README.md](avalonia/README.md)。
-- **中继**由 `remoteflash_master`（.NET 11，`relay/master/`）负责发现、注册、配对和管理控制台，`remoteflash_forwarder`（C++，`relay/forwarder/`）转发会话流量。可以部署多个转发服务，master 在可用转发服务之间轮询分配新配对。Windows 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
+- **Windows / macOS / Android 控制中心**（`avalonia/`）是统一的 Avalonia 12 + .NET 11 客户端：桌面端和 Android 共用一套 C# UI，分「设备」「共享本机」「设置」三个页面，会话在控制中心窗口内打开，共享主机在断开后继续运行。
+- **Windows 共享主机**（`host/`）使用 DXGI 采集，使用 AMF 或 NVENC 编码 HEVC/H.264。Windows 控制端使用 D3D11VA 解码，macOS 控制端使用 FFmpeg/VideoToolbox 解码，Android 控制端使用 MediaCodec 解码。构建和运行见 [avalonia/README.md](avalonia/README.md)。
+- **中继**由 `remoteflash_master`（.NET 11，`relay/master/`）负责发现、注册、配对和管理控制台，`remoteflash_forwarder`（C++，`relay/forwarder/`）转发会话流量。可以部署多个转发服务，master 在可用转发服务之间轮询分配新配对。Windows、macOS 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
 - **账号控制面**（可选）随 master 一起运行，提供账号、设备证书、设备列表、共享和会话票据。master 在转发路径上只离线验证 ed25519 签名；只想要账号认证、不需要账号管理的部署也可以用 `--account-pubkey` 验证外部签发的票据，自建单用户部署则可以只用中继访问密钥。
 
 ## 部署中继
@@ -67,7 +67,7 @@ docker compose up -d master
 
 数据目录中的 `account.ed25519` 是签名私钥（权限 0600），`account.pub` 是对应的 base64 公钥。用户、设备、共享、会话和撤销时间点与设备 ID 绑定、管理审计一起保存在 master 的 SQLite 数据库里：默认沿用 `--state-file` 路径，可用 `--db` 指定，旧的文本状态文件和 `account.json` 会在首次启动时自动导入并改名备份。密钥格式与旧 `account/server.py` 相同，复用同一目录即可继续接受此前签发的证书和票据；旧的 SQLite `account.db` 不会自动导入，用户需要重新注册，设备随后按新的设备登记码领取证书。
 
-Avalonia 控制中心的账号功能集中在「设置 → 账号」：登录/注册、刷新账号设备、退出登录，以及登录后把本机登记到账号（登记本机、刷新设备证书、解除绑定）。账号设备直接出现在「设备」页，连接时按设备 ID 申请票据并按有效期定时刷新，账号停用或设备撤销后主动断连。账号 token、票据和最近连接密码通过平台密钥库加密保存（Android Keystore、Windows DPAPI）；设备登记凭据（`account.cert`、`account.id`、`account.refresh`）由主机状态目录持有，控制中心不保存第二份。「解除绑定」会先删除服务器上的设备记录并释放套餐名额，再清除主机证书；服务器不可达时不会只清本地。账号功能默认关闭；票据默认 1 小时有效，可用 `--ticket-ttl` 调整。未启用账号时仍可用中继密钥模式。未配置中继地址时账号入口和设备 ID 隐藏，显示「局域网直连」提示；配置后按 `/v1/meta` 返回的能力只显示账号或访问密钥中实际可用的那一套。
+Avalonia 控制中心的账号功能集中在「设置 → 账号」：登录/注册、刷新账号设备、退出登录，以及登录后把本机登记到账号（登记本机、刷新设备证书、解除绑定）。账号设备直接出现在「设备」页，连接时按设备 ID 申请票据并按有效期定时刷新，账号停用或设备撤销后主动断连。账号 token、票据和最近连接密码通过平台密钥库加密保存（Android Keystore、Windows DPAPI、macOS Keychain）；设备登记凭据（`account.cert`、`account.id`、`account.refresh`）由主机状态目录持有，控制中心不保存第二份。「解除绑定」会先删除服务器上的设备记录并释放套餐名额，再清除主机证书；服务器不可达时不会只清本地。账号功能默认关闭；票据默认 1 小时有效，可用 `--ticket-ttl` 调整。未启用账号时仍可用中继密钥模式。未配置中继地址时账号入口和设备 ID 隐藏，显示「局域网直连」提示；配置后按 `/v1/meta` 返回的能力只显示账号或访问密钥中实际可用的那一套。
 
 ### 预编译镜像
 
@@ -132,7 +132,22 @@ dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
 
 [构建预设](CMakePresets.json)使用系统 vcpkg（`VCPKG_ROOT`），vcpkg 依赖见[清单](vcpkg.json)。首次配置完成后可运行 [build.ps1](build.ps1)（`powershell -ExecutionPolicy Bypass -File build.ps1`）构建、测试并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写入 `build_log.txt`；它会先关闭占用构建输出的当前用户 `remoteflash*` 进程，这一步不需要提权。已安装的服务以 LocalSystem 运行，只能由管理员停止，脚本默认不去动它：服务二进制被锁时构建直接失败并提示先手动停服务，加 `-Elevate` 才会经 UAC 停止服务。没有 CMake 缓存时会自动配置；加 `-Configure` 可强制重新配置，加 `-Installer` 可继续生成安装包（需要先发布客户端），只改 C++ 时加 `-SkipAvalonia`，不想跑测试时加 `-SkipTests`。
 
-从 `build/win-release/app/` 启动 `remoteflash.exe`。便携分发时保留整个目录，目标机器需安装 x64 Microsoft Visual C++ Redistributable。CI 在 `main` 推送时维护 `alpha` 预发行版（Windows 安装包与 arm64 APK 挂在同一处），`v*` 标签触发正式发布。
+从 `build/win-release/app/` 启动 `remoteflash.exe`。便携分发时保留整个目录，目标机器需安装 x64 Microsoft Visual C++ Redistributable。CI 在 `main` 推送时维护 `alpha` 预发行版（Windows 安装包、macOS app 与 arm64 APK 挂在同一处），`v*` 标签触发正式发布。
+
+## 构建 macOS 控制端
+
+macOS 目前只作为控制端连接 Windows 主机，不能共享本机。本机开发安装 .NET 11 SDK、Xcode 命令行工具和 Homebrew 依赖：
+
+```bash
+brew install cmake ninja pkg-config libsodium libuv spdlog fmt ffmpeg
+cmake --preset mac-release
+cmake --build --preset mac-release
+ctest --preset mac-release --output-on-failure
+dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj \
+  -c Release -r osx-arm64 -o build/mac-release/app
+```
+
+Intel Mac 把 `osx-arm64` 换成 `osx-x64`。开发机直接使用 `build/mac-release/app/remoteflash`；这个 Homebrew 依赖布局只适合本机。CI 用 vcpkg 的 `arm64-osx`/`x64-osx` 静态 triplet 构建可分发依赖，并经 `tools/macos/build_app_bundle.py` 生成 `RemoteFlash.app` zip。当前包只做 ad-hoc 签名、未公证：首次打开需要在 Finder 中右键选择「打开」，或在「系统设置 → 隐私与安全性」中允许。
 
 ## 共享和连接
 
@@ -162,7 +177,7 @@ Windows 主机默认使用 DXGI 捕获显示器。如果远端任务栏区域显
 
 ### 控制端
 
-Avalonia 控制端（`avalonia/`）是唯一的 Windows/Android 控制端实现，桌面和 Android 共用一套 C# UI，通过 `rf_*` C ABI 复用同一个会话层。构建、功能状态和限制见 [avalonia/README.md](avalonia/README.md)。
+Avalonia 控制端（`avalonia/`）是唯一的 Windows/macOS/Android 控制端实现，桌面和 Android 共用一套 C# UI，通过 `rf_*` C ABI 复用同一个会话层。macOS 目前是控制端：可以连接 Windows 主机，但不提供共享本机；系统快捷键捕获仍受平台限制。构建、功能状态和限制见 [avalonia/README.md](avalonia/README.md)。
 
 Android 端提供同样的设备、共享本机、设置三页，以及 Keystore 密码缓存、软键盘/全键盘/快捷键面板、远端光标、按视频宽高比约束的画面、沉浸式全屏、画质预设和文件上传；主机到控制端的下载/续传仍未实现。共享链接/二维码已在「共享本机」页生成并可复制、粘贴填入，URI 协议激活和扫码入口仍待接入。
 
@@ -198,7 +213,7 @@ git push origin main v0.1.1
 
 `bump` 也接受 `major`、`minor` 或显式版本号；项目目前不稳定，常规发布只递增补丁位，功能和协议稳定后再启用次版本号。`bump` 可以重复执行：如果某个文件被手工改花，用当前版本再跑一次即可修复。版本号只接受 `MAJOR.MINOR.PATCH`，预发布版本通过滚动 `alpha` 发布，不单独打标签。
 
-[release 工作流](.github/workflows/release.yml)在标签推送后先校验 CMake 和 Inno Setup 的版本号与标签一致（客户端和 Android 的显示版本直接读取 CMake），再用同一份代码构建 Windows 安装包（`remoteflash-0.2.0-setup.exe`）和 arm64 APK（`remoteflash-0.2.0-arm64.apk`），创建 GitHub Release 并附上 SHA-256；中继镜像工作流同时发布对应版本镜像。配置仓库的 Android 签名 secrets 后，滚动 alpha 和正式 APK 共用同一把 keystore 签名；正式构建缺少签名材料会直接失败，配置方法见 [avalonia/README.md](avalonia/README.md#android-发布签名)。
+[release 工作流](.github/workflows/release.yml)在标签推送后先校验 CMake 和 Inno Setup 的版本号与标签一致（客户端和 Android 的显示版本直接读取 CMake），再用同一份代码构建 Windows 安装包（`remoteflash-0.2.0-setup.exe`）、arm64 APK（`remoteflash-0.2.0-arm64.apk`）和 macOS arm64/x64 app zip（`remoteflash-0.2.0-macos-arm64.zip` 等），创建 GitHub Release 并附上 SHA-256；中继镜像工作流同时发布对应版本镜像。配置仓库的 Android 签名 secrets 后，滚动 alpha 和正式 APK 共用同一把 keystore 签名；正式构建缺少签名材料会直接失败，配置方法见 [avalonia/README.md](avalonia/README.md#android-发布签名)。
 
 ## 文档
 

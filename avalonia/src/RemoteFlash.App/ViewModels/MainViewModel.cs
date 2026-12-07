@@ -662,6 +662,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _settingsLoaded = true;
     }
 
+    private static string ProtectSetting(string plaintext, string existingBlob)
+    {
+        if (string.IsNullOrEmpty(plaintext))
+            return "";
+        return SecretStore.Protect(plaintext) ?? existingBlob;
+    }
+
     private void SaveSettings()
     {
         if (int.TryParse(HostPortText, out var port))
@@ -671,7 +678,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Settings.Adaptive = HostAdaptive;
         Settings.RelayAddress = RelayAddress.Trim();
         if (SecretStore.Available)
-            Settings.RelayKeyBlob = SecretStore.Protect(RelayKey.Trim()) ?? "";
+            Settings.RelayKeyBlob = ProtectSetting(RelayKey.Trim(), Settings.RelayKeyBlob);
         Settings.ForceRelay = HostForceRelay;
         Settings.TempPasswordMode = TempPasswordDaily ? 1 : 0;
         Settings.ConnectHost = Host;
@@ -689,13 +696,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // plaintext still clears its blob (logout, revoked account).
         if (SecretStore.Available)
         {
-            Settings.AccountTokenBlob = SecretStore.Protect(_accountToken) ?? "";
-            Settings.AccountTicketBlob = _cachedTicket is { Length: > 0 }
-                ? SecretStore.Protect(Convert.ToBase64String(_cachedTicket)) ?? ""
-                : "";
+            Settings.AccountTokenBlob = ProtectSetting(_accountToken, Settings.AccountTokenBlob);
+            if (_cachedTicket is { Length: > 0 })
+            {
+                // Keep the ticket blob and its metadata as one consistent
+                // snapshot. If encryption fails, preserving the old blob but
+                // writing the new device/expiry would make the next launch use
+                // that old ticket for the wrong device.
+                var ticketBlob = SecretStore.Protect(Convert.ToBase64String(_cachedTicket));
+                if (ticketBlob is not null)
+                {
+                    Settings.AccountTicketBlob = ticketBlob;
+                    Settings.AccountTicketDevice = _cachedTicketDevice;
+                    Settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
+                }
+            }
+            else
+            {
+                Settings.AccountTicketBlob = "";
+                Settings.AccountTicketDevice = "";
+                Settings.AccountTicketExpiresAt = 0;
+            }
         }
-        Settings.AccountTicketDevice = _cachedTicketDevice;
-        Settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
         Settings.AccountHostName = AccountHostName.Trim();
 
         Settings.Devices = Devices.ToList();
@@ -1186,9 +1208,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!SecretStore.Available)
             return;
         var blob = SecretStore.Protect(password);
-        if (blob is null)
-            Settings.PasswordBlobs.Remove(target);
-        else
+        if (blob is not null)
             Settings.PasswordBlobs[target] = blob;
         RefreshDeviceEntries();
     }

@@ -13,12 +13,42 @@
         "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed",
         "REMOTEFLASH_BUILD_AVALONIA_FFI": "ON"
       }
+    },
+    {
+      "name": "mac-release",
+      "displayName": "macOS Release (Ninja + system libraries)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/mac-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "REMOTEFLASH_BUILD_AVALONIA_FFI": "ON"
+      }
     }
   ],
   "buildPresets": [
-    { "name": "win-release", "configurePreset": "win-release" }
+    {
+      "name": "win-release",
+      "configurePreset": "win-release"
+    },
+    {
+      "name": "mac-release",
+      "configurePreset": "mac-release"
+    }
   ],
   "testPresets": [
-    { "name": "win-release", "configurePreset": "win-release", "output": { "outputOnFailure": true } }
+    {
+      "name": "win-release",
+      "configurePreset": "win-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "mac-release",
+      "configurePreset": "mac-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
   ]
 }
