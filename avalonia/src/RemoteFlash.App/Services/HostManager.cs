@@ -1029,6 +1029,7 @@ public sealed class HostManager : IDisposable
             process.ErrorDataReceived += (_, e) => OnLine(e.Data);
             process.Exited += (_, _) => OnProcessExited(process);
             process.Start();
+            HostEvent?.Invoke("service", "starting");
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             _process = process;
@@ -1127,7 +1128,6 @@ public sealed class HostManager : IDisposable
         {
             if (_disposed || !_wanted || _process is not null || generation != _generation)
                 return;
-            HostEvent?.Invoke("service", "starting");
             LaunchLocked();
         }
     }

@@ -216,8 +216,6 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         Main.Preferences.SaveSettings();
         if (ShareRunning)
         {
-            ClientConnected = false;
-            HostStatus = "设置已变更，正在重启后台...";
             var ok = await Task.Run(() => Hosting.Start(config, PermanentPassword));
             if (!ok)
             {
