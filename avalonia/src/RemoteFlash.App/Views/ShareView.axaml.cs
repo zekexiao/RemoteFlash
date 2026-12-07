@@ -40,6 +40,6 @@ public partial class ShareView : UserControl
         if (clipboard is null)
             return;
         await clipboard.SetTextAsync(text);
-        Vm?.Main.RemoteSession.ReportStatus($"已复制{what}");
+        Vm?.ReportStatus($"已复制{what}");
     }
 }

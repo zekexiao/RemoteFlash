@@ -120,6 +120,7 @@ public partial class SessionView : UserControl
             return;
         _pendingVideo = null;
         VideoSlot.Content = create(vm.Session);
+        UpdateConnectionStatusPlacement();
         UpdateVideoHostVisibility();
         // A fresh decoder has no reference frame yet; ask the host for one
         // instead of waiting for its periodic key frame.
@@ -176,9 +177,17 @@ public partial class SessionView : UserControl
         if (VideoSlot.Content is IDisposable disposable)
             disposable.Dispose();
         VideoSlot.Content = null;
+        UpdateConnectionStatusPlacement();
         _heldUsages.Clear();
         CloseIme();
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void UpdateConnectionStatusPlacement()
+    {
+        var docked = !OperatingSystem.IsAndroid() && VideoSlot.Content is NativeControlHost;
+        DockedConnectionStatus.IsVisible = docked;
+        FloatingConnectionStatus.IsVisible = !docked;
     }
 
     private void OnMainPropertyChanged(object? sender, PropertyChangedEventArgs e)

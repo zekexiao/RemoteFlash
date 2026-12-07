@@ -74,8 +74,6 @@
                   IsVisible="{Binding Main.Preferences.ShowAccountDevices}" IsEnabled="{Binding !Main.Preferences.AccountBusy}" />
         </Grid>
 
-        <TextBlock Text="{Binding Main.RemoteSession.Error}" Classes="error"
-                   IsVisible="{Binding Main.RemoteSession.Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         <TextBlock Text="{Binding Notice}" Classes="secondary" TextWrapping="Wrap"
                    IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 

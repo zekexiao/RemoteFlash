@@ -1,0 +1,24 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RemoteFlash.App.ViewModels"
+             x:Class="RemoteFlash.App.Views.ConnectionStatusView"
+             x:DataType="vm:ConnectionStatus"
+             IsHitTestVisible="False">
+  <Border AutomationProperties.LiveSetting="Polite"
+          Background="{DynamicResource ConnectionStatusBrush}"
+          BorderBrush="{DynamicResource HairlineStrongBrush}" BorderThickness="1"
+          CornerRadius="{DynamicResource OverlayCornerRadius}" BoxShadow="{DynamicResource CardShadow}"
+          Padding="12,7">
+    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+      <Ellipse Classes="connectionDot" Classes.pending="{Binding IsPending}"
+               Classes.connected="{Binding IsConnected}" Classes.failed="{Binding IsError}"
+               Width="8" Height="8" VerticalAlignment="Top" Margin="0,4,0,0" />
+      <StackPanel Grid.Column="1" Spacing="2">
+        <TextBlock Text="{Binding Title}" Classes="subtitle" TextTrimming="CharacterEllipsis"
+                   Foreground="{DynamicResource TextBrush}" />
+        <TextBlock Text="{Binding Detail}" Classes="secondary" TextWrapping="Wrap"
+                   IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      </StackPanel>
+    </Grid>
+  </Border>
+</UserControl>
