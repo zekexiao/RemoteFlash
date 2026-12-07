@@ -18,6 +18,7 @@ from relay_test_support import frame, read_record, stop_process, wait_port
 
 MAGIC = b"TFR3"
 REGISTER, REGISTER_ACK = 1, 2
+ID_COLLISION = 2
 ID = b"123456789"
 
 
@@ -113,33 +114,32 @@ def main() -> int:
         assert len(cert) == 140, len(cert)
 
         base = MAGIC + bytes([REGISTER]) + ID + host_key
-        host = socket.create_connection(("127.0.0.1", master_port), timeout=5)
-        host.sendall(frame(identity.registration(base, cert)))
-        ack = read_record(host)
-        assert ack[:5] == MAGIC + bytes([REGISTER_ACK]) and ack[5] == 0, ack.hex()
-        host.close()
-
-        deadline = time.monotonic() + 5
-        while True:
+        ack_header = MAGIC + bytes([REGISTER_ACK])
+        with socket.create_connection(("127.0.0.1", master_port), timeout=5) as host:
+            host.sendall(frame(identity.registration(base, cert)))
+            ack = read_record(host)
+            assert ack[:5] == ack_header and ack[5] == 0, ack.hex()
             status, body = request(admin + "/api/status", header=auth)
-            assert status == 200 and body["bindings"] == 1, body
-            if not body["hostsTcp"]:
-                break
-            assert time.monotonic() < deadline, body
-            time.sleep(0.05)
-        status, _ = request(admin + "/api/forget-id", "POST", {"id": ID.decode()}, auth)
-        assert status == 200, status
-        status, body = request(admin + "/api/status", header=auth)
-        assert body["bindings"] == 0, body
+            assert status == 200 and body["bindings"] == 1, (status, body)
+            status, _ = request(admin + "/api/forget-id", "POST", {"id": ID.decode()}, auth)
+            assert status == 200, status
+            status, body = request(admin + "/api/status", header=auth)
+            assert status == 200 and body["bindings"] == 0, (status, body)
 
-        # The same certificate re-establishes the binding.
-        host = socket.create_connection(("127.0.0.1", master_port), timeout=5)
-        host.sendall(frame(identity.registration(base, cert)))
-        ack = read_record(host)
-        assert ack[5] == 0, ack.hex()
-        host.close()
-        status, body = request(admin + "/api/status", header=auth)
-        assert body["bindings"] == 1, body
+        # The same certificate re-establishes the binding on a new connection.
+        # The master may still be removing the old TCP registration.
+        deadline = time.monotonic() + 5
+        with socket.create_connection(("127.0.0.1", master_port), timeout=5) as host:
+            while True:
+                host.sendall(frame(identity.registration(base, cert)))
+                ack = read_record(host)
+                assert ack[:5] == ack_header and len(ack) >= 6, ack.hex()
+                if ack[5] == 0:
+                    break
+                assert ack[5] == ID_COLLISION and time.monotonic() < deadline, ack.hex()
+                time.sleep(0.05)
+            status, body = request(admin + "/api/status", header=auth)
+            assert status == 200 and body["bindings"] == 1, (status, body)
 
         # Account admin endpoints are served by the master itself.
         status, body = request(admin + "/v1/admin/users", header=auth)
