@@ -62,22 +62,25 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
     // Rotation happens once, when the host first accepts this candidate's
     // SessionOpen - not on the handshake proof.
     if (p.sessionUsedTemp) {
+        const bool usedCurrentTemp = (p.tempKeyGen == tempKeyGen);
         p.sessionUsedTemp = false;
         p.altKeys.clear();
-        if (const std::string rotated = passwords.rotateTempAfterUse(); !rotated.empty()) {
-            tempGenOwnerNonce[p.tempKeyGen] = request.nonce;
-            if (tempGenOwnerNonce.size() > 64)
-                tempGenOwnerNonce.erase(tempGenOwnerNonce.begin());
-            ++tempKeyGen;
-            for (auto& other : paths) {
-                if (other.get() == &p || other->drop)
-                    continue;
-                other->altKeys.erase(std::remove_if(other->altKeys.begin(), other->altKeys.end(),
-                                                    [](const HostPath::AltKey& ak) { return ak.isTemp; }),
-                                     other->altKeys.end());
+        if (usedCurrentTemp) {
+            if (const std::string rotated = passwords.rotateTempAfterUse(); !rotated.empty()) {
+                tempGenOwnerNonce[p.tempKeyGen] = request.nonce;
+                if (tempGenOwnerNonce.size() > 64)
+                    tempGenOwnerNonce.erase(tempGenOwnerNonce.begin());
+                ++tempKeyGen;
+                for (auto& other : paths) {
+                    if (other.get() == &p || other->drop)
+                        continue;
+                    other->altKeys.erase(std::remove_if(other->altKeys.begin(), other->altKeys.end(),
+                                                        [](const HostPath::AltKey& ak) { return ak.isTemp; }),
+                                         other->altKeys.end());
+                }
+                remoteflash::log::consoleOnly("access password: %s", rotated.c_str());
+                remoteflash::log::event("password", rotated.c_str());
             }
-            remoteflash::log::consoleOnly("access password: %s", rotated.c_str());
-            remoteflash::log::event("password", rotated.c_str());
         }
     }
     uint8_t reply[24];
