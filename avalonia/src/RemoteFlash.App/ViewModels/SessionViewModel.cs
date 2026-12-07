@@ -50,6 +50,7 @@ public sealed partial class SessionViewModel : ObservableObject
     private bool _pendingFileTransfer;
 
     internal bool UsesAccountTicket => InSession && _accountTicketInUse;
+    internal bool CanCaptureKeyboard => InSession && SessionConnected && !WatchMode && !_closing;
     internal ConnectionProfile? ActiveProfile => _activeProfile;
 
     internal void SetConnectMode(DeviceConnectMode mode) => _pendingConnectMode = mode;

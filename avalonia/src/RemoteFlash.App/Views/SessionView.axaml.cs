@@ -212,6 +212,7 @@ public partial class SessionView : UserControl
         {
             RequestVideoHost();
             UpdateVideoHostVisibility();
+            UpdateKeyboardCapture();
             return;
         }
         if (e.PropertyName == nameof(SessionViewModel.WatchMode))
@@ -235,18 +236,9 @@ public partial class SessionView : UserControl
         if (e.PropertyName == nameof(SessionViewModel.InSession))
         {
             UpdateSessionTransparency();
-            // A failed or timed-out connection ends the session without
-            // deactivating the window, and CloseSessionAsync turns the native
-            // hook off directly. Keep the cached state in step so the next
-            // session re-arms it, and re-evaluate right away when a session
-            // starts while the video already has focus.
+            UpdateKeyboardCapture();
             if (Vm is { InSession: false })
-            {
-                _keyboardCapture = false;
                 ClearVideoHost();
-            }
-            else
-                UpdateKeyboardCapture();
             return;
         }
         if (e.PropertyName is nameof(SessionViewModel.CursorX) or nameof(SessionViewModel.CursorY) or
@@ -319,6 +311,7 @@ public partial class SessionView : UserControl
     {
         if (e.Property != Visual.IsVisibleProperty && e.Property != Window.WindowStateProperty)
             return;
+        UpdateKeyboardCapture();
         if (_window is not { IsVisible: true } || _window.WindowState == WindowState.Minimized)
             _cursorOverlay?.Hide();
         else
@@ -399,7 +392,9 @@ public partial class SessionView : UserControl
 
     private void UpdateKeyboardCapture()
     {
-        var want = Vm is { InSession: true, WatchMode: false } && _windowActive && VideoArea.IsFocused && !_imeOn;
+        var want = Vm is { CanCaptureKeyboard: true } && _windowActive &&
+                   _window is { IsVisible: true } && _window.WindowState != WindowState.Minimized &&
+                   VideoArea.IsFocused && !_imeOn;
         SetKeyboardCapture(want);
     }
 
@@ -533,6 +528,7 @@ public partial class SessionView : UserControl
     private void VideoArea_LostFocus(object? sender, RoutedEventArgs e)
     {
         _heldUsages.Clear();
+        SetKeyboardCapture(false);
         Vm?.Session.ReleaseAll();
     }
 
