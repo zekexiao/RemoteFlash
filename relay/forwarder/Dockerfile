@@ -23,7 +23,7 @@ RUN apt-get update \
 
 WORKDIR /src
 COPY CMakeLists.txt ./
-COPY cmake/RemoteflashLibuv.cmake ./cmake/
+COPY cmake/RemoteflashLibuv.cmake cmake/RemoteflashSodium.cmake ./cmake/
 COPY core/include ./core/include
 COPY relay/forwarder ./relay/forwarder
 

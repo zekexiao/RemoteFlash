@@ -1315,11 +1315,14 @@ public sealed class TcpPeer : IDisposable
         _client = client;
         _client.NoDelay = true;
         Stream = client.GetStream();
+        // Captured once: the socket throws after Dispose, and /api/status can
+        // still list the registration while the closed peer is being removed.
+        RemoteEndPoint = client.Client.RemoteEndPoint;
     }
 
     public NetworkStream Stream { get; }
-    public EndPoint? RemoteEndPoint => _client.Client.RemoteEndPoint;
-    public IPAddress? RemoteAddress => (_client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+    public EndPoint? RemoteEndPoint { get; }
+    public IPAddress? RemoteAddress => (RemoteEndPoint as IPEndPoint)?.Address;
 
     public async Task WriteRecordAsync(byte[] record)
     {
