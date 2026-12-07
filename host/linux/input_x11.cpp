@@ -2,6 +2,7 @@
 
 #include <X11/XKBlib.h>
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 #include <X11/extensions/XTest.h>
 #include <X11/keysym.h>
 // X.h defines CursorShape as a plain macro, which collides with the protocol enum.
@@ -149,12 +150,22 @@ void typeCodepoint(uint32_t cp) {
     const KeyCode code = XKeysymToKeycode(d, sym);
     const bool heldModifier = !g_heldKeys.empty();
     if (code && !heldModifier) {
-        if (XkbKeycodeToKeysym(d, code, 0, 0) == sym) {
+        const KeySym level0 = XkbKeycodeToKeysym(d, code, 0, 0);
+        const KeySym level1 = XkbKeycodeToKeysym(d, code, 0, 1);
+        // Caps Lock swaps the levels of a lower/upper case pair.
+        KeySym lower = 0, upper = 0;
+        XConvertCase(level0, &lower, &upper);
+        XkbStateRec state{};
+        const bool capsSwap = lower != upper && level0 == lower && level1 == upper &&
+                              XkbGetState(d, XkbUseCoreKbd, &state) == Success && (state.locked_mods & LockMask);
+        const KeySym plain = capsSwap ? level1 : level0;
+        const KeySym shifted = capsSwap ? level0 : level1;
+        if (plain == sym) {
             XTestFakeKeyEvent(d, code, True, CurrentTime);
             XTestFakeKeyEvent(d, code, False, CurrentTime);
             return;
         }
-        if (XkbKeycodeToKeysym(d, code, 0, 1) == sym) {
+        if (shifted == sym) {
             const KeyCode shift = XKeysymToKeycode(d, XK_Shift_L);
             XTestFakeKeyEvent(d, shift, True, CurrentTime);
             XTestFakeKeyEvent(d, code, True, CurrentTime);
