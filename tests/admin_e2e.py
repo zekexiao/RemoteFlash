@@ -6,7 +6,6 @@ import json
 import os
 import shutil
 import socket
-import struct
 import subprocess
 import sys
 import tempfile
@@ -15,42 +14,11 @@ import urllib.error
 import urllib.request
 
 from relay_test_identity import HostIdentity
+from relay_test_support import frame, read_record, stop_process, wait_port
 
 MAGIC = b"TFR3"
 REGISTER, REGISTER_ACK = 1, 2
 ID = b"123456789"
-
-
-def frame(record: bytes) -> bytes:
-    return struct.pack("<H", len(record)) + record
-
-
-def read_record(sock: socket.socket) -> bytes:
-    header = b""
-    while len(header) < 2:
-        chunk = sock.recv(2 - len(header))
-        if not chunk:
-            raise EOFError("eof")
-        header += chunk
-    (size,) = struct.unpack("<H", header)
-    data = b""
-    while len(data) < size:
-        chunk = sock.recv(size - len(data))
-        if not chunk:
-            raise EOFError("eof")
-        data += chunk
-    return data
-
-
-def wait_port(port: int, timeout: float = 10.0) -> None:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-                return
-        except OSError:
-            time.sleep(0.1)
-    raise SystemExit(f"port {port} did not open")
 
 
 def request(url: str, method: str = "GET", body=None, header=None):
@@ -101,9 +69,8 @@ def main() -> int:
             stderr=subprocess.DEVNULL,
         )
         procs.append(master)
-        wait_port(master_port)
-        wait_port(admin_port)
-        time.sleep(0.5)
+        wait_port(master_port, master)
+        wait_port(admin_port, master)
 
         admin = f"http://127.0.0.1:{admin_port}"
         auth = {"Authorization": "Bearer admin-test"}
@@ -151,10 +118,15 @@ def main() -> int:
         ack = read_record(host)
         assert ack[:5] == MAGIC + bytes([REGISTER_ACK]) and ack[5] == 0, ack.hex()
         host.close()
-        time.sleep(0.2)
 
-        status, body = request(admin + "/api/status", header=auth)
-        assert status == 200 and body["bindings"] == 1, body
+        deadline = time.monotonic() + 5
+        while True:
+            status, body = request(admin + "/api/status", header=auth)
+            assert status == 200 and body["bindings"] == 1, body
+            if not body["hostsTcp"]:
+                break
+            assert time.monotonic() < deadline, body
+            time.sleep(0.05)
         status, _ = request(admin + "/api/forget-id", "POST", {"id": ID.decode()}, auth)
         assert status == 200, status
         status, body = request(admin + "/api/status", header=auth)
@@ -249,9 +221,8 @@ def main() -> int:
         procs.remove(master)
         master = subprocess.Popen(master_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         procs.append(master)
-        wait_port(master_port)
-        wait_port(admin_port)
-        time.sleep(0.5)
+        wait_port(master_port, master)
+        wait_port(admin_port, master)
         status, body = request(admin + "/v1/admin/users", header=auth)
         assert status == 200, status
         user = next(u for u in body["users"] if u["id"] == user_id)
@@ -264,12 +235,7 @@ def main() -> int:
         return 0
     finally:
         for process in reversed(procs):
-            process.terminate()
-        for process in reversed(procs):
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
+            stop_process(process)
         shutil.rmtree(temp, ignore_errors=True)
 
 

@@ -142,7 +142,6 @@ class Proxy:
         self.running = True
         self.started = time.monotonic()
         self.last_stats = self.started
-        self.rng = rng
 
     # -- client table -----------------------------------------------------
     def upstream_for(self, addr: tuple[str, int]) -> Client:
@@ -189,32 +188,24 @@ class Proxy:
                 pass
 
     # -- forwarding -------------------------------------------------------
-    def from_client(self, payload: bytes, addr: tuple[str, int]) -> None:
-        client = self.upstream_for(addr)
-        client.last_seen = time.monotonic()
-        self.c2h_stats.packets += 1
-        self.c2h_stats.bytes += len(payload)
-        if self.c2h.loss.lost():
-            self.c2h_stats.dropped += 1
-            return
+    def forward(self, client: Client, payload: bytes, to_host: bool) -> None:
+        if to_host:
+            profile, stats = self.c2h, self.c2h_stats
+            sock, addr = client.sock, None
+        else:
+            profile, stats = self.h2c, self.h2c_stats
+            sock, addr = self.listen, client.addr
         now = time.monotonic()
-        self.enqueue(self.c2h.schedule_at(now), client.sock, payload, None)
-        if self.c2h.dup and self.c2h.rng.random() < self.c2h.dup:
-            self.c2h_stats.duplicated += 1
-            self.enqueue(now + self.c2h.dup_delay + self.c2h.rng.uniform(0, 0.003), client.sock, payload, None)
-
-    def from_host(self, client: Client, payload: bytes) -> None:
-        client.last_seen = time.monotonic()
-        self.h2c_stats.packets += 1
-        self.h2c_stats.bytes += len(payload)
-        if self.h2c.loss.lost():
-            self.h2c_stats.dropped += 1
+        client.last_seen = now
+        stats.packets += 1
+        stats.bytes += len(payload)
+        if profile.loss.lost():
+            stats.dropped += 1
             return
-        now = time.monotonic()
-        self.enqueue(self.h2c.schedule_at(now), self.listen, payload, client.addr)
-        if self.h2c.dup and self.h2c.rng.random() < self.h2c.dup:
-            self.h2c_stats.duplicated += 1
-            self.enqueue(now + self.h2c.dup_delay + self.h2c.rng.uniform(0, 0.003), self.listen, payload, client.addr)
+        self.enqueue(profile.schedule_at(now), sock, payload, addr)
+        if profile.dup and profile.rng.random() < profile.dup:
+            stats.duplicated += 1
+            self.enqueue(now + profile.dup_delay + profile.rng.uniform(0, 0.003), sock, payload, addr)
 
     # -- main loop --------------------------------------------------------
     def run(self) -> None:
@@ -238,12 +229,10 @@ class Proxy:
                     payload, addr = sock.recvfrom(MAX_DATAGRAM)
                 except OSError:
                     continue
-                if sock is self.listen:
-                    self.from_client(payload, addr)
-                else:
-                    client = self.socks.get(sock)
-                    if client is not None:
-                        self.from_host(client, payload)
+                to_host = sock is self.listen
+                client = self.upstream_for(addr) if to_host else self.socks.get(sock)
+                if client is not None:
+                    self.forward(client, payload, to_host)
             self.flush(time.monotonic())
             self.maybe_stats()
             self.expire_idle()

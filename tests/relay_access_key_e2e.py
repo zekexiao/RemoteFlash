@@ -14,6 +14,8 @@ import tempfile
 import time
 import urllib.request
 
+from relay_test_support import frame, read_record, stop_process, wait_port
+
 MAGIC = b"TFR3"
 REGISTER, REGISTER_ACK, LOOKUP, REPLY, PAIROFFER, BIND = 1, 2, 3, 4, 9, 10
 ID = b"123456789"
@@ -21,43 +23,11 @@ SECRET = b"access-secret-" + b"x" * 80
 TOKEN_SECRET = b"token-secret"
 
 
-def frame(record: bytes) -> bytes:
-    return struct.pack("<H", len(record)) + record
-
-
-def read_record(sock: socket.socket) -> bytes:
-    header = b""
-    while len(header) < 2:
-        chunk = sock.recv(2 - len(header))
-        if not chunk:
-            raise EOFError("eof in header")
-        header += chunk
-    (size,) = struct.unpack("<H", header)
-    data = b""
-    while len(data) < size:
-        chunk = sock.recv(size - len(data))
-        if not chunk:
-            raise EOFError("eof in body")
-        data += chunk
-    return data
-
-
 def auth(base: bytes) -> bytes:
     nonce = os.urandom(16)
     header = bytes([1]) + struct.pack("<Q", int(time.time())) + struct.pack("<H", len(nonce)) + nonce
     key = hashlib.sha256(SECRET).digest()
     return header + hmac.new(key, base + header, hashlib.sha256).digest()
-
-
-def wait_port(port: int, timeout: float = 10.0) -> None:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-                return
-        except OSError:
-            time.sleep(0.1)
-    raise SystemExit(f"port {port} did not open")
 
 
 def main() -> int:
@@ -91,6 +61,8 @@ def main() -> int:
             stderr=subprocess.DEVNULL,
         )
         procs.append(master)
+        wait_port(master_port, master)
+        wait_port(admin_port, master)
         forwarder = subprocess.Popen(
             [
                 os.path.join(bin_dir, "remoteflash_forwarder" + exe),
@@ -107,9 +79,6 @@ def main() -> int:
             stderr=subprocess.DEVNULL,
         )
         procs.append(forwarder)
-        wait_port(master_port)
-        wait_port(admin_port)
-        time.sleep(1.0)
 
         # /v1/meta reports the deployment capability without authentication.
         with urllib.request.urlopen(f"http://127.0.0.1:{admin_port}/v1/meta", timeout=10) as response:
@@ -156,7 +125,7 @@ def main() -> int:
         assert read_record(anonymous)[5] == 4, "anonymous lookup accepted"
         anonymous.close()
 
-        deadline = time.time() + 8
+        deadline = time.monotonic() + 8
         while True:
             client = socket.create_connection(("127.0.0.1", master_port), timeout=5)
             client.sendall(frame(lookup_base + auth(lookup_base)))
@@ -164,7 +133,7 @@ def main() -> int:
             if reply[:5] == MAGIC + bytes([REPLY]) and reply[5] == 0:
                 break
             client.close()
-            if time.time() >= deadline:
+            if time.monotonic() >= deadline:
                 raise AssertionError(reply.hex())
             time.sleep(0.2)
         assert len(reply) == 92, len(reply)
@@ -193,12 +162,7 @@ def main() -> int:
         return 0
     finally:
         for process in reversed(procs):
-            process.terminate()
-        for process in reversed(procs):
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
+            stop_process(process)
         shutil.rmtree(temp, ignore_errors=True)
 
 
