@@ -3,6 +3,10 @@ project(remoteflash VERSION 0.2.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# The static core/session libraries are linked into the Linux FFI shared object.
+if(UNIX AND NOT APPLE)
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(MSVC)
@@ -15,6 +19,8 @@ endif()
 # All executables and their runtime DLLs land in one directory so the output
 # is directly usable/shippable; debug symbols are kept apart.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+# Linux shared objects (libremoteflash_ffi.so) land beside the executables too.
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_PDB_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/symbols)
 
 # Windows and Linux (X11) both ship the host and the desktop client.
