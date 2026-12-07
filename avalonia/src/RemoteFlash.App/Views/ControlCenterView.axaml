@@ -33,18 +33,18 @@
               <Path Grid.Column="0" Classes="icon" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"
                     StrokeJoin="Round" Data="M3 4h12v9H3z M9 13v3 M6 16h6 M17 8h4v10h-4z" />
               <TextBlock Grid.Column="1" Text="设备" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="2" Text="{Binding DeviceCountText}" FontSize="11" VerticalAlignment="Center"
-                         Foreground="{DynamicResource MutedTextBrush}" IsVisible="{Binding HasAnyDevices}" />
+              <TextBlock Grid.Column="2" Text="{Binding DeviceList.DeviceCountText}" FontSize="11" VerticalAlignment="Center"
+                         Foreground="{DynamicResource MutedTextBrush}" IsVisible="{Binding DeviceList.HasAnyDevices}" />
             </Grid>
           </Button>
           <Button Classes="nav" Classes.active="{Binding IsShareTab}" Click="NavShare_Click"
-                  IsVisible="{Binding CanShareHost}">
+                  IsVisible="{Binding Sharing.CanShareHost}">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
               <Path Grid.Column="0" Classes="icon" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"
                     StrokeJoin="Round" Data="M3 5h18v11H3z M12 16v4 M8 20h8 M12 12V8 M9.5 10.5 12 8l2.5 2.5" />
               <TextBlock Grid.Column="1" Text="共享本机" VerticalAlignment="Center" />
               <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center"
-                          IsVisible="{Binding ShareRunning}">
+                          IsVisible="{Binding Sharing.ShareRunning}">
                 <Border Width="6" Height="6" CornerRadius="3" Background="{DynamicResource SuccessBrush}" />
                 <TextBlock Text="共享中" FontSize="11" Foreground="{DynamicResource SuccessBrush}" />
               </StackPanel>
@@ -59,7 +59,7 @@
           </Button>
         </StackPanel>
 
-        <StackPanel Grid.Row="2" Margin="0,10,0,0" IsVisible="{Binding RelayEnabled}">
+        <StackPanel Grid.Row="2" Margin="0,10,0,0" IsVisible="{Binding Preferences.RelayEnabled}">
           <Button Classes="nav" Click="NavSettings_Click">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
               <Border Grid.Column="0" Width="26" Height="26" CornerRadius="13" VerticalAlignment="Center"
@@ -68,15 +68,15 @@
                            VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" />
               </Border>
               <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                <TextBlock Text="{Binding AccountEmail}" FontSize="12" FontWeight="SemiBold"
-                           TextTrimming="CharacterEllipsis" IsVisible="{Binding AccountSignedIn}" />
+                <TextBlock Text="{Binding Preferences.AccountEmail}" FontSize="12" FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis" IsVisible="{Binding Preferences.AccountSignedIn}" />
                 <TextBlock Text="未登录账号" FontSize="12" FontWeight="SemiBold"
-                           IsVisible="{Binding !AccountSignedIn}" />
-                <TextBlock Text="{Binding Status}" FontSize="11" TextTrimming="CharacterEllipsis"
+                           IsVisible="{Binding !Preferences.AccountSignedIn}" />
+                <TextBlock Text="{Binding RemoteSession.Status}" FontSize="11" TextTrimming="CharacterEllipsis"
                            Foreground="{DynamicResource MutedTextBrush}"
-                           IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                           IsVisible="{Binding RemoteSession.Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <TextBlock Text="未连接" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"
-                           IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+                           IsVisible="{Binding RemoteSession.Status, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
               </StackPanel>
             </Grid>
           </Button>
@@ -87,9 +87,15 @@
     <!-- One page at a time. -->
     <Border Grid.Row="0" Grid.Column="1" Background="{DynamicResource AppBackgroundBrush}">
       <Grid>
-        <views:DevicesView IsVisible="{Binding IsDevicesTab}" />
-        <views:ShareView IsVisible="{Binding IsShareTab}" />
-        <views:SettingsView IsVisible="{Binding IsSettingsTab}" />
+        <Panel IsVisible="{Binding IsDevicesTab}">
+          <views:DevicesView DataContext="{Binding DeviceList}" />
+        </Panel>
+        <Panel IsVisible="{Binding IsShareTab}">
+          <views:ShareView DataContext="{Binding Sharing}" />
+        </Panel>
+        <Panel IsVisible="{Binding IsSettingsTab}">
+          <views:SettingsView DataContext="{Binding Preferences}" />
+        </Panel>
       </Grid>
     </Border>
 

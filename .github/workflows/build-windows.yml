@@ -99,8 +99,7 @@ jobs:
       # Publish to a directory owned by the client build. The project declares
       # the native runtime as publish items, so this is a complete portable
       # layout; build_installer.ps1 later assembles the clean stage directory.
-      # A RID publish defaults to NativeAOT, which needs link.exe from the MSVC
-      # step above; the result is remoteflash.exe plus native DLLs only.
+      # A RID publish includes the .NET runtime and managed assemblies.
       - name: Publish Avalonia client
         shell: pwsh
         run: |
@@ -112,7 +111,8 @@ jobs:
         shell: pwsh
         run: |
           $required = @(
-            'remoteflash.exe', 'remoteflash_ffi.dll', 'remoteflash_host.exe',
+            'remoteflash.exe', 'remoteflash.dll', 'hostfxr.dll', 'coreclr.dll',
+            'remoteflash_ffi.dll', 'remoteflash_host.exe',
             'uv.dll', 'libsodium.dll', 'spdlog.dll', 'fmt.dll', 'libvpl.dll'
           )
           $missing = @($required | Where-Object {

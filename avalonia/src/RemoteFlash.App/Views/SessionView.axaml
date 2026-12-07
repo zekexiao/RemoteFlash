@@ -3,7 +3,7 @@
              xmlns:vm="using:RemoteFlash.App.ViewModels"
              xmlns:controls="using:RemoteFlash.App.Controls"
              x:Class="RemoteFlash.App.Views.SessionView"
-             x:DataType="vm:MainViewModel">
+             x:DataType="vm:SessionViewModel">
   <!-- Nothing here is drawn on top of the picture. On Windows the video is a
        child HWND that always wins against Avalonia content in the same rect,
        so every panel is its own row around the video instead of an overlay.
@@ -31,8 +31,8 @@
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
             <ComboBox Classes="chrome" ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}"
-                      MinWidth="96" VerticalAlignment="Center" IsVisible="{Binding !IsAndroid}" />
-            <Button Classes="chrome" Content="全屏" Click="FullScreen_Click" IsVisible="{Binding !IsAndroid}" />
+                      MinWidth="96" VerticalAlignment="Center" IsVisible="{Binding !Main.IsAndroid}" />
+            <Button Classes="chrome" Content="全屏" Click="FullScreen_Click" IsVisible="{Binding !Main.IsAndroid}" />
             <Button Classes="chrome" Content="接管控制" Click="TakeControl_Click" IsVisible="{Binding WatchMode}" />
             <Button Classes="chrome" Content="更多" Click="More_Click" />
             <Button Classes="chromeDanger" Content="断开" Click="Disconnect_Click" />
@@ -56,16 +56,16 @@
               BorderBrush="{DynamicResource SessionHairlineBrush}" BorderThickness="0,0,0,1" Padding="14,8">
         <WrapPanel Orientation="Horizontal">
           <Button Classes="chrome" Content="读取远端剪贴板" Click="CopyClipboard_Click" Margin="0,0,6,0"
-                  IsVisible="{Binding IsAndroid}" />
+                  IsVisible="{Binding Main.IsAndroid}" />
           <Button Classes="chrome" Content="发送本机剪贴板" Click="SendClipboard_Click" Margin="0,0,6,0"
-                  IsVisible="{Binding IsAndroid}" />
+                  IsVisible="{Binding Main.IsAndroid}" />
           <Button Classes="chrome" Content="发送文件" Click="SendFile_Click" Margin="0,0,6,0" />
           <Button Classes="chrome" Content="请求关键帧" Click="RequestKeyFrame_Click" Margin="0,0,6,0" />
           <Button Classes="chrome" Content="释放所有按键" Click="ReleaseKeys_Click" Margin="0,0,6,0" />
           <Button Classes="chrome" Content="显示统计信息" Click="Stats_Click" Margin="0,0,6,0" />
           <Button Classes="chrome" Content="隐藏工具栏" Click="HideChrome_Click" Margin="0,0,6,0" />
           <ComboBox Classes="chrome" ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}"
-                    MinWidth="96" Margin="0,0,6,0" IsVisible="{Binding IsAndroid}" />
+                    MinWidth="96" Margin="0,0,6,0" IsVisible="{Binding Main.IsAndroid}" />
         </WrapPanel>
       </Border>
 

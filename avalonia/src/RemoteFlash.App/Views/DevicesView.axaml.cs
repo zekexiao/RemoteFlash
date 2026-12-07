@@ -14,7 +14,7 @@ public partial class DevicesView : UserControl
         InitializeComponent();
     }
 
-    private MainViewModel? Vm => DataContext as MainViewModel;
+    private DevicesViewModel? Vm => DataContext as DevicesViewModel;
 
     private void ToggleAddPanel_Click(object? sender, RoutedEventArgs e)
     {
@@ -28,7 +28,7 @@ public partial class DevicesView : UserControl
     private void Connect_Click(object? sender, RoutedEventArgs e)
     {
         if (Entry(sender) is { } entry)
-            Vm?.OpenConnectSheetCommand.Execute(entry);
+            Vm?.Main.OpenConnectSheetCommand.Execute(entry);
     }
 
     private void Detail_Click(object? sender, RoutedEventArgs e)
@@ -52,19 +52,19 @@ public partial class DevicesView : UserControl
     private void CloseDetail_Click(object? sender, RoutedEventArgs e) => Vm?.CloseDeviceDetail();
 
     private void DetailConnect_Click(object? sender, RoutedEventArgs e) =>
-        Vm?.StartDeviceMode(DeviceConnectMode.Control);
+        Vm?.Main.StartDeviceMode(DeviceConnectMode.Control);
 
     private void DetailWatch_Click(object? sender, RoutedEventArgs e) =>
-        Vm?.StartDeviceMode(DeviceConnectMode.Watch);
+        Vm?.Main.StartDeviceMode(DeviceConnectMode.Watch);
 
     private void DetailFiles_Click(object? sender, RoutedEventArgs e) =>
-        Vm?.StartDeviceMode(DeviceConnectMode.Files);
+        Vm?.Main.StartDeviceMode(DeviceConnectMode.Files);
 
     private void DetailShare_Click(object? sender, RoutedEventArgs e)
     {
         if (Vm is not { SelectedDevice: { } entry } vm)
             return;
-        vm.OpenShareSheetCommand.Execute(entry);
+        vm.Main.OpenShareSheetCommand.Execute(entry);
     }
 
     private void DetailForgetPassword_Click(object? sender, RoutedEventArgs e)
@@ -82,7 +82,7 @@ public partial class DevicesView : UserControl
     private void Share_Click(object? sender, RoutedEventArgs e)
     {
         if (Entry(sender) is { } entry)
-            Vm?.OpenShareSheetCommand.Execute(entry);
+            Vm?.Main.OpenShareSheetCommand.Execute(entry);
     }
 
     private void Delete_Click(object? sender, RoutedEventArgs e)

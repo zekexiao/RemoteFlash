@@ -117,7 +117,7 @@ cmake --build --preset win-release
 ctest --preset win-release
 ```
 
-CMake 会调用 `dotnet publish` 把 master 发布到 `bin/master`，与 Avalonia 客户端分开；客户端默认 NativeAOT，不再携带 hostfxr/coreclr，master 的 apphost 也不会误用客户端目录里的运行时。只构建 forwarder 时可设置 `-DREMOTEFLASH_BUILD_MASTER=OFF`。
+CMake 会调用 `dotnet publish` 把 master 发布到 `bin/master`，与 Avalonia 客户端分开。只构建 forwarder 时可设置 `-DREMOTEFLASH_BUILD_MASTER=OFF`。
 
 Avalonia 客户端单独构建：
 
@@ -126,7 +126,7 @@ dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
   -c Release -r win-x64 -o build/win-release/app
 ```
 
-带 `-r` 时项目默认 `PublishAot=true`（见 `RemoteFlash.Desktop.csproj`）：托管程序集全部编译进 `remoteflash.exe`，发布目录只剩可执行文件、原生 DLL 和 FFmpeg 依赖，不再有几百个托管 DLL。NativeAOT 需要 MSVC x64 的 `link.exe`（`build.ps1` 会自动导入，CI 用 `ilammy/msvc-dev-cmd`），编译比 JIT 发布慢；排查 AOT 专属问题时加 `-p:PublishAot=false` 回到自包含 JIT 发布。
+带 `-r` 时桌面客户端默认自包含发布，运行时使用 JIT。发布目录包含 .NET 运行时、托管程序集和原生依赖，不需要另外安装 .NET 运行时。Windows 原生组件仍需使用 MSVC 工具链构建。
 
 原生 DLL、主机和 FFmpeg 依赖都声明为 publish 项，因此 `app` 目录本身就是完整的便携布局，可以发布到任意目录，不依赖 CMake 的 `bin`。`bin` 保留 CMake 的可执行文件、测试和 `master/`；`app` 只包含客户端运行所需的文件。
 

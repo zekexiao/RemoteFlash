@@ -12,7 +12,7 @@ public partial class SettingsView : UserControl
         InitializeComponent();
     }
 
-    private MainViewModel? Vm => DataContext as MainViewModel;
+    private SettingsViewModel? Vm => DataContext as SettingsViewModel;
 
     private void AppearanceSystem_Click(object? sender, RoutedEventArgs e) => SetAppearance(0);
 

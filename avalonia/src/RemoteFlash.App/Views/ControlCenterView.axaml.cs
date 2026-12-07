@@ -27,7 +27,7 @@ public partial class ControlCenterView : UserControl
             // The detail sheet belongs to the device page; leaving it would
             // otherwise leave the panel open when the user comes back.
             if (index != 0)
-                viewModel.CloseDeviceDetail();
+                viewModel.DeviceList.CloseDeviceDetail();
         }
     }
 }

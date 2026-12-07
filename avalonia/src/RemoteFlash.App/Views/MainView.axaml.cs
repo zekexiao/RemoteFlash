@@ -25,10 +25,16 @@ public partial class MainView : UserControl
     {
         base.OnDataContextChanged(e);
         if (_vm is { } previous)
+        {
             previous.PropertyChanged -= OnViewModelPropertyChanged;
+            previous.RemoteSession.PropertyChanged -= OnSessionPropertyChanged;
+        }
         _vm = DataContext as MainViewModel;
         if (_vm is { } current)
+        {
             current.PropertyChanged += OnViewModelPropertyChanged;
+            current.RemoteSession.PropertyChanged += OnSessionPropertyChanged;
+        }
         ApplyWindowChrome();
     }
 
@@ -53,19 +59,20 @@ public partial class MainView : UserControl
     {
         if (_window is null)
             return;
-        var translucent = _vm?.InSession != true;
+        var translucent = _vm?.RemoteSession.InSession != true;
         _window.TransparencyLevelHint = translucent
             ? [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None]
             : [WindowTransparencyLevel.None];
     }
 
+    private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SessionViewModel.InSession))
+            ApplyWindowChrome();
+    }
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.InSession))
-        {
-            ApplyWindowChrome();
-            return;
-        }
         if (e.PropertyName != nameof(MainViewModel.SheetVisible) || _vm is not { SheetVisible: true })
             return;
         // Focus the field the sheet asks for, once it has been laid out.
