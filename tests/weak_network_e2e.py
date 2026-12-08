@@ -23,25 +23,19 @@ import argparse
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_BIN = os.path.join(ROOT, "build", "win-release", "bin")
-EXE = ".exe" if os.name == "nt" else ""
+from relay_test_support import (
+    DEFAULT_BIN, EXE, ROOT, STEADY_RE, capture_paths, loopback, read_lines,
+    run_probe, start_capture_host, start_process, wait_for_line,
+)
 
 ACTIVATION_RE = re.compile(
     r"activation=(?P<activated>\d+) ms=(?P<ms>[\d.]+) path=(?P<path>[\w-]+) quality=(?P<quality>\d+) "
     r"rttMs=(?P<rtt>[-\d.]+) loss=(?P<loss>\d+) jitterMs=(?P<jitter>[\d.]+)"
-)
-STEADY_RE = re.compile(
-    r"steady path=(?P<path>[\w-]+) frames=(?P<frames>\d+) lossEvents=(?P<loss_events>\d+) "
-    r"lostPackets=(?P<lost_packets>\d+) nacks=(?P<nacks>\d+) backlogDrops=(?P<backlog_drops>\d+) "
-    r"rttMs=(?P<rtt>[-\d.]+) quality=(?P<quality>\d+)"
 )
 
 
@@ -98,21 +92,9 @@ def parse_stats(lines: list[str]) -> dict:
     return {}
 
 
-def wait_for_line(path: str, needle: str, deadline: float) -> bool:
-    while time.monotonic() < deadline:
-        try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
-                if any(needle in line for line in f):
-                    return True
-        except OSError:
-            pass
-        time.sleep(0.1)
-    return False
-
-
 def run_scenario(
     scenario: Scenario,
-    bin_dir: str,
+    probe_exe: str,
     host_port: int,
     proxy_port: int,
     password: str,
@@ -124,8 +106,8 @@ def run_scenario(
     args = [
         sys.executable,
         os.path.join(ROOT, "tools", "weak_net_proxy.py"),
-        "--listen", f"127.0.0.1:{proxy_port}",
-        "--target", f"127.0.0.1:{host_port}",
+        "--listen", loopback(proxy_port),
+        "--target", loopback(host_port),
         "--loss-c2h", str(scenario.loss_c2h),
         "--loss-h2c", str(scenario.loss_h2c),
         "--delay-ms", str(scenario.delay_ms),
@@ -134,35 +116,14 @@ def run_scenario(
     ]
     args += ["--seed", "42"]
     print(f"\n=== {scenario.label()} ===", flush=True)
-    with open(proxy_log, "w", encoding="utf-8") as proxy_out:
-        proxy = subprocess.Popen(args, stdout=proxy_out, stderr=subprocess.STDOUT)
-        try:
-            if not wait_for_line(proxy_log, "listening", time.monotonic() + 5):
-                raise SystemExit("proxy did not start:\n" + open(proxy_log, encoding="utf-8", errors="replace").read())
-            env = os.environ.copy()
-            env["APPDATA"] = probe_data
-            env["PROBE_WATCH_MS"] = str(watch_ms)
-            env["PROBE_NO_CHANGE"] = "1"
-            probe = subprocess.run(
-                [os.path.join(bin_dir, "remoteflash_session_probe" + EXE),
-                 "127.0.0.1", str(proxy_port), password],
-                capture_output=True, text=True, timeout=watch_ms / 1000.0 + 30, env=env,
-            )
-            result.output = (probe.stdout or "") + (probe.stderr or "")
-            print(result.output.strip(), flush=True)
-            result.pass_ = "PROBE PASS" in result.output
-        finally:
-            proxy.terminate()
-            try:
-                proxy.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proxy.kill()
-    try:
-        with open(proxy_log, "r", encoding="utf-8", errors="replace") as f:
-            lines = f.read().splitlines()
-        result.stats = parse_stats(lines)
-    except OSError:
-        pass
+    with ExitStack() as stack:
+        start_process(stack, args, log=proxy_log)
+        if not wait_for_line(proxy_log, "listening", time.monotonic() + 5):
+            raise SystemExit("proxy did not start:\n" + "\n".join(read_lines(proxy_log)))
+        result.output = run_probe(probe_exe, proxy_port, password, watch_ms, probe_data, 30)
+        print(result.output.strip(), flush=True)
+        result.pass_ = "PROBE PASS" in result.output
+    result.stats = parse_stats(read_lines(proxy_log))
 
     act = ACTIVATION_RE.search(result.output)
     steady = STEADY_RE.search(result.output)
@@ -205,41 +166,15 @@ def main(argv: list[str] | None = None) -> int:
         if not os.path.exists(exe):
             raise SystemExit(f"missing {exe}; build the win-release preset first")
 
-    work = os.path.join(tempfile.gettempdir(), "rf-weaknet")
-    if not args.keep_state:
-        shutil.rmtree(work, ignore_errors=True)
-    host_data = os.path.join(work, "host")
-    probe_data = os.path.join(work, "probe")
-    os.makedirs(host_data, exist_ok=True)
-    os.makedirs(probe_data, exist_ok=True)
+    work, host_data, probe_data = capture_paths("rf-weaknet", args.keep_state)
     proxy_log = os.path.join(work, "proxy.log")
 
-    host = None
-    if not args.no_host:
-        host_log = os.path.join(work, "host.log")
-        env = os.environ.copy()
-        env["APPDATA"] = host_data
-        host_args = [host_exe, "--port", str(args.host_port), "--password", args.password,
-                     "--fps", str(args.fps), "--bitrate", str(args.bitrate), "--codec", args.codec]
-        with open(host_log, "w", encoding="utf-8") as out:
-            host = subprocess.Popen(host_args, stdout=out, stderr=subprocess.STDOUT, env=env)
-        if not wait_for_line(host_log, "listening on UDP", time.monotonic() + 20):
-            host.terminate()
-            raise SystemExit("host did not start:\n" + open(host_log, encoding="utf-8", errors="replace").read())
-        print(f"host listening on 127.0.0.1:{args.host_port} ({args.fps} fps, {args.bitrate} Mbps, {args.codec})")
-
-    results: list[Result] = []
-    try:
-        for scenario in scenarios:
-            results.append(run_scenario(scenario, args.bin, args.host_port, args.proxy_port,
-                                        args.password, args.watch_ms, probe_data, proxy_log))
-    finally:
-        if host is not None:
-            host.terminate()
-            try:
-                host.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                host.kill()
+    with ExitStack() as stack:
+        if not args.no_host:
+            start_capture_host(stack, args, host_exe, host_data, os.path.join(work, "host.log"))
+            print(f"host listening on 127.0.0.1:{args.host_port} ({args.fps} fps, {args.bitrate} Mbps, {args.codec})")
+        results = [run_scenario(scenario, probe_exe, args.host_port, args.proxy_port,
+                                args.password, args.watch_ms, probe_data, proxy_log) for scenario in scenarios]
 
     print("\nscenario           act  frames  lostPkts  lossEv  nacks  quality  rttMs  proxyDrop  probe")
     print("-----------------  ---  ------  --------  ------  -----  -------  -----  ---------  -----")

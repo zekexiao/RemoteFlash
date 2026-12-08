@@ -301,13 +301,8 @@ function Invoke-Configure {
 function Invoke-StopProcesses {
     param([switch]$IncludeService)
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script:StopScript)
-    if ($IncludeService) {
-        $arguments += '-IncludeService'
-    }
-    $result = Invoke-Native -FilePath 'powershell.exe' -Arguments $arguments
-    if ($result.ExitCode -ne 0) {
-        throw (New-BuildException ('Stopping remoteflash processes failed with exit code {0}.' -f $result.ExitCode) $result.ExitCode)
-    }
+    if ($IncludeService) { $arguments += '-IncludeService' }
+    Assert-Success -Result (Invoke-Native -FilePath 'powershell.exe' -Arguments $arguments) -What 'Stopping remoteflash processes'
 }
 
 function Invoke-Build {
