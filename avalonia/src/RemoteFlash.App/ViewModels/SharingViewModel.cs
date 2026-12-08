@@ -49,7 +49,7 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     private readonly List<string> _logLines = [];
     private readonly object _logLock = new();
     public HostManager Hosting { get; } = new();
-    public bool CanShareHost => OperatingSystem.IsWindows();
+    public bool CanShareHost => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
 
     // Host/share state.
     [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]

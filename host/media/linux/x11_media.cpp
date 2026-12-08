@@ -1,0 +1,637 @@
+// Linux/X11 media backend: XShm capture driven by XDamage, swscale colour
+// conversion on the CPU and FFmpeg encoding (NVENC, VAAPI, then x264/x265).
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/extensions/XShm.h>
+#include <X11/extensions/Xdamage.h>
+#include <X11/extensions/Xrandr.h>
+// X.h defines CursorShape as a plain macro, which collides with the protocol enum.
+#undef CursorShape
+#include <poll.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
+
+#include <algorithm>
+#include <array>
+#include <climits>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <vector>
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/frame.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/opt.h>
+#include <libswscale/swscale.h>
+}
+
+#include "media_backend.h"
+#include "remoteflash/clock.h"
+#include "remoteflash/log.h"
+#include "remoteflash/x11_error_trap.h"
+
+namespace remoteflash::media {
+
+namespace {
+
+void logAvError(const char* what, int err) {
+    char buf[AV_ERROR_MAX_STRING_SIZE] = {};
+    av_strerror(err, buf, sizeof(buf));
+    remoteflash::log::error("encoder: %s: %s\n", what, buf);
+}
+
+// ---------------------------------------------------------------- capture
+
+// One captured desktop image (BGRX) living in the XShm segment.
+class ShmFrame final : public Frame {
+public:
+    ShmFrame(void* data, int stride) : data_(data), stride_(stride) {}
+    void* nativeHandle() noexcept override { return data_; }
+    bool cpuPlanes(PlaneView* planes, int count) noexcept override {
+        if (count < 1)
+            return false;
+        planes[0].data = data_;
+        planes[0].linesize = stride_;
+        return true;
+    }
+
+private:
+    void* data_;
+    int stride_;
+};
+
+class X11FrameSource final : public FrameSource {
+public:
+    ~X11FrameSource() override { close(); }
+
+    bool initialize(const CaptureOptions& options) override {
+        monitorIndex_ = options.monitorIndex;
+        dpy_ = XOpenDisplay(nullptr);
+        if (!dpy_) {
+            remoteflash::log::error("capture: cannot open X display %s (X11 session required)\n",
+                                    std::getenv("DISPLAY") ? std::getenv("DISPLAY") : "(unset)");
+            return false;
+        }
+        if (!XShmQueryExtension(dpy_)) {
+            remoteflash::log::error("capture: the X server has no MIT-SHM extension\n");
+            return false;
+        }
+        int damageError = 0;
+        haveDamage_ = XDamageQueryExtension(dpy_, &damageEvent_, &damageError);
+        if (!queryMonitor())
+            return false;
+        return restart();
+    }
+
+    bool restart() override {
+        if (!dpy_)
+            return false;
+        destroyImage();
+        if (!queryMonitor())
+            return false;
+        const int screen = DefaultScreen(dpy_);
+        image_ = XShmCreateImage(dpy_, DefaultVisual(dpy_, screen), DefaultDepth(dpy_, screen), ZPixmap, nullptr, &shm_,
+                                 static_cast<unsigned>(format_.width), static_cast<unsigned>(format_.height));
+        if (!image_ || image_->bits_per_pixel != 32) {
+            remoteflash::log::error("capture: unsupported X visual (need a 24/32-bit TrueColor screen)\n");
+            destroyImage();
+            return false;
+        }
+        shm_.shmid =
+            shmget(IPC_PRIVATE, static_cast<size_t>(image_->bytes_per_line) * image_->height, IPC_CREAT | 0600);
+        if (shm_.shmid < 0) {
+            destroyImage();
+            return false;
+        }
+        shm_.shmaddr = image_->data = static_cast<char*>(shmat(shm_.shmid, nullptr, 0));
+        shm_.readOnly = False;
+        {
+            remoteflash::x11::ErrorTrap trap(dpy_);
+            if (!XShmAttach(dpy_, &shm_) || trap.failed()) {
+                remoteflash::log::error("capture: the X server refused the shared-memory segment\n");
+                shmctl(shm_.shmid, IPC_RMID, nullptr);
+                destroyImage();
+                return false;
+            }
+        }
+        // Mark for removal now; the segment lives until both sides detach.
+        shmctl(shm_.shmid, IPC_RMID, nullptr);
+        attached_ = true;
+        if (haveDamage_ && !damage_)
+            damage_ = XDamageCreate(dpy_, DefaultRootWindow(dpy_), XDamageReportNonEmpty);
+        dirty_ = true;
+        return true;
+    }
+
+    const CaptureFormat& format() const noexcept override { return format_; }
+
+    CaptureStatus acquire(int timeoutMs, FramePtr& frame) override {
+        if (!attached_)
+            return CaptureStatus::DeviceLost;
+        if (!waitForDamage(timeoutMs))
+            return CaptureStatus::Timeout;
+        {
+            // A shrunk screen makes the read fall outside the root window
+            // (BadMatch); recover by re-querying the monitor in restart().
+            remoteflash::x11::ErrorTrap trap(dpy_);
+            if (!XShmGetImage(dpy_, DefaultRootWindow(dpy_), image_, format_.bounds.left, format_.bounds.top,
+                              AllPlanes) ||
+                trap.failed())
+                return CaptureStatus::DeviceLost;
+        }
+        frame = std::make_unique<ShmFrame>(image_->data, image_->bytes_per_line);
+        return CaptureStatus::Captured;
+    }
+
+    void release() noexcept override {}
+
+private:
+    bool waitForDamage(int timeoutMs) {
+        if (!haveDamage_) {
+            // No damage reports: sample at the refresh rate.
+            const int interval = 1000 / std::max(1, format_.refreshHz);
+            pollEvents(std::min(timeoutMs, interval));
+            return true;
+        }
+        const uint64_t deadline = nowUs() + static_cast<uint64_t>(std::max(0, timeoutMs)) * 1000;
+        for (;;) {
+            pollEvents(0);
+            if (dirty_) {
+                dirty_ = false;
+                return true;
+            }
+            const uint64_t now = nowUs();
+            if (now >= deadline)
+                return false;
+            pollfd pfd{ConnectionNumber(dpy_), POLLIN, 0};
+            poll(&pfd, 1, static_cast<int>((deadline - now + 999) / 1000));
+        }
+    }
+
+    void pollEvents(int timeoutMs) {
+        if (timeoutMs > 0 && XPending(dpy_) == 0) {
+            pollfd pfd{ConnectionNumber(dpy_), POLLIN, 0};
+            poll(&pfd, 1, timeoutMs);
+        }
+        const DisplayBounds& b = format_.bounds;
+        while (XPending(dpy_) > 0) {
+            XEvent ev;
+            XNextEvent(dpy_, &ev);
+            if (haveDamage_ && ev.type == damageEvent_ + XDamageNotify) {
+                const auto& d = reinterpret_cast<const XDamageNotifyEvent&>(ev);
+                const int x0 = d.area.x, y0 = d.area.y, x1 = d.area.x + d.area.width, y1 = d.area.y + d.area.height;
+                if (x1 > b.left && x0 < b.right && y1 > b.top && y0 < b.bottom)
+                    dirty_ = true;
+            }
+        }
+        if (damage_)
+            XDamageSubtract(dpy_, damage_, None, None);
+    }
+
+    bool queryMonitor() {
+        const Window root = DefaultRootWindow(dpy_);
+        int count = 0;
+        XRRMonitorInfo* monitors = XRRGetMonitors(dpy_, root, True, &count);
+        DisplayBounds bounds{0, 0, DisplayWidth(dpy_, DefaultScreen(dpy_)), DisplayHeight(dpy_, DefaultScreen(dpy_))};
+        std::string name = "screen";
+        int refresh = 0;
+        if (monitors && count > 0) {
+            const int index = std::clamp(monitorIndex_, 0, count - 1);
+            const XRRMonitorInfo& m = monitors[index];
+            bounds = {m.x, m.y, m.x + m.width, m.y + m.height};
+            if (char* atomName = XGetAtomName(dpy_, m.name)) {
+                name = atomName;
+                XFree(atomName);
+            }
+            if (m.noutput > 0)
+                refresh = outputRefresh(m.outputs[0]);
+        }
+        if (monitors)
+            XRRFreeMonitors(monitors);
+        format_.bounds = bounds;
+        format_.width = bounds.width();
+        format_.height = bounds.height();
+        format_.refreshHz = refresh > 0 ? refresh : 60;
+        format_.vendorId = 0;
+        format_.description = "X11 " + std::string(DisplayString(dpy_)) + " " + name;
+        return format_.width > 0 && format_.height > 0;
+    }
+
+    int outputRefresh(RROutput output) {
+        XRRScreenResources* res = XRRGetScreenResourcesCurrent(dpy_, DefaultRootWindow(dpy_));
+        if (!res)
+            return 0;
+        int hz = 0;
+        if (XRROutputInfo* out = XRRGetOutputInfo(dpy_, res, output)) {
+            if (out->crtc) {
+                if (XRRCrtcInfo* crtc = XRRGetCrtcInfo(dpy_, res, out->crtc)) {
+                    for (int i = 0; i < res->nmode; ++i) {
+                        const XRRModeInfo& mode = res->modes[i];
+                        if (mode.id == crtc->mode && mode.hTotal && mode.vTotal)
+                            hz = static_cast<int>((static_cast<double>(mode.dotClock) / (mode.hTotal * mode.vTotal)) +
+                                                  0.5);
+                    }
+                    XRRFreeCrtcInfo(crtc);
+                }
+            }
+            XRRFreeOutputInfo(out);
+        }
+        XRRFreeScreenResources(res);
+        return hz;
+    }
+
+    void destroyImage() {
+        if (attached_) {
+            XShmDetach(dpy_, &shm_);
+            attached_ = false;
+        }
+        if (image_) {
+            image_->data = nullptr;
+            XDestroyImage(image_);
+            image_ = nullptr;
+        }
+        if (shm_.shmaddr && shm_.shmaddr != reinterpret_cast<char*>(-1))
+            shmdt(shm_.shmaddr);
+        shm_ = {};
+    }
+
+    void close() {
+        if (!dpy_)
+            return;
+        destroyImage();
+        if (damage_)
+            XDamageDestroy(dpy_, damage_);
+        damage_ = 0;
+        XCloseDisplay(dpy_);
+        dpy_ = nullptr;
+    }
+
+    Display* dpy_ = nullptr;
+    XImage* image_ = nullptr;
+    XShmSegmentInfo shm_{};
+    bool attached_ = false;
+    bool haveDamage_ = false;
+    int damageEvent_ = 0;
+    Damage damage_ = 0;
+    bool dirty_ = true;
+    int monitorIndex_ = 0;
+    CaptureFormat format_;
+};
+
+// ---------------------------------------------------------------- encoder frames
+
+class AvFrame final : public Frame {
+public:
+    AvFrame() : frame_(av_frame_alloc()) {}
+    ~AvFrame() override { av_frame_free(&frame_); }
+    AvFrame(const AvFrame&) = delete;
+    AvFrame& operator=(const AvFrame&) = delete;
+
+    AVFrame* get() { return frame_; }
+    void* nativeHandle() noexcept override { return frame_; }
+    bool cpuPlanes(PlaneView* planes, int count) noexcept override {
+        if (!frame_)
+            return false;
+        for (int i = 0; i < count && i < AV_NUM_DATA_POINTERS; ++i) {
+            planes[i].data = frame_->data[i];
+            planes[i].linesize = frame_->linesize[i];
+        }
+        return true;
+    }
+
+private:
+    AVFrame* frame_;
+};
+
+// ---------------------------------------------------------------- converter
+
+class SwsConverter final : public PixelConverter {
+public:
+    ~SwsConverter() override { reset(); }
+
+    bool initialize(const FrameSource& source, int width, int height, int fps, ChromaMode chroma) override {
+        (void)fps;
+        reset();
+        const CaptureFormat& f = source.format();
+        srcW_ = f.width;
+        srcH_ = f.height;
+        dstW_ = width;
+        dstH_ = height;
+        chroma_ = chroma;
+        return srcW_ > 0 && srcH_ > 0;
+    }
+
+    bool convert(Frame& source, Frame& destination) override {
+        auto* dst = dynamic_cast<AvFrame*>(&destination);
+        PlaneView src{};
+        if (!dst || !source.cpuPlanes(&src, 1))
+            return false;
+        AVFrame* out = dst->get();
+        const auto format = static_cast<AVPixelFormat>(out->format);
+        if (!sws_ || format != dstFormat_) {
+            sws_freeContext(sws_);
+            dstFormat_ = format;
+            sws_ = sws_getContext(srcW_, srcH_, AV_PIX_FMT_BGR0, dstW_, dstH_, format, SWS_POINT, nullptr, nullptr,
+                                  nullptr);
+            if (!sws_)
+                return false;
+            // Full-range RGB in, limited-range BT.709 out, as signalled by the encoder.
+            const int* coeffs = sws_getCoefficients(SWS_CS_ITU709);
+            sws_setColorspaceDetails(sws_, coeffs, 1, coeffs, 0, 0, 1 << 16, 1 << 16);
+        }
+        const uint8_t* srcData[4] = {static_cast<const uint8_t*>(src.data), nullptr, nullptr, nullptr};
+        const int srcStride[4] = {src.linesize, 0, 0, 0};
+        if (sws_scale(sws_, srcData, srcStride, 0, srcH_, out->data, out->linesize) <= 0)
+            return false;
+        if (chroma_ == ChromaMode::Gray)
+            neutralChroma(out);
+        return true;
+    }
+
+    void reset() override {
+        sws_freeContext(sws_);
+        sws_ = nullptr;
+        dstFormat_ = AV_PIX_FMT_NONE;
+    }
+
+private:
+    static void neutralChroma(AVFrame* f) {
+        const int chromaH = f->format == AV_PIX_FMT_YUV444P ? f->height : (f->height + 1) / 2;
+        if (f->format == AV_PIX_FMT_NV12) {
+            for (int y = 0; y < chromaH; ++y)
+                std::memset(f->data[1] + static_cast<ptrdiff_t>(y) * f->linesize[1], 128, f->width & ~1);
+            return;
+        }
+        const int chromaW = f->format == AV_PIX_FMT_YUV444P ? f->width : (f->width + 1) / 2;
+        for (int plane = 1; plane <= 2; ++plane)
+            for (int y = 0; y < chromaH; ++y)
+                std::memset(f->data[plane] + static_cast<ptrdiff_t>(y) * f->linesize[plane], 128, chromaW);
+    }
+
+    SwsContext* sws_ = nullptr;
+    AVPixelFormat dstFormat_ = AV_PIX_FMT_NONE;
+    int srcW_ = 0, srcH_ = 0, dstW_ = 0, dstH_ = 0;
+    ChromaMode chroma_ = ChromaMode::Yuv420;
+};
+
+// ---------------------------------------------------------------- encoder
+
+enum class EncoderKind { Nvenc, Vaapi, X264, X265 };
+
+struct Candidate {
+    const char* name;
+    EncoderKind kind;
+};
+
+std::vector<Candidate> candidatesFor(Codec codec) {
+    if (codec == Codec::Hevc)
+        return {{"hevc_nvenc", EncoderKind::Nvenc}, {"hevc_vaapi", EncoderKind::Vaapi}, {"libx265", EncoderKind::X265}};
+    return {{"h264_nvenc", EncoderKind::Nvenc}, {"h264_vaapi", EncoderKind::Vaapi}, {"libx264", EncoderKind::X264}};
+}
+
+class LinuxFfmpegEncoder final : public VideoEncoder {
+public:
+    ~LinuxFfmpegEncoder() override { close(); }
+
+    bool initialize(const FrameSource& source, const EncoderConfig& config) override {
+        (void)source;
+        close();
+        for (const Candidate& c : candidatesFor(config.codec)) {
+            if (open(c, config, true)) {
+                name_ = c.name;
+                pkt_ = av_packet_alloc();
+                return true;
+            }
+            close();
+        }
+        return false;
+    }
+
+    // Opens one encoder; `log` is false while probing capabilities.
+    bool open(const Candidate& c, const EncoderConfig& config, bool log) {
+        const AVCodec* codec = avcodec_find_encoder_by_name(c.name);
+        if (!codec)
+            return false;
+        const bool yuv444 = config.chroma == ChromaMode::Yuv444;
+        if (c.kind == EncoderKind::Vaapi && yuv444)
+            return false;
+        kind_ = c.kind;
+        width_ = config.width;
+        height_ = config.height;
+        swFormat_ = yuv444                                                         ? AV_PIX_FMT_YUV444P
+                    : (c.kind == EncoderKind::X264 || c.kind == EncoderKind::X265) ? AV_PIX_FMT_YUV420P
+                                                                                   : AV_PIX_FMT_NV12;
+        ctx_ = avcodec_alloc_context3(codec);
+        ctx_->width = config.width;
+        ctx_->height = config.height;
+        ctx_->time_base = {1, config.fps};
+        ctx_->framerate = {config.fps, 1};
+        ctx_->pix_fmt = swFormat_;
+        ctx_->bit_rate = config.bitrate;
+        ctx_->rc_max_rate = config.bitrate;
+        ctx_->rc_buffer_size = static_cast<int>(config.bitrate * 2 / std::max(1, config.fps));
+        // No periodic key frames; they are sent on demand.
+        ctx_->gop_size = c.kind == EncoderKind::Nvenc ? INT_MAX : INT16_MAX;
+        ctx_->keyint_min = ctx_->gop_size;
+        ctx_->max_b_frames = 0;
+        ctx_->flags |= AV_CODEC_FLAG_LOW_DELAY;
+        ctx_->color_range = AVCOL_RANGE_MPEG;
+        ctx_->colorspace = AVCOL_SPC_BT709;
+        ctx_->color_primaries = AVCOL_PRI_BT709;
+        ctx_->color_trc = AVCOL_TRC_BT709;
+        void* p = ctx_->priv_data;
+        switch (c.kind) {
+        case EncoderKind::Nvenc:
+            av_opt_set(p, "preset", "p1", 0);
+            av_opt_set(p, "tune", "ull", 0);
+            av_opt_set(p, "rc", "cbr", 0);
+            av_opt_set(p, "zerolatency", "1", 0);
+            av_opt_set(p, "delay", "0", 0);
+            av_opt_set(p, "forced-idr", "1", 0);
+            if (yuv444)
+                av_opt_set(p, "profile", config.codec == Codec::Hevc ? "rext" : "high444p", 0);
+            break;
+        case EncoderKind::Vaapi: {
+            if (av_hwdevice_ctx_create(&hwDevice_, AV_HWDEVICE_TYPE_VAAPI, nullptr, nullptr, 0) < 0)
+                return false;
+            hwFrames_ = av_hwframe_ctx_alloc(hwDevice_);
+            auto* fc = reinterpret_cast<AVHWFramesContext*>(hwFrames_->data);
+            fc->format = AV_PIX_FMT_VAAPI;
+            fc->sw_format = AV_PIX_FMT_NV12;
+            fc->width = config.width;
+            fc->height = config.height;
+            fc->initial_pool_size = 4;
+            if (av_hwframe_ctx_init(hwFrames_) < 0)
+                return false;
+            ctx_->pix_fmt = AV_PIX_FMT_VAAPI;
+            ctx_->hw_frames_ctx = av_buffer_ref(hwFrames_);
+            av_opt_set(p, "rc_mode", "CBR", 0);
+            av_opt_set(p, "async_depth", "1", 0);
+            break;
+        }
+        case EncoderKind::X264:
+            av_opt_set(p, "preset", "ultrafast", 0);
+            av_opt_set(p, "tune", "zerolatency", 0);
+            av_opt_set(p, "forced-idr", "1", 0);
+            if (yuv444)
+                av_opt_set(p, "profile", "high444", 0);
+            break;
+        case EncoderKind::X265:
+            av_opt_set(p, "preset", "ultrafast", 0);
+            av_opt_set(p, "tune", "zerolatency", 0);
+            av_opt_set(p, "forced-idr", "1", 0);
+            av_opt_set(p, "x265-params", "log-level=error:repeat-headers=1", 0);
+            break;
+        }
+        if (int err = avcodec_open2(ctx_, codec, nullptr); err < 0) {
+            if (log)
+                logAvError(c.name, err);
+            return false;
+        }
+        return true;
+    }
+
+    void close() override {
+        avcodec_free_context(&ctx_);
+        av_packet_free(&pkt_);
+        av_frame_free(&hwFrame_);
+        av_buffer_unref(&hwFrames_);
+        av_buffer_unref(&hwDevice_);
+        pts_ = 0;
+        received_ = 0;
+    }
+
+    FramePtr acquireFrame() override {
+        auto frame = std::make_unique<AvFrame>();
+        AVFrame* f = frame->get();
+        if (!f)
+            return {};
+        f->format = swFormat_;
+        f->width = width_;
+        f->height = height_;
+        if (av_frame_get_buffer(f, 0) < 0)
+            return {};
+        return frame;
+    }
+
+    bool submit(Frame& frame, bool forceKey, uint64_t captureTsUs) override {
+        AVFrame* sw = static_cast<AvFrame&>(frame).get();
+        AVFrame* native = sw;
+        if (kind_ == EncoderKind::Vaapi) {
+            av_frame_free(&hwFrame_);
+            hwFrame_ = av_frame_alloc();
+            if (av_hwframe_get_buffer(hwFrames_, hwFrame_, 0) < 0 || av_hwframe_transfer_data(hwFrame_, sw, 0) < 0)
+                return false;
+            native = hwFrame_;
+        }
+        native->pts = pts_++;
+        native->pict_type = forceKey ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+#ifdef AV_FRAME_FLAG_KEY
+        if (forceKey)
+            native->flags |= AV_FRAME_FLAG_KEY;
+        else
+            native->flags &= ~AV_FRAME_FLAG_KEY;
+#else
+        native->key_frame = forceKey ? 1 : 0;
+#endif
+        captureTs_[static_cast<size_t>(native->pts) % captureTs_.size()] = captureTsUs;
+        if (int err = avcodec_send_frame(ctx_, native); err < 0) {
+            logAvError("send_frame", err);
+            return false;
+        }
+        return true;
+    }
+
+    bool poll(const Output& out) override {
+        for (;;) {
+            const int err = avcodec_receive_packet(ctx_, pkt_);
+            if (err == AVERROR(EAGAIN) || err == AVERROR_EOF)
+                return true;
+            if (err < 0) {
+                logAvError("receive_packet", err);
+                return false;
+            }
+            out({pkt_->data, static_cast<size_t>(pkt_->size)}, (pkt_->flags & AV_PKT_FLAG_KEY) != 0,
+                captureTs_[static_cast<size_t>(pkt_->pts) % captureTs_.size()]);
+            av_packet_unref(pkt_);
+            ++received_;
+        }
+    }
+
+    int inFlight() const override { return static_cast<int>(pts_ - received_); }
+    bool supportsRuntimeBitrate() const override { return kind_ == EncoderKind::Nvenc || kind_ == EncoderKind::X264; }
+
+    bool setBitrate(int64_t bitrate) override {
+        if (!ctx_ || !supportsRuntimeBitrate() || bitrate <= 0)
+            return false;
+        ctx_->bit_rate = bitrate;
+        ctx_->rc_max_rate = bitrate;
+        const int fps = std::max(1, ctx_->framerate.num / std::max(1, ctx_->framerate.den));
+        ctx_->rc_buffer_size = static_cast<int>(bitrate * 2 / fps);
+        return true;
+    }
+
+    const std::string& name() const override { return name_; }
+
+private:
+    AVBufferRef* hwDevice_ = nullptr;
+    AVBufferRef* hwFrames_ = nullptr;
+    AVFrame* hwFrame_ = nullptr;
+    AVCodecContext* ctx_ = nullptr;
+    AVPacket* pkt_ = nullptr;
+    EncoderKind kind_ = EncoderKind::X264;
+    AVPixelFormat swFormat_ = AV_PIX_FMT_YUV420P;
+    int64_t pts_ = 0;
+    int64_t received_ = 0;
+    std::array<uint64_t, 64> captureTs_{};
+    std::string name_;
+    int width_ = 0;
+    int height_ = 0;
+};
+
+// Opens a small stream on every candidate: NVENC/VAAPI wrappers are present
+// in distribution FFmpeg builds even when no GPU (or driver) can serve them.
+bool canEncode(Codec codec, ChromaMode chroma) {
+    EncoderConfig cfg;
+    cfg.width = 640;
+    cfg.height = 480;
+    cfg.fps = 30;
+    cfg.bitrate = 2'000'000;
+    cfg.codec = codec;
+    cfg.chroma = chroma;
+    av_log_set_level(AV_LOG_QUIET);
+    bool ok = false;
+    for (const Candidate& c : candidatesFor(codec)) {
+        LinuxFfmpegEncoder probe;
+        if (probe.open(c, cfg, false)) {
+            ok = true;
+            break;
+        }
+    }
+    av_log_set_level(AV_LOG_ERROR);
+    return ok;
+}
+
+}  // namespace
+
+MediaBackend createMediaBackend() {
+    return {std::make_unique<X11FrameSource>(), std::make_unique<SwsConverter>(),
+            std::make_unique<LinuxFfmpegEncoder>()};
+}
+
+EncoderCaps probeEncoderCaps(unsigned vendorId) {
+    (void)vendorId;
+    EncoderCaps caps;
+    if (canEncode(Codec::H264, ChromaMode::Yuv420))
+        caps.codecs |= kCodecCapH264;
+    if (canEncode(Codec::Hevc, ChromaMode::Yuv420))
+        caps.codecs |= kCodecCapHevc;
+    caps.chroma444 = (!(caps.codecs & kCodecCapH264) || canEncode(Codec::H264, ChromaMode::Yuv444)) &&
+                     (!(caps.codecs & kCodecCapHevc) || canEncode(Codec::Hevc, ChromaMode::Yuv444)) && caps.codecs;
+    caps.chromaGray = true;
+    return caps;
+}
+
+}  // namespace remoteflash::media

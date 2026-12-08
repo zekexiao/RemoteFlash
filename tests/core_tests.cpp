@@ -1819,6 +1819,20 @@ static void testHidKeyboardMap() {
     CHECK(rev(0x49, false) == 0x61);  // keypad 9
     CHECK(rev(0x51, true) == 0x4E);   // PageDown, extended
     CHECK(rev(0x5C, true) == 0xE7);   // Right GUI
+
+    // Linux evdev codes (X11 keycode - 8) round-trip through the scan table.
+    for (const auto& m : kHidKeyboardMap) {
+        const uint16_t evdev = hidScanToEvdev(m.scan, m.ext != 0);
+        if (!evdev || m.usage == 0x32)
+            continue;
+        CHECK(evdevToHidUsage(evdev).value_or(0xFFFF) == m.usage);
+    }
+    CHECK(hidScanToEvdev(0x1E, false) == 30);                // KEY_A
+    CHECK(hidScanToEvdev(0x48, true) == 103);                // KEY_UP
+    CHECK(hidScanToEvdev(0x1C, true) == 96);                 // KEY_KPENTER
+    CHECK(evdevToHidUsage(126).value_or(0xFFFF) == 0xE7);    // KEY_RIGHTMETA
+    CHECK(evdevToHidUsage(72).value_or(0xFFFF) == 0x60);     // KEY_KP8
+    CHECK(!evdevToHidUsage(0x1FF));
 }
 
 static void testV3ClipClock() {

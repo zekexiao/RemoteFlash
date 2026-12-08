@@ -37,7 +37,7 @@ uint32_t keyId(const HidScanMap& m) {
     return static_cast<uint32_t>(m.scan) | (m.ext ? 0x100u : 0u);
 }
 
-void moveAbsolute(uint16_t x, uint16_t y, const RECT& mon) {
+void moveAbsolute(uint16_t x, uint16_t y, const media::DisplayBounds& mon) {
     const LONG vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
     const LONG vw = GetSystemMetrics(SM_CXVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     const LONG mw = std::max<LONG>(0, mon.right - mon.left), mh = std::max<LONG>(0, mon.bottom - mon.top);
@@ -168,12 +168,12 @@ void wheel(int dx, int dy) {
 
 }  // namespace
 
-void injectPointerMove(uint16_t x, uint16_t y, const RECT& mon) {
+void injectPointerMove(uint16_t x, uint16_t y, const media::DisplayBounds& mon) {
     moveAbsolute(x, y, mon);
     ++g_inpMoves;
 }
 
-void injectInputOp(const InputOpMsg& op, const RECT& mon) {
+void injectInputOp(const InputOpMsg& op, const media::DisplayBounds& mon) {
     switch (op.kind) {
     case InputOpKind::Key: {
         if (op.page != kHidPageKeyboard)

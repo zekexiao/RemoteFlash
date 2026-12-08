@@ -15,6 +15,20 @@
       }
     },
     {
+      "name": "linux-release",
+      "displayName": "Linux x64 Release (Ninja + GCC/Clang, X11)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-release",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "VCPKG_TARGET_TRIPLET": "x64-linux",
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed",
+        "REMOTEFLASH_BUILD_HOST": "ON",
+        "REMOTEFLASH_BUILD_AVALONIA_FFI": "ON"
+      }
+    },
+    {
       "name": "mac-release",
       "displayName": "macOS Release (Ninja + system libraries)",
       "generator": "Ninja",
@@ -31,6 +45,10 @@
       "configurePreset": "win-release"
     },
     {
+      "name": "linux-release",
+      "configurePreset": "linux-release"
+    },
+    {
       "name": "mac-release",
       "configurePreset": "mac-release"
     }
@@ -39,6 +57,13 @@
     {
       "name": "win-release",
       "configurePreset": "win-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release",
       "output": {
         "outputOnFailure": true
       }

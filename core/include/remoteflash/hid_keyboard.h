@@ -113,4 +113,55 @@ inline std::optional<uint16_t> hidScanToUsage(uint8_t scan, bool extended) {
     return std::nullopt;
 }
 
+// PC scan code set 1 (E0 marker in `extended`) <-> Linux evdev key code
+// (input-event-codes.h). X11 keycodes are evdev + 8 on every current server.
+// Plain set-1 codes equal evdev for the main block; the E0 forms do not.
+struct EvdevScanMap {
+    uint8_t scan;
+    uint16_t evdev;
+};
+
+// clang-format off
+inline constexpr EvdevScanMap kEvdevExtendedMap[] = {
+    {0x1C, 96},   // KP Enter
+    {0x1D, 97},   // Right Ctrl
+    {0x35, 98},   // KP /
+    {0x37, 99},   // PrintScreen (SysRq)
+    {0x38, 100},  // Right Alt
+    {0x47, 102},  // Home
+    {0x48, 103},  // Up
+    {0x49, 104},  // PageUp
+    {0x4B, 105},  // Left
+    {0x4D, 106},  // Right
+    {0x4F, 107},  // End
+    {0x50, 108},  // Down
+    {0x51, 109},  // PageDown
+    {0x52, 110},  // Insert
+    {0x53, 111},  // Delete
+    {0x5B, 125},  // Left GUI
+    {0x5C, 126},  // Right GUI
+    {0x5D, 127},  // Application menu
+};
+// clang-format on
+
+// 0 when the scan code has no evdev equivalent.
+inline uint16_t hidScanToEvdev(uint8_t scan, bool extended) {
+    if (!extended)
+        return scan >= 0x01 && scan <= 0x58 ? scan : 0;
+    for (const auto& m : kEvdevExtendedMap)
+        if (m.scan == scan)
+            return m.evdev;
+    return 0;
+}
+
+// Reverse of hidScanToEvdev, straight to the HID usage.
+inline std::optional<uint16_t> evdevToHidUsage(uint16_t evdev) {
+    if (evdev >= 0x01 && evdev <= 0x58)
+        return hidScanToUsage(static_cast<uint8_t>(evdev), false);
+    for (const auto& m : kEvdevExtendedMap)
+        if (m.evdev == evdev)
+            return hidScanToUsage(m.scan, true);
+    return std::nullopt;
+}
+
 }  // namespace remoteflash

@@ -6,8 +6,6 @@
 #include <filesystem>
 #include <fstream>
 
-#include <windows.h>
-
 #include "remoteflash/crypto.h"
 #include "remoteflash/relay_protocol.h"
 #include "state_dir.h"
@@ -46,8 +44,7 @@ bool loadOrCreateIdentityKey(uint8_t pk[32], uint8_t sk[64]) {
     }
     if (!generateIdentityKeyPair(pk, sk))
         return false;
-    const std::string dir = path.substr(0, path.find_last_of("\\"));
-    std::filesystem::create_directories(dir, ec);
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
     if (ec)
         return false;
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -74,8 +71,8 @@ bool persistDeviceId(const std::string& id) {
     const std::string path = deviceIdPath();
     if (path.empty())
         return false;
-    const std::string dir = path.substr(0, path.find_last_of("\\"));
-    CreateDirectoryA(dir.c_str(), nullptr);
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
     if (FILE* f = std::fopen(path.c_str(), "wb")) {
         std::fwrite(id.data(), 1, id.size(), f);
         std::fclose(f);

@@ -1,8 +1,6 @@
-#include <windows.h>
-#include <timeapi.h>
-
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,7 +21,8 @@
 #include "input_inject.h"
 #include "passwords.h"
 #include "media/media.h"
-#include "media/windows_media.h"
+#include "media/media_backend.h"
+#include "platform.h"
 #include "remoteflash/known_hosts.h"
 #include "state_dir.h"
 
@@ -45,10 +44,7 @@ HostSharedState g_shared;
 
 namespace {
 
-BOOL WINAPI onConsoleCtrl(DWORD) {
-    g_shared.run = false;
-    return TRUE;
-}
+using remoteflash::host_platform::sleepMs;
 
 struct Options {
     uint16_t port = kDefaultPort;
@@ -216,6 +212,7 @@ void waitUntilUs(uint64_t deadlineUs) {
     if (deadlineUs <= now || deadlineUs - now < 1000)
         return;
     const uint64_t waitUs = deadlineUs - now;
+#ifdef _WIN32
     static const HANDLE timer =
         CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (timer) {
@@ -227,6 +224,9 @@ void waitUntilUs(uint64_t deadlineUs) {
         }
     }
     Sleep(static_cast<DWORD>((waitUs + 999) / 1000));
+#else
+    std::this_thread::sleep_for(std::chrono::microseconds(waitUs));
+#endif
 }
 
 struct HostPipeline {
@@ -350,7 +350,7 @@ struct HostPipeline {
             }
         }
         if (!hadClient || !clientEncrypted) {
-            Sleep(20);
+            sleepMs(20);
             return false;
         }
 
@@ -519,7 +519,7 @@ struct HostPipeline {
             // per-user host, which is the pre-service behaviour.
             followInputDesktopNow();
             if (!capture->restart()) {
-                Sleep(200);
+                sleepMs(200);
                 return false;
             }
             // The client requirement was installed by SessionConfig; resolve
@@ -550,7 +550,7 @@ struct HostPipeline {
             }
             if (!ok) {
                 remoteflash::log::error("failed to set up the encode pipeline, retrying\n");
-                Sleep(1000);
+                sleepMs(1000);
                 return false;
             }
             encoderCfg = cfg;
@@ -613,7 +613,7 @@ struct HostPipeline {
         const bool busy = encoder->inFlight() > 0;
         if (nowUs() - lastCaptureUs + 1000 < frameIntervalUs) {
             // Frame rate cap; only hit when the display refreshes faster than the target.
-            Sleep(1);
+            sleepMs(1);
         } else {
             FramePtr desktop;
             // Capture coalesces updates: however long we were busy, the next
@@ -715,10 +715,11 @@ int main(int argc, char** argv) {
         logDir = std::filesystem::path(opt.stateDir) / "logs";
     }
     remoteflash::log::init("host", logDir);
-    if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
-        SetProcessDPIAware();
-    SetConsoleCtrlHandler(onConsoleCtrl, TRUE);
-    timeBeginPeriod(1);
+#ifndef _WIN32
+    // After log::init so the logs directory it creates is covered too.
+    remoteflash::state::restrictToOwner(remoteflash::state::dir());
+#endif
+    remoteflash::host_platform::initProcess(g_shared.run);
 
     if (!cryptoInit()) {
         remoteflash::log::error("libsodium initialization failed\n");
@@ -742,8 +743,7 @@ int main(int argc, char** argv) {
     // temporary password, "permanent <password>" sets or clears the permanent
     // one live, and "tempmode after-use|daily" switches the expiration policy.
     std::jthread stdinThread([&passwords](std::stop_token stop) {
-        const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
-        if (GetFileType(input) != FILE_TYPE_PIPE)
+        if (!remoteflash::host_platform::stdinIsPipe())
             return;
         auto handleLine = [&passwords](std::string line) {
             if (!line.empty() && line.back() == '\r')
@@ -769,18 +769,13 @@ int main(int argc, char** argv) {
         };
         std::string pending;
         while (!stop.stop_requested() && g_shared.run) {
-            DWORD available = 0;
-            if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr))
-                break;
-            if (available == 0) {
-                Sleep(10);
-                continue;
-            }
             char buffer[512];
-            DWORD count = 0;
-            if (!ReadFile(input, buffer, sizeof(buffer), &count, nullptr) || count == 0)
+            const int count = remoteflash::host_platform::readStdin(buffer, sizeof(buffer), 10);
+            if (count < 0)
                 break;
-            pending.append(buffer, count);
+            if (count == 0)
+                continue;
+            pending.append(buffer, static_cast<size_t>(count));
             for (;;) {
                 const size_t end = pending.find('\n');
                 if (end == std::string::npos)
@@ -850,12 +845,12 @@ int main(int argc, char** argv) {
         }
     }
 
-    auto media = windows::createMediaBackend();
+    auto media = createMediaBackend();
     if (!media.capture->initialize({opt.monitor}))
         return 1;
     const CaptureFormat format = media.capture->format();
     const int hostMaxFps = opt.fps > 0 ? opt.fps : (format.refreshHz > 0 ? format.refreshHz : 60);
-    const EncoderCaps encoderCaps = windows::probeEncoderCaps(format.vendorId);
+    const EncoderCaps encoderCaps = probeEncoderCaps(format.vendorId);
     MediaInfoMsg mediaInfo;
     mediaInfo.codecCaps = encoderCaps.codecs;
     mediaInfo.chromaCaps = kChromaCapYuv420 | (encoderCaps.chroma444 ? kChromaCapYuv444 : 0) |
@@ -895,8 +890,7 @@ int main(int argc, char** argv) {
     // A fresh session id per run tells the client that frame ids restarted.
     const uint16_t session = static_cast<uint16_t>(nowUs() | 1);
     std::atomic<uint64_t> videoSeq{0};
-    const DisplayBounds bounds = media.capture->format().bounds;
-    const RECT monitorRect{bounds.left, bounds.top, bounds.right, bounds.bottom};
+    const DisplayBounds monitorRect = media.capture->format().bounds;
     std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session,
                     std::ref(videoSeq), monitorRect, std::ref(passwords), relayEp, deviceId, opt.forceRelay,
                     std::ref(clipState), std::cref(identity), opt.relayKey, std::move(accountCert), mediaInfo);
@@ -909,6 +903,6 @@ int main(int argc, char** argv) {
     g_shared.run = false;
     net.join();
     clipThread.join();
-    timeEndPeriod(1);
+    remoteflash::host_platform::shutdownProcess();
     return 0;
 }

@@ -7,6 +7,9 @@
     <ApplicationIcon>..\RemoteFlash.App\Assets\appicon.ico</ApplicationIcon>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Linux head: an explicit linux-* RID, or a RID-less build on Linux. -->
+    <RemoteflashLinux Condition="$(RuntimeIdentifier.StartsWith('linux')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">true</RemoteflashLinux>
+    <RemoteflashNativeDir Condition="'$(RemoteflashNativeDir)' == '' and '$(RemoteflashLinux)' == 'true'">$(MSBuildThisFileDirectory)..\..\..\build\linux-release\bin</RemoteflashNativeDir>
     <RemoteflashNativeDir Condition="'$(RemoteflashNativeDir)' == '' and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('osx-'))">$(MSBuildThisFileDirectory)../../../build/mac-release/bin</RemoteflashNativeDir>
     <RemoteflashNativeDir Condition="'$(RemoteflashNativeDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\build\win-release\bin</RemoteflashNativeDir>
     <SelfContained Condition="'$(SelfContained)' == '' and '$(RuntimeIdentifier)' != ''">true</SelfContained>
@@ -23,7 +26,7 @@
        used to produce an app containing only remoteflash_ffi.dll whenever the
        output directory was not the CMake bin directory. The Exists conditions
        keep the copy task quiet; VerifyRemoteflashNative reports what is missing. -->
-  <ItemGroup>
+  <ItemGroup Condition="'$(RemoteflashLinux)' != 'true'">
     <None Include="$(RemoteflashNativeDir)\remoteflash_ffi.dll"
           Link="remoteflash_ffi.dll"
           CopyToOutputDirectory="PreserveNewest"
@@ -76,10 +79,34 @@
           Condition="Exists('$(RemoteflashNativeDir)/libremoteflash_ffi.dylib')" />
   </ItemGroup>
 
+  <!-- Linux links FFmpeg and X11 from the system; libsodium, libuv, fmt and
+       spdlog are static, so only the two CMake outputs ship. -->
+  <ItemGroup Condition="'$(RemoteflashLinux)' == 'true'">
+    <None Include="$(RemoteflashNativeDir)/libremoteflash_ffi.so"
+          Link="libremoteflash_ffi.so"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)/libremoteflash_ffi.so')" />
+    <None Include="$(RemoteflashNativeDir)/remoteflash_host"
+          Link="remoteflash_host"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(RemoteflashNativeDir)/remoteflash_host')" />
+  </ItemGroup>
+
+  <Target Name="VerifyRemoteflashNativeLinux" BeforeTargets="PrepareForBuild;Publish" Condition="'$(RemoteflashLinux)' == 'true'">
+    <ItemGroup>
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)/libremoteflash_ffi.so" Condition="!Exists('$(RemoteflashNativeDir)/libremoteflash_ffi.so')" />
+      <_RemoteflashMissing Include="$(RemoteflashNativeDir)/remoteflash_host" Condition="!Exists('$(RemoteflashNativeDir)/remoteflash_host')" />
+    </ItemGroup>
+    <Error Condition="'@(_RemoteflashMissing)' != ''"
+           Text="Native runtime files are missing from '$(RemoteflashNativeDir)': @(_RemoteflashMissing). Build the C++ targets first (cmake --build --preset linux-release) or set RemoteflashNativeDir." />
+  </Target>
+
   <!-- Fail with an actionable message instead of producing a directory that
        looks runnable but throws DllNotFoundException on startup. PrepareForBuild
        runs before CopyFilesToOutputDirectory, so the error wins over MSB3030. -->
-  <Target Name="VerifyRemoteflashNative" BeforeTargets="PrepareForBuild;Publish">
+  <Target Name="VerifyRemoteflashNative" BeforeTargets="PrepareForBuild;Publish" Condition="'$(RemoteflashLinux)' != 'true'">
     <ItemGroup>
       <_RemoteflashAvCodec Include="$(RemoteflashNativeDir)\avcodec-*.dll" />
       <_RemoteflashAvUtil Include="$(RemoteflashNativeDir)\avutil-*.dll" />

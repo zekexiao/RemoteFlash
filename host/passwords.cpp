@@ -30,7 +30,11 @@ std::string Passwords::path() const {
 std::string Passwords::todayString() {
     std::time_t t = std::time(nullptr);
     std::tm tm{};
+#ifdef _WIN32
     localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
     char out[16];
     std::snprintf(out, sizeof(out), "%04d%02d%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
     return out;

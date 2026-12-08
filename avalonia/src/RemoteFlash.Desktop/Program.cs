@@ -6,6 +6,7 @@ using RemoteFlash.App;
 using RemoteFlash.App.Services;
 using RemoteFlash.App.ViewModels;
 using RemoteFlash.App.Views;
+using RemoteFlash.Native;
 using System.Net.NetworkInformation;
 using RfApp = RemoteFlash.App.App;
 
@@ -32,19 +33,35 @@ internal static class Program
         // installs its Keystore implementation in RemoteFlashApplication before
         // the shared view model is built.
         if (OperatingSystem.IsWindows())
+        {
             SecretStore.Current = new DpapiSecretStore();
+        }
         else if (OperatingSystem.IsMacOS())
+        {
             SecretStore.Current = new MacKeychainSecretStore();
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            // Sealed with a per-user key file; without it the store stays
+            // uninstalled and blobs are left alone.
+            var secrets = new LinuxSecretStore();
+            if (secrets.Ready)
+                SecretStore.Current = secrets;
+        }
 
         if (OperatingSystem.IsWindows())
             PlatformFeatures.CursorOverlayFactory = window => new DesktopCursorOverlay(window);
         else if (OperatingSystem.IsMacOS())
             PlatformFeatures.CursorOverlayFactory = window => new MacCursorOverlay(window);
+        else if (OperatingSystem.IsLinux())
+            // The X11 presenter draws the remote pointer into the video frame.
+            PlatformFeatures.CursorOverlayFactory = _ => new LinuxCursorOverlay();
 
         // The native session presents frames into the platform video surface
-        // hosted by Avalonia's NativeControlHost.
-        VideoHostFactory.Create = session => OperatingSystem.IsMacOS()
-            ? new MacVideoHost(session)
+        // hosted by Avalonia's NativeControlHost (child HWND, NSView or X11 window).
+        VideoHostFactory.Create = session =>
+            OperatingSystem.IsMacOS() ? new MacVideoHost(session)
+            : OperatingSystem.IsLinux() ? new LinuxVideoHost(session)
             : new DesktopVideoHost(session);
         SingleInstance.StartServer(() => Dispatcher.UIThread.Post(() =>
         {
@@ -52,6 +69,10 @@ internal static class Program
                 { MainWindow: MainWindow window })
             {
                 window.ShowFromTray();
+                // Avalonia's Activate() is an application-sourced request that
+                // KWin downgrades to "demands attention" for a background app.
+                if (OperatingSystem.IsLinux() && window.TryGetPlatformHandle() is { } handle)
+                    X11VideoWindow.Activate(handle.Handle);
             }
         }));
 

@@ -1,4 +1,5 @@
 #include "host_network_impl.h"
+#include "platform.h"
 
 #include <algorithm>
 #include <future>
@@ -13,10 +14,10 @@
 #include "shared_state.h"
 
 HostNetwork::HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
-                         std::atomic<uint64_t>& videoSeq, RECT monRect, Passwords& passwords,
-                         std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip,
-                         const HostIdentity& identity, std::string relayKey, std::vector<uint8_t> accountCert,
-                         MediaInfoMsg mediaInfo)
+                         std::atomic<uint64_t>& videoSeq, remoteflash::media::DisplayBounds monRect,
+                         Passwords& passwords, std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay,
+                         ClipboardState& clip, const HostIdentity& identity, std::string relayKey,
+                         std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo)
     : sock(sock),
       hostPort(hostPort),
       state(state),
@@ -258,7 +259,7 @@ void HostNetwork::run() {
     remoteflash::log::info("listening on UDP %u\n", hostPort);
     remoteflash::log::event("state", "listening");
     while (g_shared.run)
-        Sleep(50);
+        remoteflash::host_platform::sleepMs(50);
 
     // Session state and TcpConn::close() belong to the UDP loop thread. Closing
     // from here raced the housekeeping pass and the posted onClosed tasks,
@@ -285,9 +286,10 @@ void HostNetwork::run() {
 }
 
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
-                   std::atomic<uint64_t>& videoSeq, RECT monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
-                   std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity,
-                   std::string relayKey, std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo) {
+                   std::atomic<uint64_t>& videoSeq, remoteflash::media::DisplayBounds monRect, Passwords& passwords,
+                   std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip,
+                   const HostIdentity& identity, std::string relayKey, std::vector<uint8_t> accountCert,
+                   MediaInfoMsg mediaInfo) {
     HostNetwork net(sock, hostPort, state, store, session, videoSeq, monRect, passwords, std::move(relayEp),
                     std::move(deviceId), forceRelay, clip, identity, std::move(relayKey), std::move(accountCert),
                     mediaInfo);
