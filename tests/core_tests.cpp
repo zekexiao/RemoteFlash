@@ -2110,7 +2110,7 @@ static void testRewritePacketSeq() {
     CHECK(!rewritePacketSeq(small, 1));
 }
 
-static void testTcpProxy(bool socks5) {
+static void testTcpProxy(bool socks5, const char* proxyHost = "127.0.0.1") {
     struct Proxy {
         uv_tcp_t peer{};
         uv_write_t writes[2]{};
@@ -2187,7 +2187,7 @@ static void testTcpProxy(bool socks5) {
         [&](const uint8_t* rec, size_t size) {
             stage = stage == 1 && size == 3 && std::memcmp(rec, "hey", 3) == 0 ? 2 : -1;
         },
-        [] {}, 1500, {"127.0.0.1", ntohs(address.sin_port), socks5}, "master.invalid"));
+        [] {}, 1500, {proxyHost, ntohs(address.sin_port), socks5}, "master.invalid"));
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     while (stage >= 0 && stage < 2 && std::chrono::steady_clock::now() < deadline) {
         uv_run(&loop, UV_RUN_NOWAIT);
@@ -2241,6 +2241,7 @@ int main() {
     testRecordFraming();
     testTcpProxy(false);
     testTcpProxy(true);
+    testTcpProxy(false, "localhost");
     testTfr3Wire();
     testV3AppMessages();
     testV3PointerAndProbe();

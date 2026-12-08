@@ -31,6 +31,11 @@ struct LoopState {
     std::vector<uint8_t> proxyReply;
     std::string targetHost;
     uint16_t targetPort = 0;
+    std::vector<sockaddr_storage> proxyAddresses;
+    size_t nextProxyAddress = 0;
+    uint64_t connectDeadline = 0;
+    bool retrying = false;
+    bool dialingProxy = false;
     bool resolving = false;
     bool closing = false;
     int closesRemaining = 0;
@@ -45,6 +50,48 @@ sockaddr_in toSockaddr(const Endpoint& e) {
 }
 
 void beginClose(LoopState* st);
+void onHandleClosed(uv_handle_t* handle);
+void onConnect(uv_connect_t* req, int status);
+void onConnectTimeout(uv_timer_t* timer);
+
+void dialProxy(LoopState* st);
+
+void retryProxy(LoopState* st) {
+    if (st->nextProxyAddress == st->proxyAddresses.size() || uv_now(st->timer->loop) >= st->connectDeadline) {
+        beginClose(st);
+        return;
+    }
+    st->retrying = true;
+    uv_timer_stop(st->timer);
+    uv_close(reinterpret_cast<uv_handle_t*>(st->tcp), [](uv_handle_t* handle) {
+        auto* st = static_cast<LoopState*>(handle->data);
+        st->retrying = false;
+        if (st->closing) {
+            onHandleClosed(handle);
+            return;
+        }
+        uv_tcp_init(st->timer->loop, st->tcp);
+        st->tcp->data = st;
+        dialProxy(st);
+    });
+}
+
+void dialProxy(LoopState* st) {
+    auto* loop = st->timer->loop;
+    const auto now = uv_now(loop);
+    const auto remaining = st->proxyAddresses.size() - st->nextProxyAddress;
+    if (remaining == 0 || now >= st->connectDeadline) {
+        beginClose(st);
+        return;
+    }
+    st->dialingProxy = true;
+    const auto& addr = st->proxyAddresses[st->nextProxyAddress++];
+    const auto attemptMs = std::max<uint64_t>(1, (st->connectDeadline - now) / remaining);
+    if (uv_tcp_connect(&st->connect, st->tcp, reinterpret_cast<const sockaddr*>(&addr), onConnect) == 0)
+        uv_timer_start(st->timer, onConnectTimeout, attemptMs, 0);
+    else
+        retryProxy(st);
+}
 
 void onAlloc(uv_handle_t*, size_t, uv_buf_t* buf) {
     static thread_local std::vector<uint8_t> storage(64 * 1024);
@@ -232,10 +279,24 @@ void onRead(uv_stream_t* tcp, ssize_t nread, const uv_buf_t* buf) {
 
 void onConnect(uv_connect_t* req, int status) {
     auto* st = static_cast<LoopState*>(req->data);
-    if (status != 0 || st->closing) {
-        remoteflash::log::warn("tcp: connect failed: %s\n", uv_strerror(status));
-        beginClose(st);
+    if (st->closing || st->retrying)
         return;
+    if (status != 0) {
+        remoteflash::log::warn("tcp: connect failed: %s\n", uv_strerror(status));
+        if (st->dialingProxy)
+            retryProxy(st);
+        else
+            beginClose(st);
+        return;
+    }
+    if (st->dialingProxy) {
+        st->dialingProxy = false;
+        const auto now = uv_now(st->timer->loop);
+        if (now >= st->connectDeadline) {
+            beginClose(st);
+            return;
+        }
+        uv_timer_start(st->timer, onConnectTimeout, st->connectDeadline - now, 0);
     }
     const int rc = uv_read_start(reinterpret_cast<uv_stream_t*>(st->tcp), onAlloc, onRead);
     if (rc != 0) {
@@ -257,7 +318,10 @@ void onConnectTimeout(uv_timer_t* timer) {
     auto* st = static_cast<LoopState*>(timer->data);
     if (!st->self->connected_.load()) {
         remoteflash::log::warn("tcp: connect timed out\n");
-        beginClose(st);
+        if (st->dialingProxy)
+            retryProxy(st);
+        else
+            beginClose(st);
     }
 }
 
@@ -294,7 +358,8 @@ void beginClose(LoopState* st) {
     uv_read_stop(reinterpret_cast<uv_stream_t*>(st->tcp));
     uv_timer_stop(st->timer);
     st->closesRemaining = 3;
-    uv_close(reinterpret_cast<uv_handle_t*>(st->tcp), onHandleClosed);
+    if (!st->retrying)
+        uv_close(reinterpret_cast<uv_handle_t*>(st->tcp), onHandleClosed);
     uv_close(reinterpret_cast<uv_handle_t*>(st->async), onHandleClosed);
     uv_close(reinterpret_cast<uv_handle_t*>(st->timer), onHandleClosed);
 }
@@ -350,6 +415,7 @@ bool TcpConn::start(const Endpoint& dest, std::function<void()> onConnected, Rec
         async.data = &st;
         timer.data = &st;
         st.connect.data = &st;
+        st.connectDeadline = uv_now(&loop) + connectTimeoutMs;
 
         int rc;
         if (proxy) {
@@ -366,17 +432,17 @@ bool TcpConn::start(const Endpoint& dest, std::function<void()> onConnected, Rec
                     auto* st = static_cast<LoopState*>(request->data);
                     st->resolving = false;
                     if (!st->closing) {
-                        auto* best = addresses;
                         for (auto* addr = addresses; addr; addr = addr->ai_next) {
-                            if (addr->ai_family == AF_INET) {
-                                best = addr;
-                                break;
-                            }
+                            if (addr->ai_family != AF_INET && addr->ai_family != AF_INET6)
+                                continue;
+                            auto& endpoint = st->proxyAddresses.emplace_back();
+                            std::memcpy(&endpoint, addr->ai_addr, addr->ai_addrlen);
                         }
-                        if (status != 0 || !best ||
-                            uv_tcp_connect(&st->connect, st->tcp, best->ai_addr, onConnect) != 0) {
+                        if (status != 0 || st->proxyAddresses.empty()) {
                             remoteflash::log::warn("tcp: cannot dial proxy\n");
                             beginClose(st);
+                        } else {
+                            dialProxy(st);
                         }
                     }
                     if (addresses)
