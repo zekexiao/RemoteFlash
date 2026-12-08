@@ -59,5 +59,8 @@ endif()
 
 # remoteflash_forwarder: pure data plane - token-bound forwarding of opaque datagrams.
 # Run as many as bandwidth requires.
-add_executable(remoteflash_forwarder forwarder_main.cpp)
+add_executable(remoteflash_forwarder forwarder_main.cpp standalone_rendezvous.cpp binding_store.cpp)
 target_link_libraries(remoteflash_forwarder PRIVATE remoteflash_relay_common)
+if(WIN32)
+  target_link_libraries(remoteflash_forwarder PRIVATE advapi32)
+endif()

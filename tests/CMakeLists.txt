@@ -33,6 +33,13 @@ if(WIN32)
 endif()
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND AND TARGET remoteflash_forwarder)
+  add_test(NAME relay_standalone_e2e
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/relay_standalone_e2e.py
+            $<TARGET_FILE:remoteflash_forwarder>)
+  set_tests_properties(relay_standalone_e2e PROPERTIES TIMEOUT 65)
+endif()
+
 if(Python3_Interpreter_FOUND AND TARGET remoteflash_avalonia_ffi)
   add_test(NAME native_ffi_lifecycle
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/native_ffi_lifecycle.py
