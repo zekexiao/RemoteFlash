@@ -36,8 +36,8 @@ RF_API void rf_set_state_dir(void* h, const char* dir);
 // is the kCodecCap* bitmask the platform decoder supports. Returns 0 on
 // failure to start, 1 once the network thread is running.
 RF_API int rf_start(void* h, const char* host, int port, const char* password, const char* relay, const char* relay_key,
-                    const char* id, const void* account_ticket, int account_ticket_len, int force_relay,
-                    int codec_caps);
+                    const char* id, const void* account_ticket, int account_ticket_len, int force_relay, int codec_caps,
+                    int relay_tcp_only, const char* proxy_host, int proxy_port, int proxy_socks5);
 
 // Replaces the signed control-plane ticket used by later rendezvous lookups.
 RF_API void rf_set_account_ticket(void* h, const void* account_ticket, int account_ticket_len);

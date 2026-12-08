@@ -97,7 +97,11 @@ public sealed class SessionController : IDisposable
             ticket,
             ticket.Length,
             profile.ForceRelay ? 1 : 0,
-            profile.CodecCaps) != 0;
+            profile.CodecCaps,
+            profile.RelayTcpOnly ? 1 : 0,
+            profile.RelayProxy?.IdnHost,
+            profile.RelayProxy?.Port ?? 0,
+            profile.RelayProxy?.Scheme == "socks5" ? 1 : 0) != 0;
     }
 
     public async Task StopAsync()

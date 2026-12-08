@@ -6,12 +6,21 @@
 #include <functional>
 #include <mutex>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "remoteflash/endpoint.h"
 
 namespace remoteflash {
+
+struct TcpProxy {
+    std::string host;
+    uint16_t port = 0;
+    bool socks5 = false;
+
+    explicit operator bool() const { return !host.empty() && port != 0; }
+};
 
 // Outbound TCP record connection for the endpoints (master lookup/registration
 // and forwarder sessions). One libuv loop on its own thread, mirroring the
@@ -46,10 +55,12 @@ public:
     TcpConn& operator=(const TcpConn&) = delete;
 
     // Spawns the loop thread and starts connecting. onConnected / onRecord /
-    // onClosed all run on the loop thread; onClosed fires exactly once for any
+    // onClosed all run on the loop thread; onConnected waits for any proxy tunnel.
+    // onClosed fires exactly once for any
     // termination (peer close, error, timeout, our close()).
     bool start(const Endpoint& dest, std::function<void()> onConnected, RecordCallback onRecord,
-               std::function<void()> onClosed, uint64_t connectTimeoutMs = kDefaultConnectTimeoutMs);
+               std::function<void()> onClosed, uint64_t connectTimeoutMs = kDefaultConnectTimeoutMs,
+               const TcpProxy& proxy = {}, std::string targetHost = "");
 
     // Stops the loop and joins the thread. Idempotent; safe from any thread
     // except the loop thread itself.

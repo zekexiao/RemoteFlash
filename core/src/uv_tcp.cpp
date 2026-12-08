@@ -2,7 +2,9 @@
 
 #include <uv.h>
 
+#include <algorithm>
 #include <future>
+#include <string_view>
 
 #include "remoteflash/log.h"
 #include "remoteflash/record_framing.h"
@@ -24,6 +26,12 @@ struct LoopState {
     uv_timer_t* timer = nullptr;
     RecordFrameDecoder decoder;
     uv_connect_t connect;
+    uv_getaddrinfo_t resolve;
+    enum class Tunnel { None, Http, SocksMethod, SocksConnect } tunnel = Tunnel::None;
+    std::vector<uint8_t> proxyReply;
+    std::string targetHost;
+    uint16_t targetPort = 0;
+    bool resolving = false;
     bool closing = false;
     int closesRemaining = 0;
 };
@@ -42,6 +50,97 @@ void onAlloc(uv_handle_t*, size_t, uv_buf_t* buf) {
     static thread_local std::vector<uint8_t> storage(64 * 1024);
     buf->base = reinterpret_cast<char*>(storage.data());
     buf->len = static_cast<unsigned>(storage.size());
+}
+
+struct ProxyWrite {
+    uv_write_t request{};
+    std::string bytes;
+};
+
+void writeProxy(LoopState* st, std::string bytes) {
+    auto write = std::make_unique<ProxyWrite>();
+    write->bytes = std::move(bytes);
+    write->request.data = write.get();
+    auto buf = uv_buf_init(write->bytes.data(), static_cast<unsigned>(write->bytes.size()));
+    const int result = uv_write(&write->request, reinterpret_cast<uv_stream_t*>(st->tcp), &buf, 1,
+                                [](uv_write_t* request, int status) {
+                                    auto* st = static_cast<LoopState*>(request->handle->data);
+                                    delete static_cast<ProxyWrite*>(request->data);
+                                    if (status != 0)
+                                        beginClose(st);
+                                });
+    if (result == 0)
+        write.release();
+    else
+        beginClose(st);
+}
+
+void finishConnect(LoopState* st) {
+    st->tunnel = LoopState::Tunnel::None;
+    uv_timer_stop(st->timer);
+    st->self->connected_.store(true);
+    if (st->self->connectCb_)
+        st->self->connectCb_();
+    st->self->wakeLoop();
+}
+
+size_t proxyReplySize(LoopState* st) {
+    const auto& reply = st->proxyReply;
+    if (st->tunnel == LoopState::Tunnel::Http) {
+        constexpr size_t maxHeader = 16 * 1024;
+        const std::string_view text(reinterpret_cast<const char*>(reply.data()), reply.size());
+        const auto end = text.find("\r\n\r\n");
+        if (end != std::string_view::npos && end <= maxHeader) {
+            const auto first = text.substr(0, text.find("\r\n"));
+            if ((first.starts_with("HTTP/1.1 2") || first.starts_with("HTTP/1.0 2")) && first.size() >= 12 &&
+                first[10] >= '0' && first[10] <= '9' && first[11] >= '0' && first[11] <= '9' &&
+                (first.size() == 12 || first[12] == ' '))
+                return end + 4;
+        } else if (reply.size() <= maxHeader) {
+            return 0;
+        }
+    } else if (st->tunnel == LoopState::Tunnel::SocksMethod) {
+        if (reply.size() < 2)
+            return 0;
+        if (reply.size() == 2 && reply[0] == 5 && reply[1] == 0) {
+            std::string request("\x05\x01\x00", 3);
+            sockaddr_in ip4;
+            sockaddr_in6 ip6;
+            if (uv_ip4_addr(st->targetHost.c_str(), 0, &ip4) == 0) {
+                request.push_back(1);
+                request.append(reinterpret_cast<const char*>(&ip4.sin_addr), 4);
+            } else if (uv_ip6_addr(st->targetHost.c_str(), 0, &ip6) == 0) {
+                request.push_back(4);
+                request.append(reinterpret_cast<const char*>(&ip6.sin6_addr), 16);
+            } else {
+                request.push_back(3);
+                request.push_back(static_cast<char>(st->targetHost.size()));
+                request += st->targetHost;
+            }
+            request.push_back(static_cast<char>(st->targetPort >> 8));
+            request.push_back(static_cast<char>(st->targetPort & 0xff));
+            st->tunnel = LoopState::Tunnel::SocksConnect;
+            st->proxyReply.clear();
+            writeProxy(st, std::move(request));
+            return 0;
+        }
+    } else {
+        if (reply.size() < 5)
+            return 0;
+        if (reply[0] == 5 && reply[1] == 0 && reply[2] == 0) {
+            size_t size = 0;
+            switch (reply[3]) {
+            case 1: size = 10; break;
+            case 3: size = 7 + reply[4]; break;
+            case 4: size = 22; break;
+            }
+            if (size != 0)
+                return reply.size() >= size ? size : 0;
+        }
+    }
+    remoteflash::log::warn("tcp: proxy tunnel rejected\n");
+    beginClose(st);
+    return 0;
 }
 
 void onWriteDone(uv_write_t* req, int status) {
@@ -107,10 +206,21 @@ void onRead(uv_stream_t* tcp, ssize_t nread, const uv_buf_t* buf) {
     if (nread == 0)
         return;
     const auto* data = reinterpret_cast<const uint8_t*>(buf->base);
-    bool ok = st->decoder.feed(data, static_cast<size_t>(nread), [&](const uint8_t* rec, size_t n) {
+    size_t size = static_cast<size_t>(nread);
+    if (st->tunnel != LoopState::Tunnel::None) {
+        st->proxyReply.insert(st->proxyReply.end(), data, data + size);
+        const auto consumed = proxyReplySize(st);
+        if (!consumed)
+            return;
+        data = st->proxyReply.data() + consumed;
+        size = st->proxyReply.size() - consumed;
+        finishConnect(st);
+    }
+    bool ok = st->decoder.feed(data, size, [&](const uint8_t* rec, size_t n) {
         if (st->self->recordCb_)
             st->self->recordCb_(rec, n);
     });
+    st->proxyReply.clear();
     if (!ok) {
         // Framing violation is fatal for the connection (§2).
         beginClose(st);
@@ -127,11 +237,20 @@ void onConnect(uv_connect_t* req, int status) {
         beginClose(st);
         return;
     }
-    uv_timer_stop(st->timer);
-    st->self->connected_.store(true);
-    if (st->self->connectCb_)
-        st->self->connectCb_();
-    uv_read_start(reinterpret_cast<uv_stream_t*>(st->tcp), onAlloc, onRead);
+    const int rc = uv_read_start(reinterpret_cast<uv_stream_t*>(st->tcp), onAlloc, onRead);
+    if (rc != 0) {
+        beginClose(st);
+        return;
+    }
+    if (st->tunnel == LoopState::Tunnel::Http) {
+        auto authority = st->targetHost.find(':') == std::string::npos ? st->targetHost : "[" + st->targetHost + "]";
+        authority += ":" + std::to_string(st->targetPort);
+        writeProxy(st, "CONNECT " + authority + " HTTP/1.1\r\nHost: " + authority + "\r\n\r\n");
+    } else if (st->tunnel == LoopState::Tunnel::SocksMethod) {
+        writeProxy(st, std::string("\x05\x01\x00", 3));
+    } else {
+        finishConnect(st);
+    }
 }
 
 void onConnectTimeout(uv_timer_t* timer) {
@@ -148,7 +267,8 @@ void onAsync(uv_async_t* async) {
         beginClose(st);
         return;
     }
-    flushWrites(st);
+    if (st->self->connected_.load())
+        flushWrites(st);
 }
 
 void onHandleClosed(uv_handle_t* handle) {
@@ -161,6 +281,8 @@ void beginClose(LoopState* st) {
     if (st->closing)
         return;
     st->closing = true;
+    if (st->resolving)
+        uv_cancel(reinterpret_cast<uv_req_t*>(&st->resolve));
     st->self->connected_.store(false);
     {
         // Stop accepting new wakeups before the handle is closed. Every other
@@ -184,9 +306,22 @@ TcpConn::~TcpConn() {
 }
 
 bool TcpConn::start(const Endpoint& dest, std::function<void()> onConnected, RecordCallback onRecord,
-                    std::function<void()> onClosed, uint64_t connectTimeoutMs) {
+                    std::function<void()> onClosed, uint64_t connectTimeoutMs, const TcpProxy& proxy,
+                    std::string targetHost) {
     if (thread_.joinable())
         return false;
+    if (proxy) {
+        if (targetHost.empty()) {
+            char ip[INET_ADDRSTRLEN];
+            const auto addr = toSockaddr(dest);
+            if (uv_ip4_name(&addr, ip, sizeof(ip)) != 0)
+                return false;
+            targetHost = ip;
+        }
+        if (dest.port == 0 || targetHost.size() > 255 ||
+            std::any_of(targetHost.begin(), targetHost.end(), [](unsigned char c) { return c <= ' ' || c >= 127; }))
+            return false;
+    }
     connectCb_ = std::move(onConnected);
     recordCb_ = std::move(onRecord);
     closeCb_ = std::move(onClosed);
@@ -195,7 +330,7 @@ bool TcpConn::start(const Endpoint& dest, std::function<void()> onConnected, Rec
 
     std::promise<bool> started;
     auto startedFuture = started.get_future();
-    thread_ = std::thread([this, dest, connectTimeoutMs, &started] {
+    thread_ = std::thread([this, dest, connectTimeoutMs, proxy, host = std::move(targetHost), &started] {
         uv_loop_t loop;
         uv_loop_init(&loop);
 
@@ -216,8 +351,43 @@ bool TcpConn::start(const Endpoint& dest, std::function<void()> onConnected, Rec
         timer.data = &st;
         st.connect.data = &st;
 
-        sockaddr_in addr = toSockaddr(dest);
-        const int rc = uv_tcp_connect(&st.connect, &tcp, reinterpret_cast<const sockaddr*>(&addr), onConnect);
+        int rc;
+        if (proxy) {
+            st.tunnel = proxy.socks5 ? LoopState::Tunnel::SocksMethod : LoopState::Tunnel::Http;
+            st.targetHost = host;
+            st.targetPort = dest.port;
+            st.resolve.data = &st;
+            addrinfo hints{};
+            hints.ai_socktype = SOCK_STREAM;
+            const auto service = std::to_string(proxy.port);
+            rc = uv_getaddrinfo(
+                &loop, &st.resolve,
+                [](uv_getaddrinfo_t* request, int status, addrinfo* addresses) {
+                    auto* st = static_cast<LoopState*>(request->data);
+                    st->resolving = false;
+                    if (!st->closing) {
+                        auto* best = addresses;
+                        for (auto* addr = addresses; addr; addr = addr->ai_next) {
+                            if (addr->ai_family == AF_INET) {
+                                best = addr;
+                                break;
+                            }
+                        }
+                        if (status != 0 || !best ||
+                            uv_tcp_connect(&st->connect, st->tcp, best->ai_addr, onConnect) != 0) {
+                            remoteflash::log::warn("tcp: cannot dial proxy\n");
+                            beginClose(st);
+                        }
+                    }
+                    if (addresses)
+                        uv_freeaddrinfo(addresses);
+                },
+                proxy.host.c_str(), service.c_str(), &hints);
+            st.resolving = rc == 0;
+        } else {
+            const auto addr = toSockaddr(dest);
+            rc = uv_tcp_connect(&st.connect, &tcp, reinterpret_cast<const sockaddr*>(&addr), onConnect);
+        }
         if (rc == 0) {
             uv_timer_start(&timer, onConnectTimeout, connectTimeoutMs, 0);
             // Publish the wakeup handle *before* start() can return. If close()

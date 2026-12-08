@@ -272,7 +272,8 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uin
                 // candidate: it would block the next TCP lookup for its TTL.
                 killCandidate(*s);
             });
-        });
+        },
+        TcpConn::kDefaultConnectTimeoutMs, client.relayProxy_);
     if (!ok) {
         remoteflash::log::warn("client: cannot start tcp connection to %s\n", fwd.toString().c_str());
         killCandidate(*raw);
@@ -280,7 +281,7 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uin
 }
 
 void StreamClient::NetSession::startTcpLookup() {
-    if (!masterTcp.ip)
+    if (!masterTcp.port)
         return;
     auto job = std::make_shared<MasterJob>();
     job->startedUs = nowUs();
@@ -324,7 +325,8 @@ void StreamClient::NetSession::startTcpLookup() {
                 }
                 conn->close();
             });
-        });
+        },
+        TcpConn::kDefaultConnectTimeoutMs, client.relayProxy_, masterHost);
     if (!ok) {
         std::erase(masterJobs, job);
         remoteflash::log::warn("client: cannot dial master over tcp\n");

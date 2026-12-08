@@ -16,6 +16,7 @@
 #include "remoteflash/protocol.h"
 #include "remoteflash/reassembler.h"
 #include "remoteflash/uv_socket.h"
+#include "remoteflash/uv_tcp.h"
 
 namespace remoteflash {
 
@@ -148,7 +149,7 @@ public:
     // The device-id mode also drives the TCP fallback plane on the same
     // master/forwarder ports; IP mode stays UDP-direct only.
     bool start(const std::string& host, uint16_t port, std::string password, const std::string& relay = "",
-               const std::string& id = "", bool forceRelay = false);
+               const std::string& id = "", bool forceRelay = false, bool relayTcpOnly = false, TcpProxy proxy = {});
     // Optional relay credential. `relayKey` is the deployment access key used
     // when the master has --access-key; `accountTicket` is a control-plane
     // signed session ticket used when the master has --account-pubkey. Call
@@ -300,6 +301,8 @@ private:
     UvSocket sock_;
     bool idMode_ = false;
     bool forceRelay_ = false;
+    bool relayTcpOnly_ = false;
+    TcpProxy relayProxy_;
     bool relayEnabled_ = false;
     std::string deviceId_;
     std::string hostName_;

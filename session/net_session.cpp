@@ -680,8 +680,8 @@ void StreamClient::netLoop() {
     // DNS belongs to the network thread: start() must not block the caller.
     // ------------------------------------------------------------------
     Endpoint hostEp;     // IP-mode direct UDP target
-    Endpoint masterUdp;  // rendezvous over UDP (also the NAT probe peer)
-    Endpoint masterTcp;  // rendezvous over TCP (same address, TCP transport)
+    Endpoint master;
+    std::string relayHost;
     if (!idMode_) {
         std::string lastResolveError;
         for (;;) {
@@ -705,19 +705,23 @@ void StreamClient::netLoop() {
         }
     }
     if (relayEnabled_) {
-        std::string relayHost = relaySpec_;
+        relayHost = relaySpec_;
         uint16_t relayPort = remoteflash::relay::kDefaultPort;
-        if (const auto colon = relayHost.rfind(':'); colon != std::string::npos) {
+        const auto colon = relayHost.rfind(':');
+        const auto bracket = relayHost.find(']');
+        if (colon != std::string::npos && (bracket == std::string::npos || colon > bracket)) {
             relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
             relayHost.resize(colon);
         }
+        if (bracket != std::string::npos && relayHost.front() == '[')
+            relayHost = relayHost.substr(1, bracket - 1);
+        master.port = relayPort;
         std::string lastResolveError;
-        for (;;) {
+        while (!relayProxy_) {
             if (!run_)
                 return;
             if (const auto ep = Endpoint::resolve(relayHost, relayPort)) {
-                masterUdp = *ep;
-                masterTcp = *ep;
+                master = *ep;
                 break;
             }
             if (lastResolveError != relayHost) {
@@ -728,7 +732,7 @@ void StreamClient::netLoop() {
         }
     }
 
-    NetSession session(*this, hostEp, masterUdp, masterTcp);
+    NetSession session(*this, hostEp, master, std::move(relayHost));
     // Resolution is done; id mode starts by asking the master, direct mode by
     // racing the single host candidate. The session refines this on its tick.
     stats.connectStage = idMode_ && relayEnabled_ ? kConnectRendezvous : kConnectProbing;

@@ -33,7 +33,11 @@ internal static class NativeMethods
         [In] byte[]? accountTicket,
         int accountTicketLength,
         int forceRelay,
-        int codecCaps);
+        int codecCaps,
+        int relayTcpOnly,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? proxyHost,
+        int proxyPort,
+        int proxySocks5);
 
     [DllImport(Library)]
     internal static extern void rf_set_account_ticket(IntPtr handle, [In] byte[] accountTicket, int length);
