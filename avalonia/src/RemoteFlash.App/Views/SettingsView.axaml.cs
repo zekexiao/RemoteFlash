@@ -33,14 +33,14 @@ public partial class SettingsView : UserControl
         var link = vm.GetRelayLink();
         if (link.Length == 0)
         {
-            vm.RelayLinkStatus = "请先填写有效的中继地址";
+            vm.RelayLinkStatus = Strings.EnterAValidRelayAddressFirst;
             return;
         }
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null)
             return;
         await clipboard.SetTextAsync(link);
-        vm.RelayLinkStatus = "中继连接串已复制到本机剪贴板";
+        vm.RelayLinkStatus = Strings.RelayStringCopied;
     }
 
     private async void PasteRelayLink_Click(object? sender, RoutedEventArgs e)
@@ -53,7 +53,7 @@ public partial class SettingsView : UserControl
         var text = await clipboard.TryGetTextAsync();
         if (string.IsNullOrWhiteSpace(text))
         {
-            vm.RelayLinkStatus = "本机剪贴板没有文本";
+            vm.RelayLinkStatus = Strings.NoTextOnTheLocalClipboard;
             return;
         }
         vm.RelayLinkInput = text;

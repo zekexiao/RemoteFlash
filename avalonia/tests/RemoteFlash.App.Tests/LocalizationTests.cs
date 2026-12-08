@@ -1,0 +1,63 @@
+using System.Collections;
+using System.Globalization;
+using System.Resources;
+using System.Text;
+using System.Text.Json;
+using RemoteFlash.App.Services;
+using Xunit;
+
+namespace RemoteFlash.App.Tests;
+
+public sealed class LocalizationTests
+{
+    [Theory]
+    [InlineData(AppLanguage.System, "zh-CN", "zh-Hans")]
+    [InlineData(AppLanguage.System, "zh-TW", "zh-Hans")]
+    [InlineData(AppLanguage.System, "en-US", "en")]
+    [InlineData(AppLanguage.System, "de-DE", "en")]
+    [InlineData(AppLanguage.English, "zh-CN", "en")]
+    [InlineData(AppLanguage.SimplifiedChinese, "en-US", "zh-Hans")]
+    [InlineData((AppLanguage)99, "zh-CN", "zh-Hans")]
+    public void ResolvesSupportedCulture(AppLanguage language, string system, string expected) =>
+        Assert.Equal(expected, AppLocalization.ResolveCulture(language, CultureInfo.GetCultureInfo(system)).Name);
+
+    [Fact]
+    public void LanguagePreferenceDefaultsToSystemAndRoundTrips()
+    {
+        var context = ControlSettingsJsonContext.Default.ControlSettings;
+        Assert.Equal(AppLanguage.System, JsonSerializer.Deserialize("{}", context)!.Language);
+
+        var settings = new ControlSettings { Language = AppLanguage.SimplifiedChinese };
+        var json = JsonSerializer.Serialize(settings, context);
+        Assert.Equal(settings.Language, JsonSerializer.Deserialize(json, context)!.Language);
+    }
+
+    [Fact]
+    public void BothResourceSetsCoverEveryKeyAndKeepFormatArguments()
+    {
+        var manager = new ResourceManager(typeof(Strings));
+        var english = manager.GetResourceSet(CultureInfo.InvariantCulture, true, false)!
+            .Cast<DictionaryEntry>().ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!);
+        var chinese = manager.GetResourceSet(CultureInfo.GetCultureInfo("zh-Hans"), true, false)!
+            .Cast<DictionaryEntry>().ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!);
+
+        Assert.Equal(english.Keys.Order(), chinese.Keys.Order());
+        Assert.Equal(typeof(Strings).GetProperties().Select(property => property.Name).Order(), english.Keys.Order());
+        Assert.Equal("Language", english[nameof(Strings.Language)]);
+        Assert.Equal("语言", chinese[nameof(Strings.Language)]);
+        foreach (var (name, text) in english)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(chinese[name]), name);
+            Assert.Equal(CompositeFormat.Parse(text).MinimumArgumentCount,
+                CompositeFormat.Parse(chinese[name]).MinimumArgumentCount);
+        }
+    }
+
+    [Fact]
+    public void KnownAccountErrorsUseLocalStringsAndUnknownMessagesPassThrough()
+    {
+        Assert.Equal(Strings.AccountBadCredentials, AccountApi.ErrorMessage("bad_credentials", "server text", 401));
+        Assert.Equal("server text", AccountApi.ErrorMessage("custom", "server text", 400));
+        Assert.Equal(Strings.Format(Strings.AccountServerReturnedHTTP, 503), AccountApi.ErrorMessage("", "", 503));
+    }
+}

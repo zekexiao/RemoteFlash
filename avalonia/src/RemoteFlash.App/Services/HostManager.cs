@@ -292,12 +292,12 @@ public sealed class HostManager : IDisposable
                 catch (FormatException)
                 {
                 }
-                LastError = "后台服务返回的主机公钥无效";
+                LastError = Strings.InvalidHostPublicKey;
                 return null;
             }
             if (!PortableAccountFallbackAllowed())
             {
-                LastError = "后台服务未运行，无法读取服务状态目录；请先启动服务或开始共享";
+                LastError = Strings.CannotReadServiceState;
                 return null;
             }
         }
@@ -310,7 +310,7 @@ public sealed class HostManager : IDisposable
         if (cert.Length != 140 || deviceId.Length != 9 || !deviceId.All(char.IsAsciiDigit) ||
             !ValidRefreshToken(refreshToken))
         {
-            LastError = "设备证书、设备 ID 或刷新凭据无效";
+            LastError = Strings.InvalidEnrollmentCredentials;
             return false;
         }
 
@@ -329,7 +329,7 @@ public sealed class HostManager : IDisposable
             }
             if (!PortableAccountFallbackAllowed())
             {
-                LastError = "后台服务未运行，无法写入服务状态目录；请先启动服务或开始共享";
+                LastError = Strings.CannotWriteServiceState;
                 return false;
             }
         }
@@ -359,7 +359,7 @@ public sealed class HostManager : IDisposable
                 var parts = result["account-status ".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length != 3)
                 {
-                    LastError = "后台服务返回的账号登记状态无效";
+                    LastError = Strings.InvalidEnrollmentStatus;
                     return HostEnrollmentStatus.None;
                 }
                 var deviceId = parts[0] == "-" ? "" : parts[0];
@@ -370,7 +370,7 @@ public sealed class HostManager : IDisposable
             }
             if (!PortableAccountFallbackAllowed())
             {
-                LastError = "后台服务未运行，无法读取服务状态目录；请先启动服务或开始共享";
+                LastError = Strings.CannotReadServiceState;
                 return HostEnrollmentStatus.None;
             }
         }
@@ -395,7 +395,7 @@ public sealed class HostManager : IDisposable
             }
             if (!PortableAccountFallbackAllowed())
             {
-                LastError = "后台服务未运行，无法写入服务状态目录；请先启动服务或开始共享";
+                LastError = Strings.CannotWriteServiceState;
                 return false;
             }
         }
@@ -489,19 +489,19 @@ public sealed class HostManager : IDisposable
             var bytes = File.ReadAllBytes(path);
             if (bytes.Length != 96)
             {
-                LastError = "主机身份文件格式无效";
+                LastError = Strings.InvalidHostIdentityFileFormat;
                 return null;
             }
             return bytes.AsSpan(0, 32).ToArray();
         }
         catch (FileNotFoundException)
         {
-            LastError = "尚未生成主机身份，请先开始共享一次";
+            LastError = Strings.MissingHostIdentity;
             return null;
         }
         catch (DirectoryNotFoundException)
         {
-            LastError = "尚未生成主机身份，请先开始共享一次";
+            LastError = Strings.MissingHostIdentity;
             return null;
         }
         catch (IOException error)
@@ -689,7 +689,7 @@ public sealed class HostManager : IDisposable
         var line = ServiceProtocol.SerializeStart(_config);
         if (line is null)
         {
-            LastError = "共享参数包含服务模式不支持的空格或换行";
+            LastError = Strings.UnsupportedServiceArguments;
             return false;
         }
         return pipe.TryWriteLine(line);
@@ -861,25 +861,32 @@ public sealed class HostManager : IDisposable
             var line = ServiceProtocol.SerializeStart(config);
             if (line is null)
             {
-                LastError = "共享参数包含服务模式不支持的空格或换行";
-                HostEvent?.Invoke("service", "error 共享参数包含服务模式不支持的空格或换行");
+                LastError = Strings.UnsupportedServiceArguments;
+                HostEvent?.Invoke("service", "error " + Strings.UnsupportedServiceArguments);
                 return;
             }
             File.WriteAllText(startFile, line, new UTF8Encoding(false));
 
             var process = Process.Start(BuildElevationStartInfo(startFile, resultFile));
             if (process is null)
-                throw new InvalidOperationException("无法启动管理员助手");
+                throw new InvalidOperationException(Strings.CouldNotStartTheAdministratorHelper);
 
             using (process)
             {
                 await process.WaitForExitAsync().ConfigureAwait(false);
                 var result = File.Exists(resultFile)
                     ? File.ReadAllText(resultFile).Trim()
-                    : process.ExitCode == 0 ? "ok" : $"error 管理员助手退出码 {process.ExitCode}";
+                    : process.ExitCode == 0 ? "ok" : "error " + Strings.Format(Strings.ElevationHelperExitCode, process.ExitCode);
                 if (!result.StartsWith("ok", StringComparison.Ordinal))
                 {
                     var message = result.StartsWith("error ", StringComparison.Ordinal) ? result[6..] : result;
+                    message = message switch
+                    {
+                        ServiceProtocol.MissingStartParameters => Strings.MissingStartParameters,
+                        ServiceProtocol.CannotConnectToBackgroundService => Strings.CannotConnectToBackgroundService,
+                        ServiceProtocol.CannotSendStartCommand => Strings.CannotSendStartCommand,
+                        _ => message,
+                    };
                     LastError = message;
                     HostEvent?.Invoke("service", "error " + message);
                 }
@@ -895,8 +902,8 @@ public sealed class HostManager : IDisposable
         }
         catch (Win32Exception error) when (error.NativeErrorCode == 1223)
         {
-            LastError = "已取消管理员授权";
-            HostEvent?.Invoke("service", "error 已取消管理员授权，无法启动服务模式");
+            LastError = Strings.AdministratorApprovalWasCanceled;
+            HostEvent?.Invoke("service", "error " + Strings.ElevationCanceledEvent);
         }
         catch (Exception error)
         {
@@ -928,7 +935,7 @@ public sealed class HostManager : IDisposable
 
         return new ProcessStartInfo
         {
-            FileName = processPath ?? throw new InvalidOperationException("无法确定程序路径"),
+            FileName = processPath ?? throw new InvalidOperationException(Strings.CouldNotDetermineTheProgramPath),
             Arguments = arguments,
             UseShellExecute = true,
             Verb = "runas",
@@ -963,8 +970,8 @@ public sealed class HostManager : IDisposable
         if (exe is null || _config is null)
         {
             LastError = ServiceInstalled
-                ? "后台服务未运行，且未找到便携主机；请以管理员身份启动 RemoteFlash 服务"
-                : "未找到 " + ExecutableName;
+                ? Strings.ServiceAndPortableHostUnavailable
+                : Strings.Format(Strings.ExecutableNotFound, ExecutableName);
             SetRunning(false);
             return false;
         }

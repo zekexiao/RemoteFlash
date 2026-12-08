@@ -645,7 +645,7 @@ public partial class SessionView : UserControl
         {
             ImeBox.Focus();
             PlatformFeatures.ShowSoftKeyboard?.Invoke();
-            Vm?.ReportStatus("手机键盘已打开");
+            Vm?.ReportStatus(Strings.OnScreenKeyboardOpened);
         }, DispatcherPriority.Input);
         _ = vm;
     }
@@ -721,7 +721,7 @@ public partial class SessionView : UserControl
         {
             var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "选择要发送到主机的文件",
+                Title = Strings.PickFilesToSend,
                 AllowMultiple = false,
             });
             if (files.Count == 0)
@@ -741,11 +741,11 @@ public partial class SessionView : UserControl
                     await source.CopyToAsync(target);
             }
             vm.Session.SendFile(path);
-            vm.ReportStatus("已加入发送队列");
+            vm.ReportStatus(Strings.AddedToTheSendQueue);
         }
         catch (Exception)
         {
-            vm.ReportStatus("无法打开文件选择器");
+            vm.ReportStatus(Strings.CouldNotOpenTheFilePicker);
         }
         VideoArea.Focus();
     }
@@ -773,17 +773,17 @@ public partial class SessionView : UserControl
         var text = vm.TakeRemoteClipboard();
         if (text is null)
         {
-            vm.ReportStatus("尚未收到远端剪贴板文本");
+            vm.ReportStatus(Strings.NoRemoteClipboardTextReceivedYet);
             return;
         }
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null)
         {
-            vm.ReportStatus("当前平台没有剪贴板");
+            vm.ReportStatus(Strings.ClipboardUnavailable);
             return;
         }
         await clipboard.SetTextAsync(text);
-        vm.ReportStatus(text.Length == 0 ? "已按远端清空剪贴板" : "已复制远端剪贴板");
+        vm.ReportStatus(text.Length == 0 ? Strings.ClipboardClearedFromRemote : Strings.CopiedRemoteClipboard);
     }
 
     private async void SendClipboard_Click(object? sender, RoutedEventArgs e)
@@ -794,20 +794,20 @@ public partial class SessionView : UserControl
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null)
         {
-            vm.ReportStatus("当前平台没有剪贴板");
+            vm.ReportStatus(Strings.ClipboardUnavailable);
             return;
         }
         var text = await clipboard.TryGetTextAsync();
         if (string.IsNullOrEmpty(text))
         {
-            vm.ReportStatus("本机剪贴板没有文本");
+            vm.ReportStatus(Strings.NoTextOnTheLocalClipboard);
             return;
         }
         vm.ReportStatus(vm.SendClipboard(text) switch
         {
-            1 => "文本已加入发送队列",
-            -1 => "文本超过 56 KiB 上限",
-            _ => "会话未连接或未获授权",
+            1 => Strings.TextAddedToTheSendQueue,
+            -1 => Strings.TextSizeLimit,
+            _ => Strings.SessionNotConnectedOrAuthorized,
         });
     }
 }

@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:RemoteFlash.App"
              xmlns:vm="using:RemoteFlash.App.ViewModels"
              x:Class="RemoteFlash.App.Views.ShareView"
              x:DataType="vm:SharingViewModel">
@@ -7,8 +8,8 @@
     <StackPanel MaxWidth="900" Margin="30,26,30,84" Spacing="18">
 
       <StackPanel Spacing="4">
-        <TextBlock Text="共享本机" Classes="title" />
-        <TextBlock Text="让其他设备远程控制这台电脑。共享关闭时没有人能连进来。" Classes="muted" />
+        <TextBlock Text="{x:Static loc:Strings.ShareThisComputer}" Classes="title" />
+        <TextBlock Text="{x:Static loc:Strings.SharingHelp}" Classes="muted" />
       </StackPanel>
 
       <Border Classes="card">
@@ -28,12 +29,12 @@
                       Data="M3 5h18v11H3z M12 16v4 M8 20h8 M12 12V8 M9.5 10.5 12 8l2.5 2.5" />
               </Border>
               <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                <TextBlock Text="共享控制" Classes="subtitle" />
+                <TextBlock Text="{x:Static loc:Strings.SharingControls}" Classes="subtitle" />
               </StackPanel>
               <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
                           IsVisible="{Binding ShareRunning}">
-                <Button Content="轮换密码" Classes="ghost sm" Command="{Binding RotatePasswordCommand}" />
-                <Button Content="停止共享" Classes="danger sm" Command="{Binding StopShareCommand}" />
+                <Button Content="{x:Static loc:Strings.RotatePassword}" Classes="ghost sm" Command="{Binding RotatePasswordCommand}" />
+                <Button Content="{x:Static loc:Strings.StopSharing}" Classes="danger sm" Command="{Binding StopShareCommand}" />
               </StackPanel>
             </Grid>
           </Border>
@@ -43,26 +44,26 @@
               <Border Grid.Column="0" Grid.ColumnSpan="{Binding Main.Preferences.ShareInfoColumnSpan}" Classes="inset">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                   <StackPanel Grid.Column="0" Spacing="4">
-                    <TextBlock Text="访问密码" Classes="section" />
+                    <TextBlock Text="{x:Static loc:Strings.AccessPassword}" Classes="section" />
                     <SelectableTextBlock Text="{Binding SharePassword}" FontFamily="Consolas, Menlo, monospace"
                                          FontSize="26" FontWeight="SemiBold" />
-                    <TextBlock Text="临时密码在第一次被使用后自动轮换。" Classes="muted"
+                    <TextBlock Text="{x:Static loc:Strings.TempPasswordFirstUseHelp}" Classes="muted"
                                IsVisible="{Binding !TempPasswordDaily}" />
-                    <TextBlock Text="临时密码每天轮换一次。" Classes="muted" IsVisible="{Binding TempPasswordDaily}" />
+                    <TextBlock Text="{x:Static loc:Strings.TempPasswordDailyHelp}" Classes="muted" IsVisible="{Binding TempPasswordDaily}" />
                   </StackPanel>
-                  <Button Grid.Column="1" Content="复制" Classes="ghost sm" VerticalAlignment="Center"
+                  <Button Grid.Column="1" Content="{x:Static loc:Strings.Copy}" Classes="ghost sm" VerticalAlignment="Center"
                           Click="CopyPassword_Click" />
                 </Grid>
               </Border>
               <Border Grid.Column="2" Classes="inset" IsVisible="{Binding Main.Preferences.RelayEnabled}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                   <StackPanel Grid.Column="0" Spacing="4">
-                    <TextBlock Text="设备 ID" Classes="section" />
+                    <TextBlock Text="{x:Static loc:Strings.DeviceID}" Classes="section" />
                     <SelectableTextBlock Text="{Binding HostDeviceId}" FontFamily="Consolas, Menlo, monospace"
                                          FontSize="17" FontWeight="SemiBold" />
-                    <TextBlock Text="把设备 ID 和访问密码发给要连接的人。" Classes="muted" TextWrapping="Wrap" />
+                    <TextBlock Text="{x:Static loc:Strings.DeviceIdSharingHelp}" Classes="muted" TextWrapping="Wrap" />
                   </StackPanel>
-                  <Button Grid.Column="1" Content="复制" Classes="ghost sm" VerticalAlignment="Center"
+                  <Button Grid.Column="1" Content="{x:Static loc:Strings.Copy}" Classes="ghost sm" VerticalAlignment="Center"
                           Click="CopyDeviceId_Click" />
                 </Grid>
               </Border>
@@ -71,9 +72,9 @@
 
           <Border Classes="listrow" IsVisible="{Binding !ShareRunning}">
             <StackPanel Spacing="12">
-              <TextBlock Text="开启后，通过密码验证的连接方会看到这台电脑的画面，并能操作鼠标和键盘。"
+              <TextBlock Text="{x:Static loc:Strings.SharingAccessHelp}"
                          Classes="secondary" TextWrapping="Wrap" />
-              <Button Content="开始共享" Classes="primary" HorizontalAlignment="Left"
+              <Button Content="{x:Static loc:Strings.StartSharing}" Classes="primary" HorizontalAlignment="Left"
                       Command="{Binding StartShareCommand}" />
             </StackPanel>
           </Border>
@@ -81,10 +82,10 @@
       </Border>
 
       <StackPanel Spacing="8">
-        <TextBlock Text="跨网络连接" Classes="grp" />
+        <TextBlock Text="{x:Static loc:Strings.ConnectAcrossNetworks}" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="12">
-            <TextBlock Text="用设备 ID 连接时，需要一台中继服务器帮两台电脑找到对方。同一局域网内按 IP 直连不需要中继。"
+            <TextBlock Text="{x:Static loc:Strings.RelaySharingHelp}"
                        Classes="muted" TextWrapping="Wrap" />
             <Border Classes="inset">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
@@ -92,20 +93,20 @@
                   <TextBlock Text="{Binding Main.Preferences.RelayDisplay}" FontSize="13" TextWrapping="Wrap" />
                   <TextBlock Text="{Binding Main.Preferences.RelayProbeText}" Classes="muted" TextWrapping="Wrap" />
                 </StackPanel>
-                <Button Grid.Column="1" Content="测试中继" Classes="ghost sm" VerticalAlignment="Center"
+                <Button Grid.Column="1" Content="{x:Static loc:Strings.TestRelay}" Classes="ghost sm" VerticalAlignment="Center"
                         Command="{Binding Main.Preferences.ProbeMasterRelayCommand}" IsEnabled="{Binding !Main.Preferences.RelayProbeBusy}" />
               </Grid>
             </Border>
-            <Button Content="在设置里配置中继" Classes="ghost sm" HorizontalAlignment="Left" Click="GoSettings_Click" />
+            <Button Content="{x:Static loc:Strings.ConfigureRelayInSettings}" Classes="ghost sm" HorizontalAlignment="Left" Click="GoSettings_Click" />
           </StackPanel>
         </Border>
       </StackPanel>
 
       <StackPanel Spacing="8" IsVisible="{Binding ShareRunning}">
-        <TextBlock Text="局域网直连" Classes="grp" />
+        <TextBlock Text="{x:Static loc:Strings.LocalDirectIpHeading}" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="8">
-            <TextBlock Text="同一局域网内的设备也可以直接填下面的地址连接，端口在「设置 → 本机共享」里。"
+            <TextBlock Text="{x:Static loc:Strings.LocalAddressSharingHelp}"
                        Classes="muted" TextWrapping="Wrap" />
             <SelectableTextBlock Text="{Binding LocalAddresses}" Classes="code" />
           </StackPanel>
@@ -122,16 +123,16 @@
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                 <Path Grid.Column="0" Classes="icon" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center"
                       RenderTransformOrigin="0.5,0.5" StrokeJoin="Round" Data="M9 6l6 6-6 6" />
-                <TextBlock Grid.Column="1" Text="分享链接和二维码" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="2" Text="链接里只有连接信息，不包含访问密码" FontSize="12"
+                <TextBlock Grid.Column="1" Text="{x:Static loc:Strings.ShareLinkAndQRCode}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{x:Static loc:Strings.ShareLinkHelp}" FontSize="12"
                            VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" />
               </Grid>
             </ToggleButton>
           </Border>
           <StackPanel IsVisible="{Binding #FoldLink.IsChecked}" Margin="18,0,18,16" Spacing="12">
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Content="生成链接" Classes="ghost sm" Command="{Binding BuildShareLinkCommand}" />
-              <Button Content="复制链接" Classes="ghost sm" Click="CopyShareLink_Click" />
+              <Button Content="{x:Static loc:Strings.GenerateLink}" Classes="ghost sm" Command="{Binding BuildShareLinkCommand}" />
+              <Button Content="{x:Static loc:Strings.CopyLink}" Classes="ghost sm" Click="CopyShareLink_Click" />
             </StackPanel>
             <SelectableTextBlock Text="{Binding ShareLink}" Classes="code"
                                  IsVisible="{Binding ShareLink, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -145,17 +146,17 @@
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                 <Path Grid.Column="0" Classes="icon" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center"
                       RenderTransformOrigin="0.5,0.5" StrokeJoin="Round" Data="M9 6l6 6-6 6" />
-                <TextBlock Grid.Column="1" Text="主机指纹" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="2" Text="对方首次按 IP 直连时要核对" FontSize="12"
+                <TextBlock Grid.Column="1" Text="{x:Static loc:Strings.HostFingerprint}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{x:Static loc:Strings.FingerprintCheckHint}" FontSize="12"
                            VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" />
               </Grid>
             </ToggleButton>
           </Border>
           <StackPanel IsVisible="{Binding #FoldFingerprint.IsChecked}" Margin="18,0,18,16" Spacing="10">
-            <TextBlock Text="对方首次按 IP 直连时会看到这串指纹，核对一致后才会建立加密连接。"
+            <TextBlock Text="{x:Static loc:Strings.FingerprintSharingHelp}"
                        Classes="muted" TextWrapping="Wrap" />
             <SelectableTextBlock Text="{Binding HostFingerprint}" Classes="code" />
-            <Button Content="复制指纹" Classes="ghost sm" HorizontalAlignment="Left" Click="CopyFingerprint_Click" />
+            <Button Content="{x:Static loc:Strings.CopyFingerprint}" Classes="ghost sm" HorizontalAlignment="Left" Click="CopyFingerprint_Click" />
           </StackPanel>
 
           <Border BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,1,0,0">
@@ -163,7 +164,7 @@
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                 <Path Grid.Column="0" Classes="icon" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center"
                       RenderTransformOrigin="0.5,0.5" StrokeJoin="Round" Data="M9 6l6 6-6 6" />
-                <TextBlock Grid.Column="1" Text="诊断日志" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{x:Static loc:Strings.DiagnosticLog}" VerticalAlignment="Center" />
               </Grid>
             </ToggleButton>
           </Border>

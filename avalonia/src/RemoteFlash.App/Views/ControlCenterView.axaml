@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:RemoteFlash.App"
              xmlns:vm="using:RemoteFlash.App.ViewModels"
              xmlns:views="using:RemoteFlash.App.Views"
              x:Class="RemoteFlash.App.Views.ControlCenterView"
@@ -23,7 +24,7 @@
           </Border>
           <StackPanel VerticalAlignment="Center">
             <TextBlock Text="RemoteFlash" FontSize="13" FontWeight="SemiBold" />
-            <TextBlock Text="远程桌面" Classes="muted" FontSize="11" />
+            <TextBlock Text="{x:Static loc:Strings.RemoteDesktop}" Classes="muted" FontSize="11" />
           </StackPanel>
         </StackPanel>
 
@@ -32,7 +33,7 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
               <Path Grid.Column="0" Classes="icon" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"
                     StrokeJoin="Round" Data="M3 4h12v9H3z M9 13v3 M6 16h6 M17 8h4v10h-4z" />
-              <TextBlock Grid.Column="1" Text="设备" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="{x:Static loc:Strings.Devices}" VerticalAlignment="Center" />
               <TextBlock Grid.Column="2" Text="{Binding DeviceList.DeviceCountText}" FontSize="11" VerticalAlignment="Center"
                          Foreground="{DynamicResource MutedTextBrush}" IsVisible="{Binding DeviceList.HasAnyDevices}" />
             </Grid>
@@ -42,11 +43,11 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
               <Path Grid.Column="0" Classes="icon" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"
                     StrokeJoin="Round" Data="M3 5h18v11H3z M12 16v4 M8 20h8 M12 12V8 M9.5 10.5 12 8l2.5 2.5" />
-              <TextBlock Grid.Column="1" Text="共享本机" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="{x:Static loc:Strings.ShareThisComputer}" VerticalAlignment="Center" />
               <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center"
                           IsVisible="{Binding Sharing.ShareRunning}">
                 <Border Width="6" Height="6" CornerRadius="3" Background="{DynamicResource SuccessBrush}" />
-                <TextBlock Text="共享中" FontSize="11" Foreground="{DynamicResource SuccessBrush}" />
+                <TextBlock Text="{x:Static loc:Strings.Sharing}" FontSize="11" Foreground="{DynamicResource SuccessBrush}" />
               </StackPanel>
             </Grid>
           </Button>
@@ -54,7 +55,7 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
               <Path Grid.Column="0" Classes="icon" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"
                     StrokeJoin="Round" Data="M4 7h8 M16 7h4 M4 17h4 M12 17h8 M14 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M10 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z" />
-              <TextBlock Grid.Column="1" Text="设置" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="{x:Static loc:Strings.Settings}" VerticalAlignment="Center" />
             </Grid>
           </Button>
         </StackPanel>
@@ -64,13 +65,13 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
               <Border Grid.Column="0" Width="26" Height="26" CornerRadius="13" VerticalAlignment="Center"
                       Background="{DynamicResource ControlFillBrush}">
-                <TextBlock Text="未" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center"
+                <TextBlock Text="{x:Static loc:Strings.SignedOutInitial}" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center"
                            VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" />
               </Border>
               <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <TextBlock Text="{Binding Preferences.AccountEmail}" FontSize="12" FontWeight="SemiBold"
                            TextTrimming="CharacterEllipsis" IsVisible="{Binding Preferences.AccountSignedIn}" />
-                <TextBlock Text="未登录账号" FontSize="12" FontWeight="SemiBold"
+                <TextBlock Text="{x:Static loc:Strings.NotSignedIn}" FontSize="12" FontWeight="SemiBold"
                            IsVisible="{Binding !Preferences.AccountSignedIn}" />
               </StackPanel>
             </Grid>
@@ -123,14 +124,14 @@
           <StackPanel Spacing="4" HorizontalAlignment="Center">
             <Path Classes="icon" Width="22" Height="22" Stretch="Uniform" HorizontalAlignment="Center"
                   StrokeJoin="Round" Data="M3 4h12v9H3z M9 13v3 M6 16h6 M17 8h4v10h-4z" />
-            <TextBlock Text="设备" HorizontalAlignment="Center" />
+            <TextBlock Text="{x:Static loc:Strings.Devices}" HorizontalAlignment="Center" />
           </StackPanel>
         </Button>
         <Button Grid.Column="1" Classes="tab" Classes.active="{Binding IsSettingsTab}" Click="NavSettings_Click">
           <StackPanel Spacing="4" HorizontalAlignment="Center">
             <Path Classes="icon" Width="22" Height="22" Stretch="Uniform" HorizontalAlignment="Center"
                   StrokeJoin="Round" Data="M4 7h8 M16 7h4 M4 17h4 M12 17h8 M14 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M10 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z" />
-            <TextBlock Text="设置" HorizontalAlignment="Center" />
+            <TextBlock Text="{x:Static loc:Strings.Settings}" HorizontalAlignment="Center" />
           </StackPanel>
         </Button>
       </Grid>

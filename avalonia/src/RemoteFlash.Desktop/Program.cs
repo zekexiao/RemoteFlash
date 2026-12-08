@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Media;
 using Avalonia.Threading;
 using RemoteFlash.App;
 using RemoteFlash.App.Services;
@@ -86,5 +87,7 @@ internal static class Program
 
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<RfApp>()
         .UsePlatformDetect()
+        .WithInterFont()
+        .With(new FontManagerOptions { DefaultFamilyName = "fonts:Inter#Inter" })
         .LogToTrace();
 }

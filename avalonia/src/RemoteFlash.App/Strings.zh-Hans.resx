@@ -1,0 +1,1343 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <data name="About" xml:space="preserve">
+    <value>关于</value>
+  </data>
+  <data name="AccessPassword" xml:space="preserve">
+    <value>访问密码</value>
+  </data>
+  <data name="AccessPasswordLength" xml:space="preserve">
+    <value>访问密码需为 4–32 个字符</value>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>账号</value>
+  </data>
+  <data name="AccountCreated" xml:space="preserve">
+    <value>账号已注册并登录 {0} · {1}</value>
+  </data>
+  <data name="AccountDevice" xml:space="preserve">
+    <value>账号设备</value>
+  </data>
+  <data name="AccountDeviceSyncHelp" xml:space="preserve">
+    <value>登录后，账号下的设备会出现在「设备」页，换一台手机或电脑登录就能看到同一份列表。</value>
+  </data>
+  <data name="AccountDevicesRefreshed" xml:space="preserve">
+    <value>账号设备已刷新（{0}）</value>
+  </data>
+  <data name="AccountExpired" xml:space="preserve">
+    <value>账号已停用或登录已失效，请重新登录</value>
+  </data>
+  <data name="AccountExpiredSessionEnded" xml:space="preserve">
+    <value>账号已停用或登录已失效，远控会话已结束</value>
+  </data>
+  <data name="AccountServerAddress" xml:space="preserve">
+    <value>账号服务：{0}</value>
+  </data>
+  <data name="AccountServerFromRelay" xml:space="preserve">
+    <value>未设置中继地址，账号服务地址会从它推导</value>
+  </data>
+  <data name="AccountServerReturnedHTTP" xml:space="preserve">
+    <value>账号服务器返回 HTTP {0}</value>
+  </data>
+  <data name="AccountServerTimedOut" xml:space="preserve">
+    <value>账号服务器超时</value>
+  </data>
+  <data name="AccountShareHelp" xml:space="preserve">
+    <value>对方用自己的账号登录后，就能在设备列表里看到这台电脑。</value>
+  </data>
+  <data name="AccountUnlinkedPending" xml:space="preserve">
+    <value>已解除账号绑定，下次启动共享生效</value>
+  </data>
+  <data name="AccountUnlinkedRestarting" xml:space="preserve">
+    <value>已解除账号绑定，正在重启共享...</value>
+  </data>
+  <data name="ActivatingSession" xml:space="preserve">
+    <value>激活会话</value>
+  </data>
+  <data name="ActivationTimeout" xml:space="preserve">
+    <value>连接超时：主机未接受会话，可能已有会话或密码已轮换</value>
+  </data>
+  <data name="AdaptiveBitrate" xml:space="preserve">
+    <value>自适应码率</value>
+  </data>
+  <data name="AdaptiveBitrateHelp" xml:space="preserve">
+    <value>网络变差时自动降低画质</value>
+  </data>
+  <data name="Add" xml:space="preserve">
+    <value>添加</value>
+  </data>
+  <data name="AddDevice" xml:space="preserve">
+    <value>添加设备</value>
+  </data>
+  <data name="AddDeviceHelp" xml:space="preserve">
+    <value>添加一台被控电脑：跨网络选设备 ID，局域网选 IP 直连；也可以先连一次，之后它会出现在这里。</value>
+  </data>
+  <data name="AddedDevice" xml:space="preserve">
+    <value>已添加设备 {0}</value>
+  </data>
+  <data name="AddedDeviceWithPort" xml:space="preserve">
+    <value>已添加设备 {0}:{1}</value>
+  </data>
+  <data name="AddedToTheSendQueue" xml:space="preserve">
+    <value>已加入发送队列</value>
+  </data>
+  <data name="AdministratorApprovalWasCanceled" xml:space="preserve">
+    <value>已取消管理员授权</value>
+  </data>
+  <data name="AllSavedPasswordsCleared" xml:space="preserve">
+    <value>已清除所有缓存密码</value>
+  </data>
+  <data name="AlreadyEnrolled" xml:space="preserve">
+    <value>本机已登记到账号，请使用「刷新设备证书」或先解除绑定</value>
+  </data>
+  <data name="Appearance" xml:space="preserve">
+    <value>外观</value>
+  </data>
+  <data name="AppearanceAndDisplay" xml:space="preserve">
+    <value>外观与显示</value>
+  </data>
+  <data name="AppearanceHelp" xml:space="preserve">
+    <value>跟随系统，或固定浅色 / 深色</value>
+  </data>
+  <data name="ApplyPermanentPassword" xml:space="preserve">
+    <value>应用永久密码</value>
+  </data>
+  <data name="AtLeastCharacters" xml:space="preserve">
+    <value>至少 8 个字符</value>
+  </data>
+  <data name="AuthenticatingHandshake" xml:space="preserve">
+    <value>握手认证</value>
+  </data>
+  <data name="AuthenticationFailed" xml:space="preserve">
+    <value>密码错误或主机拒绝了连接</value>
+  </data>
+  <data name="BackgroundHostFailedToStart" xml:space="preserve">
+    <value>后台启动失败</value>
+  </data>
+  <data name="BackgroundHostIsNotRunning" xml:space="preserve">
+    <value>后台未运行</value>
+  </data>
+  <data name="BackgroundHostRestarting" xml:space="preserve">
+    <value>后台异常退出，将自动重启</value>
+  </data>
+  <data name="BackgroundHostStarted" xml:space="preserve">
+    <value>后台已启动</value>
+  </data>
+  <data name="BackgroundServiceInstalled" xml:space="preserve">
+    <value>后台服务已安装（未运行）</value>
+  </data>
+  <data name="BackgroundServiceIsReady" xml:space="preserve">
+    <value>后台服务已就绪</value>
+  </data>
+  <data name="Balanced" xml:space="preserve">
+    <value>均衡</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="CannotConnectToBackgroundService" xml:space="preserve">
+    <value>无法连接后台服务</value>
+  </data>
+  <data name="CannotGetSessionTicket" xml:space="preserve">
+    <value>无法从账号服务器获取会话票据，请检查登录状态或网络</value>
+  </data>
+  <data name="CannotReadServiceState" xml:space="preserve">
+    <value>后台服务未运行，无法读取服务状态目录；请先启动服务或开始共享</value>
+  </data>
+  <data name="CannotSendStartCommand" xml:space="preserve">
+    <value>无法发送启动命令</value>
+  </data>
+  <data name="CannotWriteServiceState" xml:space="preserve">
+    <value>后台服务未运行，无法写入服务状态目录；请先启动服务或开始共享</value>
+  </data>
+  <data name="CertificateExpiry" xml:space="preserve">
+    <value>设备 {0} · 证书有效期至 {1}</value>
+  </data>
+  <data name="CertificateRefreshedPending" xml:space="preserve">
+    <value>设备证书已刷新，下次启动共享生效</value>
+  </data>
+  <data name="CertificateRefreshedRestarting" xml:space="preserve">
+    <value>设备证书已刷新，正在重启共享...</value>
+  </data>
+  <data name="CertificateUpdatedRestarting" xml:space="preserve">
+    <value>设备证书已更新，正在重启共享...</value>
+  </data>
+  <data name="CertificateWrittenPending" xml:space="preserve">
+    <value>设备证书已写入，下次启动共享生效</value>
+  </data>
+  <data name="Characters" xml:space="preserve">
+    <value>4–32 个字符</value>
+  </data>
+  <data name="CheckForUpdatesAutomatically" xml:space="preserve">
+    <value>自动检查更新</value>
+  </data>
+  <data name="CheckRelayAddress" xml:space="preserve">
+    <value>中继地址格式无效，请检查「设置 → 连接方式」</value>
+  </data>
+  <data name="CheckingServerCapabilities" xml:space="preserve">
+    <value>正在确认服务器能力...</value>
+  </data>
+  <data name="ChooseFilesToSendAfterConnecting" xml:space="preserve">
+    <value>连接后选择文件发送到主机</value>
+  </data>
+  <data name="ClearFingerprints" xml:space="preserve">
+    <value>清除指纹</value>
+  </data>
+  <data name="ClearLocalData" xml:space="preserve">
+    <value>清除本机数据</value>
+  </data>
+  <data name="ClearLocalDataHelp" xml:space="preserve">
+    <value>已信任的主机指纹、已保存的密码、最近连接</value>
+  </data>
+  <data name="ClearPassword" xml:space="preserve">
+    <value>清除密码</value>
+  </data>
+  <data name="ClearRecentConnections" xml:space="preserve">
+    <value>清空最近连接</value>
+  </data>
+  <data name="ClearSavedPassword" xml:space="preserve">
+    <value>清除记住的密码</value>
+  </data>
+  <data name="ClearedDevicePassword" xml:space="preserve">
+    <value>已清除 {0} 的缓存密码</value>
+  </data>
+  <data name="ClearedRecentConnections" xml:space="preserve">
+    <value>已清空最近连接</value>
+  </data>
+  <data name="Client" xml:space="preserve">
+    <value>客户端</value>
+  </data>
+  <data name="ClientConnected" xml:space="preserve">
+    <value>客户端已连接</value>
+  </data>
+  <data name="Clipboard" xml:space="preserve">
+    <value>剪贴板</value>
+  </data>
+  <data name="ClipboardClearedFromRemote" xml:space="preserve">
+    <value>已按远端清空剪贴板</value>
+  </data>
+  <data name="ClipboardLinkInvalid" xml:space="preserve">
+    <value>剪贴板不是 RemoteFlash 分享链接</value>
+  </data>
+  <data name="ClipboardUnavailable" xml:space="preserve">
+    <value>当前平台没有剪贴板</value>
+  </data>
+  <data name="Close" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="ComputerEnrolled" xml:space="preserve">
+    <value>本机已登记为设备 {0}</value>
+  </data>
+  <data name="ConfigureRelayInSettings" xml:space="preserve">
+    <value>在设置里配置中继</value>
+  </data>
+  <data name="Confirm" xml:space="preserve">
+    <value>确认</value>
+  </data>
+  <data name="ConfirmDisconnect" xml:space="preserve">
+    <value>断开连接？</value>
+  </data>
+  <data name="Connect" xml:space="preserve">
+    <value>连接</value>
+  </data>
+  <data name="ConnectAcrossNetworks" xml:space="preserve">
+    <value>跨网络连接</value>
+  </data>
+  <data name="Connected" xml:space="preserve">
+    <value>已连接</value>
+  </data>
+  <data name="ConnectedClientCount" xml:space="preserve">
+    <value>已连接 {0} 个客户端</value>
+  </data>
+  <data name="ConnectedHoursAgo" xml:space="preserve">
+    <value>{0} 小时前连接</value>
+  </data>
+  <data name="ConnectedJustNow" xml:space="preserve">
+    <value>刚刚连接过</value>
+  </data>
+  <data name="ConnectedMinutesAgo" xml:space="preserve">
+    <value>{0} 分钟前连接</value>
+  </data>
+  <data name="ConnectedOnDate" xml:space="preserve">
+    <value>{0} 连接过</value>
+  </data>
+  <data name="ConnectedToRelay" xml:space="preserve">
+    <value>已连接中继</value>
+  </data>
+  <data name="ConnectedYesterday" xml:space="preserve">
+    <value>昨天连接过</value>
+  </data>
+  <data name="Connecting" xml:space="preserve">
+    <value>正在连接…</value>
+  </data>
+  <data name="ConnectingToHost" xml:space="preserve">
+    <value>连接主机</value>
+  </data>
+  <data name="ConnectingToRelay" xml:space="preserve">
+    <value>正在连接中继......</value>
+  </data>
+  <data name="ConnectionLostReconnecting" xml:space="preserve">
+    <value>连接中断，正在重连…</value>
+  </data>
+  <data name="ConnectionMethod" xml:space="preserve">
+    <value>连接方式</value>
+  </data>
+  <data name="ConnectionModesHelp" xml:space="preserve">
+    <value>观看模式和文件传输都会先建立一次正常会话；观看模式会屏蔽控制端的输入，文件传输在连上后自动打开文件选择器。</value>
+  </data>
+  <data name="ControlTheRemoteMouseAndKeyboard" xml:space="preserve">
+    <value>操作远端的鼠标和键盘</value>
+  </data>
+  <data name="CopiedItem" xml:space="preserve">
+    <value>已复制{0}</value>
+  </data>
+  <data name="CopiedRemoteClipboard" xml:space="preserve">
+    <value>已复制远端剪贴板</value>
+  </data>
+  <data name="Copy" xml:space="preserve">
+    <value>复制</value>
+  </data>
+  <data name="CopyFingerprint" xml:space="preserve">
+    <value>复制指纹</value>
+  </data>
+  <data name="CopyLink" xml:space="preserve">
+    <value>复制链接</value>
+  </data>
+  <data name="CopyRelayConnectionString" xml:space="preserve">
+    <value>复制中继连接串</value>
+  </data>
+  <data name="CouldNotClearKnownHosts" xml:space="preserve">
+    <value>无法清除 known_hosts</value>
+  </data>
+  <data name="CouldNotConnectToTheAccountServer" xml:space="preserve">
+    <value>无法连接账号服务器</value>
+  </data>
+  <data name="CouldNotDetermineTheProgramPath" xml:space="preserve">
+    <value>无法确定程序路径</value>
+  </data>
+  <data name="CouldNotOpenTheFilePicker" xml:space="preserve">
+    <value>无法打开文件选择器</value>
+  </data>
+  <data name="CouldNotOpenTheNetworkSocket" xml:space="preserve">
+    <value>无法打开网络套接字</value>
+  </data>
+  <data name="CouldNotOpenTheReleasePage" xml:space="preserve">
+    <value>无法打开发布页。</value>
+  </data>
+  <data name="CouldNotReadTheHostIdentity" xml:space="preserve">
+    <value>无法读取主机身份</value>
+  </data>
+  <data name="CouldNotResolveTheRelayAddress" xml:space="preserve">
+    <value>无法解析中继地址</value>
+  </data>
+  <data name="CouldNotStartTheAdministratorHelper" xml:space="preserve">
+    <value>无法启动管理员助手</value>
+  </data>
+  <data name="CouldNotUnlinkTheAccount" xml:space="preserve">
+    <value>解除账号绑定失败</value>
+  </data>
+  <data name="CouldNotWriteTheDeviceCertificate" xml:space="preserve">
+    <value>写入设备证书失败</value>
+  </data>
+  <data name="CreateAccount" xml:space="preserve">
+    <value>注册账号</value>
+  </data>
+  <data name="CreatingAccount" xml:space="preserve">
+    <value>正在注册账号...</value>
+  </data>
+  <data name="CreatingDeviceEnrollmentCode" xml:space="preserve">
+    <value>正在创建设备登记码...</value>
+  </data>
+  <data name="CrossNetworkDeviceId" xml:space="preserve">
+    <value>设备 ID（跨网络）</value>
+  </data>
+  <data name="Dark" xml:space="preserve">
+    <value>深色</value>
+  </data>
+  <data name="DataSaver" xml:space="preserve">
+    <value>省流</value>
+  </data>
+  <data name="DefaultQuality" xml:space="preserve">
+    <value>默认画质</value>
+  </data>
+  <data name="DefaultQualityHelp" xml:space="preserve">
+    <value>连接时使用的画质档位，会话中可随时改</value>
+  </data>
+  <data name="DefaultRotationHelp" xml:space="preserve">
+    <value>默认在首次被使用后轮换</value>
+  </data>
+  <data name="Details" xml:space="preserve">
+    <value>详情</value>
+  </data>
+  <data name="DeviceCertificateRefreshed" xml:space="preserve">
+    <value>设备证书已刷新</value>
+  </data>
+  <data name="DeviceConnectionHelp" xml:space="preserve">
+    <value>设备 ID 走中继（跨网络），需要先在「设置 → 连接方式」配置中继；IP 直连只在本局域网内使用。</value>
+  </data>
+  <data name="DeviceDetails" xml:space="preserve">
+    <value>设备详情</value>
+  </data>
+  <data name="DeviceID" xml:space="preserve">
+    <value>设备 ID</value>
+  </data>
+  <data name="DeviceIDsMustBeDigits" xml:space="preserve">
+    <value>设备 ID 必须是 9 位数字</value>
+  </data>
+  <data name="DeviceIdAlreadyBound" xml:space="preserve">
+    <value>设备 ID 已绑定到其他主机身份</value>
+  </data>
+  <data name="DeviceIdSharingHelp" xml:space="preserve">
+    <value>把设备 ID 和访问密码发给要连接的人。</value>
+  </data>
+  <data name="DeviceIdWithoutRelay" xml:space="preserve">
+    <value>未配置中继，不能使用设备 ID；请改用 IP 直连</value>
+  </data>
+  <data name="DeviceLabel" xml:space="preserve">
+    <value>设备 {0}</value>
+  </data>
+  <data name="DeviceNameLength" xml:space="preserve">
+    <value>设备名称需为 1–64 个字符</value>
+  </data>
+  <data name="DeviceSharedWith" xml:space="preserve">
+    <value>已分享设备 {0} 给 {1}</value>
+  </data>
+  <data name="Devices" xml:space="preserve">
+    <value>设备</value>
+  </data>
+  <data name="DiagnosticLog" xml:space="preserve">
+    <value>诊断日志</value>
+  </data>
+  <data name="DirectIP" xml:space="preserve">
+    <value>IP 直连</value>
+  </data>
+  <data name="DirectIpModeHelp" xml:space="preserve">
+    <value>当前为局域网直连：未设置中继地址，在「设置 → 连接方式」里填写后才能使用设备 ID</value>
+  </data>
+  <data name="DirectIpPort" xml:space="preserve">
+    <value>局域网直连 · 端口 {0}</value>
+  </data>
+  <data name="Disconnect" xml:space="preserve">
+    <value>断开</value>
+  </data>
+  <data name="DisconnectHelp" xml:space="preserve">
+    <value>远控会话将结束并返回设备列表，被控电脑的共享不受影响。</value>
+  </data>
+  <data name="Disconnected" xml:space="preserve">
+    <value>已断开</value>
+  </data>
+  <data name="DisplayIndex" xml:space="preserve">
+    <value>显示器序号</value>
+  </data>
+  <data name="DownloadAndInstall" xml:space="preserve">
+    <value>下载并安装</value>
+  </data>
+  <data name="DownloadingAndStartingTheInstaller" xml:space="preserve">
+    <value>正在下载并启动安装程序…</value>
+  </data>
+  <data name="ElevationCanceledEvent" xml:space="preserve">
+    <value>已取消管理员授权，无法启动服务模式</value>
+  </data>
+  <data name="ElevationHelperExitCode" xml:space="preserve">
+    <value>管理员助手退出码 {0}</value>
+  </data>
+  <data name="Email" xml:space="preserve">
+    <value>邮箱</value>
+  </data>
+  <data name="EncryptionHelp" xml:space="preserve">
+    <value>会话内容端到端加密，中继服务器只负责转发流量。</value>
+  </data>
+  <data name="Enroll" xml:space="preserve">
+    <value>登记本机</value>
+  </data>
+  <data name="EnrollThisComputer" xml:space="preserve">
+    <value>把本机登记到账号</value>
+  </data>
+  <data name="EnterADeviceIDOrHostAddress" xml:space="preserve">
+    <value>请输入设备 ID 或主机地址</value>
+  </data>
+  <data name="EnterAHostAddress" xml:space="preserve">
+    <value>请输入主机地址</value>
+  </data>
+  <data name="EnterAValidRelayAddressFirst" xml:space="preserve">
+    <value>请先填写有效的中继地址</value>
+  </data>
+  <data name="EnterTheDigitDeviceID" xml:space="preserve">
+    <value>填 9 位设备 ID</value>
+  </data>
+  <data name="EnterTheMasterServerAddressFirst" xml:space="preserve">
+    <value>请先填写 Master 地址</value>
+  </data>
+  <data name="EnterTheRecipientSAccountEmail" xml:space="preserve">
+    <value>请输入对方账号邮箱</value>
+  </data>
+  <data name="ExampleComputer" xml:space="preserve">
+    <value>例如：办公室电脑</value>
+  </data>
+  <data name="ExampleGroups" xml:space="preserve">
+    <value>例如：家里、公司</value>
+  </data>
+  <data name="ExecutableNotFound" xml:space="preserve">
+    <value>未找到 {0}</value>
+  </data>
+  <data name="Fastest" xml:space="preserve">
+    <value>极速</value>
+  </data>
+  <data name="FileProgress" xml:space="preserve">
+    <value>文件 {0} · {1:F1}/{2:F1} MiB </value>
+  </data>
+  <data name="FileQueueCount" xml:space="preserve">
+    <value> · 队列 {0}</value>
+  </data>
+  <data name="FileReadFailed" xml:space="preserve">
+    <value>文件传输失败：无法读取本地文件</value>
+  </data>
+  <data name="FileRejected" xml:space="preserve">
+    <value>文件传输被主机拒绝</value>
+  </data>
+  <data name="FileTransfer" xml:space="preserve">
+    <value>文件传输</value>
+  </data>
+  <data name="FileTransferPasswordHelp" xml:space="preserve">
+    <value>输入这台电脑的访问密码。连接成功后会自动打开文件选择器，把文件发送到主机。</value>
+  </data>
+  <data name="FileTransferTimeout" xml:space="preserve">
+    <value>文件传输超时，已停止</value>
+  </data>
+  <data name="FileWriteFailed" xml:space="preserve">
+    <value>文件传输失败：主机写入失败</value>
+  </data>
+  <data name="Files" xml:space="preserve">
+    <value>文件</value>
+  </data>
+  <data name="FillIn" xml:space="preserve">
+    <value>填入</value>
+  </data>
+  <data name="FingerprintCheckHint" xml:space="preserve">
+    <value>对方首次按 IP 直连时要核对</value>
+  </data>
+  <data name="FingerprintSharingHelp" xml:space="preserve">
+    <value>对方首次按 IP 直连时会看到这串指纹，核对一致后才会建立加密连接。</value>
+  </data>
+  <data name="FirstDirectIpVerification" xml:space="preserve">
+    <value>第一次按 IP 直连需要确认对方身份。在被控电脑的「共享本机 → 主机指纹」里核对下面这串指纹：一致才继续，不一致就拒绝。确认之前不会发送任何加密数据。</value>
+  </data>
+  <data name="FollowSystem" xml:space="preserve">
+    <value>跟随系统</value>
+  </data>
+  <data name="ForceRelayHelp" xml:space="preserve">
+    <value>强制经中继连接（跳过直连尝试）</value>
+  </data>
+  <data name="ForceRelayWhenSharing" xml:space="preserve">
+    <value>本机共享时强制走中继</value>
+  </data>
+  <data name="FullKeyboard" xml:space="preserve">
+    <value>全键盘</value>
+  </data>
+  <data name="FullScreen" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="GenerateLink" xml:space="preserve">
+    <value>生成链接</value>
+  </data>
+  <data name="GroupOptional" xml:space="preserve">
+    <value>分组（可选）</value>
+  </data>
+  <data name="HandshakeTimeout" xml:space="preserve">
+    <value>连接超时：主机未完成握手认证</value>
+  </data>
+  <data name="HideToolbar" xml:space="preserve">
+    <value>隐藏工具栏</value>
+  </data>
+  <data name="HighQuality" xml:space="preserve">
+    <value>精细</value>
+  </data>
+  <data name="HostAddress" xml:space="preserve">
+    <value>主机地址</value>
+  </data>
+  <data name="HostFingerprint" xml:space="preserve">
+    <value>主机指纹</value>
+  </data>
+  <data name="HostFingerprintRejected" xml:space="preserve">
+    <value>已拒绝主机指纹，未建立连接</value>
+  </data>
+  <data name="HostKeyChanged" xml:space="preserve">
+    <value>主机身份密钥已变更，已拒绝连接；主机若已重装，请清除已信任主机指纹后重试</value>
+  </data>
+  <data name="HostProbeTimeout" xml:space="preserve">
+    <value>连接超时：主机没有响应，可能离线或 NAT 不通</value>
+  </data>
+  <data name="HostSharingSetupHelp" xml:space="preserve">
+    <value>端口和要共享的显示器由这台电脑决定；画质、码率、编码器和色彩模式由连接的控制端按自己的网络和设备选择。保存后，正在进行的共享会重启。</value>
+  </data>
+  <data name="HostTimeout" xml:space="preserve">
+    <value>连接超时：主机无响应</value>
+  </data>
+  <data name="InitializingScreenCapture" xml:space="preserve">
+    <value>正在初始化采集</value>
+  </data>
+  <data name="InvalidAccountDeviceId" xml:space="preserve">
+    <value>账号服务器返回的设备 ID 无效</value>
+  </data>
+  <data name="InvalidCertificateLength" xml:space="preserve">
+    <value>账号服务器返回的设备证书长度不正确</value>
+  </data>
+  <data name="InvalidDeviceCertificate" xml:space="preserve">
+    <value>账号服务器返回的设备证书无效</value>
+  </data>
+  <data name="InvalidEnrollmentCredentials" xml:space="preserve">
+    <value>设备证书、设备 ID 或刷新凭据无效</value>
+  </data>
+  <data name="InvalidEnrollmentStatus" xml:space="preserve">
+    <value>后台服务返回的账号登记状态无效</value>
+  </data>
+  <data name="InvalidHostIdentityFileFormat" xml:space="preserve">
+    <value>主机身份文件格式无效</value>
+  </data>
+  <data name="InvalidHostPort" xml:space="preserve">
+    <value>主机端口必须在 1–65535 之间</value>
+  </data>
+  <data name="InvalidHostPublicKey" xml:space="preserve">
+    <value>后台服务返回的主机公钥无效</value>
+  </data>
+  <data name="InvalidHostSignature" xml:space="preserve">
+    <value>主机签名校验失败</value>
+  </data>
+  <data name="InvalidMasterAddressFormat" xml:space="preserve">
+    <value>Master 地址格式无效</value>
+  </data>
+  <data name="InvalidMasterServerAddress" xml:space="preserve">
+    <value>Master 地址无效</value>
+  </data>
+  <data name="InvalidMonitorIndex" xml:space="preserve">
+    <value>显示器序号无效</value>
+  </data>
+  <data name="InvalidPort" xml:space="preserve">
+    <value>端口必须在 1–65535 之间</value>
+  </data>
+  <data name="InvalidProxyAddress" xml:space="preserve">
+    <value>代理地址格式无效。</value>
+  </data>
+  <data name="InvalidRelayConnectionAccessKey" xml:space="preserve">
+    <value>中继连接串里的访问密钥不能包含空格</value>
+  </data>
+  <data name="InvalidRelayConnectionPort" xml:space="preserve">
+    <value>中继连接串端口无效</value>
+  </data>
+  <data name="InvalidRelayConnectionServer" xml:space="preserve">
+    <value>中继连接串的服务器地址无效</value>
+  </data>
+  <data name="InvalidSessionTicket" xml:space="preserve">
+    <value>账号服务器返回的会话票据无效</value>
+  </data>
+  <data name="InvalidSharingArguments" xml:space="preserve">
+    <value>服务拒绝了共享参数，请检查设置</value>
+  </data>
+  <data name="Keyboard" xml:space="preserve">
+    <value>键盘</value>
+  </data>
+  <data name="Language" xml:space="preserve">
+    <value>语言</value>
+  </data>
+  <data name="LanguageRestartRequired" xml:space="preserve">
+    <value>重启 RemoteFlash 后应用语言设置。</value>
+  </data>
+  <data name="LastConnected" xml:space="preserve">
+    <value>最近</value>
+  </data>
+  <data name="Light" xml:space="preserve">
+    <value>浅色</value>
+  </data>
+  <data name="LocalAddressSharingHelp" xml:space="preserve">
+    <value>同一局域网内的设备也可以直接填下面的地址连接，端口在「设置 → 本机共享」里。</value>
+  </data>
+  <data name="LocalAddressUnknown" xml:space="preserve">
+    <value>本机地址未知</value>
+  </data>
+  <data name="LocalDirectIpHeading" xml:space="preserve">
+    <value>局域网直连</value>
+  </data>
+  <data name="LocalDirectIp" xml:space="preserve">
+    <value>IP 直连（局域网）</value>
+  </data>
+  <data name="LocalHostAddress" xml:space="preserve">
+    <value>主机地址（局域网）</value>
+  </data>
+  <data name="LocalHostAddressHint" xml:space="preserve">
+    <value>填局域网主机地址（如 192.168.1.20）</value>
+  </data>
+  <data name="LocalSharing" xml:space="preserve">
+    <value>本机共享</value>
+  </data>
+  <data name="MissingDeviceCertificate" xml:space="preserve">
+    <value>账号服务器没有返回设备证书</value>
+  </data>
+  <data name="MissingEnrollmentCode" xml:space="preserve">
+    <value>账号服务器没有返回设备登记码</value>
+  </data>
+  <data name="MissingEnrollmentOrRefreshCredential" xml:space="preserve">
+    <value>本机尚未登记到账号，或缺少刷新凭据</value>
+  </data>
+  <data name="MissingHostIdentity" xml:space="preserve">
+    <value>尚未生成主机身份，请先开始共享一次</value>
+  </data>
+  <data name="MissingLoginCredentials" xml:space="preserve">
+    <value>账号服务器没有返回登录凭据</value>
+  </data>
+  <data name="MissingMasterAddress" xml:space="preserve">
+    <value>请先在「账号」页填写 Master 地址</value>
+  </data>
+  <data name="MissingRefreshCredential" xml:space="preserve">
+    <value>账号服务器没有返回设备刷新凭据</value>
+  </data>
+  <data name="MissingRelayParameterValue" xml:space="preserve">
+    <value>中继连接串参数缺少值</value>
+  </data>
+  <data name="MissingRelayServer" xml:space="preserve">
+    <value>中继连接串缺少服务器地址</value>
+  </data>
+  <data name="MissingSessionTicket" xml:space="preserve">
+    <value>账号服务器没有返回会话票据</value>
+  </data>
+  <data name="MissingStartParameters" xml:space="preserve">
+    <value>启动参数文件不存在</value>
+  </data>
+  <data name="More" xml:space="preserve">
+    <value>更多</value>
+  </data>
+  <data name="Name" xml:space="preserve">
+    <value>名称</value>
+  </data>
+  <data name="NoDevicesYet" xml:space="preserve">
+    <value>还没有设备</value>
+  </data>
+  <data name="NoLocalAddressForLink" xml:space="preserve">
+    <value>未获取到本机地址，无法生成直连链接</value>
+  </data>
+  <data name="NoMatchingDevices" xml:space="preserve">
+    <value>没有匹配的设备</value>
+  </data>
+  <data name="NoRelayConfiguredLocalDirectIPOnly" xml:space="preserve">
+    <value>未配置中继：仅局域网直连</value>
+  </data>
+  <data name="NoRemoteClipboardTextReceivedYet" xml:space="preserve">
+    <value>尚未收到远端剪贴板文本</value>
+  </data>
+  <data name="NoTextOnTheLocalClipboard" xml:space="preserve">
+    <value>本机剪贴板没有文本</value>
+  </data>
+  <data name="NotConnected" xml:space="preserve">
+    <value>未连接</value>
+  </data>
+  <data name="NotSharingThisComputer" xml:space="preserve">
+    <value>本机未共享</value>
+  </data>
+  <data name="NotSignedIn" xml:space="preserve">
+    <value>未登录账号</value>
+  </data>
+  <data name="OfficePC" xml:space="preserve">
+    <value>办公室电脑</value>
+  </data>
+  <data name="OnScreenKeyboardOpened" xml:space="preserve">
+    <value>手机键盘已打开</value>
+  </data>
+  <data name="OpenRemoteFlash" xml:space="preserve">
+    <value>打开 remoteflash</value>
+  </data>
+  <data name="Original" xml:space="preserve">
+    <value>原画</value>
+  </data>
+  <data name="Password" xml:space="preserve">
+    <value>密码</value>
+  </data>
+  <data name="PasswordLength" xml:space="preserve">
+    <value>密码需为 4–32 个字符</value>
+  </data>
+  <data name="PasswordNotSaved" xml:space="preserve">
+    <value>不保存，连接时输入</value>
+  </data>
+  <data name="PasswordSaved" xml:space="preserve">
+    <value>已记住密码</value>
+  </data>
+  <data name="PasswordSavedDetail" xml:space="preserve">
+    <value>已记住</value>
+  </data>
+  <data name="PasswordStorageHelp" xml:space="preserve">
+    <value>用系统密钥库加密保存</value>
+  </data>
+  <data name="Paste" xml:space="preserve">
+    <value>粘贴</value>
+  </data>
+  <data name="PasteShareLink" xml:space="preserve">
+    <value>粘贴分享链接</value>
+  </data>
+  <data name="PasteTheRelayConnectionStringFirst" xml:space="preserve">
+    <value>请先粘贴中继连接串</value>
+  </data>
+  <data name="PermanentPasswordCleared" xml:space="preserve">
+    <value>已清除永久密码</value>
+  </data>
+  <data name="PermanentPasswordHelp" xml:space="preserve">
+    <value>永久密码（留空表示只用临时密码）</value>
+  </data>
+  <data name="PermanentPasswordLength" xml:space="preserve">
+    <value>永久密码需为 4–32 个字符</value>
+  </data>
+  <data name="PermanentPasswordUpdated" xml:space="preserve">
+    <value>永久密码已更新</value>
+  </data>
+  <data name="PickFilesToSend" xml:space="preserve">
+    <value>选择要发送到主机的文件</value>
+  </data>
+  <data name="Port" xml:space="preserve">
+    <value>端口</value>
+  </data>
+  <data name="ProtocolVersionMismatch" xml:space="preserve">
+    <value>协议版本不匹配，请同时升级两端</value>
+  </data>
+  <data name="ProxyAddressHelp" xml:space="preserve">
+    <value>支持 http://host:port 或 socks5://host:port，不支持在地址中填写凭据。</value>
+  </data>
+  <data name="ProxyAddressPlaceholder" xml:space="preserve">
+    <value>代理地址（留空使用系统代理）</value>
+  </data>
+  <data name="QueryingRelay" xml:space="preserve">
+    <value>查询中继</value>
+  </data>
+  <data name="QuickConnect" xml:space="preserve">
+    <value>快速连接</value>
+  </data>
+  <data name="QuickConnectHelp" xml:space="preserve">
+    <value>临时连接一台电脑，不保存到设备列表。选择设备 ID（跨网络）或 IP 直连（局域网）。</value>
+  </data>
+  <data name="Quit" xml:space="preserve">
+    <value>退出</value>
+  </data>
+  <data name="ReadEnrollmentStatusFailed" xml:space="preserve">
+    <value>无法读取主机登记状态：{0}</value>
+  </data>
+  <data name="ReadHostIdentityStartSharing" xml:space="preserve">
+    <value>无法读取主机身份，请先开始共享一次</value>
+  </data>
+  <data name="ReadRemoteClipboard" xml:space="preserve">
+    <value>读取远端剪贴板</value>
+  </data>
+  <data name="ReadingDeviceEnrollmentStatus" xml:space="preserve">
+    <value>正在读取本机登记状态...</value>
+  </data>
+  <data name="ReadingHostIdentity" xml:space="preserve">
+    <value>正在读取主机身份...</value>
+  </data>
+  <data name="RecentConnections" xml:space="preserve">
+    <value>最近连接</value>
+  </data>
+  <data name="RecipientSAccountEmail" xml:space="preserve">
+    <value>对方账号邮箱</value>
+  </data>
+  <data name="Reconnecting" xml:space="preserve">
+    <value>重连中</value>
+  </data>
+  <data name="RefreshAccountDevices" xml:space="preserve">
+    <value>刷新账号设备</value>
+  </data>
+  <data name="RefreshDeviceCertificate" xml:space="preserve">
+    <value>刷新设备证书</value>
+  </data>
+  <data name="RefreshDevices" xml:space="preserve">
+    <value>刷新设备</value>
+  </data>
+  <data name="RefreshingDeviceCertificate" xml:space="preserve">
+    <value>正在刷新设备证书...</value>
+  </data>
+  <data name="Reject" xml:space="preserve">
+    <value>拒绝</value>
+  </data>
+  <data name="RelayAccessKeyHelp" xml:space="preserve">
+    <value>中继访问密钥（服务器要求访问密钥时填写）</value>
+  </data>
+  <data name="RelayAddress" xml:space="preserve">
+    <value>中继地址</value>
+  </data>
+  <data name="RelayAddressAndKeyFilled" xml:space="preserve">
+    <value>已填入中继地址 {0} 和访问密钥</value>
+  </data>
+  <data name="RelayAddressFilled" xml:space="preserve">
+    <value>已填入中继地址 {0}</value>
+  </data>
+  <data name="RelayConnectionStringExample" xml:space="preserve">
+    <value>relay.example.com:47810#访问密钥</value>
+  </data>
+  <data name="RelayConnectionStringHelp" xml:space="preserve">
+    <value>中继连接串（粘贴后自动填入地址和密钥）</value>
+  </data>
+  <data name="RelayKeySpacesInServiceMode" xml:space="preserve">
+    <value>中继访问密钥不能包含空格（服务模式按空格分隔参数）</value>
+  </data>
+  <data name="RelayProbeError" xml:space="preserve">
+    <value>{0} {1}:{2} · {3}</value>
+  </data>
+  <data name="RelayProbeTimeout" xml:space="preserve">
+    <value>{0} {1}:{2} · 连接超时</value>
+  </data>
+  <data name="RelayRejectedCredentials" xml:space="preserve">
+    <value>中继拒绝了凭据：检查中继密钥或账号登录</value>
+  </data>
+  <data name="RelayRequiredForDeviceId" xml:space="preserve">
+    <value>未配置中继，不能使用设备 ID；请改用 IP 直连，或先在「设置 → 连接方式」配置中继</value>
+  </data>
+  <data name="RelaySetupHelp" xml:space="preserve">
+    <value>同一局域网内按 IP 直连不需要任何设置。要用设备 ID 跨网络连接，控制端和被控电脑都要填同一台中继服务器（master）的地址。</value>
+  </data>
+  <data name="RelaySharingHelp" xml:space="preserve">
+    <value>用设备 ID 连接时，需要一台中继服务器帮两台电脑找到对方。同一局域网内按 IP 直连不需要中继。</value>
+  </data>
+  <data name="RelayStringCopied" xml:space="preserve">
+    <value>中继连接串已复制到本机剪贴板</value>
+  </data>
+  <data name="RelayTimeout" xml:space="preserve">
+    <value>连接超时：中继没有回应，请检查中继地址和网络</value>
+  </data>
+  <data name="ReleaseAllKeys" xml:space="preserve">
+    <value>释放所有按键</value>
+  </data>
+  <data name="RememberConnectionPasswords" xml:space="preserve">
+    <value>记住连接密码</value>
+  </data>
+  <data name="RemoteAccessPasswordHelp" xml:space="preserve">
+    <value>输入这台电脑的访问密码，密码显示在被控电脑的「共享本机」页。</value>
+  </data>
+  <data name="RemoteControl" xml:space="preserve">
+    <value>远程连接</value>
+  </data>
+  <data name="RemoteDesktop" xml:space="preserve">
+    <value>远程桌面</value>
+  </data>
+  <data name="RemotePasswordPlaceholder" xml:space="preserve">
+    <value>被控电脑显示的密码</value>
+  </data>
+  <data name="RemoteSession" xml:space="preserve">
+    <value>远端连接</value>
+  </data>
+  <data name="Remove" xml:space="preserve">
+    <value>移除</value>
+  </data>
+  <data name="RemoveFromDeviceList" xml:space="preserve">
+    <value>从设备列表移除</value>
+  </data>
+  <data name="RemovedDevice" xml:space="preserve">
+    <value>已从设备列表移除 {0}</value>
+  </data>
+  <data name="RemovingDeviceFromTheServer" xml:space="preserve">
+    <value>正在删除服务器上的设备记录...</value>
+  </data>
+  <data name="RequestKeyframe" xml:space="preserve">
+    <value>请求关键帧</value>
+  </data>
+  <data name="RequestingASessionTicket" xml:space="preserve">
+    <value>正在申请会话票据...</value>
+  </data>
+  <data name="RequestingDeviceCertificate" xml:space="preserve">
+    <value>正在领取设备证书...</value>
+  </data>
+  <data name="ResolveTimeout" xml:space="preserve">
+    <value>连接超时：无法解析主机或中继地址</value>
+  </data>
+  <data name="ResolvingAddress" xml:space="preserve">
+    <value>解析地址</value>
+  </data>
+  <data name="Retrying" xml:space="preserve">
+    <value>重试中</value>
+  </data>
+  <data name="RotatePassword" xml:space="preserve">
+    <value>轮换密码</value>
+  </data>
+  <data name="RotateTemporaryPasswordDaily" xml:space="preserve">
+    <value>临时密码每天轮换</value>
+  </data>
+  <data name="RotatingTemporaryPassword" xml:space="preserve">
+    <value>正在轮换临时密码...</value>
+  </data>
+  <data name="SaveAndApply" xml:space="preserve">
+    <value>保存并应用</value>
+  </data>
+  <data name="Saved" xml:space="preserve">
+    <value>已保存</value>
+  </data>
+  <data name="SearchByNameAddressOrGroup" xml:space="preserve">
+    <value>搜索名称、地址或分组</value>
+  </data>
+  <data name="SearchByNameDeviceIDAddressOr" xml:space="preserve">
+    <value>搜索名称、设备 ID、地址或分组</value>
+  </data>
+  <data name="SendFiles" xml:space="preserve">
+    <value>发送文件</value>
+  </data>
+  <data name="SendLocalClipboard" xml:space="preserve">
+    <value>发送本机剪贴板</value>
+  </data>
+  <data name="ServiceAndPortableHostUnavailable" xml:space="preserve">
+    <value>后台服务未运行，且未找到便携主机；请以管理员身份启动 RemoteFlash 服务</value>
+  </data>
+  <data name="ServiceElevationRequired" xml:space="preserve">
+    <value>需要管理员授权才能启动系统服务，请在 UAC 提示中允许</value>
+  </data>
+  <data name="SessionNotConnectedOrAuthorized" xml:space="preserve">
+    <value>会话未连接或未获授权</value>
+  </data>
+  <data name="SessionSocketFailed" xml:space="preserve">
+    <value>无法启动会话（网络套接字创建失败）</value>
+  </data>
+  <data name="SessionSocketRetry" xml:space="preserve">
+    <value>无法启动会话（网络套接字创建失败），稍后重试</value>
+  </data>
+  <data name="SessionTicketRefreshFailed" xml:space="preserve">
+    <value>会话票据刷新失败，稍后重试</value>
+  </data>
+  <data name="SessionTicketRefreshed" xml:space="preserve">
+    <value>会话票据已刷新</value>
+  </data>
+  <data name="Settings" xml:space="preserve">
+    <value>设置</value>
+  </data>
+  <data name="SettingsSaved" xml:space="preserve">
+    <value>设置已保存</value>
+  </data>
+  <data name="SettingsWithRelay" xml:space="preserve">
+    <value>中继连接、账号和这台电脑的共享参数。</value>
+  </data>
+  <data name="SettingsWithoutRelay" xml:space="preserve">
+    <value>连接方式和这台电脑的共享参数。当前为局域网直连模式。</value>
+  </data>
+  <data name="Share" xml:space="preserve">
+    <value>分享</value>
+  </data>
+  <data name="ShareDevice" xml:space="preserve">
+    <value>分享 {0}</value>
+  </data>
+  <data name="ShareLink" xml:space="preserve">
+    <value>分享链接</value>
+  </data>
+  <data name="ShareLinkAndQRCode" xml:space="preserve">
+    <value>分享链接和二维码</value>
+  </data>
+  <data name="ShareLinkGenerated" xml:space="preserve">
+    <value>分享链接已生成（不包含访问密码）</value>
+  </data>
+  <data name="ShareLinkHelp" xml:space="preserve">
+    <value>链接里只有连接信息，不包含访问密码</value>
+  </data>
+  <data name="ShareLinkPrefilled" xml:space="preserve">
+    <value>已填入分享链接，请补充访问密码</value>
+  </data>
+  <data name="ShareLinkPrefilledHelp" xml:space="preserve">
+    <value>已从分享链接填入连接信息，补充访问密码即可连接。</value>
+  </data>
+  <data name="ShareThisComputer" xml:space="preserve">
+    <value>共享本机</value>
+  </data>
+  <data name="ShareWithAnAccount" xml:space="preserve">
+    <value>分享给账号</value>
+  </data>
+  <data name="SharedWithYou" xml:space="preserve">
+    <value>他人分享</value>
+  </data>
+  <data name="Sharing" xml:space="preserve">
+    <value>共享中</value>
+  </data>
+  <data name="SharingAccessHelp" xml:space="preserve">
+    <value>开启后，通过密码验证的连接方会看到这台电脑的画面，并能操作鼠标和键盘。</value>
+  </data>
+  <data name="SharingControls" xml:space="preserve">
+    <value>共享控制</value>
+  </data>
+  <data name="SharingHelp" xml:space="preserve">
+    <value>让其他设备远程控制这台电脑。共享关闭时没有人能连进来。</value>
+  </data>
+  <data name="Shortcuts" xml:space="preserve">
+    <value>快捷键</value>
+  </data>
+  <data name="ShowStatistics" xml:space="preserve">
+    <value>显示统计信息</value>
+  </data>
+  <data name="SignIn" xml:space="preserve">
+    <value>登录</value>
+  </data>
+  <data name="SignInBeforeUnlinking" xml:space="preserve">
+    <value>请先登录账号，再解除绑定：服务器上的设备记录需要账号授权删除</value>
+  </data>
+  <data name="SignInToYourAccountFirst" xml:space="preserve">
+    <value>请先登录账号</value>
+  </data>
+  <data name="SignOut" xml:space="preserve">
+    <value>退出登录</value>
+  </data>
+  <data name="SignedInAs" xml:space="preserve">
+    <value>已登录 {0}</value>
+  </data>
+  <data name="SignedInWithPlan" xml:space="preserve">
+    <value>已登录 {0} · {1}</value>
+  </data>
+  <data name="SignedOut" xml:space="preserve">
+    <value>已退出登录</value>
+  </data>
+  <data name="SignedOutInitial" xml:space="preserve">
+    <value>未</value>
+  </data>
+  <data name="SignedOutSessionEnded" xml:space="preserve">
+    <value>账号已退出，远控会话已结束</value>
+  </data>
+  <data name="SigningIn" xml:space="preserve">
+    <value>正在登录...</value>
+  </data>
+  <data name="SkipDirectConnection" xml:space="preserve">
+    <value>跳过直连尝试</value>
+  </data>
+  <data name="Source" xml:space="preserve">
+    <value>来源</value>
+  </data>
+  <data name="SpacesInHostAddress" xml:space="preserve">
+    <value>主机地址不能包含空格；端口请填在下面的端口栏</value>
+  </data>
+  <data name="StartSharing" xml:space="preserve">
+    <value>开始共享</value>
+  </data>
+  <data name="Starting" xml:space="preserve">
+    <value>正在启动...</value>
+  </data>
+  <data name="StartingBackgroundHost" xml:space="preserve">
+    <value>正在启动后台...</value>
+  </data>
+  <data name="StartingHostWithElevation" xml:space="preserve">
+    <value>已获得管理员授权，正在启动后台...</value>
+  </data>
+  <data name="StopSharing" xml:space="preserve">
+    <value>停止共享</value>
+  </data>
+  <data name="Streaming" xml:space="preserve">
+    <value>正在推流</value>
+  </data>
+  <data name="StreamingClientCount" xml:space="preserve">
+    <value>正在推流（{0} 个客户端）</value>
+  </data>
+  <data name="TakeControl" xml:space="preserve">
+    <value>接管控制</value>
+  </data>
+  <data name="TapForDetails" xml:space="preserve">
+    <value>点按查看详情</value>
+  </data>
+  <data name="Target" xml:space="preserve">
+    <value>目标</value>
+  </data>
+  <data name="TempPasswordDailyHelp" xml:space="preserve">
+    <value>临时密码每天轮换一次。</value>
+  </data>
+  <data name="TempPasswordFirstUseHelp" xml:space="preserve">
+    <value>临时密码在第一次被使用后自动轮换。</value>
+  </data>
+  <data name="TestRelay" xml:space="preserve">
+    <value>测试中继</value>
+  </data>
+  <data name="TestingRelayEndpoint" xml:space="preserve">
+    <value>正在测试 {0}:{1}...</value>
+  </data>
+  <data name="TextAddedToTheSendQueue" xml:space="preserve">
+    <value>文本已加入发送队列</value>
+  </data>
+  <data name="TextSizeLimit" xml:space="preserve">
+    <value>文本超过 56 KiB 上限</value>
+  </data>
+  <data name="TheAccountHasNoDevicesYet" xml:space="preserve">
+    <value>账号下还没有设备</value>
+  </data>
+  <data name="TheAccountServerMustUseHTTPS" xml:space="preserve">
+    <value>账号服务器必须使用 HTTPS</value>
+  </data>
+  <data name="TheRelayConnectionStringIsEmpty" xml:space="preserve">
+    <value>中继连接串为空</value>
+  </data>
+  <data name="TheServerChangedSignInAgain" xml:space="preserve">
+    <value>服务器已更改，请重新登录</value>
+  </data>
+  <data name="TheServerDoesNotRestrictAccess" xml:space="preserve">
+    <value>服务器不限制接入</value>
+  </data>
+  <data name="TheServerSupportsAccounts" xml:space="preserve">
+    <value>服务器已启用账号</value>
+  </data>
+  <data name="TheServerUsesAnAccessKey" xml:space="preserve">
+    <value>服务器使用访问密钥</value>
+  </data>
+  <data name="ThisComputerHasBeenUnlinked" xml:space="preserve">
+    <value>已解除本机账号绑定</value>
+  </data>
+  <data name="ThisComputerIsNotEnrolled" xml:space="preserve">
+    <value>本机尚未登记到账号</value>
+  </data>
+  <data name="ThisDevice" xml:space="preserve">
+    <value>这台设备</value>
+  </data>
+  <data name="ThisServerDoesNotSupportAccounts" xml:space="preserve">
+    <value>该服务器未启用账号</value>
+  </data>
+  <data name="TrustAndConnect" xml:space="preserve">
+    <value>信任并连接</value>
+  </data>
+  <data name="TrustedFingerprintsCleared" xml:space="preserve">
+    <value>已清除已信任主机指纹，下次直连会重新确认</value>
+  </data>
+  <data name="Unknown" xml:space="preserve">
+    <value>未知</value>
+  </data>
+  <data name="UnknownRelayParameter" xml:space="preserve">
+    <value>中继连接串包含未知参数 {0}</value>
+  </data>
+  <data name="Unlink" xml:space="preserve">
+    <value>解除绑定</value>
+  </data>
+  <data name="UnsupportedServiceArguments" xml:space="preserve">
+    <value>共享参数包含服务模式不支持的空格或换行</value>
+  </data>
+  <data name="UpdateAvailable" xml:space="preserve">
+    <value>发现新版本 {0}</value>
+  </data>
+  <data name="UpdateFailed" xml:space="preserve">
+    <value>无法下载、校验或打开更新。请重试，或前往 GitHub Releases。</value>
+  </data>
+  <data name="UseProxyForUpdates" xml:space="preserve">
+    <value>更新使用代理</value>
+  </data>
+  <data name="VerifyRemoteComputer" xml:space="preserve">
+    <value>确认这是你要连接的电脑</value>
+  </data>
+  <data name="VerifyingHostFingerprint" xml:space="preserve">
+    <value>正在验证主机指纹...</value>
+  </data>
+  <data name="ViaRelay" xml:space="preserve">
+    <value>经由 {0}</value>
+  </data>
+  <data name="ViewOnly" xml:space="preserve">
+    <value>观看模式</value>
+  </data>
+  <data name="ViewOnlyHelp" xml:space="preserve">
+    <value>只看画面，不向主机发送任何输入</value>
+  </data>
+  <data name="ViewOnlyPasswordHelp" xml:space="preserve">
+    <value>输入这台电脑的访问密码。连接成功后只显示画面，不会向主机发送鼠标或键盘输入。</value>
+  </data>
+  <data name="ViewReleasePage" xml:space="preserve">
+    <value>查看发布页</value>
+  </data>
+  <data name="Viewing" xml:space="preserve">
+    <value>观看中</value>
+  </data>
+  <data name="WaitingForAdministratorApproval" xml:space="preserve">
+    <value>等待管理员授权...</value>
+  </data>
+  <data name="WaitingForClients" xml:space="preserve">
+    <value>等待客户端连接</value>
+  </data>
+  <data name="WaitingForConsoleLogin" xml:space="preserve">
+    <value>等待控制台用户登录后才能启动共享</value>
+  </data>
+  <data name="WindowsHostMissing" xml:space="preserve">
+    <value>未找到 remoteflash_host.exe（请与界面一起发布）</value>
+  </data>
+  <data name="CannotConnect" xml:space="preserve">
+    <value>无法连接</value>
+  </data>
+  <data name="DirectUdp" xml:space="preserve">
+    <value>UDP 直连</value>
+  </data>
+  <data name="RelayUdp" xml:space="preserve">
+    <value>UDP 中继</value>
+  </data>
+  <data name="SessionStatistics" xml:space="preserve">
+    <value>{0} fps · {1:F1} Mbps · 解码 {2:F1} ms
+往返时延 {3} ms · {4} · 质量 {5}/1000 · 丢包 {6:F1}%
+丢包 {7} · 重传请求 {8} · 积压丢弃 {9}</value>
+  </data>
+  <data name="HostStatistics" xml:space="preserve">
+    <value>主机 {0} · 最高 {1} fps</value>
+  </data>
+  <data name="HostBitrateCeiling" xml:space="preserve">
+    <value> · 上限 {0} Mbps</value>
+  </data>
+  <data name="HostBitrateAdaptive" xml:space="preserve">
+    <value> · 自适应</value>
+  </data>
+  <data name="AccountBadCode" xml:space="preserve">
+    <value>注册码无效或已过期</value>
+  </data>
+  <data name="AccountBadCredentials" xml:space="preserve">
+    <value>邮箱或密码错误</value>
+  </data>
+  <data name="AccountBadDeviceCredential" xml:space="preserve">
+    <value>设备凭据无效</value>
+  </data>
+  <data name="AccountBadHostKey" xml:space="preserve">
+    <value>主机公钥无效</value>
+  </data>
+  <data name="AccountBadJson" xml:space="preserve">
+    <value>请求体不是有效的 JSON</value>
+  </data>
+  <data name="AccountBadPermission" xml:space="preserve">
+    <value>权限只能是 view 或 control</value>
+  </data>
+  <data name="AccountBadRequest" xml:space="preserve">
+    <value>请求体过大或为空</value>
+  </data>
+  <data name="AccountDeviceLimit" xml:space="preserve">
+    <value>当前套餐的设备数已用完</value>
+  </data>
+  <data name="AccountDisabled" xml:space="preserve">
+    <value>账号已停用</value>
+  </data>
+  <data name="AccountEmailTaken" xml:space="preserve">
+    <value>该邮箱已注册</value>
+  </data>
+  <data name="AccountForbidden" xml:space="preserve">
+    <value>没有该设备的访问权限</value>
+  </data>
+  <data name="AccountIdSpaceExhausted" xml:space="preserve">
+    <value>设备 ID 空间已满</value>
+  </data>
+  <data name="AccountInternalError" xml:space="preserve">
+    <value>账号服务器内部错误</value>
+  </data>
+  <data name="AccountInvalidEmail" xml:space="preserve">
+    <value>邮箱格式不正确</value>
+  </data>
+  <data name="AccountMethodNotAllowed" xml:space="preserve">
+    <value>账号服务器不支持此请求方法</value>
+  </data>
+  <data name="AccountNoSuchUser" xml:space="preserve">
+    <value>该邮箱尚未注册</value>
+  </data>
+  <data name="AccountNotFound" xml:space="preserve">
+    <value>未找到所请求的设备、共享或账号</value>
+  </data>
+  <data name="AccountRateLimited" xml:space="preserve">
+    <value>尝试过于频繁，请稍后再试</value>
+  </data>
+  <data name="AccountSelfShare" xml:space="preserve">
+    <value>不能共享给自己</value>
+  </data>
+  <data name="AccountUnauthorized" xml:space="preserve">
+    <value>请先登录</value>
+  </data>
+  <data name="AccountWeakPassword" xml:space="preserve">
+    <value>密码至少 8 位</value>
+  </data>
+  <data name="FreePlan" xml:space="preserve">
+    <value>免费版</value>
+  </data>
+  <data name="ProPlan" xml:space="preserve">
+    <value>专业版</value>
+  </data>
+</root>
