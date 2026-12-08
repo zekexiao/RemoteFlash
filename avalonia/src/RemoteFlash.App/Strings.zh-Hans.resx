@@ -384,8 +384,11 @@
   <data name="DefaultQuality" xml:space="preserve">
     <value>默认画质</value>
   </data>
-  <data name="DefaultQualityHelp" xml:space="preserve">
-    <value>连接时使用的画质档位，会话中可随时改</value>
+  <data name="DefaultSessionOptions" xml:space="preserve">
+    <value>默认会话选项</value>
+  </data>
+  <data name="DefaultSessionOptionsHelp" xml:space="preserve">
+    <value>首次连接主机时使用这些设置。会话中的更改仅对当前主机保存。</value>
   </data>
   <data name="DefaultRotationHelp" xml:space="preserve">
     <value>默认在首次被使用后轮换</value>
@@ -1417,6 +1420,9 @@
   </data>
   <data name="ShowRemoteCursor" xml:space="preserve">
     <value>显示远端鼠标</value>
+  </data>
+  <data name="ShowRemoteCursorHelp" xml:space="preserve">
+    <value>在会话中显示远程电脑的鼠标指针。</value>
   </data>
   <data name="FloatingHudHelp" xml:space="preserve">
     <value>在远程画面最上层显示半透明帧率与连接状态监控</value>

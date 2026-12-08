@@ -384,8 +384,11 @@
   <data name="DefaultQuality" xml:space="preserve">
     <value>Default quality</value>
   </data>
-  <data name="DefaultQualityHelp" xml:space="preserve">
-    <value>Initial quality for new sessions. You can change it during a session.</value>
+  <data name="DefaultSessionOptions" xml:space="preserve">
+    <value>Default session options</value>
+  </data>
+  <data name="DefaultSessionOptionsHelp" xml:space="preserve">
+    <value>Used the first time you connect to a host. Changes you make during a session are remembered for that host only.</value>
   </data>
   <data name="DefaultRotationHelp" xml:space="preserve">
     <value>By default, the password rotates after its first use</value>
@@ -1417,6 +1420,9 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   </data>
   <data name="ShowRemoteCursor" xml:space="preserve">
     <value>Show remote cursor</value>
+  </data>
+  <data name="ShowRemoteCursorHelp" xml:space="preserve">
+    <value>Show the remote computer’s mouse pointer in the session.</value>
   </data>
   <data name="FloatingHudHelp" xml:space="preserve">
     <value>Show a translucent FPS and connection monitor over the remote display</value>
