@@ -40,6 +40,7 @@ public:
     bool ready() const { return ctx_ != nullptr; }
     Codec codec() const { return codec_; }
     bool hardwareAllowed() const;
+    bool usedHardware() const { return usedHardware_; }
 
     // Returns false when decoding cannot continue without a new key frame.
     // `out` stays empty when this input produced no displayable picture yet.
@@ -53,6 +54,7 @@ private:
     Codec codec_ = Codec::Hevc;
     bool allowHardware_ = true;
     bool forceSoftware_ = false;
+    bool usedHardware_ = false;
 };
 
 // Decode worker: consumes compressed frames from StreamClient and publishes

@@ -80,6 +80,12 @@ RF_API void rf_set_config(void* h, int bitrate_mbps, int fps, int codec, int chr
 // Returns 1 when out was filled, 0 before MediaInfo or for a null handle.
 RF_API int rf_fill_media_info(void* h, int64_t* out);
 
+// Runtime session details for the HUD, formatted as newline-separated
+// "key=value" lines (malloc'ed; release with rf_free_string):
+//   local_ip, remote_ip, host_ip, host_version, host_capture, host_encoder,
+//   local_decoder, local_codec
+RF_API char* rf_session_details(void* h);
+
 // File upload. `path` is a local filesystem path; files are sent one at a
 // time. rf_file_progress fills done, total and queued; rf_current_file_name
 // returns the active file name (malloc'ed, empty when idle).

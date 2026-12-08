@@ -1433,6 +1433,18 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   <data name="HudLossLabel" xml:space="preserve">
     <value>LOSS</value>
   </data>
+  <data name="HudLocalLabel" xml:space="preserve">
+    <value>LOC</value>
+  </data>
+  <data name="HudRemoteLabel" xml:space="preserve">
+    <value>REM</value>
+  </data>
+  <data name="HudSoftwareDecode" xml:space="preserve">
+    <value>SW</value>
+  </data>
+  <data name="RelayTcp" xml:space="preserve">
+    <value>Relay TCP</value>
+  </data>
   <data name="BitrateMbpsFormat" xml:space="preserve">
     <value>{0} Mbps</value>
   </data>

@@ -96,7 +96,27 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
     uint8_t info[16];
     if (const size_t infoLen = buildMediaInfo(info, mediaInfo); infoLen)
         p.ch.rtx.queue({info, infoLen});
+    queueHostInfo(*s, p);
     flushPendingApps(*s);
+}
+
+void HostNetwork::queueHostInfo(HostSession& s, HostPath& p) {
+    HostInfoMsg hostInfo;
+    uint64_t rev = 0;
+    {
+        std::lock_guard lk(state.m);
+        hostInfo = state.hostInfo;
+        rev = state.hostInfoRev;
+    }
+    if (p.udp.ip != 0) {
+        if (auto localIp = Endpoint::localIpFor(p.udp); !localIp.empty())
+            hostInfo.hostIp = std::move(localIp);
+    }
+    uint8_t buf[300];
+    if (const size_t len = buildHostInfo(buf, hostInfo); len) {
+        p.ch.rtx.queue({buf, len});
+        s.sentHostInfoRev = rev;
+    }
 }
 
 void HostNetwork::handleAllowUpdate(HostPath& p, std::vector<uint8_t>& msg) {

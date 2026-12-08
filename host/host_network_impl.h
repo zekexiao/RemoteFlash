@@ -101,6 +101,7 @@ struct HostSession {
     uint8_t currentClipStatus = 0;
 
     bool cursorSent = false;
+    uint64_t sentHostInfoRev = 0;
     std::unordered_map<uint64_t, uint64_t> nackedAtUs;
 };
 
@@ -153,6 +154,7 @@ private:
 
     // --- Reliable application messages (host_app.cpp) ----------------------
     void handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg);
+    void queueHostInfo(HostSession& s, HostPath& p);
     void handleAllowUpdate(HostPath& p, std::vector<uint8_t>& msg);
     void dispatchApp(HostPath& p, std::vector<uint8_t>& msg);
     void flushPendingApps(HostSession& s);

@@ -37,6 +37,7 @@ public:
     bool ready() const { return ctx_ != nullptr; }
     Codec codec() const { return codec_; }
     bool allowHardware() const { return allowHardware_; }
+    bool usedHardware() const { return usedHardware_; }
 
     // Returns false when the decoder cannot continue without a key frame.
     // `out` stays empty if the decoder produced no picture for this input.
@@ -45,6 +46,7 @@ public:
 private:
     Codec codec_ = Codec::Hevc;
     bool allowHardware_ = true;
+    bool usedHardware_ = false;
 };
 
 }  // namespace remoteflash

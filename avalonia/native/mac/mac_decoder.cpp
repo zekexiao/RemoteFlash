@@ -115,7 +115,8 @@ bool MacVideoDecoder::init(Codec codec, bool allowHardware) {
 
 bool MacVideoDecoder::decode(const CompleteFrame& in, std::shared_ptr<MacFrame>& out) {
     return decodePacket<Output::Single>(in, out, [&](AvFramePtr frame) -> std::shared_ptr<MacFrame> {
-        if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
+        usedHardware_ = frame->format == AV_PIX_FMT_VIDEOTOOLBOX;
+        if (usedHardware_) {
             AvFramePtr software(av_frame_alloc());
             if (!software || av_hwframe_transfer_data(software.get(), frame.get(), 0) < 0) {
                 log::error("mac decoder: videotoolbox transfer failed\n");
@@ -153,6 +154,8 @@ void MacDecoder::loop() {
     bool ready = false;
     int failures = 0;
     bool hardware = true;
+    int reportedHw = -1;
+    int reportedCodec = -1;
 
     const auto prepare = [&](const CompleteFrame& in) {
         if (!ready || codec != in.codec) {
@@ -182,6 +185,15 @@ void MacDecoder::loop() {
             return std::shared_ptr<MacFrame>{};
         }
         failures = 0;
+        if (out) {
+            const int hw = decoder.usedHardware() ? 1 : 0;
+            const int codecVal = static_cast<int>(in.codec);
+            if (hw != reportedHw || codecVal != reportedCodec) {
+                reportedHw = hw;
+                reportedCodec = codecVal;
+                client_.setDecoderInfo(hw ? "VideoToolbox" : "Software", in.codec == Codec::Hevc ? "HEVC" : "H.264");
+            }
+        }
         return out;
     });
 }

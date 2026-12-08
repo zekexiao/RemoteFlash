@@ -78,6 +78,8 @@ public sealed partial class SessionViewModel : ObservableObject
     private MetricLevel _hudRttLevel = MetricLevel.Good;
     private MetricLevel _hudLossLevel = MetricLevel.Good;
     private string _hudHostSummary = "";
+    private string _hudLocalSummary = "";
+    private string _hudRemoteSummary = "";
 
     public SessionController Session { get; } = new();
 
@@ -247,7 +249,9 @@ public sealed partial class SessionViewModel : ObservableObject
         _hudLossText,
         _hudRttLevel,
         _hudLossLevel,
-        _hudHostSummary);
+        _hudHostSummary,
+        _hudLocalSummary,
+        _hudRemoteSummary);
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HudState))] private int _videoWidth;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HudState))] private int _videoHeight;
@@ -830,7 +834,7 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             0 => Strings.RelayUdp,
             1 => Strings.DirectUdp,
-            2 => "TCP",
+            2 => Strings.RelayTcp,
             _ => "-",
         };
         var lossPct = s.PathLossPermille / 10.0;
@@ -862,6 +866,9 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             _hudHostSummary = "";
         }
+        var runtime = Session.GetRuntimeDetails();
+        _hudLocalSummary = SessionHudState.FormatLocalSummary(Main.AppVersion, runtime, Strings.HudSoftwareDecode);
+        _hudRemoteSummary = SessionHudState.FormatRemoteSummary(runtime, s.PathKind);
         OnPropertyChanged(nameof(HudState));
 
         if (Session.TryGetFileProgress(out var done, out var total, out var queued))
@@ -933,6 +940,8 @@ public sealed partial class SessionViewModel : ObservableObject
         _hudRttLevel = MetricLevel.Good;
         _hudLossLevel = MetricLevel.Good;
         _hudHostSummary = "";
+        _hudLocalSummary = "";
+        _hudRemoteSummary = "";
     }
 
     private void ResetReconnectState()

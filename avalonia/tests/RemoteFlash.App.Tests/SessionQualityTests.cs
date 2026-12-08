@@ -2,6 +2,7 @@ using System.Text.Json;
 using RemoteFlash.App;
 using RemoteFlash.App.Services;
 using RemoteFlash.App.ViewModels;
+using RemoteFlash.Native;
 using Xunit;
 
 namespace RemoteFlash.App.Tests;
@@ -79,5 +80,62 @@ public sealed class SessionQualityTests
 
         var feedback = connected with { StatusText = Strings.NoTextOnTheLocalClipboard };
         Assert.True(feedback.ShowStatusText);
+    }
+
+    [Fact]
+    public void SessionRuntimeDetailsParsesKeyValuePayload()
+    {
+        var parsed = SessionRuntimeDetails.Parse(
+            "local_ip=192.168.1.23\n" +
+            "remote_ip=192.168.1.10\n" +
+            "host_ip=192.168.1.10\n" +
+            "host_version=0.3.0\n" +
+            "host_capture=DXGI\n" +
+            "host_encoder=hevc_nvenc\n" +
+            "local_decoder=D3D11VA\n" +
+            "local_codec=HEVC\n" +
+            "malformed_line\n");
+
+        Assert.Equal("192.168.1.23", parsed.LocalIp);
+        Assert.Equal("192.168.1.10", parsed.RemoteIp);
+        Assert.Equal("192.168.1.10", parsed.HostIp);
+        Assert.Equal("0.3.0", parsed.HostVersion);
+        Assert.Equal("DXGI", parsed.HostCapture);
+        Assert.Equal("hevc_nvenc", parsed.HostEncoder);
+        Assert.Equal("D3D11VA", parsed.LocalDecoder);
+        Assert.Equal("HEVC", parsed.LocalCodec);
+        Assert.Equal(SessionRuntimeDetails.Empty, SessionRuntimeDetails.Parse(""));
+    }
+
+    [Fact]
+    public void HudFormatsLocalAndRemoteRuntimeSummariesForDirectAndRelay()
+    {
+        var direct = new SessionRuntimeDetails(
+            LocalIp: "192.168.1.23",
+            RemoteIp: "192.168.1.10",
+            HostIp: "192.168.1.10",
+            HostVersion: "0.3.0",
+            HostCapture: "DXGI",
+            HostEncoder: "hevc_nvenc",
+            LocalDecoder: "D3D11VA",
+            LocalCodec: "HEVC");
+        Assert.Equal("v0.3.0 · 192.168.1.23 · D3D11VA (HEVC)",
+            SessionHudState.FormatLocalSummary("0.3.0", direct, "SW"));
+        Assert.Equal("v0.3.0 · 192.168.1.10 · DXGI · NVENC (HEVC)",
+            SessionHudState.FormatRemoteSummary(direct, pathKind: 1));
+
+        var relayed = new SessionRuntimeDetails(
+            LocalIp: "10.0.0.5",
+            RemoteIp: "203.0.113.9",
+            HostIp: "192.168.1.10",
+            HostVersion: "0.3.0",
+            HostCapture: "X11 XShm",
+            HostEncoder: "libx264",
+            LocalDecoder: "Software",
+            LocalCodec: "H.264");
+        Assert.Equal("v0.3.0 · 10.0.0.5 · 软解 (H.264)",
+            SessionHudState.FormatLocalSummary("0.3.0", relayed, "软解"));
+        Assert.Equal("v0.3.0 · 192.168.1.10 (203.0.113.9) · X11 XShm · x264 (SW)",
+            SessionHudState.FormatRemoteSummary(relayed, pathKind: 0));
     }
 }

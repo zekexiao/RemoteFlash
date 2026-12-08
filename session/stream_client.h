@@ -260,6 +260,19 @@ public:
     // Host media ceilings from the last MediaInfo, or nullopt before it
     // arrives. Thread-safe.
     std::optional<MediaInfoMsg> mediaInfo() const;
+
+    struct RuntimeInfo {
+        std::string localIp;
+        std::string remoteIp;
+        std::string hostIp;
+        std::string hostVersion;
+        std::string hostCapture;
+        std::string hostEncoder;
+        std::string localDecoder;
+        std::string localCodec;
+    };
+    RuntimeInfo runtimeInfo() const;
+    void setDecoderInfo(std::string decoder, std::string codec);
     // Local clipboard authorization: toggling publishes an AllowUpdate.
     // Stored and interpreted locally (bits 3/4/5).
     void setClipboardSyncEnabled(bool enabled);
@@ -354,6 +367,9 @@ private:
 
     mutable std::mutex mediaMutex_;
     std::optional<MediaInfoMsg> mediaInfo_;
+    mutable std::mutex runtimeMutex_;
+    RuntimeInfo runtimeInfo_;
+    Endpoint lastPublishedPeer_{};
 
     std::atomic<uint8_t> codecCaps_{0};  // kCodecCap* bitmask, written once at startup
     std::atomic<uint32_t> effectiveAllow_{0};
