@@ -41,7 +41,7 @@ public sealed record AccountCertRefresh(string DeviceId, byte[] Cert, string Pla
 // presence of an address whether account login or an access key applies.
 public sealed record MasterCapabilities(bool Account, bool AccessKey, int TicketTtl, int EnrollmentTtl,
                                         string? Mode = null, string? DeploymentId = null, bool AccountRequired = false,
-                                        string? IssuerKey = null);
+                                        string? IssuerKey = null, bool Oidc = false);
 
 // Minimal client for the master's account control plane. The same endpoints
 // are documented in relay/master/README.md; requests are intentionally plain
@@ -198,6 +198,32 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
         string password,
         CancellationToken cancellationToken = default) =>
         AuthenticateAsync(server, "/v1/signup", email, password, cancellationToken);
+
+    internal async Task<AccountLogin> LoginOidcAsync(string server, Func<Uri, string, Task<bool>> launch,
+        CancellationToken cancellationToken)
+    {
+        var start = await RequestAsync(AccountJson.Default.OidcStart, server, HttpMethod.Post, "/v1/oidc/start",
+            "{}", cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!Uri.TryCreate(start.Url, UriKind.Absolute, out var browser) ||
+            (browser.Scheme != "https" && !(browser.Scheme == "http" && browser.IsLoopback)) ||
+            browser.UserInfo.Length != 0 || start.Poll is not { Length: 43 } || start.Confirmation is not { Length: 12 })
+            throw new AccountException(Strings.MissingLoginCredentials);
+        if (!await launch(browser, start.Confirmation).ConfigureAwait(false))
+            throw new AccountException(Strings.OidcBrowserUnavailable);
+        var body = JsonSerializer.Serialize(new OidcPoll(start.Poll), AccountJson.Default.OidcPoll);
+        while (true)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+            string response = await RequestAsync(server, HttpMethod.Post, "/v1/oidc/poll", body,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (response.Length == 0)
+                continue;
+            var login = ReadResponse(response, AccountJson.Default.LoginResponse);
+            if (login.Token is not { Length: > 0 } token || login.User is not { } user)
+                throw new AccountException(Strings.MissingLoginCredentials);
+            return new AccountLogin(token, user.Email ?? "", user.Plan ?? "");
+        }
+    }
 
     private async Task<AccountLogin> AuthenticateAsync(
         string server, string path, string email, string password, CancellationToken cancellationToken)
@@ -370,6 +396,8 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
 
     private sealed record Credentials(string Email, string Password);
     private sealed record EnrollmentRequest(string Name);
+    private sealed record OidcStart(string? Url, string? Poll, string? Confirmation);
+    private sealed record OidcPoll(string Poll);
     private sealed record ClaimRequest(string Code, string HostKey, string DeviceId);
     private sealed record RefreshRequest(string DeviceId, string RefreshToken, string HostKey);
     private sealed record ShareRequest(string Email, string Permission);
@@ -460,6 +488,8 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
     [JsonSerializable(typeof(ErrorResponse))]
     [JsonSerializable(typeof(MasterCapabilities))]
     [JsonSerializable(typeof(LoginResponse))]
+    [JsonSerializable(typeof(OidcStart))]
+    [JsonSerializable(typeof(OidcPoll))]
     [JsonSerializable(typeof(DevicesResponse))]
     [JsonSerializable(typeof(DeviceResponse))]
     [JsonSerializable(typeof(TicketResponse))]

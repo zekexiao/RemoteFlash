@@ -497,6 +497,26 @@ public sealed partial class AccountService
         }
     }
 
+    public (AccountUser User, string Token) SignInVerifiedMember(string userId)
+    {
+        lock (_gate)
+        {
+            if (!_data.Users.TryGetValue(userId, out var user) || user.Status != "active")
+                throw new AccountException(403, "forbidden", "No active organization membership");
+            string token = IssueSessionLocked(user.Id);
+            try
+            {
+                SaveLocked();
+            }
+            catch
+            {
+                _data.Sessions.Remove(Sha256Hex(token));
+                throw;
+            }
+            return (Clone(user), token);
+        }
+    }
+
     public void Logout(string token)
     {
         lock (_gate)
@@ -764,7 +784,7 @@ public sealed partial class AccountService
         }
     }
 
-    public AccountTicketResult TicketFor(string userId, string deviceId)
+    public AccountTicketResult TicketFor(string userId, string deviceId, bool enterpriseAcl = false)
     {
         byte[] tenant;
         ushort bitrate;
@@ -776,7 +796,7 @@ public sealed partial class AccountService
                 throw new AccountException(404, "not_found", "设备不存在");
             }
             bool shared = _data.Shares.ContainsKey(ShareKey(deviceId, userId));
-            if (device.UserId != userId && !shared)
+            if (device.UserId != userId && !shared && !enterpriseAcl)
             {
                 throw new AccountException(403, "forbidden", "没有该设备的访问权限");
             }

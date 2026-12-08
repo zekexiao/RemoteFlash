@@ -14,8 +14,12 @@ master 负责 UDP/TCP 发现与配对、设备 ID 绑定、审计、管理控制
 
 - `--mode enterprise` 要求 `--deployment-id`、`--account-dir`、`--forwarder-secret`、`--admin-key` 及环境变量 `REMOTEFLASH_POSTGRES`（Npgsql 连接串）。不要把连接串写入命令行或日志。此模式不接受 SQLite 或外部账号公钥，不开放注册和 AccessKey 接入。
 - `--public-addr` 提供客户 API，应经 HTTPS 反向代理发布；`--admin-addr` 必须使用另一个端口，保持在回环或私网，绝不能从客户代理转发。使用单独的 PostgreSQL 数据库；启动会自动创建版本化 schema，并拒绝其他 deployment ID 或同库同 schema 上的并行 master。
-- 这是账号接入基础，不提供组织迁移、OIDC 或受管授权；不迁移现有 SQLite 组织数据，不应作为企业生产部署说明。
-- 在专用测试数据库上设置 `REMOTEFLASH_TEST_POSTGRES`，运行 CTest 的 `enterprise_admission_e2e` 与 `relay_master_unit` 以验证接入和持久化。
+- 停止旧 master，备份 SQLite（使用一致的快照）及原账号签名密钥目录，再以 Enterprise 参数加 `--import-sqlite /path/to/snapshot.sqlite` 运行一次。只读读取源数据库，目标必须为空。导入账号、设备、绑定、撤销记录和全局审计；旧登录会话、登记码和共享权限不导入。不要把旧 tenant ID 当作已验证的组织成员关系。
+- OIDC 配置：`--oidc-issuer`（发行者 URL）、`--oidc-client`（client ID）、`--oidc-redirect`（客户 HTTPS 入口的 `/v1/oidc/callback`）和 `--oidc-admin-origin`（私网控制台 HTTPS origin）；机密客户端可通过 `REMOTEFLASH_OIDC_SECRET` 配置密钥。回调采用授权码 + PKCE；反向代理不得记录回调查询参数。启用 OIDC 后禁用密码登录；数据库绑定 issuer 和 client ID。仅本机测试允许使用 HTTP 回环 URI。
+- 使用 `X-Admin-Key` 向私网 `POST /admin/v1/orgs` 提交 `name`、OIDC `subject`，及已有导入账号的 `member` ID 或新账号的 `email` 来初始化组织。使用 IdP 提供的 subject，不使用邮箱匹配 IdP 身份。组织管理员通过私网 API 添加成员、管理组与设备策略并查看审计；每个账号属于一个组织。
+- 当前发现票不能实施主机会话权限；仅为 control 权限签发旧票，view 权限不允许使用旧票。
+- 导入账号并不会自动加入组织。部署管理员可用 `X-Admin-Key` 向 `POST /admin/v1/orgs/{orgId}/members/import` 提交现有账号的 `member` ID 与经过核验的 OIDC `subject`；旧密码会话在首次启用 OIDC 时失效。
+- 在专用测试数据库上设置 `REMOTEFLASH_TEST_POSTGRES`，运行 CTest 的 `enterprise_admission_e2e` 与 `relay_master_unit`。另用不同数据库或 schema 设置 `REMOTEFLASH_TEST_POSTGRES_OIDC`，运行 `enterprise_oidc_e2e`（需要 OpenSSL 及本地端口 47826）。
 
 ## 数据
 

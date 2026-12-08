@@ -12,7 +12,7 @@ FROM mcr.microsoft.com/dotnet/sdk:11.0 AS masterbuild
 WORKDIR /src
 COPY global.json relay/master/RemoteflashMaster.csproj ./
 RUN dotnet restore RemoteflashMaster.csproj
-COPY relay/master/admin.html relay/master/admin.css relay/master/admin.js relay/master/*.cs ./
+COPY relay/master/*.html relay/master/*.css relay/master/*.js relay/master/*.cs ./
 COPY relay/master/Properties ./Properties
 RUN dotnet publish RemoteflashMaster.csproj -c Release -o /out --no-restore -p:UseAppHost=false
 

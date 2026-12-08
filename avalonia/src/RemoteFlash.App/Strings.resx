@@ -1493,4 +1493,7 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   <data name="VerifyForwardHostFingerprint" xml:space="preserve"><value>Verify this fingerprint with the host through a trusted channel. The server access key does not prove the host’s identity.</value></data>
   <data name="ServerProfileMismatch" xml:space="preserve"><value>The server does not match the selected deployment or does not support this mode.</value></data>
   <data name="EnterpriseAccountOrigin" xml:space="preserve"><value>Enterprise account HTTPS origin (optional; defaults to the server host)</value></data>
+  <data name="OidcSignIn" xml:space="preserve"><value>Sign in with your identity provider</value></data>
+  <data name="OidcConfirmation" xml:space="preserve"><value>Enter this code in the browser to confirm sign-in: {0}</value></data>
+  <data name="OidcBrowserUnavailable" xml:space="preserve"><value>Could not open the sign-in page.</value></data>
 </root>

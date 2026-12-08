@@ -34,6 +34,7 @@ if(REMOTEFLASH_BUILD_MASTER)
     ${CMAKE_SOURCE_DIR}/relay/master/*.cs
     ${CMAKE_SOURCE_DIR}/relay/master/*.js
     ${CMAKE_SOURCE_DIR}/relay/master/*.css
+    ${CMAKE_SOURCE_DIR}/relay/master/*.html
   )
   list(APPEND REMOTEFLASH_MASTER_SOURCES ${REMOTEFLASH_MASTER_CODE})
   set(REMOTEFLASH_MASTER_OUTPUT_DIR ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/master)

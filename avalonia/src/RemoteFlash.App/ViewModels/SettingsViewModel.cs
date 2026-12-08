@@ -209,6 +209,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool ShowServerEndpoint => ConnectionMode != ServerMode.DirectIp;
     public bool IsEnterprise => ConnectionMode == ServerMode.Enterprise;
     public bool IsLegacy => ConnectionMode == ServerMode.Legacy;
+    public bool UseOidc => IsEnterprise && _capabilities?.Oidc == true;
     internal ServerProfile Server => new(ConnectionMode, ControlSettings.NormalizeRelayAddress(RelayAddress),
                                          EnterpriseAccountOrigin);
     public string Relay => Server.Endpoint;
@@ -273,6 +274,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowServerEndpoint));
         OnPropertyChanged(nameof(IsEnterprise));
         OnPropertyChanged(nameof(IsLegacy));
+        OnPropertyChanged(nameof(UseOidc));
         OnRelayAddressChanged(RelayAddress);
     }
 
@@ -333,6 +335,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CapabilityText));
         OnPropertyChanged(nameof(ShowAccountSection));
+        OnPropertyChanged(nameof(UseOidc));
         OnPropertyChanged(nameof(ShowRelayKey));
         OnPropertyChanged(nameof(ShowAccountDevices));
         OnPropertyChanged(nameof(ShowHostRegistration));
@@ -833,6 +836,24 @@ public sealed partial class SettingsViewModel : ObservableObject
     private Task LoginAccountAsync() => AuthenticateAccountAsync(
         () => _account.LoginAsync(AccountServer, AccountEmail, AccountPassword),
         Strings.SigningIn, Strings.SignedInWithPlan);
+
+    internal Task LoginOidcAsync(Func<Uri, Task<bool>> open) => AuthenticateAccountAsync(async () =>
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        try
+        {
+            return await _account.LoginOidcAsync(AccountServer, (browser, confirmation) =>
+                Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(async () =>
+                {
+                    AccountStatus = Strings.Format(Strings.OidcConfirmation, confirmation);
+                    return await open(browser);
+                }), timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new AccountException(Strings.AccountServerTimedOut);
+        }
+    }, Strings.SigningIn, Strings.SignedInWithPlan);
 
     [RelayCommand]
     private Task SignupAccountAsync() => AuthenticateAccountAsync(

@@ -17,6 +17,7 @@ namespace Remoteflash.Master;
 public sealed class Store : IDisposable
 {
     public const int SchemaVersion = 1;
+    private const int PostgresSchemaVersion = 5;
 
     private readonly DbConnection _connection;
     private readonly object _gate = new();
@@ -126,11 +127,55 @@ public sealed class Store : IDisposable
                     .Replace("password_iterations BIGINT", "password_iterations INTEGER", StringComparison.Ordinal);
                 command.ExecuteNonQuery();
                 command.CommandText = "INSERT INTO remoteflash_schema VALUES (TRUE, @version, @deployment)";
-                AddParameter(command, "@version", SchemaVersion);
+                AddParameter(command, "@version", 1);
                 AddParameter(command, "@deployment", deploymentId);
                 command.ExecuteNonQuery();
+                command.Parameters.Clear();
+                version = 1;
             }
-            else if (version != SchemaVersion)
+            if (version == 1)
+            {
+                command.CommandText = """
+                    CREATE TABLE remoteflash_import (
+                        singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+                        imported_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    UPDATE remoteflash_schema SET version = 2 WHERE singleton;
+                    """;
+                command.ExecuteNonQuery();
+                version = 2;
+            }
+            if (version == 2)
+            {
+                command.CommandText = EnterpriseDirectory.Schema + "\n" +
+                    "UPDATE remoteflash_schema SET version = 3 WHERE singleton;";
+                command.ExecuteNonQuery();
+                version = 3;
+            }
+            if (version == 3)
+            {
+                command.CommandText = """
+                    ALTER TABLE enterprise_members ADD COLUMN oidc_subject TEXT,
+                        ADD CONSTRAINT enterprise_subject_unique UNIQUE(oidc_subject);
+                    UPDATE remoteflash_schema SET version = 4 WHERE singleton;
+                    """;
+                command.ExecuteNonQuery();
+                version = 4;
+            }
+            if (version == 4)
+            {
+                command.CommandText = """
+                    CREATE TABLE enterprise_identity_provider (
+                        singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+                        issuer TEXT NOT NULL,
+                        client TEXT NOT NULL
+                    );
+                    UPDATE remoteflash_schema SET version = 5 WHERE singleton;
+                    """;
+                command.ExecuteNonQuery();
+                version = 5;
+            }
+            if (version != PostgresSchemaVersion)
             {
                 throw new InvalidOperationException($"unsupported PostgreSQL schema version {version}");
             }
@@ -144,7 +189,82 @@ public sealed class Store : IDisposable
         }
     }
 
-    private static DbParameter AddParameter(DbCommand command, string name, object value)
+    internal T EnterpriseTransaction<T>(Func<DbTransaction, T> operation)
+    {
+        if (_connection is not NpgsqlConnection)
+            throw new InvalidOperationException("organization storage requires PostgreSQL");
+        lock (_gate)
+        {
+            using var transaction = _connection.BeginTransaction();
+            T result = operation(transaction);
+            transaction.Commit();
+            return result;
+        }
+    }
+
+    public void ImportLegacySqlite(string sqlitePath)
+    {
+        if (_connection is not NpgsqlConnection)
+            throw new InvalidOperationException("legacy import requires a PostgreSQL destination");
+
+        using var source = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = sqlitePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+        }.ConnectionString);
+        source.Open();
+        using var snapshot = source.BeginTransaction(deferred: true);
+        using var read = source.CreateCommand();
+        read.Transaction = snapshot;
+        read.CommandText = "PRAGMA user_version";
+        if (Convert.ToInt32(read.ExecuteScalar()) != SchemaVersion)
+            throw new InvalidOperationException("legacy SQLite source does not use the supported schema");
+
+        lock (_gate)
+        {
+            using var transaction = _connection.BeginTransaction();
+            using var check = _connection.CreateCommand();
+            check.Transaction = transaction;
+            foreach (string table in new[]
+            {
+                "remoteflash_import", "host_bindings", Users, Sessions, Devices, Enrollments, Shares, Revocations,
+                "audit_events",
+            })
+            {
+                check.CommandText = $"SELECT EXISTS(SELECT 1 FROM {table})";
+                if (check.ExecuteScalar() is true)
+                    throw new InvalidOperationException("legacy import requires an empty PostgreSQL destination");
+            }
+
+            void Copy(string table, string columns, string order = "")
+            {
+                read.CommandText = $"SELECT {columns} FROM {table}{order}";
+                using var rows = read.ExecuteReader();
+                IEnumerable<object[]> Values()
+                {
+                    while (rows.Read())
+                    {
+                        var values = new object[rows.FieldCount];
+                        rows.GetValues(values);
+                        yield return values;
+                    }
+                }
+                InsertRows(transaction, table, columns, Values());
+            }
+
+            Copy("host_bindings", "id, host_key");
+            Copy(Users, UserColumns);
+            Copy(Devices, DeviceColumns);
+            Copy(Revocations, RevocationColumns);
+            Copy("audit_events", "time, kind, actor, detail, remote", " ORDER BY id");
+            check.CommandText = "INSERT INTO remoteflash_import(singleton) VALUES (TRUE)";
+            check.ExecuteNonQuery();
+            transaction.Commit();
+        }
+    }
+
+    internal static DbParameter AddParameter(DbCommand command, string name, object value)
     {
         var parameter = command.CreateParameter();
         parameter.ParameterName = name;

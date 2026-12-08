@@ -97,6 +97,7 @@ public sealed class Master
     }
 
     public Config Config => _config;
+    public EnterpriseDirectory? Organizations { get; init; }
     public Store? Store { get; set; }
     public AccountService? Account { get; set; }
     public AuditLog Audit { get; } = new();
@@ -348,7 +349,8 @@ public sealed class Master
             {
                 return (default, ReplyStatus.Unauthorized, false);
             }
-            if (Account is not null && Account.RevokedCert(cert.DeviceId, cert.TenantId, cert.IssuedAt))
+            if ((Account is not null && Account.RevokedCert(cert.DeviceId, cert.TenantId, cert.IssuedAt)) ||
+                (_config.Enterprise && Organizations?.RegisteredDevice(cert.DeviceId, cert.HostKey) != true))
             {
                 return (default, ReplyStatus.Unauthorized, false);
             }
@@ -405,6 +407,10 @@ public sealed class Master
             }
             if (Account is not null &&
                 Account.RevokedTicket(ticket.DeviceId, ticket.UserId, ticket.TenantId, ticket.IssuedAt))
+            {
+                return (default, ReplyStatus.Unauthorized, false);
+            }
+            if (_config.Enterprise && Organizations?.MayUseTicket(ticket.UserId, ticket.DeviceId) != true)
             {
                 return (default, ReplyStatus.Unauthorized, false);
             }

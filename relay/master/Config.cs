@@ -20,6 +20,12 @@ public sealed class Config
     public string DeploymentId { get; private set; } = "";
     public string PublicAddr { get; private set; } = "";
     public string Postgres { get; private set; } = "";
+    public string ImportSqlite { get; private set; } = "";
+    public string OidcIssuer { get; private set; } = "";
+    public string OidcClient { get; private set; } = "";
+    public string OidcRedirect { get; private set; } = "";
+    public string OidcSecret { get; private set; } = "";
+    public string OidcAdminOrigin { get; private set; } = "";
     public string ForwarderSecret { get; set; } = "";
     public string AccessKey { get; set; } = "";
     public string TokenSecret { get; set; } = "";
@@ -88,6 +94,21 @@ public sealed class Config
                     break;
                 case "public-addr":
                     config.PublicAddr = value;
+                    break;
+                case "import-sqlite":
+                    config.ImportSqlite = value;
+                    break;
+                case "oidc-issuer":
+                    config.OidcIssuer = value.TrimEnd('/');
+                    break;
+                case "oidc-client":
+                    config.OidcClient = value;
+                    break;
+                case "oidc-redirect":
+                    config.OidcRedirect = value;
+                    break;
+                case "oidc-admin-origin":
+                    config.OidcAdminOrigin = value.TrimEnd('/');
                     break;
                 case "port":
                     if (!int.TryParse(value, out int port) || port is <= 0 or > 65535)
@@ -160,7 +181,19 @@ public sealed class Config
 
         if (config.Enterprise)
         {
+            if (values.ContainsKey("import-sqlite") &&
+                (string.IsNullOrWhiteSpace(config.ImportSqlite) || config.ForgetId.Length != 0))
+            {
+                throw new ConfigException("--import-sqlite requires a source path and cannot be combined with --forget-id");
+            }
             config.Postgres = Environment.GetEnvironmentVariable("REMOTEFLASH_POSTGRES") ?? "";
+            config.OidcSecret = Environment.GetEnvironmentVariable("REMOTEFLASH_OIDC_SECRET") ?? "";
+            if (values.Keys.Any(k => k.StartsWith("oidc-", StringComparison.Ordinal)) &&
+                (string.IsNullOrWhiteSpace(config.OidcClient) || !OidcLogin.SafeUri(config.OidcIssuer) ||
+                 !OidcLogin.SafeUri(config.OidcRedirect) ||
+                 new Uri(config.OidcRedirect).AbsolutePath != "/v1/oidc/callback" ||
+                 !OidcLogin.SafeUri(config.OidcAdminOrigin) || new Uri(config.OidcAdminOrigin).AbsolutePath != "/"))
+                throw new ConfigException("OIDC requires --oidc-issuer, --oidc-client, --oidc-redirect and --oidc-admin-origin");
             if (string.IsNullOrWhiteSpace(config.AccountDir) || string.IsNullOrWhiteSpace(config.Postgres) ||
                 string.IsNullOrWhiteSpace(config.ForwarderSecret) || string.IsNullOrWhiteSpace(config.AdminKey))
             {
@@ -191,9 +224,10 @@ public sealed class Config
                 throw new ConfigException("enterprise mode requires separate --public-addr and --admin-addr ports");
             }
         }
-        else if (config.PublicAddr.Length != 0 || config.DeploymentId.Length != 0)
+        else if (config.PublicAddr.Length != 0 || config.DeploymentId.Length != 0 ||
+                 values.ContainsKey("import-sqlite") || values.Keys.Any(k => k.StartsWith("oidc-", StringComparison.Ordinal)))
         {
-            throw new ConfigException("--public-addr and --deployment-id require enterprise mode");
+            throw new ConfigException("--public-addr, --deployment-id and --import-sqlite require enterprise mode");
         }
         if (config.TokenSecret.Length == 0)
         {
@@ -326,6 +360,11 @@ public static class Usage
           --mode <legacy|enterprise> select deployment mode (default legacy)
           --deployment-id <id>       stable enterprise deployment identity
           --public-addr <host:port> enterprise customer API listener, behind HTTPS
+          --import-sqlite <path>    migrate an offline legacy snapshot to an empty enterprise database and exit
+          --oidc-issuer <uri>       trusted OpenID Connect issuer
+          --oidc-client <id>        OpenID Connect client ID
+          --oidc-redirect <uri>     registered public /v1/oidc/callback URI
+          --oidc-admin-origin <uri> HTTPS origin serving the private browser console
                                     enterprise DB connection: REMOTEFLASH_POSTGRES
           --port <n>                  UDP and TCP listen port (default 47810)
           --forwarder-secret <s>      shared secret for forwarder Hello authentication

@@ -16,6 +16,12 @@ public partial class SettingsView : UserControl
 
     private SettingsViewModel? Vm => DataContext as SettingsViewModel;
 
+    private async void OidcSignIn_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is { } vm && TopLevel.GetTopLevel(this)?.Launcher is { } launcher)
+            await vm.LoginOidcAsync(launcher.LaunchUriAsync);
+    }
+
     private async void OpenDiagnosticLog_Click(object? sender, RoutedEventArgs e)
     {
         if (Vm is not { } vm || TopLevel.GetTopLevel(this)?.Launcher is not { } launcher)

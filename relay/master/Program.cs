@@ -37,10 +37,27 @@ internal static class Program
         Store? store = null;
         try
         {
+            if (config.ImportSqlite.Length > 0)
+            {
+                var seed = Path.Combine(config.AccountDir, AccountService.KeyFilename);
+                if (!File.Exists(seed) || new FileInfo(seed).Length != 32)
+                {
+                    throw new InvalidOperationException("--import-sqlite requires the existing 32-byte account signing key");
+                }
+            }
             store = config.Enterprise
                 ? Store.OpenPostgres(config.Postgres, config.DeploymentId)
                 : Store.Open(config.DatabasePath);
 
+            if (config.ImportSqlite.Length > 0)
+            {
+                store!.ImportLegacySqlite(config.ImportSqlite);
+                Console.WriteLine("Imported legacy SQLite data into PostgreSQL");
+                return 0;
+            }
+
+            var organizations = config.Enterprise ? new EnterpriseDirectory(store!) : null;
+            organizations?.BindIdentityProvider(config.OidcIssuer, config.OidcClient);
             AccountService? account = null;
             if (config.AccountDir.Length > 0)
             {
@@ -56,7 +73,11 @@ internal static class Program
                     $"account control plane enabled (public key {Convert.ToBase64String(account.PublicKey)})");
             }
 
-            var master = new Master(config) { Store = store, Account = account };
+            var master = new Master(config)
+            {
+                Store = store, Account = account,
+                Organizations = organizations,
+            };
             master.Audit.UseStore(store);
             master.LoadBindings();
 
@@ -93,8 +114,9 @@ internal static class Program
             }
 
             using var shutdown = new CancellationTokenSource();
-            var admin = new AdminServer(master);
-            var customer = new AdminServer(master, publicListener: true);
+            using var oidc = config.OidcIssuer.Length == 0 ? null : new OidcLogin(config);
+            var admin = new AdminServer(master, oidc: oidc);
+            var customer = new AdminServer(master, publicListener: true, oidc: oidc);
             try
             {
                 await admin.StartAsync(shutdown.Token).ConfigureAwait(false);

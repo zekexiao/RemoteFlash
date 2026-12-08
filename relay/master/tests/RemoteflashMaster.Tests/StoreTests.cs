@@ -112,16 +112,8 @@ public sealed class StoreTests : IDisposable
     [PostgresFact]
     public void PostgresMigrationAndPersistence()
     {
-        string connectionString = Environment.GetEnvironmentVariable("REMOTEFLASH_TEST_POSTGRES")!;
-        string schema = "rf_test_" + Guid.NewGuid().ToString("N");
-        using var connection = new NpgsqlConnection(connectionString);
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = $"CREATE SCHEMA {schema}";
-        command.ExecuteNonQuery();
-        try
+        WithPostgresSchema(options =>
         {
-            var options = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = schema };
             Store Open() => Store.OpenPostgres(options.ConnectionString, "test-deployment");
             CheckAccountTablesRoundTrip(Open);
             var key = Binding("123456789");
@@ -137,6 +129,90 @@ public sealed class StoreTests : IDisposable
                 Assert.Equal("test", Assert.Single(store.RecentAudit(1)).Kind);
             }
             Assert.Throws<InvalidOperationException>(() => Store.OpenPostgres(options.ConnectionString, "other"));
+        });
+    }
+
+    [PostgresFact]
+    public void EnablingOidcDiscardsPasswordSessionsAndPinsTheIdentityProvider()
+    {
+        WithPostgresSchema(options =>
+        {
+            string root = TempDirectory();
+            using Store store = Store.OpenPostgres(options.ConnectionString, "oidc-test");
+            var directory = new EnterpriseDirectory(store);
+            var account = new AccountService(root, 3600, store) { Iterations = 1000 };
+            var (user, passwordToken) = account.Signup("test@example.com", "password123");
+            directory.BindIdentityProvider("https://id.example", "remote");
+            account = new AccountService(root, 3600, store);
+            Assert.False(account.UserForToken(passwordToken).Ok);
+            var (_, oidcToken) = account.SignInVerifiedMember(user.Id);
+            directory.BindIdentityProvider("https://id.example", "remote");
+            Assert.True(new AccountService(root, 3600, store).UserForToken(oidcToken).Ok);
+            Assert.Throws<InvalidOperationException>(() => directory.BindIdentityProvider("", ""));
+            Assert.Throws<InvalidOperationException>(() => directory.BindIdentityProvider("https://other.example", "remote"));
+        });
+    }
+
+    [PostgresFact]
+    public void SqliteImportIsAtomicAndDoesNotMoveLoginSessionsOrEnrollments()
+    {
+        string root = TempDirectory();
+        string path = Path.Combine(root, "legacy.sqlite");
+        const string deviceId = "123456789";
+        var identity = Binding(deviceId);
+        string originalToken, enrollment, refreshToken;
+        using (Store store = Store.Open(path)!)
+        {
+            var account = new AccountService(root, 3600, store) { Iterations = 1000 };
+            var (user, token) = account.Signup("test@example.com", "password123");
+            originalToken = token;
+            var claim = account.Claim(account.CreateEnrollment(user.Id, "Migrated machine"), identity, deviceId);
+            refreshToken = claim.RefreshToken;
+            enrollment = account.CreateEnrollment(user.Id, "Not migrated");
+            store.SaveBinding(deviceId, identity);
+            store.AddAudit(new AuditEvent { Time = 1, Kind = "legacy" });
+        }
+
+        using var original = new SqliteConnection($"Data Source={path};Pooling=False");
+        original.Open();
+        using var alter = original.CreateCommand();
+        alter.CommandText = "ALTER TABLE audit_events RENAME TO audit_backup";
+        alter.ExecuteNonQuery();
+
+        WithPostgresSchema(options =>
+        {
+            using Store destination = Store.OpenPostgres(options.ConnectionString, "import-test");
+            Assert.Throws<SqliteException>(() => destination.ImportLegacySqlite(path));
+            Assert.Empty(destination.LoadBindings());
+            Assert.False(destination.LoadAccount().Found);
+            alter.CommandText = "ALTER TABLE audit_backup RENAME TO audit_events";
+            alter.ExecuteNonQuery();
+            destination.ImportLegacySqlite(path);
+            Assert.Throws<InvalidOperationException>(() => destination.ImportLegacySqlite(path));
+            Assert.Equal(identity, destination.LoadBindings()[deviceId]);
+            Assert.Equal("legacy", Assert.Single(destination.RecentAudit(1)).Kind);
+            var migrated = new AccountService(root, 3600, destination);
+            Assert.False(migrated.UserForToken(originalToken).Ok);
+            var (user, _) = migrated.Login("test@example.com", "password123");
+            Assert.Equal(deviceId, Assert.Single(migrated.DevicesFor(user.Id)).DeviceId);
+            Assert.Equal(deviceId, migrated.RefreshCert(deviceId, refreshToken, identity).DeviceId);
+            Assert.Throws<AccountException>(() => migrated.Claim(enrollment, identity, ""));
+        });
+    }
+
+    private static void WithPostgresSchema(Action<NpgsqlConnectionStringBuilder> body)
+    {
+        string connectionString = Environment.GetEnvironmentVariable("REMOTEFLASH_TEST_POSTGRES")!;
+        string schema = "rf_test_" + Guid.NewGuid().ToString("N");
+        using var connection = new NpgsqlConnection(connectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"CREATE SCHEMA {schema}";
+        command.ExecuteNonQuery();
+        try
+        {
+            var options = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = schema };
+            body(options);
         }
         finally
         {
