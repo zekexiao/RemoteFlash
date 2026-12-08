@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using RemoteFlash.App.Services;
 
 namespace RemoteFlash.App.ViewModels;
@@ -11,15 +12,18 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
 {
     private readonly ControlSettings _settings;
     private readonly string _currentVersion;
+    private readonly Func<string, bool, HttpProxyOptions, CancellationToken, Task<AvailableRelease?>> _getRelease;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromHours(6) };
     private readonly bool _windowsX64 = OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
     private CancellationTokenSource? _check;
+    private bool _manualCheck;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasUpdate), nameof(Notice), nameof(ActionText))]
     internal partial AvailableRelease? Release { get; set; }
     private bool _started;
 
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private string _status = "";
+    [ObservableProperty] private string _checkStatus = "";
 
     [ObservableProperty] private bool _automaticChecks;
 
@@ -35,10 +39,12 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
     public string Notice => Release is { } update ? Strings.Format(Strings.UpdateAvailable, update.Version) : "";
     public string ActionText => Release?.Installer is not null ? Strings.DownloadAndInstall : Strings.ViewReleasePage;
 
-    internal UpdatesViewModel(ControlSettings settings, string currentVersion)
+    internal UpdatesViewModel(ControlSettings settings, string currentVersion,
+        Func<string, bool, HttpProxyOptions, CancellationToken, Task<AvailableRelease?>>? getRelease = null)
     {
         _settings = settings;
         _currentVersion = currentVersion;
+        _getRelease = getRelease ?? ReleaseUpdates.CheckAsync;
         _automaticChecks = settings.AutomaticUpdateChecks;
         _timer.Tick += (_, _) => _ = CheckAsync();
     }
@@ -58,16 +64,23 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         }
         else
         {
-            StopChecks();
+            StopAutomaticChecks();
             Release = null;
         }
     }
 
-    private void StopChecks()
+    private void StopAutomaticChecks()
     {
         _timer.Stop();
+        if (!_manualCheck)
+            CancelCheck();
+    }
+
+    private void CancelCheck()
+    {
         var check = _check;
         _check = null;
+        _manualCheck = false;
         check?.Cancel();
     }
 
@@ -75,31 +88,46 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
     {
         if (!_started || !AutomaticChecks)
             return;
-        StopChecks();
+        StopAutomaticChecks();
         ConfigureChecks();
     }
 
-    private async Task CheckAsync()
+    [RelayCommand]
+    private Task CheckForUpdatesAsync() => CheckAsync(manual: true);
+
+    private async Task CheckAsync(bool manual = false)
     {
-        if (_check is not null || !AutomaticChecks)
+        if (_manualCheck || (!manual && (_check is not null || !AutomaticChecks)))
             return;
+        if (manual)
+            CancelCheck();
 
         using var check = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         _check = check;
+        _manualCheck = manual;
         try
         {
-            var release = await ReleaseUpdates.CheckAsync(_currentVersion, _windowsX64, _settings.UpdateProxy, check.Token);
-            if (!check.IsCancellationRequested)
-                Release = release;
+            if (manual)
+                CheckStatus = Strings.CheckingForUpdates;
+            var release = await _getRelease(_currentVersion, _windowsX64, _settings.UpdateProxy, check.Token);
+            check.Token.ThrowIfCancellationRequested();
+            Release = release;
+            if (manual)
+                CheckStatus = release is null ? Strings.YouAreUpToDate : Notice;
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or
                                          JsonException or InvalidOperationException or KeyNotFoundException)
         {
+            if (manual && ReferenceEquals(_check, check))
+                CheckStatus = Strings.UpdateCheckFailed;
         }
         finally
         {
             if (ReferenceEquals(_check, check))
+            {
                 _check = null;
+                _manualCheck = false;
+            }
         }
     }
 
@@ -137,5 +165,9 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         }
     }
 
-    public void Dispose() => StopChecks();
+    public void Dispose()
+    {
+        _timer.Stop();
+        CancelCheck();
+    }
 }
