@@ -810,6 +810,8 @@ public partial class SessionView : UserControl
         hudItem.Click += (_, _) => vm.ShowHud = !vm.ShowHud;
         items.Add(hudItem);
 
+        items.Add(CreateRemoteCursorMenuItem(vm.ShowRemoteCursor, visible => vm.ShowRemoteCursor = visible));
+
         if (vm.Main.IsAndroid)
         {
             var qualitySubmenu = new MenuItem { Header = $"{Strings.Quality} · {vm.QualityButtonText}" };
@@ -846,6 +848,18 @@ public partial class SessionView : UserControl
         var hideBar = new MenuItem { Header = Strings.HideToolbar };
         hideBar.Click += HideChrome_Click;
         items.Add(hideBar);
+    }
+
+    internal static MenuItem CreateRemoteCursorMenuItem(bool visible, Action<bool> setVisibility)
+    {
+        var item = new MenuItem
+        {
+            Header = Strings.ShowRemoteCursor,
+            ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = visible,
+        };
+        item.Click += (_, _) => setVisibility(!visible);
+        return item;
     }
 
     private void CloseMenus()
