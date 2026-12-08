@@ -1,3 +1,5 @@
+using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using RemoteFlash.App.Services;
 using Xunit;
@@ -58,6 +60,43 @@ public sealed class ReleaseUpdatesTests
         Assert.Null(update.Installer);
         Assert.Null(update.Checksum);
         Assert.Equal("https://github.com/zekexiao/remoteflash/releases/tag/v0.4.0", update.Page.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task LaunchLeavesVerifiedInstallerAvailableForSetupToRunIndependently()
+    {
+        const string filename = "remoteflash-0.4.0-setup.exe";
+        var installer = new Uri($"https://example.invalid/{filename}");
+        var checksum = new Uri(installer.AbsoluteUri + ".sha256");
+        var release = new AvailableRelease(new Version(0, 4, 0), installer, installer, checksum);
+        var bytes = new byte[] { 1, 2, 3 };
+        using var http = new HttpClient(new DownloadHandler(bytes, checksum, filename));
+        string? path = null;
+        try
+        {
+            await ReleaseUpdates.LaunchInstallerAsync(release, http, startInfo => path = startInfo.FileName);
+            Assert.NotNull(path);
+            Assert.Equal(bytes, File.ReadAllBytes(path));
+        }
+        finally
+        {
+            if (path is not null)
+                Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    private sealed class DownloadHandler(byte[] installer, Uri checksum, string filename) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var digest = Convert.ToHexString(SHA256.HashData(installer));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = request.RequestUri == checksum
+                    ? new StringContent($"{digest}  {filename}")
+                    : new ByteArrayContent(installer)
+            });
+        }
     }
 
     private static string Payload(string tag = "v0.4.0", bool draft = false, bool prerelease = false,

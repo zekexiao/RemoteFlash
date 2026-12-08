@@ -107,7 +107,7 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ActionText));
     }
 
-    internal async Task ApplyAsync(Func<Uri, Task<bool>> openPage)
+    internal async Task ApplyAsync(Func<Uri, Task<bool>> openPage, Action installerStarted)
     {
         if (Busy || _release is not { } release)
             return;
@@ -118,8 +118,9 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
             if (release.Installer is not null)
             {
                 Status = "正在下载并启动安装程序…";
-                await ReleaseUpdates.InstallAsync(release);
+                await ReleaseUpdates.LaunchInstallerAsync(release);
                 Status = "";
+                installerStarted();
             }
             else
             {

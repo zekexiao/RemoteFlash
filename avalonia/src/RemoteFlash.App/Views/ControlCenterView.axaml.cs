@@ -22,7 +22,11 @@ public partial class ControlCenterView : UserControl
     private async void Update_Click(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is { } viewModel && TopLevel.GetTopLevel(this) is { } topLevel)
-            await viewModel.Updates.ApplyAsync(topLevel.Launcher.LaunchUriAsync);
+            await viewModel.Updates.ApplyAsync(topLevel.Launcher.LaunchUriAsync, () =>
+            {
+                if (topLevel is MainWindow window)
+                    window.RequestExit();
+            });
     }
 
     private void Select(int index)

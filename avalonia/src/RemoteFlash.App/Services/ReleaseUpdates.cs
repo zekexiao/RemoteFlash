@@ -71,14 +71,21 @@ internal static class ReleaseUpdates
         return Select(json, currentVersion, windowsX64);
     }
 
-    internal static async Task InstallAsync(AvailableRelease update)
+    internal static Task LaunchInstallerAsync(AvailableRelease update) =>
+        LaunchInstallerAsync(update, Http, startInfo =>
+        {
+            using var setup = Process.Start(startInfo) ?? throw new InvalidOperationException();
+        });
+
+    internal static async Task LaunchInstallerAsync(AvailableRelease update, HttpClient http,
+        Action<ProcessStartInfo> launch)
     {
         if (update.Installer is null || update.Checksum is null)
             throw new InvalidOperationException();
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         var cancellation = timeout.Token;
-        var checksum = await Http.GetStringAsync(update.Checksum, cancellation).ConfigureAwait(false);
+        var checksum = await http.GetStringAsync(update.Checksum, cancellation).ConfigureAwait(false);
         var filename = Path.GetFileName(update.Installer.AbsolutePath);
         var checksumPattern = $@"\A([0-9a-fA-F]{{64}})  {Regex.Escape(filename)}\s*\z";
         var match = Regex.Match(checksum, checksumPattern, RegexOptions.CultureInvariant);
@@ -89,7 +96,7 @@ internal static class ReleaseUpdates
         var path = Path.Combine(directory.FullName, filename);
         try
         {
-            using var response = await Http.GetAsync(update.Installer, HttpCompletionOption.ResponseHeadersRead,
+            using var response = await http.GetAsync(update.Installer, HttpCompletionOption.ResponseHeadersRead,
                 cancellation).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
@@ -102,19 +109,18 @@ internal static class ReleaseUpdates
             if (!actual.AsSpan().SequenceEqual(Convert.FromHexString(match.Groups[1].Value)))
                 throw new InvalidDataException();
 
-            using var setup = Process.Start(new ProcessStartInfo(path)
+            launch(new ProcessStartInfo(path)
             {
                 UseShellExecute = true,
                 WorkingDirectory = directory.FullName
-            })
-                ?? throw new InvalidOperationException();
-            await setup.WaitForExitAsync().ConfigureAwait(false);
+            });
         }
-        finally
+        catch
         {
             try { directory.Delete(recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+            throw;
         }
     }
 }
