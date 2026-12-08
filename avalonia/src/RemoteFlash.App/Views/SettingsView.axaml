@@ -257,6 +257,7 @@
         <Border Classes="card pad">
           <StackPanel Spacing="2">
             <TextBlock Text="{Binding Main.AppVersion, StringFormat='RemoteFlash {0}'}" FontSize="13" FontWeight="SemiBold" />
+            <CheckBox Content="自动检查更新" IsChecked="{Binding Main.Updates.AutomaticChecks}" />
             <TextBlock Text="会话内容端到端加密，中继服务器只负责转发流量。" Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
         </Border>

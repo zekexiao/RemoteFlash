@@ -12,6 +12,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public SharingViewModel Sharing { get; }
     public SettingsViewModel Preferences { get; }
     public SessionViewModel RemoteSession { get; }
+    public UpdatesViewModel Updates { get; }
     internal ControlSettings Settings { get; }
     public bool IsAndroid => OperatingSystem.IsAndroid();
 
@@ -61,6 +62,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Preferences = new SettingsViewModel(this);
         Current = this;
         Settings = ControlSettings.Load();
+        Updates = new UpdatesViewModel(Settings, AppVersion);
         DeviceList.LoadSettings();
         Preferences.LoadSettingsIntoFields();
         Sharing.LocalAddresses = SharingViewModel.GetLocalAddresses();
@@ -337,6 +339,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        Updates.Dispose();
         RemoteSession.StopPolling();
         Preferences.StopAccountRefresh();
         Sharing.Dispose();

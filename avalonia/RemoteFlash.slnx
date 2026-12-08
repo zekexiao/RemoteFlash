@@ -5,4 +5,7 @@
     <Project Path="src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj" />
     <Project Path="src/RemoteFlash.Native/RemoteFlash.Native.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/RemoteFlash.App.Tests/RemoteFlash.App.Tests.csproj" />
+  </Folder>
 </Solution>

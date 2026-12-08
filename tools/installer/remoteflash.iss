@@ -4,27 +4,19 @@
 ; (build/win-release/app) plus the service binary.
 ;
 ; Usage:
-;   ISCC.exe /DBuildHash=<shortsha> [/DAppVersion=0.1.0] [/DChannel=alpha|release] [/DOutputBase=...] [/O<outdir>] remoteflash.iss
+;   ISCC.exe /DBuildHash=<shortsha> [/DAppVersion=x.y.z] [/O<outdir>] remoteflash.iss
 ;
-; CI drives these defines through tools/installer/build_installer.ps1. Alpha
-; builds are named remoteflash-alpha-<hash>-setup.exe; release builds are named
-; remoteflash-<version>-setup.exe.
+; CI drives these defines through tools/installer/build_installer.ps1.
 
 #define AppName "RemoteFlash"
 #ifndef AppVersion
-  #define AppVersion "0.2.2"
+  #define AppVersion "0.3.0"
 #endif
 #ifndef BuildHash
   #define BuildHash "local"
 #endif
-#ifndef Channel
-  #define Channel "alpha"
-#endif
 #ifndef BinDir
   #define BinDir SourcePath + "..\..\build\win-release\stage"
-#endif
-#ifndef OutputBase
-  #define OutputBase "remoteflash-" + Channel + "-" + BuildHash + "-setup"
 #endif
 
 [Setup]
@@ -32,14 +24,14 @@
 AppId={{91A6EDD5-3585-435F-A51C-D76504FC63FD}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppVerName={#AppName} {#Channel} {#AppVersion} ({#BuildHash})
+AppVerName={#AppName} {#AppVersion}
 VersionInfoVersion={#AppVersion}.0
-VersionInfoDescription={#AppName} {#Channel} build {#BuildHash}
+VersionInfoDescription={#AppName} build {#BuildHash}
 AppPublisher=RemoteFlash
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-OutputBaseFilename={#OutputBase}
+OutputBaseFilename=remoteflash-{#AppVersion}-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

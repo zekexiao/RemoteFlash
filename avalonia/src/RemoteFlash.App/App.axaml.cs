@@ -57,6 +57,7 @@ public partial class App : Application
             _ = Main.RemoteSession.ConnectCommand.ExecuteAsync(null);
 
         base.OnFrameworkInitializationCompleted();
+        Main.Updates.Start();
     }
 
     private static async Task StartShareThenConnectAsync(MainViewModel main, bool autoConnect)

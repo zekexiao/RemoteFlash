@@ -4,32 +4,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  # Called by release.yml on v* tags; main keeps the rolling alpha prerelease.
   workflow_call:
-    inputs:
-      channel:
-        description: Installer channel label (alpha or release)
-        type: string
-        default: alpha
-      version:
-        description: Release version x.y.z; empty reads CMakeLists.txt
-        type: string
-        default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: windows-${{ github.workflow }}-${{ github.ref }}
-  # Never cancel a tagged release build; alphas can be preempted.
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   windows-installer:
     runs-on: windows-latest
-    env:
-      CHANNEL: ${{ inputs.channel || 'alpha' }}
-      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -138,36 +124,15 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |-
-          $hash = git rev-parse --short HEAD
-          $setup = & tools\installer\build_installer.ps1 -Hash $hash -Channel $env:CHANNEL -Version $env:VERSION
+          $setup = & tools\installer\build_installer.ps1
           if (-not (Test-Path $setup)) { throw "installer was not produced: $setup" }
-          if ($env:CHANNEL -eq 'alpha') {
-            $artifact = "remoteflash-alpha-$hash"
-          } else {
-            $artifact = "remoteflash-windows-$($env:VERSION)"
-          }
-          "HASH=$hash" | Out-File -FilePath $env:GITHUB_ENV -Append
           "SETUP=$setup" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "ARTIFACT=$artifact" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.ARTIFACT }}
+          name: remoteflash-windows-x64
           path: |
             ${{ env.SETUP }}
             ${{ env.SETUP }}.sha256
           retention-days: 30
-
-      # Only main-branch builds replace the rolling alpha prerelease, which is
-      # shared with the Android APK build. A tag push reaches this workflow
-      # through release.yml and publishes a real release.
-      - name: Update rolling alpha prerelease
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |-
-          python tools/alpha_release.py --hash $env:HASH `
-            --prune 'remoteflash-alpha-*-setup.exe*' `
-            $env:SETUP "$($env:SETUP).sha256"

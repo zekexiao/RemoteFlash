@@ -6,18 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
-    inputs:
-      channel:
-        description: Package channel label (alpha or release)
-        type: string
-        default: alpha
-      version:
-        description: Release version x.y.z; empty reads CMakeLists.txt
-        type: string
-        default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: macos-${{ github.workflow }}-${{ github.ref }}
@@ -38,9 +29,6 @@ jobs:
             rid: osx-x64
             triplet: x64-osx
     runs-on: ${{ matrix.runner }}
-    env:
-      CHANNEL: ${{ inputs.channel || 'alpha' }}
-      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -125,41 +113,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          hash=$(git rev-parse --short HEAD)
-          if [ -n "$VERSION" ]; then
-            version="$VERSION"
-          else
-            version=$(python3 tools/version.py show)
-          fi
-          if [ "$CHANNEL" = alpha ]; then
-            zip="remoteflash-alpha-${hash}-macos-${{ matrix.arch }}.zip"
-            artifact="remoteflash-alpha-macos-${{ matrix.arch }}"
-          else
-            zip="remoteflash-${version}-macos-${{ matrix.arch }}.zip"
-            artifact="remoteflash-macos-${{ matrix.arch }}-${version}"
-          fi
+          version=$(python3 tools/version.py show)
+          zip="remoteflash-${version}-macos-${{ matrix.arch }}.zip"
           python3 tools/macos/build_app_bundle.py \
             build/mac-release/app "$zip" --version "$version"
           echo "ZIP=$PWD/$zip" >> "$GITHUB_ENV"
-          echo "ARTIFACT=$artifact" >> "$GITHUB_ENV"
 
       - name: Upload app artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.ARTIFACT }}
+          name: remoteflash-macos-${{ matrix.arch }}
           path: |
-            remoteflash-*.zip
-            remoteflash-*.zip.sha256
+            ${{ env.ZIP }}
+            ${{ env.ZIP }}.sha256
           retention-days: 30
-
-      - name: Update rolling alpha prerelease
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          python3 tools/alpha_release.py \
-            --hash "$(git rev-parse --short HEAD)" \
-            --prune 'remoteflash-alpha-*-macos-${{ matrix.arch }}.zip*' \
-            "$ZIP" "$ZIP.sha256"

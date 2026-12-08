@@ -81,21 +81,32 @@
 
     <!-- One page at a time. -->
     <Border Grid.Row="0" Grid.Column="1" Background="{DynamicResource AppBackgroundBrush}">
-      <Grid>
-        <Panel IsVisible="{Binding IsDevicesTab}">
+      <Grid RowDefinitions="Auto,*">
+        <Border Grid.Row="0" IsVisible="{Binding Updates.HasUpdate}" Classes="inset" Margin="12,8,12,0">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="{Binding Updates.Notice}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Updates.Status}" Classes="muted" TextWrapping="Wrap"
+                         IsVisible="{Binding Updates.Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+            <Button Grid.Column="1" Content="{Binding Updates.ActionText}" Click="Update_Click"
+                    VerticalAlignment="Center" IsEnabled="{Binding !Updates.Busy}" />
+          </Grid>
+        </Border>
+        <Panel Grid.Row="1" IsVisible="{Binding IsDevicesTab}">
           <views:DevicesView DataContext="{Binding DeviceList}" />
         </Panel>
-        <Panel IsVisible="{Binding IsShareTab}">
+        <Panel Grid.Row="1" IsVisible="{Binding IsShareTab}">
           <views:ShareView DataContext="{Binding Sharing}" />
         </Panel>
-        <Panel IsVisible="{Binding IsSettingsTab}">
+        <Panel Grid.Row="1" IsVisible="{Binding IsSettingsTab}">
           <views:SettingsView DataContext="{Binding Preferences}" />
         </Panel>
-        <Panel IsVisible="{Binding IsShareTab}" IsHitTestVisible="False"
+        <Panel Grid.Row="1" IsVisible="{Binding IsShareTab}" IsHitTestVisible="False"
                HorizontalAlignment="Right" VerticalAlignment="Bottom" MaxWidth="280" Margin="16">
           <views:ConnectionStatusView DataContext="{Binding Sharing.LocalConnectionStatus}" />
         </Panel>
-        <Panel IsVisible="{Binding RemoteSession.ShowConnectionStatus}" IsHitTestVisible="False"
+        <Panel Grid.Row="1" IsVisible="{Binding RemoteSession.ShowConnectionStatus}" IsHitTestVisible="False"
                HorizontalAlignment="Left" VerticalAlignment="Bottom" MaxWidth="280" Margin="16">
           <views:ConnectionStatusView DataContext="{Binding RemoteSession.RemoteConnectionStatus}" />
         </Panel>

@@ -4,15 +4,18 @@
 
 ## 下载
 
-到 [GitHub Releases](https://github.com/zekexiao/remoteflash/releases) 下载对应平台的安装包。Windows 端既能发起连接，也能共享本机；macOS 和 Android 端只能发起连接。Linux（X11）端两者都能做，目前没有安装包，需要[从源码构建](docs/build-and-deploy.md#构建-linux-端x11)。
+到 [GitHub Releases](https://github.com/zekexiao/remoteflash/releases/latest) 下载对应平台的安装包。Windows 和 Linux（X11）端既能发起连接，也能共享本机；macOS 和 Android 端只能发起连接。
 
 | 平台 | 下载哪个文件 |
 | --- | --- |
 | Windows（x64） | `*-setup.exe` |
 | macOS | Apple 芯片选 `*-macos-arm64.zip`，Intel 芯片选 `*-macos-x64.zip` |
-| Android 9.0 或更高版本（ARM64） | `*-arm64.apk`，预览版为 `remoteflash-alpha-*.apk` |
+| Linux（X11，x64） | `*-linux-x64.tar.gz` |
+| Android 9.0 或更高版本（ARM64） | `*-arm64.apk` |
 
-想试用最新改动，可以选择 [alpha 预览版](https://github.com/zekexiao/remoteflash/releases/tag/alpha)。Mac 上解压后打开 `RemoteFlash.app`；如果系统阻止打开，可到「系统设置 → 隐私与安全性」允许。
+Mac 上解压后打开 `RemoteFlash.app`；如果系统阻止打开，可到「系统设置 → 隐私与安全性」允许。Linux 压缩包在 Ubuntu 24.04 上构建，解压后运行 `app/remoteflash`；需在 X11 会话下使用，运行库见[构建参考](docs/build-and-deploy.md#构建-linux-端x11)。
+
+客户端会自动检查正式版本，但不会在未确认时安装更新。可在「设置 → 关于」关闭自动检查。
 
 ## 第一次连接
 

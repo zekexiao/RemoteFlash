@@ -3,12 +3,10 @@
 # native service to exist in build/win-release/bin. Assembles a clean
 # build/win-release/stage directory first so a previous build cannot leak old
 # files (for example the removed Qt client) into the installer.
-# Usage: powershell -File tools/installer/build_installer.ps1 [-Hash abc1234] [-Version 0.1.0] [-Channel alpha|release]
+# Usage: powershell -File tools/installer/build_installer.ps1 [-Hash abc1234]
 # Prints the installer path on success so CI can attach it as an artifact.
 param(
   [string]$Hash = "",
-  [string]$Version = "",
-  [string]$Channel = "alpha",
   [string]$AppDir = "",
   [string]$NativeBinDir = "",
   [string]$StageDir = "",
@@ -54,11 +52,9 @@ if (-not $Hash) {
 }
 
 # The root CMakeLists.txt is the single source of truth for the version.
-if (-not $Version) {
-  $match = Select-String -Path "$root\CMakeLists.txt" -Pattern '^project\(remoteflash VERSION (\d+\.\d+\.\d+)' | Select-Object -First 1
-  if (-not $match) { throw "cannot read the project version from CMakeLists.txt" }
-  $Version = $match.Matches[0].Groups[1].Value
-}
+$match = Select-String -Path "$root\CMakeLists.txt" -Pattern '^project\(remoteflash VERSION (\d+\.\d+\.\d+)' | Select-Object -First 1
+if (-not $match) { throw "cannot read the project version from CMakeLists.txt" }
+$Version = $match.Matches[0].Groups[1].Value
 
 # Rebuild the stage from scratch: publishing does not remove files that the
 # current project no longer produces.
@@ -72,26 +68,19 @@ if (Test-Path -LiteralPath $VCRedistPath) {
   Copy-Item -LiteralPath $VCRedistPath -Destination $StageDir
 }
 
-# Alpha builds are keyed by commit so every main build is distinct; releases
-# are keyed by version so the download name matches the tag.
-if ($Channel -eq "alpha") {
-  $outputBase = "remoteflash-alpha-$Hash-setup"
-} else {
-  $outputBase = "remoteflash-$Version-setup"
-}
+$outputBase = "remoteflash-$Version-setup"
 
 $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) {
   throw "Inno Setup 6 not found at '$iscc'. Install from https://jrsoftware.org/isdl.php"
 }
 
-& $iscc /DBuildHash=$Hash /DAppVersion=$Version /DChannel=$Channel /DOutputBase=$outputBase "/DBinDir=$StageDir" "$PSScriptRoot\remoteflash.iss" | Out-Host
+& $iscc /DBuildHash=$Hash /DAppVersion=$Version "/DBinDir=$StageDir" "$PSScriptRoot\remoteflash.iss" | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
 
 $setup = Get-Item "$PSScriptRoot\Output\$outputBase.exe"
 $sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
-Set-Content -Path "$($setup.FullName).sha256" -Value "$sha  $($setup.Name)"
-Write-Host "channel:   $Channel"
+Set-Content -Path "$($setup.FullName).sha256" -Value "$sha  $($setup.Name)" -Encoding ASCII -NoNewline
 Write-Host "version:   $Version"
 Write-Host "stage:     $StageDir"
 Write-Host "installer: $($setup.FullName)"

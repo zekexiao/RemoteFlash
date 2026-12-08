@@ -32,12 +32,6 @@
 .PARAMETER Elevate
     Allow a UAC prompt to stop the installed service when it holds a binary.
 
-.PARAMETER Channel
-    Installer channel: alpha (commit-keyed) or release (version-keyed).
-
-.PARAMETER Version
-    Installer version. Defaults to the version in CMakeLists.txt.
-
 .EXAMPLE
     .\build.ps1 -Configure -Installer
 
@@ -51,10 +45,7 @@ param(
     [switch]$SkipTests,
     [switch]$SkipAvalonia,
     [switch]$Installer,
-    [switch]$Elevate,
-    [ValidateSet('alpha', 'release')]
-    [string]$Channel = 'alpha',
-    [string]$Version = ''
+    [switch]$Elevate
 )
 
 Set-StrictMode -Version Latest
@@ -427,10 +418,7 @@ function Invoke-AvaloniaPublish {
 }
 
 function Invoke-InstallerBuild {
-    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script:InstallerScript, '-Channel', $Channel)
-    if ($Version) {
-        $arguments += @('-Version', $Version)
-    }
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script:InstallerScript)
 
     $result = Invoke-Native -FilePath 'powershell.exe' -Arguments $arguments
     if ($result.ExitCode -ne 0) {
