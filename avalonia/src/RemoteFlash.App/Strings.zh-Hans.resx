@@ -445,7 +445,7 @@
     <value>IP 直连</value>
   </data>
   <data name="DirectIpModeHelp" xml:space="preserve">
-    <value>当前为局域网直连：未设置中继地址，在「设置 → 连接方式」里填写后才能使用设备 ID</value>
+    <value>如需通过设备 ID 连接，请在「设置 → 连接方式」中启用并配置服务器。IP 直连不需要服务器。</value>
   </data>
   <data name="DirectIpPort" xml:space="preserve">
     <value>局域网直连 · 端口 {0}</value>
@@ -1054,7 +1054,7 @@
     <value>中继连接、账号和这台电脑的共享参数。</value>
   </data>
   <data name="SettingsWithoutRelay" xml:space="preserve">
-    <value>连接方式和这台电脑的共享参数。当前为局域网直连模式。</value>
+    <value>这台电脑的连接和共享设置。</value>
   </data>
   <data name="Share" xml:space="preserve">
     <value>分享</value>
@@ -1484,7 +1484,10 @@
   <data name="YouAreUpToDate" xml:space="preserve">
     <value>已是最新版本。</value>
   </data>
-  <data name="ConnectionModeDirectIp" xml:space="preserve"><value>IP 直连</value></data>
+  <data name="OptionalServerHelp" xml:space="preserve"><value>连接时始终可以选择 IP 直连。启用服务器后，还可以通过设备 ID 连接。</value></data>
+  <data name="UseServerForDeviceId" xml:space="preserve"><value>使用服务器通过设备 ID 连接</value></data>
+  <data name="ServerType" xml:space="preserve"><value>服务器类型</value></data>
+  <data name="LegacyServerProfileHelp" xml:space="preserve"><value>当前仍在使用原有服务器。若要切换，请选择独立 Forward 或企业部署。</value></data>
   <data name="ConnectionModeForward" xml:space="preserve"><value>独立 Forward</value></data>
   <data name="ConnectionModeEnterprise" xml:space="preserve"><value>企业部署</value></data>
   <data name="ForwardAccessKeyRequired" xml:space="preserve"><value>独立 Forward 需要服务器访问密钥。</value></data>

@@ -194,19 +194,31 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _relayProbeText = "";
     [ObservableProperty] private bool _relayProbeBusy;
 
-    [ObservableProperty] private int _profileModeSelection;
+    [ObservableProperty] private ServerMode _connectionMode = ServerMode.DirectIp;
     [ObservableProperty] private string _enterpriseAccountOrigin = "";
     private string _relayKeyScope = "";
+    private ServerMode _lastServerMode = ServerMode.Forward;
 
-    public ServerMode ConnectionMode => ProfileModeSelection switch
+    public bool UseServer
     {
-        0 => ServerMode.DirectIp,
-        1 => ServerMode.Forward,
-        2 => ServerMode.Enterprise,
-        _ => ServerMode.Legacy,
-    };
+        get => ConnectionMode != ServerMode.DirectIp;
+        set
+        {
+            if (value != UseServer)
+                ConnectionMode = value ? _lastServerMode : ServerMode.DirectIp;
+        }
+    }
 
-    public bool ShowServerEndpoint => ConnectionMode != ServerMode.DirectIp;
+    public int ServerTypeSelection
+    {
+        get => ConnectionMode switch { ServerMode.Forward => 0, ServerMode.Enterprise => 1, _ => -1 };
+        set
+        {
+            if (UseServer && value is 0 or 1)
+                ConnectionMode = value == 0 ? ServerMode.Forward : ServerMode.Enterprise;
+        }
+    }
+
     public bool IsEnterprise => ConnectionMode == ServerMode.Enterprise;
     public bool IsLegacy => ConnectionMode == ServerMode.Legacy;
     public bool UseOidc => IsEnterprise && _capabilities?.Oidc == true;
@@ -241,7 +253,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public bool ShowAccountSection => RelayEnabled &&
         (IsEnterprise || IsLegacy && (_capabilities is null || _capabilities.Account));
-    public bool ShowRelayKey => ShowServerEndpoint &&
+    public bool ShowRelayKey => UseServer &&
         (ConnectionMode == ServerMode.Forward || IsLegacy && RelayEnabled && (_capabilities is null || _capabilities.AccessKey));
     internal bool HasEnterpriseEnrollment => _hostEnrollment.Enrolled &&
         _hostEnrollment.CertExpiresAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds() &&
@@ -268,10 +280,12 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public int ShareInfoColumnSpan => RelayEnabled ? 1 : 3;
 
-    partial void OnProfileModeSelectionChanged(int value)
+    partial void OnConnectionModeChanged(ServerMode value)
     {
-        OnPropertyChanged(nameof(ConnectionMode));
-        OnPropertyChanged(nameof(ShowServerEndpoint));
+        if (UseServer)
+            _lastServerMode = value;
+        OnPropertyChanged(nameof(UseServer));
+        OnPropertyChanged(nameof(ServerTypeSelection));
         OnPropertyChanged(nameof(IsEnterprise));
         OnPropertyChanged(nameof(IsLegacy));
         OnPropertyChanged(nameof(UseOidc));
@@ -429,7 +443,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             return false;
         }
 
-        ProfileModeSelection = link.Mode switch { ServerMode.Forward => 1, ServerMode.Enterprise => 2, _ => -1 };
+        ConnectionMode = link.Mode;
         RelayAddress = link.Address;
         if (link.Key.Length > 0)
             RelayKey = link.Key;
@@ -561,10 +575,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (load)
         {
             var profile = settings.EffectiveServer;
-            ProfileModeSelection = profile.Mode switch
-            {
-                ServerMode.DirectIp => 0, ServerMode.Forward => 1, ServerMode.Enterprise => 2, _ => -1,
-            };
+            ConnectionMode = profile.Mode;
             RelayAddress = profile.Address;
             EnterpriseAccountOrigin = profile.AccountOrigin;
             _relayKeyScope = Server.CredentialScope;

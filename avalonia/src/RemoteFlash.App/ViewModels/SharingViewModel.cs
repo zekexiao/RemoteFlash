@@ -244,7 +244,7 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         }
         var preferences = Main.Preferences;
         var relayEnabled = preferences.RelayEnabled;
-        if (preferences.ShowServerEndpoint && !relayEnabled)
+        if (preferences.UseServer && !relayEnabled)
         {
             error = Strings.CheckRelayAddress;
             return false;

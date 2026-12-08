@@ -232,11 +232,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 Preferences.EnterpriseAccountOrigin = parsed.AccountOrigin;
                 Preferences.RelayAddress = parsed.Relay;
-                Preferences.ProfileModeSelection = 2;
+                Preferences.ConnectionMode = parsed.Mode;
             }
             else if (parsed.Mode != ServerMode.Enterprise)
             {
-                Preferences.ProfileModeSelection = parsed.Mode == ServerMode.Forward ? 1 : -1;
+                Preferences.ConnectionMode = parsed.Mode;
                 Preferences.RelayAddress = parsed.Relay;
             }
         }

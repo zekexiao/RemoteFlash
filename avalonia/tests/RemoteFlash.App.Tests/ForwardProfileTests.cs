@@ -135,7 +135,6 @@ public sealed class ForwardProfileTests
     [Theory]
     [InlineData("mode=forward&relay=relay.example:47810&device_id=123456789")]
     [InlineData("mode=legacy&relay=relay.example:47810&device_id=123456789")]
-    [InlineData("mode=direct-ip&host=192.0.2.1")]
     [InlineData("relay=other.example:47810&device_id=123456789")]
     public void ShareLinksCannotDowngradeOrSilentlyReplaceAnEnterpriseProfile(string query)
     {
@@ -146,11 +145,16 @@ public sealed class ForwardProfileTests
         Assert.Equal(ServerMode.Enterprise, own!.Mode);
     }
 
-    [Fact]
-    public void OldDirectShareLinkStillPrefillsItsAddress()
+    [Theory]
+    [InlineData(ServerMode.DirectIp, "")]
+    [InlineData(ServerMode.Forward, "mode=direct-ip&")]
+    [InlineData(ServerMode.Enterprise, "")]
+    [InlineData(ServerMode.Enterprise, "mode=direct-ip&")]
+    [InlineData(ServerMode.Legacy, "")]
+    public void DirectShareLinksPrefillTheirAddressWithOrWithoutAServer(ServerMode mode, string query)
     {
-        var profile = new ServerProfile(ServerMode.DirectIp, "");
-        var share = ShareLink.Parse("remoteflash://connect?host=192.0.2.5&port=47900", profile, _ => false);
+        var profile = new ServerProfile(mode, "relay.example");
+        var share = ShareLink.Parse("remoteflash://connect?" + query + "host=192.0.2.5&port=47900", profile, _ => false);
         Assert.Equal(new ShareLink(ServerMode.DirectIp, "192.0.2.5", 47900, "", ""), share);
     }
 

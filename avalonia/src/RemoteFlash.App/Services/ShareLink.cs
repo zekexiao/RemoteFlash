@@ -64,7 +64,7 @@ internal sealed record ShareLink(ServerMode Mode, string Host, int Port, string 
             null => InferRelayMode(relay, knownForward),
             _ => null,
         };
-        if (mode is null || current.Mode == ServerMode.Enterprise && mode != ServerMode.Enterprise)
+        if (mode is null)
             return null;
         var accountOrigin = "";
         if (query.TryGetValue("account_origin", out var value))
@@ -77,6 +77,9 @@ internal sealed record ShareLink(ServerMode Mode, string Host, int Port, string 
         if (mode == ServerMode.DirectIp)
             return host.Length == 0 || relay.Length > 0 || device.Length > 0
                 ? null : new ShareLink(mode.Value, host, port, "", "");
+
+        if (current.Mode == ServerMode.Enterprise && mode != ServerMode.Enterprise)
+            return null;
 
         // Old relay links always emitted a canonical endpoint. Do not use an
         // untyped link to move an Enterprise profile to a different server.
