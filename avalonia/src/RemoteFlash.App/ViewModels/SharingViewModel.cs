@@ -167,7 +167,7 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         }
 
         var id = relay.Length > 0 && ConnectionTarget.ValidDeviceId(HostDeviceId.Trim()) ? HostDeviceId.Trim() : "";
-        ShareLink = new ShareLink(mode, host, port, id, relay).Format();
+        ShareLink = new ShareLink(mode, host, port, id, relay, Main.Preferences.Server.AccountOrigin).Format();
         ShareQr?.Dispose();
         ShareQr = CreateQr(ShareLink);
         HostStatus = Strings.ShareLinkGenerated;

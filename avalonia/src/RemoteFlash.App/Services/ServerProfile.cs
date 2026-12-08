@@ -31,11 +31,14 @@ public sealed record ServerProfile(ServerMode Mode, string Address, string Accou
                 return endpoint.IsLoopback ? $"http://{endpoint.Host}:8081" : $"https://{endpoint.Host}";
             if (string.IsNullOrWhiteSpace(AccountOrigin))
                 return $"https://{endpoint.Host}";
-            return Uri.TryCreate(AccountOrigin.Trim(), UriKind.Absolute, out var origin) &&
-                   origin.Scheme == Uri.UriSchemeHttps && origin.UserInfo.Length == 0 &&
-                   origin.AbsolutePath == "/" && origin.Query.Length == 0 && origin.Fragment.Length == 0
-                ? origin.GetLeftPart(UriPartial.Authority)
-                : "";
+            return NormalizeEnterpriseAccountOrigin(AccountOrigin);
         }
     }
+
+    internal static string NormalizeEnterpriseAccountOrigin(string value) =>
+        Uri.TryCreate(value.Trim(), UriKind.Absolute, out var origin) &&
+        origin.Scheme == Uri.UriSchemeHttps && origin.Host.Length > 0 && origin.UserInfo.Length == 0 &&
+        origin.AbsolutePath == "/" && origin.Query.Length == 0 && origin.Fragment.Length == 0
+            ? origin.GetLeftPart(UriPartial.Authority)
+            : "";
 }

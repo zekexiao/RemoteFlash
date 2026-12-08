@@ -140,4 +140,39 @@ public sealed class ForwardProfileTests
         var share = ShareLink.Parse("remoteflash://connect?host=192.0.2.5&port=47900", profile, _ => false);
         Assert.Equal(new ShareLink(ServerMode.DirectIp, "192.0.2.5", 47900, "", ""), share);
     }
+
+    [Fact]
+    public void EnterpriseShareLinkRoundTripsASeparateAccountOrigin()
+    {
+        var share = new ShareLink(ServerMode.Enterprise, "", 47800, "123456789", "relay.example:47810",
+            "https://accounts.example:8443");
+        var encoded = share.Format();
+        Assert.Contains("account_origin=https%3A%2F%2Faccounts.example%3A8443", encoded);
+        var parsed = ShareLink.Parse(encoded, new(ServerMode.DirectIp, ""), _ => false);
+        Assert.Equal(share, parsed);
+        Assert.Equal(share.AccountOrigin, new ServerProfile(parsed!.Mode, parsed.Relay, parsed.AccountOrigin).AccountServer);
+    }
+
+    [Theory]
+    [InlineData("enterprise", "http://accounts.example")]
+    [InlineData("enterprise", "https://user@accounts.example")]
+    [InlineData("enterprise", "https://accounts.example/login")]
+    [InlineData("enterprise", "https://accounts.example/?next=login")]
+    [InlineData("forward", "https://accounts.example")]
+    [InlineData("legacy", "https://accounts.example")]
+    public void ShareLinkAcceptsOnlyAnHttpsOriginForEnterprise(string mode, string origin)
+    {
+        var link = $"remoteflash://connect?mode={mode}&relay=relay.example&account_origin={Uri.EscapeDataString(origin)}";
+        Assert.Null(ShareLink.Parse(link, new(ServerMode.DirectIp, ""), _ => false));
+    }
+
+    [Fact]
+    public void ShareLinkCannotReplaceAnAlreadyConfiguredEnterpriseAccountOrigin()
+    {
+        var current = new ServerProfile(ServerMode.Enterprise, "relay.example", "https://accounts.example");
+        const string link = "remoteflash://connect?mode=enterprise&relay=relay.example";
+        Assert.NotNull(ShareLink.Parse(link, current, _ => false));
+        Assert.NotNull(ShareLink.Parse(link + "&account_origin=https%3A%2F%2Faccounts.example%2F", current, _ => false));
+        Assert.Null(ShareLink.Parse(link + "&account_origin=https%3A%2F%2Fother.example", current, _ => false));
+    }
 }

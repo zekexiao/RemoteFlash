@@ -206,13 +206,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (parsed.Relay.Length > 0)
         {
-            Preferences.ProfileModeSelection = parsed.Mode switch
+            if (parsed.Mode == ServerMode.Enterprise && !Preferences.IsEnterprise)
             {
-                ServerMode.Forward => 1,
-                ServerMode.Enterprise => 2,
-                _ => -1,
-            };
-            Preferences.RelayAddress = parsed.Relay;
+                Preferences.EnterpriseAccountOrigin = parsed.AccountOrigin;
+                Preferences.RelayAddress = parsed.Relay;
+                Preferences.ProfileModeSelection = 2;
+            }
+            else if (parsed.Mode != ServerMode.Enterprise)
+            {
+                Preferences.ProfileModeSelection = parsed.Mode == ServerMode.Forward ? 1 : -1;
+                Preferences.RelayAddress = parsed.Relay;
+            }
         }
 
         RemoteSession.Host = parsed.Host;

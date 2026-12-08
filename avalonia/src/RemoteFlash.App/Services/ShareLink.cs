@@ -3,7 +3,8 @@ using RemoteFlash.Native;
 
 namespace RemoteFlash.App.Services;
 
-internal sealed record ShareLink(ServerMode Mode, string Host, int Port, string DeviceId, string Relay)
+internal sealed record ShareLink(ServerMode Mode, string Host, int Port, string DeviceId, string Relay,
+    string AccountOrigin = "")
 {
     private const string Prefix = "remoteflash://connect?";
 
@@ -23,6 +24,9 @@ internal sealed record ShareLink(ServerMode Mode, string Host, int Port, string 
             query.Add("device_id=" + Uri.EscapeDataString(DeviceId));
         if (Relay.Length > 0)
             query.Add("relay=" + Uri.EscapeDataString(Relay));
+        if (Mode == ServerMode.Enterprise &&
+            ServerProfile.NormalizeEnterpriseAccountOrigin(AccountOrigin) is { Length: > 0 } origin)
+            query.Add("account_origin=" + Uri.EscapeDataString(origin));
         return Prefix + string.Join("&", query);
     }
 
@@ -59,6 +63,14 @@ internal sealed record ShareLink(ServerMode Mode, string Host, int Port, string 
         };
         if (mode is null || current.Mode == ServerMode.Enterprise && mode != ServerMode.Enterprise)
             return null;
+        var accountOrigin = "";
+        if (query.TryGetValue("account_origin", out var value))
+        {
+            accountOrigin = ServerProfile.NormalizeEnterpriseAccountOrigin(value);
+            if (mode != ServerMode.Enterprise || accountOrigin.Length == 0 ||
+                current.Mode == ServerMode.Enterprise && accountOrigin != current.AccountServer)
+                return null;
+        }
         if (mode == ServerMode.DirectIp)
             return host.Length == 0 || relay.Length > 0 || device.Length > 0
                 ? null : new ShareLink(mode.Value, host, port, "", "");
@@ -68,7 +80,7 @@ internal sealed record ShareLink(ServerMode Mode, string Host, int Port, string 
         var endpoint = new ServerProfile(mode.Value, relay).Endpoint;
         if (endpoint.Length == 0 || (current.Mode == ServerMode.Enterprise && endpoint != current.Endpoint))
             return null;
-        return new ShareLink(mode.Value, "", port, device, endpoint);
+        return new ShareLink(mode.Value, "", port, device, endpoint, accountOrigin);
     }
 
     private static ServerMode InferRelayMode(string relay, Func<string, bool> knownForward)
