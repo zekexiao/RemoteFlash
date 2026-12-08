@@ -322,7 +322,7 @@ function renderAccounts() {
       <td>${deviceCell(devices)}${shares.length ? `<span class="sub">${shares.length} 个共享授权</span>` : ''}</td>
       <td class="actions">${button('详情', { action: 'user-detail', id: user.id })}
         ${button(active ? '停用' : '启用', { action: 'user-status', id: user.id, status: active ? 'disabled' : 'active' })}</td></tr>`;
-  }), 5, state.accounts.users.length ? '没有匹配的账号' : '暂无账号');
+  }), 5, (state.accounts || EMPTY).users.length ? '没有匹配的账号' : '暂无账号');
   fill({ accountSummary: all.length ? `显示 ${page.start + 1}–${page.end} / ${all.length} 个账号` : '共 0 个账号' });
   renderStats();
 }
