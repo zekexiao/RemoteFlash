@@ -24,6 +24,7 @@ struct LinuxSession final : FfiSession {
     X11KeyboardGrab keyboard;
     bool keyboardStarted = false;
     unsigned long window = 0;
+    std::atomic<bool> showRemoteCursor{false};
 
     LinuxSession() : decoder(std::make_unique<remoteflash::LinuxDecoder>(client)) {}
 
@@ -59,6 +60,8 @@ struct LinuxSession final : FfiSession {
     }
 
     remoteflash::RemoteCursor cursor() const {
+        if (!showRemoteCursor.load())
+            return {};
         remoteflash::RemoteCursor c;
         c.visible = client.stats.cursorVisible.load();
         c.x = client.stats.cursorX.load() / 65535.0;
@@ -66,6 +69,8 @@ struct LinuxSession final : FfiSession {
         c.shape = static_cast<int>(client.stats.cursorShape.load());
         return c;
     }
+
+    void setRemoteCursorVisible(bool visible) override { showRemoteCursor.store(visible); }
 
     void onStarted() override {
         if (!keyboardStarted)

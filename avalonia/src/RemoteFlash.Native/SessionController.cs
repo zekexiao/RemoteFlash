@@ -291,6 +291,9 @@ public sealed class SessionController : IDisposable
     public void SetKeyboardCapture(bool enabled) =>
         Guard(h => NativeMethods.rf_set_keyboard_capture(h, enabled ? 1 : 0));
 
+    public void SetRemoteCursorVisible(bool visible) =>
+        Guard(h => NativeMethods.rf_set_remote_cursor_visible(h, visible ? 1 : 0));
+
     public void RequestKeyFrame() => Guard(NativeMethods.rf_request_key_frame);
 
     public void NotifyNetworkChanged() => Guard(NativeMethods.rf_network_changed);

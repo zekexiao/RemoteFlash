@@ -30,6 +30,9 @@ public sealed class RecentConnection
     public DateTime LastSeen { get; set; } = DateTime.Now;
 }
 
+public readonly record struct SessionOptions(
+    int Quality, int CustomBitrateMbps, int CustomFps, int CustomCodec, int CustomChroma, bool ShowHud, bool ShowRemoteCursor);
+
 // Control-center state persisted next to known_hosts. Passwords are never
 // written here: the access password is entered per connection, and the
 // permanent host password belongs to the host/service credential store.
@@ -61,6 +64,8 @@ public sealed class ControlSettings : IJsonOnDeserialized
     public int CustomCodec { get; set; } = -1;
     public int CustomChroma { get; set; } = -1;
     public bool ShowSessionHud { get; set; } = true;
+    public bool ShowRemoteCursor { get; set; }
+    public Dictionary<string, SessionOptions> HostSessionOptions { get; set; } = [];
     public bool RememberPasswords { get; set; } = true;
     public bool AutomaticUpdateChecks { get; set; } = true;
     public string ProxyAddress { get; set; } = "";
@@ -131,8 +136,22 @@ public sealed class ControlSettings : IJsonOnDeserialized
     void IJsonOnDeserialized.OnDeserialized()
     {
         PasswordBlobs ??= [];
+        HostSessionOptions ??= [];
         Devices ??= [];
         Recents ??= [];
+    }
+
+    internal SessionOptions GetSessionOptions(ConnectionTarget target) =>
+        HostSessionOptions.TryGetValue(target.Key.ToLowerInvariant(), out var options) ? options
+            : new(DefaultQuality, CustomBitrateMbps, CustomFps, CustomCodec, CustomChroma, ShowSessionHud, ShowRemoteCursor);
+
+    internal bool RememberSessionOptions(ConnectionTarget target, SessionOptions options)
+    {
+        var key = target.Key.ToLowerInvariant();
+        if (HostSessionOptions.TryGetValue(key, out var existing) && existing == options)
+            return false;
+        HostSessionOptions[key] = options;
+        return true;
     }
 
     // "https://relay.example.com" and "relay.example.com:47810" both mean the

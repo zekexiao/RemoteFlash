@@ -100,10 +100,11 @@ uint8_t systemCursorShape(HCURSOR cursor) {
 bool sampleCursor(CursorSample& out) {
     CURSORINFO cursorInfo{};
     cursorInfo.cbSize = sizeof(cursorInfo);
-    if (!GetCursorInfo(&cursorInfo))
+    POINT physical{};
+    if (!GetCursorInfo(&cursorInfo) || !GetPhysicalCursorPos(&physical))
         return false;
-    out.x = cursorInfo.ptScreenPos.x;
-    out.y = cursorInfo.ptScreenPos.y;
+    out.x = physical.x;
+    out.y = physical.y;
     out.showing = (cursorInfo.flags & CURSOR_SHOWING) != 0;
     out.shape = systemCursorShape(cursorInfo.hCursor);
     return true;

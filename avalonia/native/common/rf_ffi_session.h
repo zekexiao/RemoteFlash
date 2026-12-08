@@ -21,6 +21,7 @@ struct RF_INTERNAL FfiSession {
     virtual void setVideoWindow(void*) {}
     virtual void setAndroidSurface(void*, void*) {}
     virtual void setKeyboardCapture(bool) {}
+    virtual void setRemoteCursorVisible(bool) {}
 
     remoteflash::StreamClient client;
 #ifndef __ANDROID__
