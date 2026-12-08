@@ -1,20 +1,46 @@
-// Desktop (Windows, Linux) implementation of the rf_* calls that only talk to
-// the session client: input, clipboard, files, stats and host-key prompts.
-// Handle lifetime, start/stop and the video pipeline live in the platform
-// files. Mirrors the Android binding in avalonia/native/android/rf_ffi.cpp.
+// Shared rf_* C ABI. Platform files supply the renderer and input hooks.
 
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "remoteflash/hid_keyboard.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/rf_ffi.h"
 #include "rf_ffi_session.h"
-#include "stream_client.h"
+
+FfiSession::FfiSession() {
+#ifndef __ANDROID__
+    client.setCodecCaps(static_cast<uint8_t>(remoteflash::kCodecCapH264 | remoteflash::kCodecCapHevc |
+                                             remoteflash::kCodecCapChroma444));
+#endif
+}
 
 namespace {
+
+std::mutex sessionsMutex;
+uintptr_t nextHandle = 1;
+std::unordered_map<void*, FfiSessionOwner> sessions;
+
+#ifdef __ANDROID__
+using SessionRef = FfiSessionOwner;
+#else
+using SessionRef = FfiSession*;
+#endif
+
+SessionRef acquireSession(void* h) {
+    std::lock_guard lock(sessionsMutex);
+    const auto found = sessions.find(h);
+    if (found == sessions.end())
+        return nullptr;
+#ifdef __ANDROID__
+    return found->second;
+#else
+    return found->second.get();
+#endif
+}
 
 char* copyString(const std::string& text) {
     char* out = static_cast<char*>(std::malloc(text.size() + 1));
@@ -27,65 +53,141 @@ char* copyString(const std::string& text) {
 
 extern "C" {
 
+RF_API void* rf_create() {
+    std::lock_guard lock(sessionsMutex);
+    void* handle = reinterpret_cast<void*>(nextHandle++);
+    sessions.emplace(handle, makeFfiSession());
+    return handle;
+}
+
+RF_API void rf_destroy(void* h) {
+    decltype(sessions)::node_type removed;
+    {
+        std::lock_guard lock(sessionsMutex);
+        removed = sessions.extract(h);
+    }
+}
+
+RF_API int rf_start(void* h, const char* host, int port, const char* password, const char* relay, const char* relay_key,
+                    const char* id, const void* account_ticket, int account_ticket_len, int force_relay, int codec_caps,
+                    int relay_tcp_only, const char* proxy_host, int proxy_port, int proxy_socks5,
+                    rf_relay_proxy_resolver relay_proxy_resolver) {
+    auto s = acquireSession(h);
+    if (!s)
+        return 0;
+#ifndef __ANDROID__
+    std::lock_guard lock(s->lifecycleMutex);
+#endif
+    auto& client = s->client;
+    if (codec_caps != 0)
+        client.setCodecCaps(static_cast<uint8_t>(codec_caps));
+    std::vector<uint8_t> ticket;
+    if (account_ticket && account_ticket_len > 0)
+        ticket.assign(static_cast<const uint8_t*>(account_ticket),
+                      static_cast<const uint8_t*>(account_ticket) + account_ticket_len);
+    client.setRelayCredential(relay_key ? relay_key : "", std::move(ticket));
+    const bool ok = client.start(host ? host : "", static_cast<uint16_t>(port), password ? password : "",
+                                 relay ? relay : "", id ? id : "", force_relay != 0, relay_tcp_only != 0,
+                                 {proxy_host ? proxy_host : "", static_cast<uint16_t>(proxy_port), proxy_socks5 != 0},
+                                 relay_proxy_resolver);
+    if (ok) {
+#ifndef __ANDROID__
+        s->started = true;
+#endif
+        s->onStarted();
+    }
+    return ok ? 1 : 0;
+}
+
+RF_API void rf_stop(void* h) {
+    if (auto s = acquireSession(h)) {
+#ifndef __ANDROID__
+        std::lock_guard lock(s->lifecycleMutex);
+        s->started = false;
+#endif
+        s->onStopping();
+        s->client.stop();
+    }
+}
+
+RF_API void rf_set_video_window(void* h, void* window) {
+    if (auto s = acquireSession(h))
+        s->setVideoWindow(window);
+}
+
+RF_API void rf_set_android_surface(void* h, void* jni_env, void* surface) {
+    if (auto s = acquireSession(h))
+        s->setAndroidSurface(jni_env, surface);
+}
+
+RF_API int rf_android_codec_caps(void) {
+    return 0;  // The Android head queries MediaCodecList itself.
+}
+
+RF_API void rf_set_keyboard_capture(void* h, int enabled) {
+    if (auto s = acquireSession(h))
+        s->setKeyboardCapture(enabled != 0);
+}
+
 RF_API void rf_set_state_dir(void* h, const char* dir) {
-    if (auto* c = rfClient(h); c && dir)
-        c->setStateDir(dir);
+    if (auto s = acquireSession(h); s && dir)
+        s->client.setStateDir(dir);
 }
 
 RF_API void rf_set_account_ticket(void* h, const void* account_ticket, int account_ticket_len) {
-    auto* c = rfClient(h);
-    if (!c || !account_ticket || account_ticket_len <= 0)
+    auto s = acquireSession(h);
+    if (!s || !account_ticket || account_ticket_len <= 0)
         return;
     const auto* bytes = static_cast<const uint8_t*>(account_ticket);
-    c->setAccountTicket(std::vector<uint8_t>(bytes, bytes + account_ticket_len));
+    s->client.setAccountTicket(std::vector<uint8_t>(bytes, bytes + account_ticket_len));
 }
 
 RF_API void rf_mouse_move(void* h, double x, double y) {
-    if (auto* c = rfClient(h))
-        c->postMouseMove(static_cast<float>(x), static_cast<float>(y));
+    if (auto s = acquireSession(h))
+        s->client.postMouseMove(static_cast<float>(x), static_cast<float>(y));
 }
 
 RF_API void rf_mouse_button(void* h, int button, int down, double x, double y) {
-    if (auto* c = rfClient(h))
-        c->postMouseButton(button, down != 0, static_cast<float>(x), static_cast<float>(y));
+    if (auto s = acquireSession(h))
+        s->client.postMouseButton(button, down != 0, static_cast<float>(x), static_cast<float>(y));
 }
 
 RF_API void rf_wheel(void* h, int dx, int dy, double x, double y) {
-    if (auto* c = rfClient(h))
-        c->postWheel(dx, dy, static_cast<float>(x), static_cast<float>(y));
+    if (auto s = acquireSession(h))
+        s->client.postWheel(dx, dy, static_cast<float>(x), static_cast<float>(y));
 }
 
 RF_API void rf_key_hid(void* h, int page, int usage, int down) {
-    if (auto* c = rfClient(h))
-        c->postKey(static_cast<uint16_t>(page), static_cast<uint16_t>(usage), down != 0);
+    if (auto s = acquireSession(h))
+        s->client.postKey(static_cast<uint16_t>(page), static_cast<uint16_t>(usage), down != 0);
 }
 
 RF_API void rf_key(void* h, int scan, int down) {
-    auto* c = rfClient(h);
-    if (!c)
+    auto s = acquireSession(h);
+    if (!s)
         return;
     const uint8_t code = static_cast<uint8_t>(scan & 0xFF);
     const bool extended = (scan & 0xFF00) == 0xE000;
     const auto usage = remoteflash::hidScanToUsage(code, extended);
     if (usage)
-        c->postKey(remoteflash::kHidPageKeyboard, *usage, down != 0);
+        s->client.postKey(remoteflash::kHidPageKeyboard, *usage, down != 0);
 }
 
 RF_API void rf_release_all(void* h) {
-    if (auto* c = rfClient(h))
-        c->postReleaseAll();
+    if (auto s = acquireSession(h))
+        s->client.postReleaseAll();
 }
 
 RF_API void rf_post_text(void* h, const char* utf8) {
-    auto* c = rfClient(h);
-    if (!c || !utf8)
+    auto s = acquireSession(h);
+    if (!s || !utf8)
         return;
-    // v3 separates committed text from structural edits; keep the same
-    // control-character mapping as the Android binding.
+    // v3 separates committed text from structural edits. The IME represents
+    // Backspace, Enter and Tab with control characters.
     std::string run;
     auto flush = [&] {
         if (!run.empty()) {
-            c->postCommitText(std::move(run));
+            s->client.postCommitText(std::move(run));
             run.clear();
         }
     };
@@ -99,7 +201,7 @@ RF_API void rf_post_text(void* h, const char* utf8) {
             action = static_cast<uint8_t>(remoteflash::EditAction::Tab);
         if (action) {
             flush();
-            c->postEdit(action);
+            s->client.postEdit(action);
         } else {
             run.push_back(ch);
         }
@@ -108,20 +210,20 @@ RF_API void rf_post_text(void* h, const char* utf8) {
 }
 
 RF_API void rf_set_config(void* h, int bitrate_mbps, int fps, int codec, int chroma) {
-    if (auto* c = rfClient(h)) {
+    if (auto s = acquireSession(h)) {
         const uint8_t codecPref = codec < 0 ? remoteflash::kMediaCodecAuto : static_cast<uint8_t>(codec);
         const uint8_t chromaPref = chroma < 0 ? remoteflash::kMediaChromaAuto : static_cast<uint8_t>(chroma + 1);
-        c->setSessionConfig(bitrate_mbps > 0 ? static_cast<uint32_t>(bitrate_mbps) : 0, fps > 0 ? fps : 0, codecPref,
-                            chromaPref);
-        c->setClipboardSyncEnabled(true);
+        s->client.setSessionConfig(bitrate_mbps > 0 ? static_cast<uint32_t>(bitrate_mbps) : 0, fps > 0 ? fps : 0,
+                                   codecPref, chromaPref);
+        s->client.setClipboardSyncEnabled(true);
     }
 }
 
 RF_API int rf_fill_media_info(void* h, int64_t* out) {
-    auto* c = rfClient(h);
-    if (!c || !out)
+    auto s = acquireSession(h);
+    if (!s || !out)
         return 0;
-    const auto info = c->mediaInfo();
+    const auto info = s->client.mediaInfo();
     if (!info)
         return 0;
     out[0] = info->codecCaps;
@@ -132,54 +234,57 @@ RF_API int rf_fill_media_info(void* h, int64_t* out) {
 }
 
 RF_API void rf_send_file(void* h, const char* path) {
-    if (auto* c = rfClient(h); c && path && *path)
-        c->sendFile(path);
+    if (auto s = acquireSession(h); s && path && *path)
+        s->client.sendFile(path);
 }
 
 RF_API int rf_file_progress(void* h, int64_t* out) {
-    auto* c = rfClient(h);
-    if (!c || !out)
+    auto s = acquireSession(h);
+    if (!s || !out)
         return 0;
-    out[0] = static_cast<int64_t>(c->fileBytesDone.load());
-    out[1] = static_cast<int64_t>(c->fileBytesTotal.load());
-    out[2] = static_cast<int64_t>(c->fileQueueCount.load());
+    out[0] = static_cast<int64_t>(s->client.fileBytesDone.load());
+    out[1] = static_cast<int64_t>(s->client.fileBytesTotal.load());
+    out[2] = static_cast<int64_t>(s->client.fileQueueCount.load());
     return 1;
 }
 
+// Not part of the existing macOS C ABI.
+#ifndef __APPLE__
 RF_API int rf_file_fail_reason(void* h) {
-    auto* c = rfClient(h);
-    return c ? c->fileFailReason.load() : 0;
+    auto s = acquireSession(h);
+    return s ? s->client.fileFailReason.load() : 0;
 }
+#endif
 
 RF_API char* rf_current_file_name(void* h) {
-    auto* c = rfClient(h);
-    if (!c)
+    auto s = acquireSession(h);
+    if (!s)
         return nullptr;
-    return copyString(c->currentFileName());
+    return copyString(s->client.currentFileName());
 }
 
 RF_API int rf_post_clipboard(void* h, const char* utf8) {
-    auto* c = rfClient(h);
-    if (!c || !utf8 || !*utf8)
+    auto s = acquireSession(h);
+    if (!s || !utf8 || !*utf8)
         return 0;
-    if (!c->stats.activated.load() || !(c->effectiveAllow() & remoteflash::kCapClipToHost))
+    if (!s->client.stats.activated.load() || !(s->client.effectiveAllow() & remoteflash::kCapClipToHost))
         return 0;
     if (std::strlen(utf8) > remoteflash::kClipTextMaxBytes)
         return -1;
-    c->postClipboardText(utf8);
+    s->client.postClipboardText(utf8);
     return 1;
 }
 
 RF_API char* rf_fetch_clipboard(void* h) {
-    auto* c = rfClient(h);
-    if (!c)
+    auto s = acquireSession(h);
+    if (!s)
         return nullptr;
-    const auto update = c->fetchClipboardUpdate();
+    const auto update = s->client.fetchClipboardUpdate();
     if (!update)
         return nullptr;
     const std::string text =
         update->mode == static_cast<uint8_t>(remoteflash::ClipMode::Clear) ? std::string() : update->utf8;
-    c->reportClipboardResult(update->clock, remoteflash::ClipStatus::Applied);
+    s->client.reportClipboardResult(update->clock, remoteflash::ClipStatus::Applied);
     return copyString(text);
 }
 
@@ -188,10 +293,10 @@ RF_API void rf_free_string(char* p) {
 }
 
 RF_API int rf_fill_stats(void* h, int64_t* out) {
-    auto* c = rfClient(h);
-    if (!c || !out)
+    auto s = acquireSession(h);
+    if (!s || !out)
         return 0;
-    auto& st = c->stats;
+    auto& st = s->client.stats;
     out[0] = static_cast<int64_t>(st.framesDecoded.exchange(0));
     out[1] = static_cast<int64_t>(st.framesRendered.exchange(0));
     out[2] = static_cast<int64_t>(st.bytes.exchange(0));
@@ -218,10 +323,10 @@ RF_API int rf_fill_stats(void* h, int64_t* out) {
 }
 
 RF_API int rf_cursor(void* h, int64_t* out) {
-    auto* c = rfClient(h);
-    if (!c || !out)
+    auto s = acquireSession(h);
+    if (!s || !out)
         return 0;
-    auto& st = c->stats;
+    auto& st = s->client.stats;
     out[0] = st.cursorX.load();
     out[1] = st.cursorY.load();
     out[2] = st.cursorVisible.load() ? 1 : 0;
@@ -230,43 +335,43 @@ RF_API int rf_cursor(void* h, int64_t* out) {
 }
 
 RF_API int rf_state(void* h) {
-    auto* c = rfClient(h);
-    if (!c)
+    auto s = acquireSession(h);
+    if (!s)
         return 0;
-    auto& st = c->stats;
+    auto& st = s->client.stats;
     return (st.failReason.load() << 8) | (st.activated.load() ? 1 : 0);
 }
 
 RF_API int rf_connect_stage(void* h) {
-    auto* c = rfClient(h);
-    if (!c)
+    auto s = acquireSession(h);
+    if (!s)
         return remoteflash::kConnectIdle;
-    return c->stats.connectStage.load();
+    return s->client.stats.connectStage.load();
 }
 
 RF_API void rf_request_key_frame(void* h) {
-    if (auto* c = rfClient(h))
-        c->requestKeyFrame();
+    if (auto s = acquireSession(h))
+        s->client.requestKeyFrame();
 }
 
 RF_API void rf_network_changed(void* h) {
-    if (auto* c = rfClient(h))
-        c->notifyNetworkChanged();
+    if (auto s = acquireSession(h))
+        s->client.notifyNetworkChanged();
 }
 
 RF_API char* rf_host_key_prompt(void* h) {
-    auto* c = rfClient(h);
-    if (!c)
+    auto s = acquireSession(h);
+    if (!s)
         return nullptr;
-    const auto prompt = c->hostKeyPrompt();
+    const auto prompt = s->client.hostKeyPrompt();
     if (!prompt)
         return nullptr;
     return copyString(prompt->target + "\n" + prompt->fingerprint);
 }
 
 RF_API void rf_respond_host_key(void* h, int accept) {
-    if (auto* c = rfClient(h))
-        c->respondHostKey(accept != 0);
+    if (auto s = acquireSession(h))
+        s->client.respondHostKey(accept != 0);
 }
 
 }  // extern "C"

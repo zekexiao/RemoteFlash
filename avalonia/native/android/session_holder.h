@@ -4,8 +4,7 @@
 // ANativeWindow - compressed bytes in, pixels on screen, nothing ever copied
 // through the CPU.
 //
-// The JNI shim in rf_ffi.cpp uses it for surface passing and for everything
-// the managed Avalonia layer drives through rf_*.
+// The JNI shim in rf_ffi.cpp supplies the surface.
 #pragma once
 
 #include <android/log.h>
@@ -19,24 +18,27 @@
 
 #include "mediacodec_decoder.h"
 #include "remoteflash/clock.h"
-#include "stream_client.h"
+#include "rf_ffi_session.h"
 
 #define RF_LOG_TAG "rf_ffi"
 #define RF_LOGI(...) __android_log_print(ANDROID_LOG_INFO, RF_LOG_TAG, __VA_ARGS__)
 
-struct SessionHolder {
-    remoteflash::StreamClient client;
+struct __attribute__((visibility("hidden"))) SessionHolder final : FfiSession {
     std::thread decodeThread;
     std::atomic<bool> decodeRun{false};
     std::mutex windowMutex;
     ANativeWindow* window = nullptr;  // reference held; null when no surface
     uint64_t windowGen = 0;           // guarded by windowMutex; bumped on every setWindow
 
-    ~SessionHolder() {
+    ~SessionHolder() override {
         stopDecode();
         client.stop();
         setWindow(nullptr);
     }
+
+    void onStarted() override { startDecode(); }
+    void onStopping() override { stopDecode(); }
+    void setAndroidSurface(void* jniEnv, void* surface) override;
 
     void decodeLoop() {
         remoteflash::MediaCodecDecoder decoder;

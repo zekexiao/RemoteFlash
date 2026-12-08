@@ -1,12 +1,43 @@
 #pragma once
 
-// Glue between the shared desktop rf_* implementation (rf_ffi_common.cpp)
-// and the platform file that owns the session handles and video pipeline.
+#include <atomic>
+#include <memory>
+#include <mutex>
 
-namespace remoteflash {
-class StreamClient;
-}
+#include "stream_client.h"
 
-// The session client behind an rf_create handle, or null for an unknown one.
-// Implemented by the platform file (rf_ffi_win.cpp, rf_ffi_linux.cpp).
-remoteflash::StreamClient* rfClient(void* h);
+#ifndef _WIN32
+#define RF_INTERNAL __attribute__((visibility("hidden")))
+#else
+#define RF_INTERNAL
+#endif
+
+struct RF_INTERNAL FfiSession {
+    FfiSession();
+    virtual ~FfiSession() = default;
+
+    virtual void onStarted() = 0;
+    virtual void onStopping() = 0;
+    virtual void setVideoWindow(void*) {}
+    virtual void setAndroidSurface(void*, void*) {}
+    virtual void setKeyboardCapture(bool) {}
+
+    remoteflash::StreamClient client;
+#ifndef __ANDROID__
+    std::atomic<bool> started{false};
+    // Serializes desktop start/stop with renderer attachment.
+    std::mutex lifecycleMutex;
+#endif
+};
+
+// An Android call retains the session in case the UI removes its handle while
+// a worker is still using it. Desktop calls are serialized by their callers.
+#ifdef __ANDROID__
+using FfiSessionOwner = std::shared_ptr<FfiSession>;
+#else
+using FfiSessionOwner = std::unique_ptr<FfiSession>;
+#endif
+
+RF_INTERNAL FfiSessionOwner makeFfiSession();
+
+#undef RF_INTERNAL
