@@ -357,6 +357,21 @@ public sealed class Store : IDisposable
 
     // ---------------------------------------------------------------- accounts
 
+    private const string Users = "account_users";
+    private const string Sessions = "account_sessions";
+    private const string Devices = "account_devices";
+    private const string Enrollments = "account_enrollments";
+    private const string Shares = "account_shares";
+    private const string Revocations = "account_revocations";
+
+    private const string UserColumns =
+        "id, email, password_salt, password_hash, password_iterations, tenant_id, plan, created_at, status";
+    private const string SessionColumns = "token_hash, user_id, created_at, expires_at";
+    private const string DeviceColumns = "device_id, host_key, user_id, name, refresh_hash, created_at, last_seen";
+    private const string EnrollmentColumns = "code_hash, user_id, name, created_at, expires_at, used";
+    private const string ShareColumns = "device_id, user_id, permission";
+    private const string RevocationColumns = "kind, key, cutoff";
+
     /// <summary>
     /// Loads the stored account tables. Found is false when the database has
     /// never held account data, which triggers the one-time account.json import.
@@ -364,128 +379,89 @@ public sealed class Store : IDisposable
     public (AccountData Data, bool Found) LoadAccount()
     {
         AccountData data = AccountData.Create();
-        bool found = false;
         lock (_gate)
         {
-            using (SqliteCommand command = _connection.CreateCommand())
+            bool found = ReadRows(Users, UserColumns, row =>
             {
-                command.CommandText = """
-                    SELECT id, email, password_salt, password_hash, password_iterations,
-                           tenant_id, plan, created_at, status FROM account_users
-                    """;
-                using SqliteDataReader reader = command.ExecuteReader();
-                while (reader.Read())
+                var user = new AccountUser
                 {
-                    var user = new AccountUser
-                    {
-                        Id = reader.GetString(0),
-                        Email = reader.GetString(1),
-                        PasswordSalt = reader.GetFieldValue<byte[]>(2),
-                        PasswordHash = reader.GetFieldValue<byte[]>(3),
-                        PasswordIterations = reader.GetInt32(4),
-                        TenantId = reader.GetFieldValue<byte[]>(5),
-                        Plan = reader.GetString(6),
-                        CreatedAt = reader.GetInt64(7),
-                        Status = reader.GetString(8),
-                    };
-                    data.Users[user.Id] = user;
-                    found = true;
-                }
-            }
-            using (SqliteCommand command = _connection.CreateCommand())
+                    Id = row.GetString(0),
+                    Email = row.GetString(1),
+                    PasswordSalt = row.GetFieldValue<byte[]>(2),
+                    PasswordHash = row.GetFieldValue<byte[]>(3),
+                    PasswordIterations = row.GetInt32(4),
+                    TenantId = row.GetFieldValue<byte[]>(5),
+                    Plan = row.GetString(6),
+                    CreatedAt = row.GetInt64(7),
+                    Status = row.GetString(8),
+                };
+                data.Users[user.Id] = user;
+            });
+            found |= ReadRows(Sessions, SessionColumns, row => data.Sessions[row.GetString(0)] = new AccountSession
             {
-                command.CommandText = "SELECT token_hash, user_id, created_at, expires_at FROM account_sessions";
-                using SqliteDataReader reader = command.ExecuteReader();
-                while (reader.Read())
-                {
-                    data.Sessions[reader.GetString(0)] = new AccountSession
-                    {
-                        UserId = reader.GetString(1),
-                        CreatedAt = reader.GetInt64(2),
-                        ExpiresAt = reader.GetInt64(3),
-                    };
-                    found = true;
-                }
-            }
-            using (SqliteCommand command = _connection.CreateCommand())
+                UserId = row.GetString(1),
+                CreatedAt = row.GetInt64(2),
+                ExpiresAt = row.GetInt64(3),
+            });
+            found |= ReadRows(Devices, DeviceColumns, row =>
             {
-                command.CommandText = """
-                    SELECT device_id, host_key, user_id, name, refresh_hash, created_at, last_seen
-                    FROM account_devices
-                    """;
-                using SqliteDataReader reader = command.ExecuteReader();
-                while (reader.Read())
+                var device = new AccountDevice
                 {
-                    var device = new AccountDevice
-                    {
-                        DeviceId = reader.GetString(0),
-                        HostKey = reader.GetFieldValue<byte[]>(1),
-                        UserId = reader.GetString(2),
-                        Name = reader.GetString(3),
-                        RefreshHash = reader.GetString(4),
-                        CreatedAt = reader.GetInt64(5),
-                        LastSeen = reader.GetInt64(6),
-                    };
-                    data.Devices[device.DeviceId] = device;
-                    found = true;
-                }
-            }
-            using (SqliteCommand command = _connection.CreateCommand())
+                    DeviceId = row.GetString(0),
+                    HostKey = row.GetFieldValue<byte[]>(1),
+                    UserId = row.GetString(2),
+                    Name = row.GetString(3),
+                    RefreshHash = row.GetString(4),
+                    CreatedAt = row.GetInt64(5),
+                    LastSeen = row.GetInt64(6),
+                };
+                data.Devices[device.DeviceId] = device;
+            });
+            found |= ReadRows(Enrollments, EnrollmentColumns, row =>
+                data.Enrollments[row.GetString(0)] = new AccountEnrollment
+                {
+                    UserId = row.GetString(1),
+                    Name = row.GetString(2),
+                    CreatedAt = row.GetInt64(3),
+                    ExpiresAt = row.GetInt64(4),
+                    Used = row.GetInt64(5) != 0,
+                });
+            found |= ReadRows(Shares, ShareColumns, row =>
+                data.Shares[AccountService.ShareKey(row.GetString(0), row.GetString(1))] = row.GetString(2));
+            found |= ReadRows(Revocations, RevocationColumns, row =>
             {
-                command.CommandText = """
-                    SELECT code_hash, user_id, name, created_at, expires_at, used
-                    FROM account_enrollments
-                    """;
-                using SqliteDataReader reader = command.ExecuteReader();
-                while (reader.Read())
+                string kind = row.GetString(0);
+                string key = row.GetString(1);
+                long cutoff = row.GetInt64(2);
+                switch (kind)
                 {
-                    data.Enrollments[reader.GetString(0)] = new AccountEnrollment
-                    {
-                        UserId = reader.GetString(1),
-                        Name = reader.GetString(2),
-                        CreatedAt = reader.GetInt64(3),
-                        ExpiresAt = reader.GetInt64(4),
-                        Used = reader.GetInt64(5) != 0,
-                    };
-                    found = true;
+                    case "device":
+                        data.RevokedDevices[key] = cutoff;
+                        break;
+                    case "tenant":
+                        data.RevokedTenants[key] = cutoff;
+                        break;
+                    case "user":
+                        data.RevokedUsers[key] = cutoff;
+                        break;
                 }
-            }
-            using (SqliteCommand command = _connection.CreateCommand())
-            {
-                command.CommandText = "SELECT device_id, user_id, permission FROM account_shares";
-                using SqliteDataReader reader = command.ExecuteReader();
-                while (reader.Read())
-                {
-                    data.Shares[AccountService.ShareKey(reader.GetString(0), reader.GetString(1))] = reader.GetString(2);
-                    found = true;
-                }
-            }
-            using (SqliteCommand command = _connection.CreateCommand())
-            {
-                command.CommandText = "SELECT kind, key, cutoff FROM account_revocations";
-                using SqliteDataReader reader = command.ExecuteReader();
-                while (reader.Read())
-                {
-                    string kind = reader.GetString(0);
-                    string key = reader.GetString(1);
-                    long cutoff = reader.GetInt64(2);
-                    switch (kind)
-                    {
-                        case "device":
-                            data.RevokedDevices[key] = cutoff;
-                            break;
-                        case "tenant":
-                            data.RevokedTenants[key] = cutoff;
-                            break;
-                        case "user":
-                            data.RevokedUsers[key] = cutoff;
-                            break;
-                    }
-                    found = true;
-                }
-            }
+            });
+            return (data, found);
         }
-        return (data, found);
+    }
+
+    private bool ReadRows(string table, string columns, Action<SqliteDataReader> read)
+    {
+        using SqliteCommand command = _connection.CreateCommand();
+        command.CommandText = $"SELECT {columns} FROM {table}";
+        using SqliteDataReader reader = command.ExecuteReader();
+        bool found = false;
+        while (reader.Read())
+        {
+            read(reader);
+            found = true;
+        }
+        return found;
     }
 
     public void SaveAccount(AccountData data)
@@ -493,176 +469,73 @@ public sealed class Store : IDisposable
         lock (_gate)
         {
             using SqliteTransaction transaction = _connection.BeginTransaction();
-            foreach (string table in new[]
-                     {
-                         "account_users", "account_sessions", "account_devices",
-                         "account_enrollments", "account_shares", "account_revocations",
-                     })
+            foreach (string table in new[] { Users, Sessions, Devices, Enrollments, Shares, Revocations })
             {
                 using SqliteCommand delete = _connection.CreateCommand();
                 delete.Transaction = transaction;
-                delete.CommandText = "DELETE FROM " + table;
+                delete.CommandText = $"DELETE FROM {table}";
                 delete.ExecuteNonQuery();
             }
 
-            using (SqliteCommand insert = _connection.CreateCommand())
+            InsertRows(transaction, Users, UserColumns, data.Users.Values.Select(user => new object[]
             {
-                insert.Transaction = transaction;
-                insert.CommandText = """
-                    INSERT INTO account_users
-                      (id, email, password_salt, password_hash, password_iterations,
-                       tenant_id, plan, created_at, status)
-                    VALUES ($id, $email, $salt, $hash, $iterations, $tenant, $plan, $created, $status)
-                    """;
-                SqliteParameter id = insert.Parameters.Add("$id", SqliteType.Text);
-                SqliteParameter email = insert.Parameters.Add("$email", SqliteType.Text);
-                SqliteParameter salt = insert.Parameters.Add("$salt", SqliteType.Blob);
-                SqliteParameter hash = insert.Parameters.Add("$hash", SqliteType.Blob);
-                SqliteParameter iterations = insert.Parameters.Add("$iterations", SqliteType.Integer);
-                SqliteParameter tenant = insert.Parameters.Add("$tenant", SqliteType.Blob);
-                SqliteParameter plan = insert.Parameters.Add("$plan", SqliteType.Text);
-                SqliteParameter created = insert.Parameters.Add("$created", SqliteType.Integer);
-                SqliteParameter status = insert.Parameters.Add("$status", SqliteType.Text);
-                foreach (AccountUser user in data.Users.Values)
-                {
-                    id.Value = user.Id;
-                    email.Value = user.Email;
-                    salt.Value = user.PasswordSalt;
-                    hash.Value = user.PasswordHash;
-                    iterations.Value = user.PasswordIterations;
-                    tenant.Value = user.TenantId;
-                    plan.Value = user.Plan;
-                    created.Value = user.CreatedAt;
-                    status.Value = user.Status;
-                    insert.ExecuteNonQuery();
-                }
-            }
-
-            using (SqliteCommand insert = _connection.CreateCommand())
+                user.Id, user.Email, user.PasswordSalt, user.PasswordHash, user.PasswordIterations,
+                user.TenantId, user.Plan, user.CreatedAt, user.Status,
+            }));
+            InsertRows(transaction, Sessions, SessionColumns, data.Sessions.Select(entry => new object[]
             {
-                insert.Transaction = transaction;
-                insert.CommandText = """
-                    INSERT INTO account_sessions (token_hash, user_id, created_at, expires_at)
-                    VALUES ($hash, $user, $created, $expires)
-                    """;
-                SqliteParameter tokenHash = insert.Parameters.Add("$hash", SqliteType.Text);
-                SqliteParameter userId = insert.Parameters.Add("$user", SqliteType.Text);
-                SqliteParameter createdAt = insert.Parameters.Add("$created", SqliteType.Integer);
-                SqliteParameter expiresAt = insert.Parameters.Add("$expires", SqliteType.Integer);
-                foreach (var (hash, session) in data.Sessions)
-                {
-                    tokenHash.Value = hash;
-                    userId.Value = session.UserId;
-                    createdAt.Value = session.CreatedAt;
-                    expiresAt.Value = session.ExpiresAt;
-                    insert.ExecuteNonQuery();
-                }
-            }
-
-            using (SqliteCommand insert = _connection.CreateCommand())
+                entry.Key, entry.Value.UserId, entry.Value.CreatedAt, entry.Value.ExpiresAt,
+            }));
+            InsertRows(transaction, Devices, DeviceColumns, data.Devices.Values.Select(device => new object[]
             {
-                insert.Transaction = transaction;
-                insert.CommandText = """
-                    INSERT INTO account_devices
-                      (device_id, host_key, user_id, name, refresh_hash, created_at, last_seen)
-                    VALUES ($device, $key, $user, $name, $refresh, $created, $seen)
-                    """;
-                SqliteParameter deviceId = insert.Parameters.Add("$device", SqliteType.Text);
-                SqliteParameter hostKey = insert.Parameters.Add("$key", SqliteType.Blob);
-                SqliteParameter userId = insert.Parameters.Add("$user", SqliteType.Text);
-                SqliteParameter name = insert.Parameters.Add("$name", SqliteType.Text);
-                SqliteParameter refresh = insert.Parameters.Add("$refresh", SqliteType.Text);
-                SqliteParameter createdAt = insert.Parameters.Add("$created", SqliteType.Integer);
-                SqliteParameter lastSeen = insert.Parameters.Add("$seen", SqliteType.Integer);
-                foreach (AccountDevice device in data.Devices.Values)
-                {
-                    deviceId.Value = device.DeviceId;
-                    hostKey.Value = device.HostKey;
-                    userId.Value = device.UserId;
-                    name.Value = device.Name;
-                    refresh.Value = device.RefreshHash;
-                    createdAt.Value = device.CreatedAt;
-                    lastSeen.Value = device.LastSeen;
-                    insert.ExecuteNonQuery();
-                }
-            }
-
-            using (SqliteCommand insert = _connection.CreateCommand())
+                device.DeviceId, device.HostKey, device.UserId, device.Name, device.RefreshHash, device.CreatedAt,
+                device.LastSeen,
+            }));
+            InsertRows(transaction, Enrollments, EnrollmentColumns, data.Enrollments.Select(entry => new object[]
             {
-                insert.Transaction = transaction;
-                insert.CommandText = """
-                    INSERT INTO account_enrollments
-                      (code_hash, user_id, name, created_at, expires_at, used)
-                    VALUES ($hash, $user, $name, $created, $expires, $used)
-                    """;
-                SqliteParameter codeHash = insert.Parameters.Add("$hash", SqliteType.Text);
-                SqliteParameter userId = insert.Parameters.Add("$user", SqliteType.Text);
-                SqliteParameter name = insert.Parameters.Add("$name", SqliteType.Text);
-                SqliteParameter createdAt = insert.Parameters.Add("$created", SqliteType.Integer);
-                SqliteParameter expiresAt = insert.Parameters.Add("$expires", SqliteType.Integer);
-                SqliteParameter used = insert.Parameters.Add("$used", SqliteType.Integer);
-                foreach (var (hash, enrollment) in data.Enrollments)
-                {
-                    codeHash.Value = hash;
-                    userId.Value = enrollment.UserId;
-                    name.Value = enrollment.Name;
-                    createdAt.Value = enrollment.CreatedAt;
-                    expiresAt.Value = enrollment.ExpiresAt;
-                    used.Value = enrollment.Used ? 1 : 0;
-                    insert.ExecuteNonQuery();
-                }
-            }
-
-            using (SqliteCommand insert = _connection.CreateCommand())
-            {
-                insert.Transaction = transaction;
-                insert.CommandText = """
-                    INSERT INTO account_shares (device_id, user_id, permission)
-                    VALUES ($device, $user, $permission)
-                    """;
-                SqliteParameter deviceId = insert.Parameters.Add("$device", SqliteType.Text);
-                SqliteParameter userId = insert.Parameters.Add("$user", SqliteType.Text);
-                SqliteParameter permission = insert.Parameters.Add("$permission", SqliteType.Text);
-                foreach (var (key, value) in data.Shares)
-                {
-                    int slash = key.IndexOf('/');
-                    if (slash < 0)
-                    {
-                        continue;
-                    }
-                    deviceId.Value = key[..slash];
-                    userId.Value = key[(slash + 1)..];
-                    permission.Value = value;
-                    insert.ExecuteNonQuery();
-                }
-            }
-
-            using (SqliteCommand insert = _connection.CreateCommand())
-            {
-                insert.Transaction = transaction;
-                insert.CommandText = """
-                    INSERT INTO account_revocations (kind, key, cutoff)
-                    VALUES ($kind, $key, $cutoff)
-                    """;
-                SqliteParameter kind = insert.Parameters.Add("$kind", SqliteType.Text);
-                SqliteParameter key = insert.Parameters.Add("$key", SqliteType.Text);
-                SqliteParameter cutoff = insert.Parameters.Add("$cutoff", SqliteType.Integer);
-                void Add(string group, IEnumerable<KeyValuePair<string, long>> values)
-                {
-                    foreach (var (valueKey, valueCutoff) in values)
-                    {
-                        kind.Value = group;
-                        key.Value = valueKey;
-                        cutoff.Value = valueCutoff;
-                        insert.ExecuteNonQuery();
-                    }
-                }
-                Add("device", data.RevokedDevices);
-                Add("tenant", data.RevokedTenants);
-                Add("user", data.RevokedUsers);
-            }
-
+                entry.Key, entry.Value.UserId, entry.Value.Name, entry.Value.CreatedAt, entry.Value.ExpiresAt,
+                entry.Value.Used ? 1 : 0,
+            }));
+            InsertRows(transaction, Shares, ShareColumns, ShareRows(data.Shares));
+            InsertRows(transaction, Revocations, RevocationColumns,
+                RevocationRows("device", data.RevokedDevices)
+                    .Concat(RevocationRows("tenant", data.RevokedTenants))
+                    .Concat(RevocationRows("user", data.RevokedUsers)));
             transaction.Commit();
+        }
+    }
+
+    private static IEnumerable<object[]> ShareRows(Dictionary<string, string> shares)
+    {
+        foreach (var (key, permission) in shares)
+        {
+            int slash = key.IndexOf('/');
+            if (slash >= 0)
+            {
+                yield return [key[..slash], key[(slash + 1)..], permission];
+            }
+        }
+    }
+
+    private static IEnumerable<object[]> RevocationRows(string kind, Dictionary<string, long> entries) =>
+        entries.Select(entry => new object[] { kind, entry.Key, entry.Value });
+
+    private void InsertRows(SqliteTransaction transaction, string table, string columns, IEnumerable<object[]> rows)
+    {
+        using SqliteCommand command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        int count = columns.Split(',').Length;
+        string[] placeholders = Enumerable.Range(0, count).Select(i => "$p" + i).ToArray();
+        command.CommandText = $"INSERT INTO {table} ({columns}) VALUES ({string.Join(", ", placeholders)})";
+        SqliteParameter[] parameters = placeholders.Select(name => command.Parameters.AddWithValue(name, DBNull.Value))
+            .ToArray();
+        foreach (object[] row in rows)
+        {
+            for (int i = 0; i < parameters.Length; i++)
+            {
+                parameters[i].Value = row[i];
+            }
+            command.ExecuteNonQuery();
         }
     }
 

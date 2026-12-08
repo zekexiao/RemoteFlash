@@ -123,6 +123,48 @@ public sealed class StoreTests : IDisposable
     }
 
     [Fact]
+    public void AccountTablesSurviveRestart()
+    {
+        string path = Path.Combine(TempDirectory(), "relay.db");
+        const string userId = "user-id";
+        const string deviceId = "123456789";
+        AccountData data = AccountData.Create();
+        data.Users[userId] = new AccountUser
+        {
+            Id = userId, Email = "user@example.com", PasswordSalt = [1], PasswordHash = [2],
+            PasswordIterations = 1000, TenantId = [3], Plan = "pro", CreatedAt = 4, Status = "disabled",
+        };
+        data.Sessions["token-hash"] = new AccountSession { UserId = userId, CreatedAt = 5, ExpiresAt = 6 };
+        data.Devices[deviceId] = new AccountDevice
+        {
+            DeviceId = deviceId, HostKey = Binding(deviceId), UserId = userId, Name = "device",
+            RefreshHash = "refresh-hash", CreatedAt = 7, LastSeen = 8,
+        };
+        data.Enrollments["code-hash"] = new AccountEnrollment
+        {
+            UserId = userId, Name = "enrollment", CreatedAt = 9, ExpiresAt = 10, Used = true,
+        };
+        data.Shares[AccountService.ShareKey(deviceId, userId)] = "control";
+        data.RevokedDevices[deviceId] = 11;
+        data.RevokedTenants["tenant-id"] = 12;
+        data.RevokedUsers[userId] = 13;
+
+        using (Store store = Store.Open(path)!)
+        {
+            Assert.False(store.LoadAccount().Found);
+            store.SaveAccount(data);
+        }
+
+        using Store reopened = Store.Open(path)!;
+        var (actual, found) = reopened.LoadAccount();
+        Assert.True(found);
+        Assert.Equal(JsonSerializer.Serialize(data), JsonSerializer.Serialize(actual));
+
+        reopened.SaveAccount(AccountData.Create());
+        Assert.False(reopened.LoadAccount().Found);
+    }
+
+    [Fact]
     public void AccountImportsLegacyJson()
     {
         string dir = TempDirectory();
