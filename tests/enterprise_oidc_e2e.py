@@ -273,7 +273,11 @@ def main():
             with urlopen(private, timeout=5) as response:
                 assert b'id="policy"' in response.read()
             with urlopen(private + "/enterprise.js", timeout=5) as response:
-                assert b"refreshAudit" in response.read()
+                javascript = response.read()
+                assert b"refreshAudit" in javascript
+            if shutil.which("node"):
+                subprocess.run(["node", str(Path(__file__).with_name("enterprise_console_test.cjs"))],
+                               input=javascript, check=True, timeout=5)
             assert api("/enterprise.js", admin=False)[0] == 404
             assert api("/v1/meta", admin=False)[1]["oidc"] is True
             assert api("/v1/login", "POST", {}, admin=False)[0] == 404

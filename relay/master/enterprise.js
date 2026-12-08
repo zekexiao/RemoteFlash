@@ -5,6 +5,11 @@ let root = '';
 let auditPage = [];
 let auditOffset = 0;
 const pageSize = 50;
+const directories = {
+  members: { name: 'member', label: row => row.email, text: row => `${row.email} — ${row.role}` },
+  groups: { name: 'group', label: row => row.name, text: row => row.name },
+  devices: { name: 'device', label: row => `${row.id} — ${row.name}`, text: row => `${row.id} — ${row.name}` },
+};
 
 async function request(path, method = 'GET', body) {
   const response = await fetch(path, {
@@ -28,7 +33,7 @@ function options(name, rows, label) {
   for (const select of document.querySelectorAll('select[name="' + name + '"]')) {
     const selected = select.value;
     select.replaceChildren(...rows.map(row => new Option(label(row), row.id)));
-    if (rows.some(row => row.id === selected)) select.value = selected;
+    select.value = rows.some(row => row.id === selected) ? selected : '';
   }
 }
 
@@ -41,19 +46,32 @@ async function refreshAudit() {
   byId('export').disabled = auditPage.length === 0;
 }
 
+async function refreshDirectory(part, offset = directories[part].offset || 0) {
+  const directory = directories[part];
+  const origin = root;
+  // Fetch one extra row to decide whether there is another page.
+  const rows = await request(origin + '/' + part + '?limit=' + (pageSize + 1) + '&offset=' + offset);
+  if (root !== origin) return;
+  if (rows.length === 0 && offset > 0) return refreshDirectory(part, offset - pageSize);
+  const page = rows.slice(0, pageSize);
+  directory.offset = offset;
+  list(part, page, directory.text);
+  options(directory.name, page, directory.label);
+  byId(part + '-previous').disabled = offset === 0;
+  byId(part + '-next').disabled = rows.length <= pageSize;
+  byId(part + '-page').textContent = 'Page ' + (offset / pageSize + 1);
+}
+
 async function refresh() {
   const org = await request('/admin/v1/orgs');
-  root = '/admin/v1/orgs/' + encodeURIComponent(org.id);
-  const [members, groups, devices] = await Promise.all(
-    ['members', 'groups', 'devices'].map(part => request(root + '/' + part + '?limit=100')));
-  await refreshAudit();
+  const origin = '/admin/v1/orgs/' + encodeURIComponent(org.id);
+  if (root !== origin) {
+    root = origin;
+    auditOffset = 0;
+    for (const directory of Object.values(directories)) directory.offset = 0;
+  }
+  await Promise.all([refreshAudit(), ...Object.keys(directories).map(part => refreshDirectory(part))]);
   byId('organization').textContent = org.name;
-  list('members', members, row => `${row.email} — ${row.role}`);
-  list('groups', groups, row => row.name);
-  list('devices', devices, row => `${row.id} — ${row.name}`);
-  options('member', members, row => row.email);
-  options('group', groups, row => row.name);
-  options('device', devices, row => row.id + ' — ' + row.name);
   byId('console').hidden = false;
   byId('start').hidden = true;
   byId('identity').hidden = true;
@@ -86,6 +104,10 @@ byId('start').onclick = () => run(async () => {
   }
 });
 byId('refresh').onclick = () => run(refresh);
+for (const [part, directory] of Object.entries(directories)) {
+  byId(part + '-previous').onclick = () => run(() => refreshDirectory(part, Math.max(0, directory.offset - pageSize)));
+  byId(part + '-next').onclick = () => run(() => refreshDirectory(part, directory.offset + pageSize));
+}
 byId('logout').onclick = () => run(async () => {
   await request('/admin/v1/session/logout', 'POST', {});
   window.location.reload();
