@@ -9,11 +9,7 @@
 // working set and SaveAccount rewrites the tables in one transaction. That
 // keeps every mutation all-or-nothing without teaching each account operation
 // its own SQL statements.
-//
-// The schema, PRAGMAs and user_version match the retired Go master so an
-// existing deployment can switch binaries against the same file.
 
-using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace Remoteflash.Master;
@@ -21,8 +17,6 @@ namespace Remoteflash.Master;
 public sealed class Store : IDisposable
 {
     public const int SchemaVersion = 1;
-
-    private static readonly byte[] SqliteHeader = "SQLite format 3\u0000"u8.ToArray();
 
     private readonly SqliteConnection _connection;
     private readonly object _gate = new();
@@ -48,16 +42,13 @@ public sealed class Store : IDisposable
             Directory.CreateDirectory(directory);
         }
 
-        Dictionary<string, byte[]> legacy = TakeLegacyState(path);
-
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = path,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Default,
-            // Dispose must release the file handle: TakeLegacyState and a
-            // quick restart both reopen the same path, and a pooled handle
-            // would keep it locked.
+            // Dispose must release the file handle: a quick restart reopens
+            // the same path, and a pooled handle would keep it locked.
             Pooling = false,
         }.ToString());
         connection.Open();
@@ -78,7 +69,7 @@ public sealed class Store : IDisposable
                 command.ExecuteNonQuery();
             }
             TryRestrictFile(path, 0x180);
-            store.Migrate();
+            store.EnsureSchema();
         }
         catch
         {
@@ -88,19 +79,6 @@ public sealed class Store : IDisposable
         foreach (string sidecar in new[] { path + "-wal", path + "-shm" })
         {
             TryRestrictFile(sidecar, 0x180);
-        }
-        if (legacy.Count > 0)
-        {
-            try
-            {
-                store.ImportBindings(legacy);
-            }
-            catch
-            {
-                connection.Dispose();
-                throw;
-            }
-            Log.Info("imported device id bindings", ("count", legacy.Count), ("database", path));
         }
         return store;
     }
@@ -131,7 +109,7 @@ public sealed class Store : IDisposable
         }
     }
 
-    private void Migrate()
+    private void EnsureSchema()
     {
         int version;
         lock (_gate)
@@ -140,14 +118,14 @@ public sealed class Store : IDisposable
             command.CommandText = "PRAGMA user_version";
             version = Convert.ToInt32(command.ExecuteScalar());
         }
-        if (version > SchemaVersion)
-        {
-            throw new InvalidOperationException(
-                $"database {Path} uses schema version {version}, newer than this binary ({SchemaVersion})");
-        }
         if (version == SchemaVersion)
         {
             return;
+        }
+        if (version != 0)
+        {
+            throw new InvalidOperationException(
+                $"database {Path} uses schema version {version}, expected {SchemaVersion}");
         }
         lock (_gate)
         {
@@ -214,145 +192,6 @@ public sealed class Store : IDisposable
             command.Parameters.AddWithValue("$id", id);
             command.ExecuteNonQuery();
         }
-    }
-
-    private void ImportBindings(Dictionary<string, byte[]> bindings)
-    {
-        lock (_gate)
-        {
-            using SqliteTransaction transaction = _connection.BeginTransaction();
-            using (SqliteCommand count = _connection.CreateCommand())
-            {
-                count.Transaction = transaction;
-                count.CommandText = "SELECT COUNT(*) FROM host_bindings";
-                if (Convert.ToInt32(count.ExecuteScalar()) > 0)
-                {
-                    return;
-                }
-            }
-            using (SqliteCommand insert = _connection.CreateCommand())
-            {
-                insert.Transaction = transaction;
-                insert.CommandText = "INSERT INTO host_bindings (id, host_key) VALUES ($id, $key)";
-                SqliteParameter idParameter = insert.Parameters.Add("$id", SqliteType.Text);
-                SqliteParameter keyParameter = insert.Parameters.Add("$key", SqliteType.Blob);
-                foreach (var (id, key) in bindings)
-                {
-                    idParameter.Value = id;
-                    keyParameter.Value = key;
-                    insert.ExecuteNonQuery();
-                }
-            }
-            transaction.Commit();
-        }
-    }
-
-    // ------------------------------------------------------------ legacy import
-
-    /// <summary>
-    /// Imports a pre-SQLite text binding file. It is moved to
-    /// &lt;path&gt;.pre-sqlite so SQLite can create the database at the original
-    /// path and a failed migration never destroys the old data.
-    /// </summary>
-    private static Dictionary<string, byte[]> TakeLegacyState(string path)
-    {
-        byte[] data;
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var memory = new MemoryStream();
-            stream.CopyTo(memory);
-            data = memory.ToArray();
-        }
-        catch (FileNotFoundException)
-        {
-            return [];
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return [];
-        }
-        if (data.Length == 0 || data.AsSpan().StartsWith(SqliteHeader))
-        {
-            return [];
-        }
-        Dictionary<string, byte[]> bindings = ParseLegacyBindings(data);
-        string backup = UniqueBackupName(path, ".pre-sqlite");
-        File.Move(path, backup);
-        Log.Info("moved legacy state file", ("backup", backup));
-        return bindings;
-    }
-
-    /// <summary>
-    /// Imports bindings from a text state file that is not the database path
-    /// itself, for --state-file plus an explicit --db.
-    /// </summary>
-    public void ImportLegacyStateFile(string path)
-    {
-        byte[] data;
-        try
-        {
-            data = File.ReadAllBytes(path);
-        }
-        catch (FileNotFoundException)
-        {
-            return;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return;
-        }
-        if (data.Length == 0 || data.AsSpan().StartsWith(SqliteHeader))
-        {
-            return;
-        }
-        Dictionary<string, byte[]> bindings = ParseLegacyBindings(data);
-        ImportBindings(bindings);
-        string backup = UniqueBackupName(path, ".pre-sqlite");
-        File.Move(path, backup);
-        Log.Info("imported device id bindings", ("count", bindings.Count), ("source", path), ("backup", backup));
-    }
-
-    private static string UniqueBackupName(string path, string suffix)
-    {
-        string candidate = path + suffix;
-        for (int i = 1; i < 100; i++)
-        {
-            if (!File.Exists(candidate))
-            {
-                return candidate;
-            }
-            candidate = $"{path}.{i}{suffix}";
-        }
-        return candidate;
-    }
-
-    private static Dictionary<string, byte[]> ParseLegacyBindings(byte[] data)
-    {
-        var bindings = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        foreach (string line in Encoding.UTF8.GetString(data).Split('\n'))
-        {
-            string[] fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (fields.Length != 2 || !Protocol.ValidId(fields[0]))
-            {
-                continue;
-            }
-            byte[] key;
-            try
-            {
-                key = Convert.FromHexString(fields[1]);
-            }
-            catch (FormatException)
-            {
-                continue;
-            }
-            if (key.Length != Wire.IdentityKeySize)
-            {
-                continue;
-            }
-            bindings[fields[0]] = key;
-        }
-        return bindings;
     }
 
     // ---------------------------------------------------------------- accounts

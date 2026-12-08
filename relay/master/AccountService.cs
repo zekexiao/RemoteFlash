@@ -7,8 +7,7 @@
 // The ed25519 key is stored as a raw 32-byte seed in account.ed25519, the same
 // format account/server.py wrote, so an existing key directory can be reused.
 // Users, sessions, devices, enrollments and shares live in the master SQLite
-// database; a legacy account.json in the directory is imported once and moved
-// aside.
+// database.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -192,7 +191,6 @@ public sealed partial class AccountService
 
     public const string KeyFilename = "account.ed25519";
     public const string PublicFilename = "account.pub";
-    public const string DataFilename = "account.json";
 
     public static readonly Dictionary<string, AccountPlan> Plans = new(StringComparer.Ordinal)
     {
@@ -230,12 +228,7 @@ public sealed partial class AccountService
         (_private, byte[] publicKey) = LoadAccountKey(dir);
         PublicKey = publicKey;
 
-        (AccountData data, bool found) = store.LoadAccount();
-        _data = data;
-        if (!found)
-        {
-            ImportLegacyJson();
-        }
+        _data = store.LoadAccount().Data;
         if (PruneLocked())
         {
             try
@@ -255,57 +248,6 @@ public sealed partial class AccountService
     {
         get => _iterations;
         set => _iterations = value;
-    }
-
-    /// <summary>
-    /// Moves users from the pre-SQLite account.json into the database once. The
-    /// JSON file is kept as account.json.imported for rollback.
-    /// </summary>
-    private void ImportLegacyJson()
-    {
-        string path = System.IO.Path.Combine(_dir, DataFilename);
-        byte[] raw;
-        try
-        {
-            raw = File.ReadAllBytes(path);
-        }
-        catch (FileNotFoundException)
-        {
-            return;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return;
-        }
-        AccountData legacy;
-        try
-        {
-            legacy = JsonSerializer.Deserialize<AccountData>(raw) ?? AccountData.Create();
-        }
-        catch (JsonException error)
-        {
-            throw new InvalidOperationException($"parse legacy account data {path}: {error.Message}", error);
-        }
-        legacy.EnsureMaps();
-        _data = legacy;
-        try
-        {
-            SaveLocked();
-        }
-        catch (Exception error)
-        {
-            throw new InvalidOperationException($"import legacy account data: {error.Message}", error);
-        }
-        string backup = path + ".imported";
-        try
-        {
-            File.Move(path, backup);
-            Log.Info("imported legacy account data", ("source", path), ("backup", backup));
-        }
-        catch (Exception error)
-        {
-            Log.Warn("cannot move legacy account data", ("backup", backup), ("error", error.Message));
-        }
     }
 
     private static (Ed25519PrivateKeyParameters Private, byte[] Public) LoadAccountKey(string dir)

@@ -13,7 +13,6 @@ master 负责 UDP/TCP 发现与配对、设备 ID 绑定、SQLite 持久化、�
 ## 数据
 
 - 一个 SQLite 文件保存设备 ID 绑定、账号数据和审计事件（默认沿用 `--state-file` 路径，可用 `--db` 指定）。它是单写者，不要让多个 master 进程同时写同一个数据库。
-- 旧文本状态文件首次启动时导入并改名为 `<path>.pre-sqlite`；旧 `account.json` 导入一次并改名 `account.json.imported`。
 - `--account-dir` 保存 `account.ed25519`（32 字节 ed25519 seed，保持机密，权限 0600）和 `account.pub`（base64 公钥，启动时打印）。
 
 ## 构建和测试

@@ -21,7 +21,6 @@ public sealed class Config
     public string TokenSecret { get; set; } = "";
     public byte[] AccountPublicKey { get; set; } = [];
     public string StateFile { get; set; } = DefaultStateFile;
-    public bool StateFileSet { get; set; }
     public string DbPath { get; set; } = "";
     public string AdminAddr { get; set; } = DefaultAdminAddr;
     public string AdminKey { get; set; } = "";
@@ -107,7 +106,6 @@ public sealed class Config
                 }
                 case "state-file":
                     config.StateFile = value;
-                    config.StateFileSet = true;
                     break;
                 case "db":
                     config.DbPath = value;
@@ -277,8 +275,7 @@ public static class Usage
                                       (defaults to --forwarder-secret)
           --account-pubkey <b64>      ed25519 public key of the account control plane
           --account-pubkey-file <f>   file containing the base64 account public key
-          --state-file <path>         SQLite database path, or legacy text state file
-                                      to import (empty disables persistence)
+          --state-file <path>         SQLite database path (empty disables persistence)
           --db <path>                 SQLite database path (overrides --state-file)
           --admin-addr <host:port>    admin console and account API listen address
                                       (default 127.0.0.1:8081; empty disables)

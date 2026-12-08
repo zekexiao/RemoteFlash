@@ -1051,19 +1051,18 @@ static void testHelloRoundTrip() {
     const auto metaOut = parseHelloBody({metaBody.data(), kHelloMetaSize});
     CHECK(metaOut.has_value() && !(metaOut->flags & kHelloHasKey));
 
-    // A keyed v4 Hello uses the same framing and preserves its version byte.
-    Hello v4 = in;
-    v4.version = 4;
-    v4.lastFrameId = 0x01020304;
-    std::array<uint8_t, 1224> v4Body{};
-    CHECK(writeHelloBody(v4Body.data(), v4) == v4Body.size());
+    // A keyed Hello's fixed byte layout.
+    Hello keyed = in;
+    keyed.lastFrameId = 0x01020304;
+    std::array<uint8_t, kHelloFullSize> keyedBody{};
+    CHECK(writeHelloBody(keyedBody.data(), keyed) == keyedBody.size());
     const uint8_t prefix[] = {in.flags, 4, 3, 2, 1};
-    const uint8_t suffix[] = {7, 3, 4};
-    CHECK(std::memcmp(v4Body.data(), prefix, sizeof(prefix)) == 0);
-    CHECK(std::memcmp(v4Body.data() + 5, v4.publicKey.data(), 1216) == 0);
-    CHECK(std::memcmp(v4Body.data() + 1221, suffix, sizeof(suffix)) == 0);
-    const auto v4Parsed = parseHelloBody(v4Body);
-    CHECK(v4Parsed && v4Parsed->version == 4 && v4Parsed->publicKey == v4.publicKey);
+    const uint8_t suffix[] = {7, 3, kProtocolVersion};
+    CHECK(std::memcmp(keyedBody.data(), prefix, sizeof(prefix)) == 0);
+    CHECK(std::memcmp(keyedBody.data() + 5, keyed.publicKey.data(), 1216) == 0);
+    CHECK(std::memcmp(keyedBody.data() + 1221, suffix, sizeof(suffix)) == 0);
+    const auto keyedParsed = parseHelloBody(keyedBody);
+    CHECK(keyedParsed && keyedParsed->version == kProtocolVersion && keyedParsed->publicKey == keyed.publicKey);
 
     // The size decides whether a key is present; a disagreeing flag is
     // malformed, never a silently truncated key.
@@ -1109,29 +1108,6 @@ static void testHelloRoundTrip() {
     const auto singleDone = single.push(0, 1, kHelloMetaSize, {metaBody.data(), kHelloMetaSize});
     CHECK(singleDone.has_value());
     CHECK(singleDone ? parseHelloBody(*singleDone).has_value() : false);
-
-    // A v3 endpoint's fixed hello is still recognisable, so the host can tell
-    // it which side to upgrade.
-    std::array<uint8_t, kLegacyHelloDatagramSize> legacy{};
-    legacy[kPacketHeaderSize] = static_cast<uint8_t>(ControlType::Hello);
-    legacy[kLegacyHelloDatagramSize - 1] = 3;
-    CHECK(isLegacyHello(legacy.data(), legacy.size()));
-    CHECK(!isLegacyHello(body.data(), body.size()));
-
-    LegacyKeyReply legacyReply;
-    legacyReply.version = kProtocolVersion;
-    legacyReply.serverKey.fill(0x31);
-    legacyReply.clientKey.fill(0x67);
-    std::array<uint8_t, kLegacyKeyReplyBodySize> legacyMsg{};
-    ByteWriter lw(legacyMsg);
-    write(lw, legacyReply);
-    CHECK(lw.ok() && lw.size() == kLegacyKeyReplyBodySize);
-    CHECK(legacyMsg[0] == 6 && legacyMsg[65] == 5);
-    CHECK(std::memcmp(legacyMsg.data() + 1, legacyReply.serverKey.data(), 32) == 0);
-    CHECK(std::memcmp(legacyMsg.data() + 33, legacyReply.clientKey.data(), 32) == 0);
-    ByteReader lr({legacyMsg.data(), lw.size()});
-    CHECK(lr.get<uint8_t>() == static_cast<uint8_t>(ControlType::KeyReply));
-    CHECK(readLegacyKeyReply(lr).version == kProtocolVersion);
 }
 
 static void testKnownHosts() {

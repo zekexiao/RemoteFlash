@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -63,6 +62,23 @@ public sealed class StoreTests : IDisposable
     }
 
     [Fact]
+    public void NewDatabaseUsesCurrentSchemaAndRejectsOthers()
+    {
+        string path = Path.Combine(TempDirectory(), "relay.db");
+        Store.Open(path)!.Dispose();
+        using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            connection.Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "PRAGMA user_version";
+            Assert.Equal(Store.SchemaVersion, Convert.ToInt32(command.ExecuteScalar()));
+            command.CommandText = $"PRAGMA user_version = {Store.SchemaVersion + 1}";
+            command.ExecuteNonQuery();
+        }
+        Assert.Throws<InvalidOperationException>(() => Store.Open(path));
+    }
+
+    [Fact]
     public void AuditSurvivesRestart()
     {
         string path = Path.Combine(TempDirectory(), "relay.db");
@@ -83,43 +99,6 @@ public sealed class StoreTests : IDisposable
         Assert.Equal(2, events.Count);
         Assert.Equal("admin", events[0].Kind);
         Assert.Equal("signup", events[1].Kind);
-    }
-
-    [Fact]
-    public void ImportsLegacyStateFile()
-    {
-        string dir = TempDirectory();
-        string path = Path.Combine(dir, "master.state");
-        byte[] key = Binding("123456789");
-        File.WriteAllText(path, "123456789 " + Convert.ToHexString(key) + "\n", new UTF8Encoding(false));
-
-        using Store store = Store.Open(path)!;
-        Dictionary<string, byte[]> bindings = store.LoadBindings();
-        Assert.Single(bindings);
-        Assert.Equal(key, bindings["123456789"]);
-        Assert.True(File.Exists(path + ".pre-sqlite"));
-
-        using var connection = new SqliteConnection($"Data Source={path}");
-        connection.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "PRAGMA user_version";
-        Assert.Equal(Store.SchemaVersion, Convert.ToInt32(command.ExecuteScalar()));
-    }
-
-    [Fact]
-    public void ImportsExplicitLegacyStateFile()
-    {
-        string dir = TempDirectory();
-        string legacyPath = Path.Combine(dir, "master.state");
-        byte[] key = Binding("323456789");
-        File.WriteAllText(legacyPath, "323456789 " + Convert.ToHexString(key) + "\n", new UTF8Encoding(false));
-
-        using Store store = Store.Open(Path.Combine(dir, "relay.db"))!;
-        store.ImportLegacyStateFile(legacyPath);
-        Dictionary<string, byte[]> bindings = store.LoadBindings();
-        Assert.Single(bindings);
-        Assert.Equal(key, bindings["323456789"]);
-        Assert.False(File.Exists(legacyPath));
     }
 
     [Fact]
@@ -162,37 +141,5 @@ public sealed class StoreTests : IDisposable
 
         reopened.SaveAccount(AccountData.Create());
         Assert.False(reopened.LoadAccount().Found);
-    }
-
-    [Fact]
-    public void AccountImportsLegacyJson()
-    {
-        string dir = TempDirectory();
-        using Store store = Store.Open(Path.Combine(dir, "relay.db"))!;
-
-        byte[] salt = Encoding.ASCII.GetBytes("0123456789abcdef");
-        string userId = new string('a', 32);
-        AccountData legacy = AccountData.Create();
-        legacy.Users[userId] = new AccountUser
-        {
-            Id = userId,
-            Email = "legacy@example.com",
-            PasswordSalt = salt,
-            PasswordHash = AccountService.Pbkdf2Sha256(Encoding.UTF8.GetBytes("password123"), salt, 1000),
-            PasswordIterations = 1000,
-            TenantId = new byte[16],
-            Plan = "free",
-            CreatedAt = 1,
-            Status = "active",
-        };
-        string jsonPath = Path.Combine(dir, AccountService.DataFilename);
-        File.WriteAllText(jsonPath, JsonSerializer.Serialize(legacy), new UTF8Encoding(false));
-
-        var service = new AccountService(dir, 3600, store);
-        service.Login("legacy@example.com", "password123");
-        Assert.True(File.Exists(jsonPath + ".imported"));
-
-        var reopened = new AccountService(dir, 3600, store);
-        Assert.Single(reopened.AdminSnapshot().Users);
     }
 }

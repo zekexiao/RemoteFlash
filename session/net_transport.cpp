@@ -394,20 +394,9 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
         return;
 
     if (!c.ch.encrypted) {
-        // Before encryption only an exact-size KeyReply is legal. An old host
-        // answers with the v3 shape, which never carries a usable ciphertext:
-        // read its version and report the mismatch instead of timing out.
-        if (n == kLegacyKeyReplyPlainSize) {
-            ByteReader lr(outer.rest());
-            if (static_cast<ControlType>(lr.get<uint8_t>()) != ControlType::KeyReply)
-                return;
-            const uint8_t hostVersion = readLegacyKeyReply(lr).version;
-            if (hostVersion != kProtocolVersion)
-                reportVersionMismatch(c, hostVersion);
-            return;
-        }
-        // The handshake replies are sliced like our Hello: the signed form
-        // takes two datagrams, the unsigned one a single record.
+        // Before encryption only a KeyReply is legal. It is sliced like our
+        // Hello: the signed form takes two datagrams, the unsigned one a
+        // single record.
         if (n < kPacketHeaderSize + 1 + kHandshakePartHeaderSize)
             return;
         ByteReader r(outer.rest());
