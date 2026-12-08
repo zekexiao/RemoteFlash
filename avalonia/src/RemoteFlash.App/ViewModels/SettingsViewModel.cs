@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -23,6 +24,79 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     public MainViewModel Main { get; }
+
+    public int DefaultQuality
+    {
+        get => Math.Clamp(Main.Settings.DefaultQuality, 0, SessionQuality.CustomIndex);
+        set
+        {
+            if (value is >= 0 and <= SessionQuality.CustomIndex &&
+                SetSessionDefault(Main.Settings.DefaultQuality, value,
+                                  v => Main.Settings.DefaultQuality = v))
+                OnPropertyChanged(nameof(IsDefaultCustomQuality));
+        }
+    }
+
+    public bool IsDefaultCustomQuality => DefaultQuality == SessionQuality.CustomIndex;
+
+    public int DefaultCustomBitrateMbps
+    {
+        get => SessionQuality.ClampBitrate(Main.Settings.CustomBitrateMbps);
+        set
+        {
+            if (SetSessionDefault(Main.Settings.CustomBitrateMbps, SessionQuality.ClampBitrate(value),
+                                  v => Main.Settings.CustomBitrateMbps = v))
+                OnPropertyChanged(nameof(DefaultCustomBitrateText));
+        }
+    }
+
+    public string DefaultCustomBitrateText => DefaultCustomBitrateMbps == 0
+        ? Strings.Auto
+        : Strings.Format(Strings.BitrateMbpsFormat, DefaultCustomBitrateMbps);
+
+    public int DefaultCustomFpsIndex
+    {
+        get => SessionQuality.FpsIndexFor(Main.Settings.CustomFps);
+        set
+        {
+            if (value >= 0 && value < SessionQuality.FpsValues.Length)
+                SetSessionDefault(Main.Settings.CustomFps, SessionQuality.FpsValues[value], v => Main.Settings.CustomFps = v);
+        }
+    }
+
+    public int DefaultCustomChromaIndex
+    {
+        get => SessionQuality.ChromaIndexFor(Main.Settings.CustomChroma);
+        set
+        {
+            if (value >= 0 && value < SessionQuality.ChromaValues.Length)
+                SetSessionDefault(Main.Settings.CustomChroma, SessionQuality.ChromaValues[value], v => Main.Settings.CustomChroma = v);
+        }
+    }
+
+    public int DefaultCustomCodecIndex
+    {
+        get => SessionQuality.CodecIndexFor(Main.Settings.CustomCodec);
+        set
+        {
+            if (value >= 0 && value < SessionQuality.CodecValues.Length)
+                SetSessionDefault(Main.Settings.CustomCodec, SessionQuality.CodecValues[value], v => Main.Settings.CustomCodec = v);
+        }
+    }
+
+    public bool DefaultShowHud
+    {
+        get => Main.Settings.ShowSessionHud;
+        set => SetSessionDefault(Main.Settings.ShowSessionHud, value, v => Main.Settings.ShowSessionHud = v);
+    }
+
+    private bool SetSessionDefault<T>(T previous, T value, Action<T> assign, [CallerMemberName] string? name = null)
+    {
+        if (!SetProperty(previous, value, assign, name))
+            return false;
+        Main.Settings.Save();
+        return true;
+    }
 
     private readonly DispatcherTimer _accountTimer;
     private readonly AccountApi _account;
@@ -428,25 +502,6 @@ public sealed partial class SettingsViewModel : ObservableObject
             v => session.ConnectByDeviceId = v, session.ConnectByDeviceId, v => settings.ConnectByDeviceId = v);
         Map(settings.ConnectForceRelay, v => session.ForceRelay = v, session.ForceRelay, v => settings.ConnectForceRelay = v);
         Map(settings.RememberPasswords, v => RememberPasswords = v, RememberPasswords, v => settings.RememberPasswords = v);
-        if (load)
-        {
-            session.LoadQualityAndHud(
-                settings.DefaultQuality,
-                settings.CustomBitrateMbps,
-                settings.CustomFps,
-                settings.CustomCodec,
-                settings.CustomChroma,
-                settings.ShowSessionHud);
-        }
-        else
-        {
-            settings.DefaultQuality = session.SelectedQuality;
-            settings.CustomBitrateMbps = session.CustomBitrateMbps;
-            settings.CustomFps = session.CustomFpsValue;
-            settings.CustomCodec = session.CustomCodecValue;
-            settings.CustomChroma = session.CustomChromaValue;
-            settings.ShowSessionHud = session.ShowHud;
-        }
 
         void Map<T>(T stored, Action<T> loadField, T field, Action<T> saveField) =>
             (load ? loadField : saveField)(load ? stored : field);

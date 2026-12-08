@@ -45,6 +45,7 @@ public sealed partial class SessionViewModel : ObservableObject
     private string? _autoAcceptedFingerprint;
     private bool _inputSelfTestStarted;
     private ConnectionProfile? _activeProfile;
+    private ConnectionTarget? _activeSessionTarget;
     private bool _accountTicketInUse;
     private DeviceConnectMode _pendingConnectMode = DeviceConnectMode.Control;
     private bool _pendingFileTransfer;
@@ -184,22 +185,7 @@ public sealed partial class SessionViewModel : ObservableObject
      NotifyPropertyChangedFor(nameof(IsPresetFastest))]
     private int _selectedQuality = 1;
 
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CustomBitrateText)),
-     NotifyPropertyChangedFor(nameof(QualityButtonText)),
-     NotifyPropertyChangedFor(nameof(HudState))]
-    private int _customBitrateMbps = 12;
-
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(QualityButtonText)),
-     NotifyPropertyChangedFor(nameof(HudState))]
-    private int _customFpsIndex = 2; // 60 fps
-
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(QualityButtonText)),
-     NotifyPropertyChangedFor(nameof(HudState))]
-    private int _customChromaIndex; // Auto
-
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(QualityButtonText)),
-     NotifyPropertyChangedFor(nameof(HudState))]
-    private int _customCodecIndex; // Auto
+    private MediaQualityConfig _customQuality;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HudToggleText))]
     private bool _showHud = true;
@@ -210,10 +196,6 @@ public sealed partial class SessionViewModel : ObservableObject
     public bool IsPresetOriginal => SelectedQuality == 2;
     public bool IsPresetHighQuality => SelectedQuality == 3;
     public bool IsPresetFastest => SelectedQuality == 4;
-
-    public string CustomBitrateText => CustomBitrateMbps <= 0
-        ? Strings.Auto
-        : Strings.Format(Strings.BitrateMbpsFormat, CustomBitrateMbps);
 
     public string HudToggleText => ShowHud ? Strings.HideHud : Strings.ShowHud;
 
@@ -289,18 +271,15 @@ public sealed partial class SessionViewModel : ObservableObject
      NotifyPropertyChangedFor(nameof(HudState))]
     private bool _sessionConnected;
 
-    internal void LoadQualityAndHud(int quality, int customBitrateMbps, int customFps, int customCodec,
-                                    int customChroma, bool showHud)
+    private void LoadSessionOptions(SessionOptions options)
     {
         _suppressQualitySync = true;
         try
         {
-            SelectedQuality = Math.Clamp(quality, 0, SessionQuality.CustomIndex);
-            CustomBitrateMbps = SessionQuality.ClampBitrate(customBitrateMbps);
-            CustomFpsIndex = SessionQuality.FpsIndexFor(customFps);
-            CustomCodecIndex = SessionQuality.CodecIndexFor(customCodec);
-            CustomChromaIndex = SessionQuality.ChromaIndexFor(customChroma);
-            ShowHud = showHud;
+            SetCustomQuality(SessionQuality.Resolve(SessionQuality.CustomIndex, options.CustomBitrateMbps,
+                options.CustomFps, options.CustomCodec, options.CustomChroma));
+            SelectedQuality = Math.Clamp(options.Quality, 0, SessionQuality.CustomIndex);
+            ShowHud = options.ShowHud;
         }
         finally
         {
@@ -308,29 +287,32 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
-    internal int CustomFpsValue => SessionQuality.FpsValues[Math.Clamp(CustomFpsIndex, 0, SessionQuality.FpsValues.Length - 1)];
-    internal int CustomCodecValue => SessionQuality.CodecValues[Math.Clamp(CustomCodecIndex, 0, SessionQuality.CodecValues.Length - 1)];
-    internal int CustomChromaValue => SessionQuality.ChromaValues[Math.Clamp(CustomChromaIndex, 0, SessionQuality.ChromaValues.Length - 1)];
+    private void SetCustomQuality(MediaQualityConfig quality)
+    {
+        if (SetProperty(ref _customQuality, quality, nameof(QualityButtonText)))
+            OnPropertyChanged(nameof(HudState));
+    }
 
     public MediaQualityConfig ResolveCurrentQuality() =>
-        SessionQuality.Resolve(SelectedQuality, CustomBitrateMbps, CustomFpsValue, CustomCodecValue, CustomChromaValue);
+        IsCustomQuality ? _customQuality : SessionQuality.Preset(SelectedQuality);
 
     public void ApplyCustomQuality(int bitrateMbps, int fpsIndex, int chromaIndex, int codecIndex)
     {
         _suppressQualitySync = true;
         try
         {
-            CustomBitrateMbps = SessionQuality.ClampBitrate(bitrateMbps);
-            CustomFpsIndex = Math.Clamp(fpsIndex, 0, SessionQuality.FpsValues.Length - 1);
-            CustomChromaIndex = Math.Clamp(chromaIndex, 0, SessionQuality.ChromaValues.Length - 1);
-            CustomCodecIndex = Math.Clamp(codecIndex, 0, SessionQuality.CodecValues.Length - 1);
+            SetCustomQuality(new(
+                SessionQuality.ClampBitrate(bitrateMbps),
+                SessionQuality.FpsValues[Math.Clamp(fpsIndex, 0, SessionQuality.FpsValues.Length - 1)],
+                SessionQuality.CodecValues[Math.Clamp(codecIndex, 0, SessionQuality.CodecValues.Length - 1)],
+                SessionQuality.ChromaValues[Math.Clamp(chromaIndex, 0, SessionQuality.ChromaValues.Length - 1)]));
             SelectedQuality = SessionQuality.CustomIndex;
         }
         finally
         {
             _suppressQualitySync = false;
         }
-        OnCustomParameterChanged();
+        OnQualityChanged();
     }
 
     [RelayCommand]
@@ -343,54 +325,27 @@ public sealed partial class SessionViewModel : ObservableObject
     [RelayCommand]
     private void ToggleHud() => ShowHud = !ShowHud;
 
-    partial void OnShowHudChanged(bool value)
-    {
-        if (_suppressQualitySync)
-            return;
-        Main.Settings.ShowSessionHud = value;
-        Main.Settings.Save();
-    }
+    partial void OnShowHudChanged(bool value) => SaveSessionOptions();
 
-    partial void OnSelectedQualityChanged(int value)
+    partial void OnSelectedQualityChanged(int value) => OnQualityChanged();
+
+    private void OnQualityChanged()
     {
         if (_suppressQualitySync)
             return;
-        var clamped = Math.Clamp(value, 0, SessionQuality.CustomIndex);
-        Main.Settings.DefaultQuality = clamped;
-        Main.Settings.Save();
+        SaveSessionOptions();
         if (InSession)
             ApplyQuality();
     }
 
-    partial void OnCustomBitrateMbpsChanged(int value) => OnCustomParameterChanged();
-    partial void OnCustomFpsIndexChanged(int value) => OnCustomParameterChanged();
-    partial void OnCustomChromaIndexChanged(int value) => OnCustomParameterChanged();
-    partial void OnCustomCodecIndexChanged(int value) => OnCustomParameterChanged();
-
-    private void OnCustomParameterChanged()
+    private void SaveSessionOptions()
     {
-        if (_suppressQualitySync)
+        if (_suppressQualitySync || !_everConnected || _closing || _activeSessionTarget is not { } target)
             return;
-        Main.Settings.CustomBitrateMbps = SessionQuality.ClampBitrate(CustomBitrateMbps);
-        Main.Settings.CustomFps = CustomFpsValue;
-        Main.Settings.CustomChroma = CustomChromaValue;
-        Main.Settings.CustomCodec = CustomCodecValue;
-        Main.Settings.DefaultQuality = SessionQuality.CustomIndex;
-        if (SelectedQuality != SessionQuality.CustomIndex)
-        {
-            _suppressQualitySync = true;
-            try
-            {
-                SelectedQuality = SessionQuality.CustomIndex;
-            }
-            finally
-            {
-                _suppressQualitySync = false;
-            }
-        }
-        Main.Settings.Save();
-        if (InSession)
-            ApplyQuality();
+        var options = new SessionOptions(SelectedQuality, _customQuality.BitrateMbps, _customQuality.Fps,
+            _customQuality.Codec, _customQuality.Chroma, ShowHud);
+        if (Main.Settings.RememberSessionOptions(target, options))
+            Main.Settings.Save();
     }
 
     private void ApplyQuality()
@@ -499,6 +454,8 @@ public sealed partial class SessionViewModel : ObservableObject
         _activeProfile = profile;
         ResetReconnectState();
         Main.Preferences.SaveSettings();
+        LoadSessionOptions(Main.Settings.GetSessionOptions(target));
+        ApplyQuality();
 
         var started = await Session.StartAsync(profile);
         IsBusy = false;
@@ -511,6 +468,7 @@ public sealed partial class SessionViewModel : ObservableObject
             return;
         }
 
+        _activeSessionTarget = target;
         InSession = true;
         WatchMode = mode == DeviceConnectMode.Watch;
         _connected = false;
@@ -523,7 +481,6 @@ public sealed partial class SessionViewModel : ObservableObject
         _deadline = _connectStartedUtc.AddSeconds(25);
         Main.DeviceList.CachePassword(DevicesViewModel.TargetKey(profile), Password);
         Main.Preferences.SaveSettings();
-        ApplyQuality();
         _stateTimer.Start();
         _statsTimer.Start();
         _cursorTimer.Start();
@@ -613,6 +570,7 @@ public sealed partial class SessionViewModel : ObservableObject
                 Status = Strings.Connected;
                 Error = "";
                 _everConnected = true;
+                SaveSessionOptions();
                 _reconnectAttempts = 0;
                 _dropDetectedUtc = DateTime.MinValue;
                 _nextRestartUtc = DateTime.MaxValue;
@@ -915,6 +873,7 @@ public sealed partial class SessionViewModel : ObservableObject
         // Stop the decoder first so it can finish presenting while that thread pumps messages.
         await Session.StopAsync();
         InSession = false;
+        _activeSessionTarget = null;
         Status = keepError ? Strings.Disconnected : Strings.NotConnected;
         if (!keepError)
             Error = "";
