@@ -439,7 +439,7 @@
     <value>Disconnect</value>
   </data>
   <data name="DisconnectHelp" xml:space="preserve">
-    <value>The remote session will end and you'll return to the device list. The remote computer will continue sharing.</value>
+    <value>This remote session will end; other sessions stay connected. The remote computer will continue sharing.</value>
   </data>
   <data name="Disconnected" xml:space="preserve">
     <value>Disconnected</value>

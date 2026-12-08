@@ -439,7 +439,7 @@
     <value>断开</value>
   </data>
   <data name="DisconnectHelp" xml:space="preserve">
-    <value>远控会话将结束并返回设备列表，被控电脑的共享不受影响。</value>
+    <value>此远控会话将结束，其他会话保持连接；被控电脑的共享不受影响。</value>
   </data>
   <data name="Disconnected" xml:space="preserve">
     <value>已断开</value>
