@@ -20,13 +20,13 @@
 // record_framing.h); the session handshake and crypto rules are identical on
 // both transports.
 //
-// v4 replaced the X25519 key exchange with X-Wing (ML-KEM-768 + X25519). The
-// KEM key and ciphertext no longer fit one datagram, so the handshake messages
-// travel as HandshakePart slices; see the Hello/KeyReply constants below.
-// v5 adds the host's ed25519 identity key to the signed KeyReply, so a direct
-// connection (no master to vouch for the key) can pin it on first use. The
-// version is a clean cut: endpoints that speak a different version must not be
-// paired. Infrastructure messages use the TFR3 magic (relay_protocol.h).
+// The key exchange is X-Wing (ML-KEM-768 + X25519). The KEM key and
+// ciphertext do not fit one datagram, so the handshake messages travel as
+// HandshakePart slices; see the Hello/KeyReply constants below. The signed
+// KeyReply carries the host's ed25519 identity key, so a direct connection (no
+// master to vouch for the key) can pin it on first use. The version is a clean
+// cut: endpoints that speak a different version must not be paired.
+// Infrastructure messages use the TFR3 magic (relay_protocol.h).
 namespace remoteflash {
 
 inline constexpr uint16_t kDefaultPort = 47800;
@@ -411,28 +411,6 @@ static_assert(kKeyReplySignedBodySize <= 2 * kHandshakeChunkSize);
 
 inline constexpr size_t kHandshakeTranscriptSize =
     kHandshakeKeySize + kHandshakeCiphertextSize + kIdentityPublicKeySize + 1;
-
-// A v3 host cannot parse a v4/v5 Hello (the key field grew from 32 to 1216
-// bytes), so a newer client facing one gets no reply at all. The reverse
-// direction stays diagnosable: the host recognises the old fixed 53-byte Hello
-// and answers with the old fixed 78-byte KeyReply, whose version byte is all
-// the client needs to report "upgrade the host" instead of timing out.
-inline constexpr size_t kLegacyHandshakeKeySize = 32;
-inline constexpr size_t kLegacyHelloDatagramSize = kPacketHeaderSize + 1 + 1 + 4 + kLegacyHandshakeKeySize + 3;
-inline constexpr size_t kLegacyKeyReplyBodySize = 1 + 2 * kLegacyHandshakeKeySize + 1;
-inline constexpr size_t kLegacyKeyReplyPlainSize = kPacketHeaderSize + kLegacyKeyReplyBodySize;
-
-inline bool isLegacyHello(const uint8_t* data, size_t n) {
-    return n == kLegacyHelloDatagramSize && data[kPacketHeaderSize] == static_cast<uint8_t>(ControlType::Hello);
-}
-
-// v3's KeyReply shape. Only ever used to carry a version mismatch; it is never
-// accepted as a real handshake answer.
-struct LegacyKeyReply {
-    std::array<uint8_t, kLegacyHandshakeKeySize> serverKey{};
-    std::array<uint8_t, kLegacyHandshakeKeySize> clientKey{};
-    uint8_t version = kProtocolVersion;
-};
 
 // Ping carries the client's per-path heartbeat sequence and the control-record
 // counters it has sent/received on this path so far. Pong echoes the seq and
@@ -823,20 +801,6 @@ inline void buildHandshakeTranscript(uint8_t out[kHandshakeTranscriptSize], cons
                                      const KeyReply& r) {
     ByteWriter w({out, kHandshakeTranscriptSize});
     w.put(clientKey, r.ciphertext, r.identityKey, r.version);
-}
-
-inline void write(ByteWriter& w, const LegacyKeyReply& m) {
-    w.put(ControlType::KeyReply, m.serverKey, m.clientKey, m.version);
-}
-
-inline LegacyKeyReply readLegacyKeyReply(ByteReader& r) {
-    LegacyKeyReply m;
-    if (r.rest().size() < 2 * kLegacyHandshakeKeySize + 1) {
-        r.fail();
-        return {};
-    }
-    r.get(m.serverKey, m.clientKey, m.version);
-    return m;
 }
 
 // Client -> host graceful disconnect. No payload; three copies are sent so

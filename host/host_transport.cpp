@@ -304,15 +304,6 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
     if (!peek.ok() || ph.channel != Channel::Control)
         return;  // v3: no video from the client
     const auto plaintextHello = [&]() -> bool {
-        if (isLegacyHello(data, n)) {
-            // An old client: answer in the shape its parser expects, with our
-            // version, so it can say "upgrade the host" instead of timing out.
-            LegacyKeyReply legacy;
-            std::memcpy(legacy.clientKey.data(), data + kPacketHeaderSize + 1 + 1 + 4, kLegacyHandshakeKeySize);
-            legacy.version = kProtocolVersion;
-            sendMessage(p, legacy, false);
-            return true;
-        }
         if (n < kPacketHeaderSize + 1 + kHandshakePartHeaderSize || n > kHandshakePartDatagramSize)
             return false;
         ByteReader r({data + kPacketHeaderSize, n - kPacketHeaderSize});

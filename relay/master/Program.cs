@@ -38,13 +38,6 @@ internal static class Program
         try
         {
             store = Store.Open(config.DatabasePath);
-            if (store is not null && config.StateFileSet && config.StateFile.Length > 0 &&
-                config.StateFile != config.DatabasePath)
-            {
-                // An explicit --db alongside an explicitly passed --state-file
-                // keeps the bindings from the text-format file.
-                store.ImportLegacyStateFile(config.StateFile);
-            }
 
             AccountService? account = null;
             if (config.AccountDir.Length > 0)
