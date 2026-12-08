@@ -1,9 +1,15 @@
 #pragma once
 
-#include <windows.h>
-
 #include <cstdint>
 
-// Returns the remoteflash cursor-shape code for the given cursor handle,
-// capturing pixels for custom cursors.
-uint8_t systemCursorShape(HCURSOR cursor);
+// Pointer state in desktop pixels, sampled by the network thread for
+// CursorPos. `shape` is a remoteflash::CursorShape code.
+struct CursorSample {
+    int x = 0;
+    int y = 0;
+    bool showing = false;
+    uint8_t shape = 0;
+};
+
+// Returns false when the system pointer cannot be queried right now.
+bool sampleCursor(CursorSample& out);

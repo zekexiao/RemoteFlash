@@ -4,6 +4,7 @@ namespace RemoteFlash.Native;
 
 // One P/Invoke surface for both native implementations:
 //   Windows -> remoteflash_ffi.dll   (avalonia/native/win)
+//   Linux   -> libremoteflash_ffi.so (avalonia/native/linux, X11)
 //   Android -> libremoteflash_ffi.so (avalonia/native/android/rf_ffi.cpp)
 // Each runtime expands the bare name the way its platform expects, so no
 // DllImport resolver is needed.
@@ -42,6 +43,15 @@ internal static class NativeMethods
 
     [DllImport(Library)]
     internal static extern void rf_set_video_window(IntPtr handle, IntPtr hwnd);
+
+    [DllImport(Library)]
+    internal static extern nuint rf_x11_create_video_window(nuint parent);
+
+    [DllImport(Library)]
+    internal static extern void rf_x11_destroy_video_window(nuint window);
+
+    [DllImport(Library)]
+    internal static extern void rf_x11_activate_window(nuint window);
 
     [DllImport(Library)]
     internal static extern void rf_set_android_surface(IntPtr handle, IntPtr jniEnv, IntPtr surface);

@@ -1,6 +1,6 @@
 # remoteflash 开发指南
 
-remoteflash 是远程桌面项目：Windows 主机 C++20，Windows/macOS/Android 控制端 Avalonia 12 + .NET 11，中继为 master（.NET）+ forwarder（C++）。
+remoteflash 是远程桌面项目：Windows/Linux（X11）主机 C++20，Windows/macOS/Linux/Android 控制端 Avalonia 12 + .NET 11，中继为 master（.NET）+ forwarder（C++）。
 
 - [README.md](README.md)：用户安装和连接设备。
 - [构建与部署参考](docs/build-and-deploy.md)：源码构建、部署中继和发布。
@@ -39,6 +39,14 @@ remoteflash 是远程桌面项目：Windows 主机 C++20，Windows/macOS/Android
 - 永久密码在服务模式下以机器范围 DPAPI 保存，便携模式用用户范围。SYSTEM 主机中文件接收器以控制台用户身份解析 Downloads 并创建上传文件，后续写入沿用已打开的句柄。
 - 临时密码默认在首次接受使用该密码的 `SessionOpen` 后轮换，也可按日轮换。
 
+## Linux（X11）
+
+- 主机平台代码在 `host/linux/` 和 `host/media/linux/`，与 Windows 实现共用 `host/platform.h`、`media_backend.h` 等接口；控制端原生代码在 `avalonia/native/linux/`，与 Windows 共用 `avalonia/native/common/rf_ffi_common.cpp` 里的 `rf_*` 实现。
+- X11 头文件把 `CursorShape` 定义成宏，包含 X11 头之后、包含 `protocol.h` 之前要 `#undef CursorShape`。
+- 键盘按 evdev 码映射（X11 keycode = evdev + 8），用 `hid_keyboard.h` 的 `hidScanToEvdev`/`evdevToHidUsage`。
+- 系统 libsodium 缺少 Xwing KEM，Linux 构建必须用 vcpkg 的 libsodium（`VCPKG_ROOT` + `linux-release` 预设）。
+- 同一 X 显示上的环回会回显输入，测试时主机跑在另一个显示（如 `Xvfb :1`）。Wayland 尚未支持。
+
 ## Android
 
 - `rf_start` 在 .NET 线程池执行，停止和表面切换在 UI 线程；原生解码线程独立持有 `ANativeWindow` 引用并按代次更新。
@@ -56,6 +64,7 @@ Windows 首次配置和中继部署见[构建与部署参考](docs/build-and-dep
 | master 或 forwarder | `relay_tcp_e2e`（需 Python 3 和空闲的 47810/47811）、`relay_access_key_e2e`、`account_e2e`、`admin_e2e`，以及 `relay_master_unit`。 |
 | Windows UI、渲染、主机 | 用测试凭据环回，检查会话激活、绘制、输入坐标和失焦行为。高帧率用 `python tests/video_fps_e2e.py`（`--min-fps` 默认 100）。Avalonia 环回用 `REMOTEFLASH_AUTOSTART_SHARE=1`、`REMOTEFLASH_HOST/PORT/PASSWORD`、`REMOTEFLASH_STATS_STDOUT=1`。 |
 | UDP 丢包、TCP 启动、上传 | 在独立测试进程中设 `REMOTEFLASH_DROP_PERCENT=5`、`REMOTEFLASH_TCP_ONLY=1` 或 `REMOTEFLASH_TEST_SEND_FILE`；上传中切路径/重连用 `REMOTEFLASH_FORCE_SWITCH` / `REMOTEFLASH_FORCE_RECONNECT`；端到端弱网用 `python tests/weak_network_e2e.py`。 |
+| Linux 主机或控制端 | `cmake --preset linux-release -DREMOTEFLASH_BUILD_MASTER=OFF`、`ctest --preset linux-release`；主机在 `Xvfb :1` 上运行，控制端在另一个显示上连接 `127.0.0.1`，检查画面、点击/键盘、剪贴板双向和窗口缩放。 |
 | Android UI 或 FFI | 先用 `avalonia/native/android` 生成 `libremoteflash_ffi.so`，再 `dotnet workload install android` 构建 `avalonia/src/RemoteFlash.Android`；跨端原生行为做真机联调。 |
 | macOS UI、渲染、FFI | `ctest --preset mac-release --output-on-failure`，再 `dotnet publish ... -r osx-arm64` 或 `osx-x64` 启动客户端；真机连接 Windows 主机核对视频、输入、剪贴板和 Keychain。 |
 

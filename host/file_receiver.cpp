@@ -1,14 +1,22 @@
 #include "file_receiver.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <shlobj.h>
 #include <wtsapi32.h>
+#endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
 
+#ifdef _WIN32
 #include "utf8_conv.h"
+#endif
 #include "remoteflash/clock.h"
 #include "remoteflash/log.h"
 
@@ -16,6 +24,7 @@ using namespace remoteflash;
 
 namespace {
 
+#ifdef _WIN32
 // The service-launched host runs as SYSTEM inside the user's session. Its own
 // process token resolves Downloads to the system profile, so every received
 // file would land somewhere the user never sees. WTSQueryUserToken only works
@@ -71,6 +80,69 @@ std::filesystem::path receiveDir(HANDLE token) {
     return dir;
 }
 
+std::filesystem::path nativeName(const std::string& utf8) {
+    return std::filesystem::path(utf8ToWide(utf8));
+}
+#else
+// The Linux host runs as the desktop user, so no impersonation is needed.
+class UserImpersonation {
+public:
+    void* token() const { return nullptr; }
+};
+
+// XDG_DOWNLOAD_DIR from $XDG_CONFIG_HOME/user-dirs.dirs (xdg-user-dirs), which
+// holds localized or relocated folders as `XDG_DOWNLOAD_DIR="$HOME/..."`.
+std::filesystem::path xdgDownloadDir(const std::string& home) {
+    std::filesystem::path config;
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg)
+        config = xdg;
+    else if (!home.empty())
+        config = std::filesystem::path(home) / ".config";
+    else
+        return {};
+    std::ifstream in(config / "user-dirs.dirs");
+    std::string line;
+    while (std::getline(in, line)) {
+        constexpr std::string_view key = "XDG_DOWNLOAD_DIR=\"";
+        if (line.rfind(key, 0) != 0 || line.size() < key.size() + 1 || line.back() != '"')
+            continue;
+        std::string value = line.substr(key.size(), line.size() - key.size() - 1);
+        if (value.rfind("$HOME", 0) == 0) {
+            if (home.empty())
+                return {};
+            value = home + value.substr(5);
+        }
+        if (value.empty() || value.front() != '/')
+            return {};
+        return value;
+    }
+    return {};
+}
+
+std::filesystem::path receiveDir(void*) {
+    std::filesystem::path dir;
+    const char* homeEnv = std::getenv("HOME");
+    const std::string home = homeEnv ? homeEnv : "";
+    if (const char* xdg = std::getenv("XDG_DOWNLOAD_DIR"); xdg && *xdg)
+        dir = xdg;
+    else if (auto configured = xdgDownloadDir(home); !configured.empty())
+        dir = std::move(configured);
+    else if (!home.empty())
+        dir = std::filesystem::path(home) / "Downloads";
+    else
+        dir = std::filesystem::temp_directory_path();
+    dir /= "remoteflash";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+}
+
+// Linux paths are byte strings; the UTF-8 name is used as is.
+std::filesystem::path nativeName(const std::string& utf8) {
+    return std::filesystem::path(utf8);
+}
+#endif
+
 std::string sanitizeFileName(const std::string& raw) {
     std::string name;
     for (const char c : raw) {
@@ -86,17 +158,24 @@ std::string sanitizeFileName(const std::string& raw) {
 }
 
 std::filesystem::path dedupePath(const std::filesystem::path& dir, const std::string& name) {
-    const std::filesystem::path base = dir / utf8ToWide(name);
-    if (!std::filesystem::exists(base))
+    // A name whose status cannot be read counts as taken, so an existing file
+    // is never truncated; an empty result makes the following open fail.
+    const auto isFree = [](const std::filesystem::path& p) {
+        std::error_code ec;
+        return !std::filesystem::exists(p, ec) && !ec;
+    };
+    const std::filesystem::path base = dir / nativeName(name);
+    if (isFree(base))
         return base;
-    const std::wstring stem = base.stem().wstring();
-    const std::wstring ext = base.extension().wstring();
+    const auto stem = base.stem().native();
+    const auto ext = base.extension().native();
     for (int i = 1; i < 100; ++i) {
-        std::filesystem::path candidate = dir / (stem + L" (" + std::to_wstring(i) + L")" + ext);
-        if (!std::filesystem::exists(candidate))
+        std::filesystem::path candidate =
+            dir / std::filesystem::path(stem).concat(" (" + std::to_string(i) + ")").concat(ext);
+        if (isFree(candidate))
             return candidate;
     }
-    return base;
+    return {};
 }
 
 bool reopenForResume(IncomingFile& f) {
@@ -190,8 +269,9 @@ FileOpResult handleFileMeta(IncomingFileMap& files, uint64_t sessionNonce, std::
         f.out.seekp(static_cast<std::streamoff>(fileSize) - 1);
         f.out.put('\0');
     }
-    remoteflash::log::info("file transfer: receiving %s (%llu bytes, %u chunks) -> %ls\n", name.c_str(),
-                           static_cast<unsigned long long>(fileSize), chunkCount, path.filename().wstring().c_str());
+    remoteflash::log::info("file transfer: receiving %s (%llu bytes, %u chunks) -> %s\n", name.c_str(),
+                           static_cast<unsigned long long>(fileSize), chunkCount,
+                           reinterpret_cast<const char*>(path.filename().u8string().c_str()));
     files[key] = std::move(f);
     if (chunkCount == 0) {
         files[key].out.close();

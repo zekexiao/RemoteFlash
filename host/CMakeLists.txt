@@ -25,23 +25,42 @@ add_executable(remoteflash_host
   host_app.cpp
   host_input.cpp
   host_relay.cpp
-  input_inject.cpp
-  cursor_shape.cpp
   device_id.cpp
-  clipboard_sync.cpp
-  desktop.cpp
   file_receiver.cpp
   passwords.cpp
 )
 if(WIN32)
-  target_sources(remoteflash_host PRIVATE resources.rc)
+  target_sources(remoteflash_host PRIVATE
+    platform_win.cpp
+    input_inject.cpp
+    cursor_shape.cpp
+    clipboard_sync.cpp
+    desktop.cpp
+    resources.rc
+  )
   # rc.exe does not report its #include/inline files, so teach the build that
   # resources.rc depends on the icon it embeds.
   set_source_files_properties(resources.rc PROPERTIES
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/appicon.ico")
+  target_link_libraries(remoteflash_host PRIVATE remoteflash_core remoteflash_ffmpeg remoteflash_windows_media
+                        winmm ole32 wtsapi32)
+else()
+  # X11 backend: XShm capture, XTest input, CLIPBOARD selection, XFixes cursor.
+  # Wayland sessions are not supported yet (see TODO.md).
+  target_sources(remoteflash_host PRIVATE
+    linux/platform_linux.cpp
+    linux/input_x11.cpp
+    linux/cursor_x11.cpp
+    linux/clipboard_x11.cpp
+    linux/desktop_linux.cpp
+    media/linux/x11_media.cpp
+  )
+  target_include_directories(remoteflash_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/media
+                             ${CMAKE_CURRENT_SOURCE_DIR}/linux)
+  find_package(Threads REQUIRED)
+  target_link_libraries(remoteflash_host PRIVATE remoteflash_core remoteflash_ffmpeg X11::X11 X11::Xext X11::Xtst
+                        X11::Xfixes X11::Xrandr X11::Xdamage Threads::Threads)
 endif()
-
-target_link_libraries(remoteflash_host PRIVATE remoteflash_core remoteflash_ffmpeg remoteflash_windows_media winmm ole32 wtsapi32)
 target_include_directories(remoteflash_host PRIVATE ${CMAKE_SOURCE_DIR}/host/common)
 
 if(WIN32)

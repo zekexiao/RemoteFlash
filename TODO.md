@@ -43,6 +43,15 @@
 - [ ] Windows 远端光标真机核对。DPI、多显示器定位、焦点穿透和全屏切换。
 - [ ] 安装包和 Android CI 的首次真机/流水线验证。核对输入法、SurfaceView 层级、Keystore 和解码色彩。
 
+### Linux
+
+- [ ] Wayland 支持。主机采集改用 xdg-desktop-portal ScreenCast + PipeWire，输入注入用 RemoteDesktop portal 或 libei；控制端在 Wayland 下目前经 XWayland 运行，原生 Wayland 需要 Avalonia 的 Wayland 后端和 `wl_subsurface` 呈现。
+- [ ] 环回输入回显。XTest 注入的事件没有来源标记，同一 X 显示上的客户端会把主机注入的点击再发回主机；目前只能把主机放到另一个显示上测试。
+- [ ] 远端光标形状。原生呈现器只画箭头和文本光标，其他形状补齐 Avalonia `CursorOverlay` 的图形。
+- [ ] 硬件路径验收。在有 Intel/AMD 显卡的机器上核对 VAAPI 编码和解码、NVIDIA 上的 NVENC，以及 4:4:4 软解回退的 CPU 占用。
+- [ ] 多显示器和 HiDPI。核对 XRandR 多屏下 `--monitor` 选择、输入坐标映射和客户端在缩放桌面上的视频子窗口位置。
+- [ ] 服务模式和登录界面采集（如 systemd 用户服务、GDM/LightDM 下的 X 会话）。
+
 ### Windows 服务与共享
 
 - [ ] 修正重启状态提示，核对恢复延迟。仅在仍请求共享且有控制中心连接时自动重启共享主机，界面应反映这一条件；分别验证服务崩溃后的 5/15/60 秒恢复和服务内启动主机的 1/2/4/8/16/30 秒退避，核对主机启动成功即重置计数与稳定运行后重置的差异。

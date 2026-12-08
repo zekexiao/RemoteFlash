@@ -1,0 +1,77 @@
+name: build-linux
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-x11:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # FFmpeg and X11 come from the distribution; libsodium (Xwing KEM),
+      # libuv and spdlog come from vcpkg like on Windows.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build pkg-config autoconf automake libtool autoconf-archive \
+            libavcodec-dev libavutil-dev libswscale-dev libva-dev \
+            libx11-dev libxext-dev libxtst-dev libxfixes-dev libxrandr-dev libxdamage-dev \
+            clang zlib1g-dev
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Setup vcpkg
+        run: |
+          baseline=$(python3 -c "import json;print(json.load(open('vcpkg.json'))['builtin-baseline'])")
+          root="$RUNNER_TEMP/vcpkg"
+          git init -q "$root"
+          git -C "$root" remote add origin https://github.com/microsoft/vcpkg.git
+          git -C "$root" fetch -q --depth 1 origin "$baseline"
+          git -C "$root" checkout -q --detach FETCH_HEAD
+          "$root/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
+
+      - name: Cache vcpkg packages
+        uses: actions/cache@v4
+        with:
+          path: vcpkg_installed
+          key: vcpkg-x64-linux-${{ hashFiles('vcpkg.json') }}
+
+      - name: Configure
+        run: cmake --preset linux-release -DREMOTEFLASH_BUILD_MASTER=OFF
+
+      - name: Build
+        run: cmake --build --preset linux-release
+
+      - name: Test
+        run: ctest --preset linux-release
+
+      - name: Publish Avalonia desktop
+        run: >
+          dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj
+          -c Release -r linux-x64 -o build/linux-release/app
+
+      # upload-artifact drops the executable bit; a tarball keeps it.
+      - name: Package app
+        run: tar -czf build/remoteflash-linux-x64.tar.gz -C build/linux-release app
+
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: remoteflash-linux-x64
+          path: build/remoteflash-linux-x64.tar.gz

@@ -15,8 +15,6 @@
 //   host_input.cpp    ordered input pipeline and pointer staging
 //   host_relay.cpp    RelayLink, the RelayHost implementation, relay-facing glue
 
-#include <windows.h>
-
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -111,10 +109,10 @@ struct HostSession {
 // run(), which owns the socket lifetime from the network thread.
 class HostNetwork final : private RelayHost {
 public:
-    HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session, RECT monRect,
-                Passwords& passwords, std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay,
-                ClipboardState& clip, const HostIdentity& identity, std::string relayKey,
-                std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo);
+    HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
+                remoteflash::media::DisplayBounds monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
+                std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity,
+                std::string relayKey, std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo);
 
     // Binds the session socket and runs until g_shared.run goes false.
     void run();
@@ -191,7 +189,7 @@ private:
     ClientState& state;
     SendStore& store;
     const uint16_t session;
-    const RECT monRect;
+    const remoteflash::media::DisplayBounds monRect;
     Passwords& passwords;
     ClipboardState& clip;
     const HostIdentity& identity;

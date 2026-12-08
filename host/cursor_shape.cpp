@@ -1,5 +1,8 @@
 #include "cursor_shape.h"
 
+#include <windows.h>
+
+#include <algorithm>
 #include <vector>
 
 #include "remoteflash/protocol.h"
@@ -51,8 +54,8 @@ std::vector<uint32_t> renderCursorPixels(HCURSOR cursor) {
     return pixels;
 }
 
-}  // namespace
-
+// Returns the remoteflash cursor-shape code for the given cursor handle,
+// capturing pixels for custom cursors.
 uint8_t systemCursorShape(HCURSOR cursor) {
     struct Entry {
         LPCSTR resource;
@@ -90,4 +93,18 @@ uint8_t systemCursorShape(HCURSOR cursor) {
     cachedCursor = cursor;
     cachedShape = shape;
     return shape;
+}
+
+}  // namespace
+
+bool sampleCursor(CursorSample& out) {
+    CURSORINFO cursorInfo{};
+    cursorInfo.cbSize = sizeof(cursorInfo);
+    if (!GetCursorInfo(&cursorInfo))
+        return false;
+    out.x = cursorInfo.ptScreenPos.x;
+    out.y = cursorInfo.ptScreenPos.y;
+    out.showing = (cursorInfo.flags & CURSOR_SHOWING) != 0;
+    out.shape = systemCursorShape(cursorInfo.hCursor);
+    return true;
 }

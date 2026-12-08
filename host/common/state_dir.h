@@ -48,7 +48,11 @@ inline std::string file(const char* name) {
     const std::string base = dir();
     if (base.empty())
         return {};
+#ifdef _WIN32
     return base + "\\" + name;
+#else
+    return base + "/" + name;
+#endif
 }
 
 // Restricts the directory DACL to SYSTEM (full) and Administrators (full),
@@ -75,6 +79,32 @@ inline void hardenAcl(const std::string& path) {
                               nullptr);
     }
     LocalFree(sd);
+#else
+    (void)path;
+#endif
+}
+
+// POSIX counterpart for the per-user state directory: identity.key and
+// password.dat must not be readable by other local users, whatever the umask
+// or the permissions of $HOME. Mode 0700 on the directory covers files written
+// later; existing files are tightened to 0600 as well.
+inline void restrictToOwner(const std::string& path) {
+#ifndef _WIN32
+    if (path.empty())
+        return;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(path, ec);
+    fs::permissions(path, fs::perms::owner_all, fs::perm_options::replace, ec);
+    for (const auto& entry : fs::recursive_directory_iterator(path, ec)) {
+        if (entry.is_symlink(ec))
+            continue;
+        if (entry.is_directory(ec))
+            fs::permissions(entry.path(), fs::perms::owner_all, fs::perm_options::replace, ec);
+        else if (entry.is_regular_file(ec))
+            fs::permissions(entry.path(), fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace,
+                            ec);
+    }
 #else
     (void)path;
 #endif

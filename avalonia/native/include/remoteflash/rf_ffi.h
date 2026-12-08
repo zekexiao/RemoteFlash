@@ -1,8 +1,9 @@
-// C ABI shared by the Avalonia Windows and Android heads.
+// C ABI shared by the Avalonia Windows, Linux and Android heads.
 //
 // The session layer is plain C++ (core/ + session/); both heads reach it
 // through these functions. The Android build exposes them from
-// libremoteflash_ffi.so, the Windows build from remoteflash_ffi.dll. Keep both
+// libremoteflash_ffi.so, the Windows build from remoteflash_ffi.dll and the
+// Linux desktop build from libremoteflash_ffi.so (avalonia/native/linux). Keep all
 // implementations in sync: the Avalonia binding (RemoteFlash.Native) is
 // compiled once and loads whichever library the platform provides.
 //
@@ -127,7 +128,8 @@ RF_API void rf_respond_host_key(void* h, int accept);
 // Platform video attachment
 // ---------------------------------------------------------------------------
 
-// Windows: a child HWND provided by the UI framework. Passing NULL detaches
+// Windows: a child HWND provided by the UI framework. Linux: an X11 window
+// from rf_x11_create_video_window. Passing NULL detaches
 // and tears down the decoder/swap chain. The session keeps running.
 RF_API void rf_set_video_window(void* h, void* hwnd);
 
@@ -135,6 +137,17 @@ RF_API void rf_set_video_window(void* h, void* hwnd);
 // in. Passing NULL detaches. The native side keeps its own ANativeWindow
 // reference.
 RF_API void rf_set_android_surface(void* h, void* jni_env, void* surface);
+
+// Linux/X11: creates a child window of `parent` (an X11 window id) for
+// Avalonia's NativeControlHost to position, and destroys it again. The id is
+// what rf_set_video_window takes on Linux. Returns 0 on failure.
+RF_API unsigned long rf_x11_create_video_window(unsigned long parent);
+RF_API void rf_x11_destroy_video_window(unsigned long window);
+
+// Linux/X11: asks the window manager to raise and focus a top-level window
+// with a pager-sourced _NET_ACTIVE_WINDOW, which focus-stealing prevention
+// (KWin, Mutter) honours for single-instance activation.
+RF_API void rf_x11_activate_window(unsigned long window);
 
 // Android only: kCodecCap* bitmask for the platform's MediaCodec support.
 // The Avalonia Android head reports this before rf_start.

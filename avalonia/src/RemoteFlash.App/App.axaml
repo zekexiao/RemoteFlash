@@ -14,6 +14,7 @@
           <SolidColorBrush x:Key="SidebarBrush" Color="#F3F4F7" />
           <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
           <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="#F6F6F8" />
+          <SolidColorBrush x:Key="ConnectionStatusBrush" Color="#F5FFFFFF" />
           <SolidColorBrush x:Key="ControlFillBrush" Color="#0D000000" />
           <SolidColorBrush x:Key="ControlHoverBrush" Color="#14000000" />
           <SolidColorBrush x:Key="ControlPressedBrush" Color="#1F000000" />
@@ -117,6 +118,7 @@
           <SolidColorBrush x:Key="SidebarBrush" Color="#2C2C30" />
           <SolidColorBrush x:Key="SurfaceBrush" Color="#252527" />
           <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="#2F2F32" />
+          <SolidColorBrush x:Key="ConnectionStatusBrush" Color="#F52F2F32" />
           <SolidColorBrush x:Key="ControlFillBrush" Color="#12FFFFFF" />
           <SolidColorBrush x:Key="ControlHoverBrush" Color="#1CFFFFFF" />
           <SolidColorBrush x:Key="ControlPressedBrush" Color="#26FFFFFF" />

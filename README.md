@@ -1,10 +1,10 @@
 # RemoteFlash
 
-用 Windows、Mac 或 Android 设备查看和操作另一台 Windows 电脑。你可以在笔记本上继续操作家里的电脑，也可以只看对方的画面，或者把文件发到远端。同一局域网内可直接连接，不用注册账号，也不用搭中继。
+用 Windows、Mac、Linux 或 Android 设备查看和操作另一台 Windows 或 Linux（X11）电脑。你可以在笔记本上继续操作家里的电脑，也可以只看对方的画面，或者把文件发到远端。同一局域网内可直接连接，不用注册账号，也不用搭中继。
 
 ## 下载
 
-到 [GitHub Releases](https://github.com/zekexiao/remoteflash/releases) 下载对应平台的安装包。Windows 端既能发起连接，也能共享本机；macOS 和 Android 端只能发起连接。
+到 [GitHub Releases](https://github.com/zekexiao/remoteflash/releases) 下载对应平台的安装包。Windows 端既能发起连接，也能共享本机；macOS 和 Android 端只能发起连接。Linux（X11）端两者都能做，目前没有安装包，需要[从源码构建](docs/build-and-deploy.md#构建-linux-端x11)。
 
 | 平台 | 下载哪个文件 |
 | --- | --- |

@@ -1,35 +1,26 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RemoteFlash.App.ViewModels"
+             xmlns:views="using:RemoteFlash.App.Views"
              xmlns:controls="using:RemoteFlash.App.Controls"
              x:Class="RemoteFlash.App.Views.SessionView"
              x:DataType="vm:SessionViewModel">
-  <!-- Nothing here is drawn on top of the picture. On Windows the video is a
-       child HWND that always wins against Avalonia content in the same rect,
-       so every panel is its own row around the video instead of an overlay.
-       The whole page runs in a dark ThemeVariantScope and always uses the
-       session brushes, so the picture stays the brightest thing on screen. -->
+  <!-- On desktop the native video is composed above Avalonia content, so the
+       status card moves to the toolbar once a native surface is present. -->
   <ThemeVariantScope RequestedThemeVariant="Dark">
     <Grid Name="SessionPage" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto"
           Background="{DynamicResource SessionBackgroundBrush}">
 
       <Border Grid.Row="0" Name="ChromeBar" Background="{DynamicResource SessionBarBrush}"
               BorderBrush="{DynamicResource SessionHairlineBrush}" BorderThickness="0,0,0,1" Padding="14,8">
-        <Grid ColumnDefinitions="*,Auto">
-          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-            <Border Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center"
-                    Background="{DynamicResource SuccessBrush}" IsVisible="{Binding SessionConnected}" />
-            <Border Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center"
-                    Background="{DynamicResource MutedTextBrush}" IsVisible="{Binding !SessionConnected}" />
-            <TextBlock Text="{Binding TargetText}" FontWeight="SemiBold" VerticalAlignment="Center"
-                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SessionTextBrush}" />
-            <TextBlock Text="{Binding Status}" FontSize="12" VerticalAlignment="Center"
-                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SessionMutedBrush}" />
-            <Border Classes="pill pillAccent" VerticalAlignment="Center" IsVisible="{Binding WatchMode}">
-              <TextBlock Text="观看中" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
-            </Border>
-          </StackPanel>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+          <views:ConnectionStatusView Name="DockedConnectionStatus" IsVisible="False"
+                                      DataContext="{Binding RemoteConnectionStatus}"
+                                      HorizontalAlignment="Left" VerticalAlignment="Center" MaxWidth="320" />
+          <Border Grid.Column="1" Classes="pill pillAccent" VerticalAlignment="Center" IsVisible="{Binding WatchMode}">
+            <TextBlock Text="观看中" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
+          </Border>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
             <ComboBox Classes="chrome" ItemsSource="{Binding QualityOptions}" SelectedIndex="{Binding SelectedQuality}"
                       MinWidth="96" VerticalAlignment="Center" IsVisible="{Binding !Main.IsAndroid}" />
             <Button Classes="chrome" Content="全屏" Click="FullScreen_Click" IsVisible="{Binding !Main.IsAndroid}" />
@@ -105,6 +96,11 @@
                    TextChanged="ImeBox_TextChanged" />
         </Grid>
       </Border>
+
+      <views:ConnectionStatusView Grid.Row="4" Name="FloatingConnectionStatus"
+                                  DataContext="{Binding RemoteConnectionStatus}"
+                                  HorizontalAlignment="Left" VerticalAlignment="Top"
+                                  MaxWidth="320" Margin="16" />
 
       <Border Grid.Row="5" Background="{DynamicResource SessionBarBrush}" Padding="14,8"
               IsVisible="{Binding FileProgressText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">

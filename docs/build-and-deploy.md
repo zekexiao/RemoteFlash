@@ -4,9 +4,10 @@
 
 ## 架构与平台
 
-- **Windows / macOS / Android 控制中心**（`avalonia/`）是统一的 Avalonia 12 + .NET 11 客户端：桌面端和 Android 共用一套 C# UI，分「设备」「共享本机」「设置」三个页面，会话在控制中心窗口内打开，共享主机在断开后继续运行。
+- **Windows / macOS / Linux / Android 控制中心**（`avalonia/`）是统一的 Avalonia 12 + .NET 11 客户端：桌面端和 Android 共用一套 C# UI，分「设备」「共享本机」「设置」三个页面，会话在控制中心窗口内打开，共享主机在断开后继续运行。
 - **Windows 共享主机**（`host/`）使用 DXGI 采集，使用 AMF 或 NVENC 编码 HEVC/H.264。Windows 控制端使用 D3D11VA 解码，macOS 控制端使用 FFmpeg/VideoToolbox 解码，Android 控制端使用 MediaCodec 解码。构建和运行见 [avalonia/README.md](../avalonia/README.md)。
-- **中继**由 `remoteflash_master`（.NET 11，`relay/master/`）负责发现、注册、配对和管理控制台，`remoteflash_forwarder`（C++，`relay/forwarder/`）转发会话流量。可以部署多个转发服务，master 在可用转发服务之间轮询分配新配对。Windows、macOS 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
+- **Linux 共享主机和控制端**目前只支持 X11：主机用 XShm + XDamage 采集，XTest 注入输入，X11 `CLIPBOARD` 同步文本，XFixes 上报光标，FFmpeg 编码（依次尝试 NVENC、VAAPI、libx264/libx265）；控制端用 FFmpeg 解码（先试 VAAPI，失败回退软解），画面画进 X11 子窗口。Wayland 会话尚未支持，见 [TODO.md](../TODO.md)。
+- **中继**由 `remoteflash_master`（.NET 11，`relay/master/`）负责发现、注册、配对和管理控制台，`remoteflash_forwarder`（C++，`relay/forwarder/`）转发会话流量。可以部署多个转发服务，master 在可用转发服务之间轮询分配新配对。Windows、macOS、Linux 和 Android 控制端共用 `core/` 和 `session/` 的协议及会话代码。
 - **账号控制面**（可选）随 master 一起运行，提供账号、设备证书、设备列表、共享和会话票据。master 在转发路径上只离线验证 ed25519 签名；只想要账号认证、不需要账号管理的部署也可以用 `--account-pubkey` 验证外部签发的票据，自建单用户部署则可以只用中继访问密钥。
 
 ## 部署中继
@@ -149,6 +150,30 @@ dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj \
 
 Intel Mac 把 `osx-arm64` 换成 `osx-x64`。开发机直接使用 `build/mac-release/app/remoteflash`；这个 Homebrew 依赖布局只适合本机。CI 用 vcpkg 的 `arm64-osx`/`x64-osx` 静态 triplet 构建可分发依赖，并经 `tools/macos/build_app_bundle.py` 生成 `RemoteFlash.app` zip。当前包只做 ad-hoc 签名、未公证：首次打开需要在 Finder 中右键选择「打开」，或在「系统设置 → 隐私与安全性」中允许。
 
+## 构建 Linux 端（X11）
+
+需要 GCC 13 或 Clang 17 以上、CMake 3.24 以上、Ninja、pkg-config、vcpkg 和 .NET 11 SDK。FFmpeg 和 X11 用发行版的包，libsodium（需要 Xwing KEM，发行版的版本太旧）、libuv 和 spdlog 由 vcpkg 构建。以 Ubuntu 24.04 为例：
+
+```bash
+sudo apt-get install ninja-build pkg-config autoconf automake libtool autoconf-archive \
+  libavcodec-dev libavutil-dev libswscale-dev libva-dev \
+  libx11-dev libxext-dev libxtst-dev libxfixes-dev libxrandr-dev libxdamage-dev clang zlib1g-dev
+export VCPKG_ROOT=$HOME/vcpkg
+cmake --preset linux-release -DREMOTEFLASH_BUILD_MASTER=OFF
+cmake --build --preset linux-release
+ctest --preset linux-release
+dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj -c Release -r linux-x64 -o build/linux-release/app
+```
+
+`build/linux-release/app/remoteflash` 是控制中心，`remoteflash_host` 和 `libremoteflash_ffi.so` 在同一目录。主机采集 `$DISPLAY` 指向的 X 屏幕，状态和日志写 `$XDG_CONFIG_HOME/remoteflash`（默认 `~/.config/remoteflash`），收到的文件存到 xdg-user-dirs 配置的下载目录（默认 `~/Downloads`）下的 `remoteflash/`。控制中心把 `control.json` 里的凭据用 `~/.config/remoteflash/secret.key`（权限 0600）里的随机密钥做 AES-GCM 加密。
+
+Linux 端的限制：
+
+- 只支持 X11；Wayland 桌面上客户端经 XWayland 运行，主机无法采集 Wayland 会话。
+- 没有服务模式：主机作为当前用户的进程运行，采集不到登录界面和锁屏。
+- 远端光标由客户端直接画进视频帧，目前只区分箭头和文本光标两种形状。
+- 同一个 X 显示上同时运行主机和控制端会造成输入回显（XTest 注入的事件没有来源标记），环回测试时把主机放到另一个显示上，例如 `Xvfb :1` 加 `DISPLAY=:1 remoteflash_host`。
+
 ## 共享和连接
 
 Windows 主机默认使用 DXGI 捕获显示器。如果远端任务栏区域显示为黑条，可以在 PowerShell 中执行 `$env:REMOTEFLASH_CAPTURE = 'wgc'`，再从同一个终端启动便携控制中心并开启共享（先退出已运行的控制中心）。主机日志出现 `Windows Graphics Capture active` 表示已切换。WGC 启动失败时，日志会记录错误码并回退到 DXGI。服务启动的主机不会继承该终端的环境变量。
@@ -177,7 +202,7 @@ Windows 主机默认使用 DXGI 捕获显示器。如果远端任务栏区域显
 
 ### 控制端
 
-Avalonia 控制端（`avalonia/`）是唯一的 Windows/macOS/Android 控制端实现，桌面和 Android 共用一套 C# UI，通过 `rf_*` C ABI 复用同一个会话层。macOS 目前是控制端：可以连接 Windows 主机，但不提供共享本机；系统快捷键捕获仍受平台限制。构建、功能状态和限制见 [avalonia/README.md](../avalonia/README.md)。
+Avalonia 控制端（`avalonia/`）是唯一的 Windows/macOS/Linux/Android 控制端实现，桌面和 Android 共用一套 C# UI，通过 `rf_*` C ABI 复用同一个会话层。macOS 目前是控制端：可以连接 Windows 主机，但不提供共享本机；系统快捷键捕获仍受平台限制。构建、功能状态和限制见 [avalonia/README.md](../avalonia/README.md)。
 
 Android 端提供同样的设备、共享本机、设置三页，以及 Keystore 密码缓存、软键盘/全键盘/快捷键面板、远端光标、按视频宽高比约束的画面、沉浸式全屏、画质预设和文件上传；主机到控制端的下载/续传仍未实现。共享链接/二维码已在「共享本机」页生成并可复制、粘贴填入，URI 协议激活和扫码入口仍待接入。
 

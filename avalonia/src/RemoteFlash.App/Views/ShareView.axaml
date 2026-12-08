@@ -4,15 +4,13 @@
              x:Class="RemoteFlash.App.Views.ShareView"
              x:DataType="vm:SharingViewModel">
   <ScrollViewer>
-    <StackPanel MaxWidth="900" Margin="30,26,30,30" Spacing="18">
+    <StackPanel MaxWidth="900" Margin="30,26,30,84" Spacing="18">
 
       <StackPanel Spacing="4">
         <TextBlock Text="共享本机" Classes="title" />
         <TextBlock Text="让其他设备远程控制这台电脑。共享关闭时没有人能连进来。" Classes="muted" />
       </StackPanel>
 
-      <!-- The one thing this page is for: is this computer being shared, and
-           what does the other side need to connect. -->
       <Border Classes="card">
         <StackPanel Margin="0,-1,0,0">
           <Border Classes="listrow">
@@ -30,9 +28,7 @@
                       Data="M3 5h18v11H3z M12 16v4 M8 20h8 M12 12V8 M9.5 10.5 12 8l2.5 2.5" />
               </Border>
               <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                <TextBlock Text="正在共享" Classes="subtitle" IsVisible="{Binding ShareRunning}" />
-                <TextBlock Text="未共享" Classes="subtitle" IsVisible="{Binding !ShareRunning}" />
-                <TextBlock Text="{Binding HostStatus}" Classes="secondary" TextWrapping="Wrap" />
+                <TextBlock Text="共享控制" Classes="subtitle" />
               </StackPanel>
               <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
                           IsVisible="{Binding ShareRunning}">
@@ -83,9 +79,6 @@
           </Border>
         </StackPanel>
       </Border>
-
-      <TextBlock Text="{Binding ShareError}" Classes="error"
-                 IsVisible="{Binding ShareError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
       <StackPanel Spacing="8">
         <TextBlock Text="跨网络连接" Classes="grp" />

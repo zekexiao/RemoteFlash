@@ -1,7 +1,5 @@
 #pragma once
 
-#include <windows.h>
-
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -22,6 +20,7 @@
 #include "remoteflash/session_state.h"
 #include "remoteflash/uv_socket.h"
 #include "remoteflash/uv_tcp.h"
+#include "media/media.h"
 
 struct ClipboardState;
 class Passwords;
@@ -151,6 +150,6 @@ constexpr uint64_t kClientTimeoutUs = 3'000'000;
 using HostIdentity = IdentityKey;
 
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
-                   RECT monRect, Passwords& passwords, std::optional<Endpoint> relayEp, std::string deviceId,
-                   bool forceRelay, ClipboardState& clip, const HostIdentity& identity, std::string relayKey = {},
-                   std::vector<uint8_t> accountCert = {}, MediaInfoMsg mediaInfo = {});
+                   remoteflash::media::DisplayBounds monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
+                   std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity,
+                   std::string relayKey = {}, std::vector<uint8_t> accountCert = {}, MediaInfoMsg mediaInfo = {});
