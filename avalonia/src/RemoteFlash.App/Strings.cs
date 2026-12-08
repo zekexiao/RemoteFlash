@@ -41,6 +41,7 @@ public static class Strings
     public static string AdministratorApprovalWasCanceled => Get(nameof(AdministratorApprovalWasCanceled));
     public static string AllSavedPasswordsCleared => Get(nameof(AllSavedPasswordsCleared));
     public static string AlreadyEnrolled => Get(nameof(AlreadyEnrolled));
+    public static string AppProxyHelp => Get(nameof(AppProxyHelp));
     public static string Appearance => Get(nameof(Appearance));
     public static string AppearanceAndDisplay => Get(nameof(AppearanceAndDisplay));
     public static string AppearanceHelp => Get(nameof(AppearanceHelp));
@@ -276,7 +277,9 @@ public static class Strings
     public static string PickFilesToSend => Get(nameof(PickFilesToSend));
     public static string Port => Get(nameof(Port));
     public static string ProtocolVersionMismatch => Get(nameof(ProtocolVersionMismatch));
+    public static string Proxy => Get(nameof(Proxy));
     public static string ProxyAddressHelp => Get(nameof(ProxyAddressHelp));
+    public static string ProxyAddressNotSaved => Get(nameof(ProxyAddressNotSaved));
     public static string ProxyAddressPlaceholder => Get(nameof(ProxyAddressPlaceholder));
     public static string QueryingRelay => Get(nameof(QueryingRelay));
     public static string QuickConnect => Get(nameof(QuickConnect));
@@ -304,6 +307,7 @@ public static class Strings
     public static string RelayKeySpacesInServiceMode => Get(nameof(RelayKeySpacesInServiceMode));
     public static string RelayProbeError => Get(nameof(RelayProbeError));
     public static string RelayProbeTimeout => Get(nameof(RelayProbeTimeout));
+    public static string RelayProxyUnsupported => Get(nameof(RelayProxyUnsupported));
     public static string RelayRejectedCredentials => Get(nameof(RelayRejectedCredentials));
     public static string RelayRequiredForDeviceId => Get(nameof(RelayRequiredForDeviceId));
     public static string RelaySetupHelp => Get(nameof(RelaySetupHelp));
@@ -412,6 +416,7 @@ public static class Strings
     public static string UnsupportedServiceArguments => Get(nameof(UnsupportedServiceArguments));
     public static string UpdateAvailable => Get(nameof(UpdateAvailable));
     public static string UpdateFailed => Get(nameof(UpdateFailed));
+    public static string UseProxyForApp => Get(nameof(UseProxyForApp));
     public static string UseProxyForUpdates => Get(nameof(UseProxyForUpdates));
     public static string VerifyRemoteComputer => Get(nameof(VerifyRemoteComputer));
     public static string VerifyingHostFingerprint => Get(nameof(VerifyingHostFingerprint));

@@ -43,18 +43,15 @@ public sealed record MasterCapabilities(bool Account, bool AccessKey, int Ticket
 // Minimal client for the master's account control plane. The same endpoints
 // are documented in relay/master/README.md; requests are intentionally plain
 // JSON so the Android client stays independent of any generated SDK.
-public static class AccountApi
+internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
 {
-    private static readonly HttpClient Http = CreateClient();
-
-    private static HttpClient CreateClient()
+    private static HttpClient CreateClient(HttpProxyOptions proxy)
     {
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            ConnectTimeout = TimeSpan.FromSeconds(10),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        };
+        if (proxy.Enabled && !HttpProxyOptions.TryParseAddress(proxy.Address, out _))
+            throw new AccountException(Strings.InvalidProxyAddress);
+        var handler = proxy.CreateHandler();
+        handler.AllowAutoRedirect = false;
+        handler.ConnectTimeout = TimeSpan.FromSeconds(10);
         return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
     }
 
@@ -77,7 +74,7 @@ public static class AccountApi
         return new Uri(uri, path);
     }
 
-    private static async Task<JsonDocument> RequestAsync(
+    private async Task<JsonDocument> RequestAsync(
         string server,
         HttpMethod method,
         string path,
@@ -91,10 +88,11 @@ public static class AccountApi
         if (body is not null)
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
 
+        using var http = CreateClient(getProxy());
         HttpResponseMessage response;
         try
         {
-            response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -187,7 +185,7 @@ public static class AccountApi
     /// Reads the master's deployment capabilities. /v1/meta is deliberately
     /// unauthenticated and contains no user or device data.
     /// </summary>
-    public static async Task<MasterCapabilities> MetaAsync(
+    internal async Task<MasterCapabilities> MetaAsync(
         string server,
         CancellationToken cancellationToken = default)
     {
@@ -204,7 +202,7 @@ public static class AccountApi
             (int)Number(root, "enrollment_ttl"));
     }
 
-    public static async Task<AccountLogin> LoginAsync(
+    internal async Task<AccountLogin> LoginAsync(
         string server,
         string email,
         string password,
@@ -227,7 +225,7 @@ public static class AccountApi
             user.ValueKind == JsonValueKind.Object ? String(user, "plan") : "free");
     }
 
-    public static async Task<AccountLogin> SignupAsync(
+    internal async Task<AccountLogin> SignupAsync(
         string server,
         string email,
         string password,
@@ -250,7 +248,7 @@ public static class AccountApi
             user.ValueKind == JsonValueKind.Object ? String(user, "plan") : "free");
     }
 
-    public static async Task LogoutAsync(
+    internal async Task LogoutAsync(
         string server,
         string token,
         CancellationToken cancellationToken = default)
@@ -266,7 +264,7 @@ public static class AccountApi
             cancellationToken).ConfigureAwait(false);
     }
 
-    public static async Task<IReadOnlyList<AccountDevice>> DevicesAsync(
+    internal async Task<IReadOnlyList<AccountDevice>> DevicesAsync(
         string server,
         string token,
         CancellationToken cancellationToken = default)
@@ -299,7 +297,7 @@ public static class AccountApi
         return devices;
     }
 
-    public static async Task<AccountTicket> TicketAsync(
+    internal async Task<AccountTicket> TicketAsync(
         string server,
         string token,
         string deviceId,
@@ -326,7 +324,7 @@ public static class AccountApi
         }
     }
 
-    public static async Task<AccountEnrollment> CreateEnrollmentAsync(
+    internal async Task<AccountEnrollment> CreateEnrollmentAsync(
         string server,
         string token,
         string name,
@@ -345,7 +343,7 @@ public static class AccountApi
         return new AccountEnrollment(code, (int)Number(document.RootElement, "expires_in"));
     }
 
-    public static async Task<AccountClaim> ClaimAsync(
+    internal async Task<AccountClaim> ClaimAsync(
         string server,
         string code,
         byte[] hostKey,
@@ -372,7 +370,7 @@ public static class AccountApi
         return new AccountClaim(deviceId, cert, refreshToken, String(root, "plan"), CertExpiresAt(cert));
     }
 
-    public static async Task<AccountCertRefresh> RefreshCertAsync(
+    internal async Task<AccountCertRefresh> RefreshCertAsync(
         string server,
         string deviceId,
         string refreshToken,
@@ -400,7 +398,7 @@ public static class AccountApi
             CertExpiresAt(cert));
     }
 
-    public static async Task ShareDeviceAsync(
+    internal async Task ShareDeviceAsync(
         string server,
         string token,
         string deviceId,
@@ -422,7 +420,7 @@ public static class AccountApi
     /// drops the relay binding, so the 9-digit id stops resolving immediately
     /// and the plan slot is freed.
     /// </summary>
-    public static async Task DeleteDeviceAsync(
+    internal async Task DeleteDeviceAsync(
         string server,
         string token,
         string deviceId,

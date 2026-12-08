@@ -75,11 +75,11 @@ void StreamClient::NetSession::pumpRendezvous(uint64_t now) {
 
     // Master job watchdog (covers dial hangs without callbacks).
     for (auto it = masterJobs.begin(); it != masterJobs.end();) {
-        if (now - (*it)->startedUs > 12'000'000) {
+        if (now > (*it)->startedUs + 12'000'000) {
             auto conn = (*it)->conn;
             it = masterJobs.erase(it);
             if (conn)
-                runOnLoop([conn] { conn->close(); });
+                conn->close();
         } else {
             ++it;
         }
@@ -220,9 +220,26 @@ void StreamClient::NetSession::handleMasterTcpRecord(const uint8_t* rec, size_t 
     startTcpCandidate(answer.token, answer.mac, answer.forwarder);
 }
 
+std::optional<TcpProxy> StreamClient::NetSession::resolveRelayProxy(const std::string& destination) {
+    if (!client.relayProxyResolver_)
+        return client.relayProxy_;
+    char host[256]{};
+    int port = 0;
+    const auto route = client.relayProxyResolver_(destination.c_str(), host, sizeof(host), &port);
+    if (route == 0)
+        return TcpProxy{};
+    if ((route == 1 || route == 2) && port > 0 && port <= 65535 && host[0] && !host[255])
+        return TcpProxy{host, static_cast<uint16_t>(port), route == 2};
+    remoteflash::log::warn("client: cannot resolve proxy for %s\n", destination.c_str());
+    return std::nullopt;
+}
+
 void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd) {
     if (tcpCandidateLive())
         return;  // one TCP standby is enough to compare against UDP
+    const auto proxy = resolveRelayProxy(fwd.toString());
+    if (!proxy)
+        return;
     auto sp = makeCandidate(Xport::Tcp);
     Candidate* raw = sp.get();
     std::memcpy(raw->bindToken, token, remoteflash::relay::kTokenSize);
@@ -272,7 +289,8 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uin
                 // candidate: it would block the next TCP lookup for its TTL.
                 killCandidate(*s);
             });
-        });
+        },
+        TcpConn::kDefaultConnectTimeoutMs, *proxy);
     if (!ok) {
         remoteflash::log::warn("client: cannot start tcp connection to %s\n", fwd.toString().c_str());
         killCandidate(*raw);
@@ -280,22 +298,36 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uin
 }
 
 void StreamClient::NetSession::startTcpLookup() {
-    if (!masterTcp.ip)
+    if (!masterTcp.port)
         return;
+    const auto authority = (masterHost.find(':') == std::string::npos ? masterHost : "[" + masterHost + "]") + ":" +
+                           std::to_string(masterTcp.port);
+    const auto proxy = resolveRelayProxy(authority);
+    if (!proxy)
+        return;
+    auto destination = masterTcp;
+    if (client.relayProxyResolver_ && !*proxy) {
+        const auto direct = Endpoint::resolve(masterHost, masterTcp.port);
+        if (!direct) {
+            remoteflash::log::warn("client: cannot resolve master %s\n", authority.c_str());
+            return;
+        }
+        destination = *direct;
+    }
     auto job = std::make_shared<MasterJob>();
     job->startedUs = nowUs();
     job->conn = std::make_shared<TcpConn>();
     masterJobs.push_back(job);
     std::weak_ptr<MasterJob> jobWeak(job);
-    std::shared_ptr<TcpConn> conn = job->conn;
+    std::weak_ptr<TcpConn> connWeak(job->conn);
     const std::string id = client.deviceId_;
     const std::string relayKey = client.relayKey_;
     const std::vector<uint8_t> accountTicket = client.accountTicketSnapshot();
     const bool ok = job->conn->start(
-        masterTcp,
-        [jobWeak, conn, id, relayKey, accountTicket] {
-            auto job = jobWeak.lock();
-            if (!job || job->conn != conn || !conn->connected())
+        destination,
+        [connWeak, id, relayKey, accountTicket] {
+            auto conn = connWeak.lock();
+            if (!conn || !conn->connected())
                 return;
             uint8_t rec[256];
             size_t n = remoteflash::relay::writeLookupId(rec, id.c_str());
@@ -305,26 +337,29 @@ void StreamClient::NetSession::startTcpLookup() {
                 n = remoteflash::relay::appendAccessKeyAuth(rec, n, relayKey);
             conn->sendRecord({rec, n});
         },
-        [&, jobWeak, conn](const uint8_t* rec, size_t n) {
+        [&, jobWeak, connWeak](const uint8_t* rec, size_t n) {
             std::vector<uint8_t> copy(rec, rec + n);
-            runOnLoop([&, jobWeak, conn, copy] {
-                if (auto job = jobWeak.lock()) {
-                    if (job->conn == conn)
-                        std::erase(masterJobs, job);
-                }
+            runOnLoop([&, jobWeak, connWeak, copy] {
+                auto job = jobWeak.lock();
+                auto conn = connWeak.lock();
+                if (!job || !conn || job->conn != conn)
+                    return;
+                std::erase(masterJobs, job);
                 conn->close();
                 handleMasterTcpRecord(copy.data(), copy.size());
             });
         },
-        [&, jobWeak, conn] {
-            runOnLoop([&, jobWeak, conn] {
-                if (auto job = jobWeak.lock()) {
-                    if (job->conn == conn)
-                        std::erase(masterJobs, job);
-                }
+        [&, jobWeak, connWeak] {
+            runOnLoop([&, jobWeak, connWeak] {
+                auto job = jobWeak.lock();
+                auto conn = connWeak.lock();
+                if (!job || !conn || job->conn != conn)
+                    return;
+                std::erase(masterJobs, job);
                 conn->close();
             });
-        });
+        },
+        TcpConn::kDefaultConnectTimeoutMs, *proxy, masterHost);
     if (!ok) {
         std::erase(masterJobs, job);
         remoteflash::log::warn("client: cannot dial master over tcp\n");

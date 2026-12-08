@@ -19,9 +19,16 @@ if(WIN32)
   target_link_libraries(remoteflash_video_sim PRIVATE d3d11 dxgi d3dcompiler)
 endif()
 
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND AND TARGET remoteflash_avalonia_ffi)
+  add_test(NAME relay_proxy_retry
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/relay_proxy_retry.py
+            $<TARGET_FILE:remoteflash_avalonia_ffi>)
+  set_tests_properties(relay_proxy_retry PROPERTIES TIMEOUT 15)
+endif()
+
 # Relay TCP end-to-end: starts master and forwarder on their default ports
 # (47810/47811), so it holds the "relay_ports" resource and needs them free.
-find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND AND TARGET remoteflash_master AND TARGET remoteflash_forwarder)
   add_test(NAME relay_tcp_e2e
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/relay_tcp_e2e.py

@@ -265,18 +265,30 @@
       </StackPanel>
 
       <StackPanel Spacing="8">
+        <TextBlock Text="{x:Static loc:Strings.Proxy}" Classes="grp" />
+        <Border Classes="card pad">
+          <StackPanel Spacing="2">
+            <CheckBox Content="{x:Static loc:Strings.UseProxyForApp}" IsChecked="{Binding Main.Proxy.UseAppProxy}" />
+            <CheckBox Content="{x:Static loc:Strings.UseProxyForUpdates}" IsChecked="{Binding Main.Proxy.UseUpdateProxy}" />
+            <TextBox PlaceholderText="{x:Static loc:Strings.ProxyAddressPlaceholder}"
+                     Text="{Binding Main.Proxy.ProxyAddress, UpdateSourceTrigger=LostFocus}"
+                     IsEnabled="{Binding Main.Proxy.ProxyEnabled}" />
+            <TextBlock Text="{x:Static loc:Strings.ProxyAddressHelp}"
+                       Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{x:Static loc:Strings.ProxyAddressNotSaved}" Classes="error"
+                       IsVisible="{Binding Main.Proxy.InvalidProxyAddress}" />
+            <TextBlock Text="{x:Static loc:Strings.AppProxyHelp}"
+                       Classes="muted" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
+      <StackPanel Spacing="8">
         <TextBlock Text="{x:Static loc:Strings.About}" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="2">
             <TextBlock Text="{Binding Main.AppVersion, StringFormat='RemoteFlash {0}'}" FontSize="13" FontWeight="SemiBold" />
             <CheckBox Content="{x:Static loc:Strings.CheckForUpdatesAutomatically}" IsChecked="{Binding Main.Updates.AutomaticChecks}" />
-            <CheckBox Content="{x:Static loc:Strings.UseProxyForUpdates}" IsChecked="{Binding Main.Updates.UseUpdateProxy}" />
-            <TextBox PlaceholderText="{x:Static loc:Strings.ProxyAddressPlaceholder}"
-                     Text="{Binding Main.Updates.ProxyAddress, UpdateSourceTrigger=LostFocus}"
-                     IsEnabled="{Binding Main.Updates.UseUpdateProxy}" />
-            <TextBlock Text="{x:Static loc:Strings.ProxyAddressHelp}"
-                       Classes="muted" TextWrapping="Wrap" />
-            <TextBlock Text="{x:Static loc:Strings.InvalidProxyAddress}" Classes="error" IsVisible="{Binding Main.Updates.InvalidProxyAddress}" />
             <TextBlock Text="{x:Static loc:Strings.EncryptionHelp}" Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
         </Border>

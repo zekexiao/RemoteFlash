@@ -96,6 +96,9 @@
   <data name="AlreadyEnrolled" xml:space="preserve">
     <value>本机已登记到账号，请使用「刷新设备证书」或先解除绑定</value>
   </data>
+  <data name="AppProxyHelp" xml:space="preserve">
+    <value>软件代理用于账号、服务发现和新的设备 ID 连接；设备 ID 使用 TCP 中继，IP 直连仍使用 UDP，不经过代理。</value>
+  </data>
   <data name="Appearance" xml:space="preserve">
     <value>外观</value>
   </data>
@@ -801,8 +804,14 @@
   <data name="ProtocolVersionMismatch" xml:space="preserve">
     <value>协议版本不匹配，请同时升级两端</value>
   </data>
+  <data name="Proxy" xml:space="preserve">
+    <value>代理</value>
+  </data>
   <data name="ProxyAddressHelp" xml:space="preserve">
     <value>支持 http://host:port 或 socks5://host:port，不支持在地址中填写凭据。</value>
+  </data>
+  <data name="ProxyAddressNotSaved" xml:space="preserve">
+    <value>代理地址格式无效，未保存此修改。</value>
   </data>
   <data name="ProxyAddressPlaceholder" xml:space="preserve">
     <value>代理地址（留空使用系统代理）</value>
@@ -884,6 +893,9 @@
   </data>
   <data name="RelayProbeTimeout" xml:space="preserve">
     <value>{0} {1}:{2} · 连接超时</value>
+  </data>
+  <data name="RelayProxyUnsupported" xml:space="preserve">
+    <value>TCP 中继仅支持无凭据的 HTTP 或 SOCKS5 代理。</value>
   </data>
   <data name="RelayRejectedCredentials" xml:space="preserve">
     <value>中继拒绝了凭据：检查中继密钥或账号登录</value>
@@ -1208,6 +1220,9 @@
   </data>
   <data name="UpdateFailed" xml:space="preserve">
     <value>无法下载、校验或打开更新。请重试，或前往 GitHub Releases。</value>
+  </data>
+  <data name="UseProxyForApp" xml:space="preserve">
+    <value>软件使用代理</value>
   </data>
   <data name="UseProxyForUpdates" xml:space="preserve">
     <value>更新使用代理</value>

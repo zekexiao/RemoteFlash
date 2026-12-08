@@ -96,6 +96,9 @@
   <data name="AlreadyEnrolled" xml:space="preserve">
     <value>This computer is already enrolled. Refresh the device certificate or unlink it first.</value>
   </data>
+  <data name="AppProxyHelp" xml:space="preserve">
+    <value>The app proxy applies to account requests, service discovery, and new device ID connections. Device ID connections use TCP relay; direct IP connections still use UDP and bypass the proxy.</value>
+  </data>
   <data name="Appearance" xml:space="preserve">
     <value>Appearance</value>
   </data>
@@ -801,8 +804,14 @@
   <data name="ProtocolVersionMismatch" xml:space="preserve">
     <value>Protocol versions do not match. Update both ends.</value>
   </data>
+  <data name="Proxy" xml:space="preserve">
+    <value>Proxy</value>
+  </data>
   <data name="ProxyAddressHelp" xml:space="preserve">
     <value>Supports http://host:port or socks5://host:port. Do not include credentials in the address.</value>
+  </data>
+  <data name="ProxyAddressNotSaved" xml:space="preserve">
+    <value>Invalid proxy address. This change was not saved.</value>
   </data>
   <data name="ProxyAddressPlaceholder" xml:space="preserve">
     <value>Proxy address (blank uses system proxy)</value>
@@ -884,6 +893,9 @@
   </data>
   <data name="RelayProbeTimeout" xml:space="preserve">
     <value>{0} {1}:{2} · Connection timed out</value>
+  </data>
+  <data name="RelayProxyUnsupported" xml:space="preserve">
+    <value>TCP relay supports only HTTP or SOCKS5 proxies without credentials.</value>
   </data>
   <data name="RelayRejectedCredentials" xml:space="preserve">
     <value>The relay rejected the credentials. Check the access key or sign in again.</value>
@@ -1208,6 +1220,9 @@
   </data>
   <data name="UpdateFailed" xml:space="preserve">
     <value>Could not download, verify, or open the update. Try again or visit GitHub Releases.</value>
+  </data>
+  <data name="UseProxyForApp" xml:space="preserve">
+    <value>Use proxy for the app</value>
   </data>
   <data name="UseProxyForUpdates" xml:space="preserve">
     <value>Use proxy for updates</value>

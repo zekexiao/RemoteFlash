@@ -17,6 +17,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     internal SettingsViewModel(MainViewModel main)
     {
         Main = main;
+        _account = new AccountApi(() => Main.Settings.AppProxy);
         _accountTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         _accountTimer.Tick += async (_, _) => await RefreshAccountTicketAsync(notify: true);
     }
@@ -24,6 +25,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public MainViewModel Main { get; }
 
     private readonly DispatcherTimer _accountTimer;
+    private readonly AccountApi _account;
     private string _accountToken = "";
     private byte[]? _cachedTicket;
     private string _cachedTicketDevice = "";
@@ -115,6 +117,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     // AccountServer is derived instead of stored (loopback dev uses the admin
     // port from docker-compose, everything else goes through HTTPS on 443).
     public string Relay => ControlSettings.NormalizeRelayAddress(RelayAddress);
+
+    internal Uri? ResolveRelayProxy(HttpProxyOptions options)
+    {
+        if (!TryParseEndpoint(Relay, out var host, out var port) ||
+            !Uri.TryCreate($"https://{(host.Contains(':') ? $"[{host}]" : host)}:{port}", UriKind.Absolute, out var master))
+            throw new InvalidOperationException(Strings.InvalidMasterAddressFormat);
+        return options.RelayProxy(master);
+    }
 
     public string AccountServer
     {
@@ -235,9 +245,14 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     internal void RefreshServerState()
     {
+        RefreshProxyRoute();
+        _ = RefreshHostEnrollmentAsync();
+    }
+
+    internal void RefreshProxyRoute()
+    {
         if (RelayEnabled)
             _ = RefreshCapabilitiesAsync();
-        _ = RefreshHostEnrollmentAsync();
     }
 
     internal void StartAccountRefresh() => _accountTimer.Start();
@@ -263,7 +278,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         ApplyCapabilities(null);
         try
         {
-            var capabilities = await AccountApi.MetaAsync(server);
+            var capabilities = await _account.MetaAsync(server);
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (version == _capabilityQuery)
@@ -586,7 +601,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         try
         {
-            var ticket = await AccountApi.TicketAsync(AccountServer, _accountToken, deviceId);
+            var ticket = await _account.TicketAsync(AccountServer, _accountToken, deviceId);
             _cachedTicket = ticket.Bytes;
             _cachedTicketDevice = deviceId;
             _cachedTicketExpiresAt = ticket.ExpiresAt;
@@ -678,7 +693,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         AccountStatus = Strings.SigningIn;
         try
         {
-            var login = await AccountApi.LoginAsync(AccountServer, AccountEmail, AccountPassword);
+            var login = await _account.LoginAsync(AccountServer, AccountEmail, AccountPassword);
             _accountToken = login.Token;
             AccountEmail = login.Email;
             AccountPlan = login.Plan;
@@ -708,7 +723,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         AccountStatus = Strings.CreatingAccount;
         try
         {
-            var login = await AccountApi.SignupAsync(AccountServer, AccountEmail, AccountPassword);
+            var login = await _account.SignupAsync(AccountServer, AccountEmail, AccountPassword);
             _accountToken = login.Token;
             AccountEmail = login.Email;
             AccountPlan = login.Plan;
@@ -739,7 +754,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             try
             {
-                await AccountApi.LogoutAsync(AccountServer, _accountToken);
+                await _account.LogoutAsync(AccountServer, _accountToken);
             }
             catch (AccountException)
             {
@@ -774,7 +789,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         try
         {
-            var devices = await AccountApi.DevicesAsync(AccountServer, _accountToken);
+            var devices = await _account.DevicesAsync(AccountServer, _accountToken);
             Main.DeviceList.AccountDevices.Clear();
             foreach (var device in devices)
                 Main.DeviceList.AccountDevices.Add(device);
@@ -850,9 +865,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
 
             AccountStatus = Strings.CreatingDeviceEnrollmentCode;
-            var enrollment = await AccountApi.CreateEnrollmentAsync(AccountServer, _accountToken, name);
+            var enrollment = await _account.CreateEnrollmentAsync(AccountServer, _accountToken, name);
             AccountStatus = Strings.RequestingDeviceCertificate;
-            var claim = await AccountApi.ClaimAsync(AccountServer, enrollment.Code, hostKey, "");
+            var claim = await _account.ClaimAsync(AccountServer, enrollment.Code, hostKey, "");
             if (!await Main.Sharing.Hosting.WriteAccountCertificateAsync(claim.Cert, claim.DeviceId, claim.RefreshToken))
             {
                 AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotWriteTheDeviceCertificate;
@@ -908,7 +923,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
 
             AccountStatus = Strings.RefreshingDeviceCertificate;
-            var refreshed = await AccountApi.RefreshCertAsync(
+            var refreshed = await _account.RefreshCertAsync(
                 AccountServer, _hostEnrollment.DeviceId, _hostEnrollment.RefreshToken, hostKey);
             if (!await Main.Sharing.Hosting.WriteAccountCertificateAsync(
                     refreshed.Cert, refreshed.DeviceId, _hostEnrollment.RefreshToken))
@@ -958,7 +973,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 try
                 {
                     AccountStatus = Strings.RemovingDeviceFromTheServer;
-                    await AccountApi.DeleteDeviceAsync(
+                    await _account.DeleteDeviceAsync(
                         AccountServer, _accountToken, _hostEnrollment.DeviceId);
                 }
                 catch (AccountException error)
@@ -1008,7 +1023,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         try
         {
-            await AccountApi.ShareDeviceAsync(AccountServer, _accountToken, device.DeviceId, email, permission);
+            await _account.ShareDeviceAsync(AccountServer, _accountToken, device.DeviceId, email, permission);
             AccountStatus = Strings.Format(Strings.DeviceSharedWith, device.DeviceId, email);
         }
         catch (AccountException error)

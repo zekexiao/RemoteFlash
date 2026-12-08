@@ -29,6 +29,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "remoteflash/clock.h"
@@ -70,8 +71,8 @@ std::string knownHostsPath(const std::string& stateDir);
 // PeerInfo and punch.
 class StreamClient::NetSession {
 public:
-    NetSession(StreamClient& client, const Endpoint& hostEp, const Endpoint& masterUdp, const Endpoint& masterTcp)
-        : client(client), hostEp(hostEp), masterUdp(masterUdp), masterTcp(masterTcp) {}
+    NetSession(StreamClient& client, const Endpoint& hostEp, const Endpoint& master, std::string masterHost)
+        : client(client), hostEp(hostEp), masterUdp(master), masterTcp(master), masterHost(std::move(masterHost)) {}
 
     void run();
 
@@ -123,16 +124,15 @@ private:
     StreamClient& client;
     Endpoint hostEp;     // IP-mode direct UDP target
     Endpoint masterUdp;  // rendezvous over UDP (also the NAT probe peer)
-    Endpoint masterTcp;  // rendezvous over TCP (same address, TCP transport)
+    Endpoint masterTcp;
+    std::string masterHost;  // The proxy resolves this name when tunneling.
 
     // Test hook: REMOTEFLASH_DROP_PERCENT=5 drops 5% of video packets.
     const int dropPercent = [] {
         const char* v = std::getenv("REMOTEFLASH_DROP_PERCENT");
         return v ? std::atoi(v) : 0;
     }();
-    // Test hook for the acceptance matrix's "UDP completely disabled" case:
-    // device-id mode then has to reach the session over the TCP plane.
-    const bool tcpOnly = std::getenv("REMOTEFLASH_TCP_ONLY") != nullptr;
+    const bool tcpOnly = client.relayTcpOnly_ || std::getenv("REMOTEFLASH_TCP_ONLY") != nullptr;
     unsigned dropState = 1;
 
     // ------------------------------------------------------------------
@@ -463,6 +463,7 @@ private:
     bool handleRelayDatagram(const Endpoint& from, const uint8_t* buf, size_t n);
     void handleUdpLookupReply(const LookupAnswer& answer);
     void handleMasterTcpRecord(const uint8_t* rec, size_t n);
+    std::optional<TcpProxy> resolveRelayProxy(const std::string& destination);
     void startTcpCandidate(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd);
     void startTcpLookup();
     void pumpNatProbe(uint64_t now);

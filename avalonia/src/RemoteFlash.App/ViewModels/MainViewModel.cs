@@ -13,6 +13,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public SettingsViewModel Preferences { get; }
     public SessionViewModel RemoteSession { get; }
     public UpdatesViewModel Updates { get; }
+    public ProxySettingsViewModel Proxy { get; }
     internal ControlSettings Settings { get; }
     public bool IsAndroid => OperatingSystem.IsAndroid();
 
@@ -63,6 +64,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Current = this;
         Settings = settings;
         Updates = new UpdatesViewModel(Settings, AppVersion);
+        Proxy = new ProxySettingsViewModel(Settings, Updates.RefreshProxyRoute, Preferences.RefreshProxyRoute);
         DeviceList.LoadSettings();
         Preferences.LoadSettingsIntoFields();
         Sharing.LocalAddresses = SharingViewModel.GetLocalAddresses();

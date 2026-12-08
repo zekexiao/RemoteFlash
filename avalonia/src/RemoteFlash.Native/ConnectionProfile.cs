@@ -14,6 +14,9 @@ public sealed class ConnectionProfile
     public string Relay { get; init; } = "";
     public string RelayKey { get; init; } = "";
     public bool ForceRelay { get; init; }
+    public bool RelayTcpOnly { get; init; }
+    public Uri? RelayProxy { get; init; }
+    public Func<string, Uri?>? ResolveRelayProxy { get; init; }
     // kCodecCap bitmask advertised to the host (0 = platform default).
     public int CodecCaps { get; init; }
     public byte[]? AccountTicket { get; init; }

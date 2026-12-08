@@ -45,6 +45,10 @@ public sealed class LocalizationTests
         Assert.Equal(typeof(Strings).GetProperties().Select(property => property.Name).Order(), english.Keys.Order());
         Assert.Equal("Language", english[nameof(Strings.Language)]);
         Assert.Equal("语言", chinese[nameof(Strings.Language)]);
+        Assert.Equal("Use proxy for the app", english[nameof(Strings.UseProxyForApp)]);
+        Assert.Equal("软件使用代理", chinese[nameof(Strings.UseProxyForApp)]);
+        Assert.Equal("Use proxy for updates", english[nameof(Strings.UseProxyForUpdates)]);
+        Assert.Equal("更新使用代理", chinese[nameof(Strings.UseProxyForUpdates)]);
         foreach (var (name, text) in english)
         {
             Assert.False(string.IsNullOrWhiteSpace(chinese[name]), name);

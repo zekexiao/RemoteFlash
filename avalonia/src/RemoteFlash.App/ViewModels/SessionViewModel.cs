@@ -246,6 +246,21 @@ public sealed partial class SessionViewModel : ObservableObject
             }
         }
 
+        var appProxy = target.IsDeviceId ? Main.Settings.AppProxy : default;
+        var useSystemProxy = appProxy.Enabled && string.IsNullOrWhiteSpace(appProxy.Address);
+        Uri? relayProxy;
+        try
+        {
+            relayProxy = appProxy.Enabled ? Main.Preferences.ResolveRelayProxy(appProxy) : null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            IsBusy = false;
+            Status = "未连接";
+            Error = ex.Message;
+            return;
+        }
+
         var mode = _pendingConnectMode;
         _pendingConnectMode = DeviceConnectMode.Control;
         _pendingFileTransfer = mode == DeviceConnectMode.Files;
@@ -259,6 +274,11 @@ public sealed partial class SessionViewModel : ObservableObject
             RelayKey = target.IsDeviceId ? Main.Preferences.RelayKey.Trim() : "",
             DeviceId = target.DeviceId,
             ForceRelay = target.IsDeviceId && ForceRelay,
+            RelayTcpOnly = appProxy.Enabled,
+            RelayProxy = useSystemProxy ? null : relayProxy,
+            ResolveRelayProxy = useSystemProxy
+                ? destination => appProxy.RelayProxy(new Uri($"https://{destination}"))
+                : null,
             CodecCaps = CodecCaps,
             AccountTicket = accountTicket,
         };
@@ -535,6 +555,9 @@ public sealed partial class SessionViewModel : ObservableObject
                     RelayKey = profile.RelayKey,
                     DeviceId = profile.DeviceId,
                     ForceRelay = profile.ForceRelay,
+                    RelayTcpOnly = profile.RelayTcpOnly,
+                    RelayProxy = profile.RelayProxy,
+                    ResolveRelayProxy = profile.ResolveRelayProxy,
                     CodecCaps = profile.CodecCaps,
                     AccountTicket = ticket,
                 };
