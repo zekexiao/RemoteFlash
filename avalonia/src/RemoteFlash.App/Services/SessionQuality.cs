@@ -11,6 +11,7 @@ public static class SessionQuality
     public const int OptionCount = PresetCount + 1;
     public const int MaxCustomBitrateMbps = 100;
 
+    public static readonly int[] BitrateMenuValues = [0, 2, 4, 8, 12, 20, 35, 50, 80, 100];
     public static readonly int[] FpsValues = [0, 30, 60, 90, 120, 144, 240];
     public static readonly int[] ChromaValues = [-1, 0, 1, 2];
     public static readonly int[] CodecValues = [-1, 0, 1];

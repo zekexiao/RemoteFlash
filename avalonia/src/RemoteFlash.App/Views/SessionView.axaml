@@ -10,7 +10,7 @@
        native surface is present the floating HUD moves into an owned
        transparent click-through window above it (see DesktopSessionHudOverlay). -->
   <ThemeVariantScope RequestedThemeVariant="Dark">
-    <Grid Name="SessionPage" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto"
+    <Grid Name="SessionPage" RowDefinitions="Auto,Auto,*,Auto,Auto,Auto"
           Background="{DynamicResource SessionBackgroundBrush}">
 
       <Border Grid.Row="0" Name="ChromeBar" Background="{DynamicResource SessionBarBrush}"
@@ -30,14 +30,23 @@
             <TextBlock Text="{x:Static loc:Strings.Viewing}" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
           </Border>
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-            <Button Name="QualityButton" Classes="chrome" Content="{Binding QualityButtonText}"
-                    Click="Quality_Click" IsVisible="{Binding !Main.IsAndroid}" />
-            <Button Name="HudButton" Classes="chrome" Classes.active="{Binding ShowHud}"
-                    Content="{x:Static loc:Strings.HudShort}" Command="{Binding ToggleHudCommand}"
+            <Button Name="QualityButton" Classes="chrome" Click="Quality_Click"
+                    IsVisible="{Binding !Main.IsAndroid}">
+              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                <TextBlock Text="{Binding QualityButtonText}" VerticalAlignment="Center" />
+                <TextBlock Text="▾" FontSize="10" Opacity="0.7" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button Classes="chrome" Content="{x:Static loc:Strings.FullScreen}" Click="FullScreen_Click"
                     IsVisible="{Binding !Main.IsAndroid}" />
-            <Button Classes="chrome" Content="{x:Static loc:Strings.FullScreen}" Click="FullScreen_Click" IsVisible="{Binding !Main.IsAndroid}" />
-            <Button Classes="chrome" Content="{x:Static loc:Strings.TakeControl}" Click="TakeControl_Click" IsVisible="{Binding WatchMode}" />
-            <Button Classes="chrome" Content="{x:Static loc:Strings.More}" Click="More_Click" />
+            <Button Classes="chrome" Content="{x:Static loc:Strings.TakeControl}" Click="TakeControl_Click"
+                    IsVisible="{Binding WatchMode}" />
+            <Button Name="MoreButton" Classes="chrome" Click="More_Click">
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <TextBlock Text="{x:Static loc:Strings.More}" VerticalAlignment="Center" />
+                <TextBlock Text="▾" FontSize="10" Opacity="0.7" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
             <Button Classes="chromeDanger" Content="{x:Static loc:Strings.Disconnect}" Click="Disconnect_Click" />
           </StackPanel>
         </Grid>
@@ -55,98 +64,12 @@
                    Foreground="{DynamicResource AccentBrush}" Background="Transparent"
                    IsVisible="{Binding !SessionConnected}" />
 
-      <!-- Collapsible quality panel: quick presets plus individual bitrate,
-           frame rate, color format and codec controls. Lives above the video
-           row so native video airspace never covers it. -->
-      <Border Grid.Row="2" Name="QualityStrip" IsVisible="False" Background="{DynamicResource SessionBarBrush}"
-              BorderBrush="{DynamicResource SessionHairlineBrush}" BorderThickness="0,0,0,1" Padding="14,10">
-        <StackPanel Spacing="10">
-          <WrapPanel Orientation="Horizontal">
-            <TextBlock Text="{x:Static loc:Strings.QualityPreset}" FontSize="11"
-                       Foreground="{DynamicResource SessionMutedBrush}" VerticalAlignment="Center"
-                       Margin="0,0,10,4" />
-            <Button Classes="chrome" Classes.active="{Binding IsPresetDataSaver}"
-                    Content="{x:Static loc:Strings.DataSaver}"
-                    Command="{Binding SelectQualityPresetCommand}" CommandParameter="0" Margin="0,0,4,4" />
-            <Button Classes="chrome" Classes.active="{Binding IsPresetBalanced}"
-                    Content="{x:Static loc:Strings.Balanced}"
-                    Command="{Binding SelectQualityPresetCommand}" CommandParameter="1" Margin="0,0,4,4" />
-            <Button Classes="chrome" Classes.active="{Binding IsPresetOriginal}"
-                    Content="{x:Static loc:Strings.Original}"
-                    Command="{Binding SelectQualityPresetCommand}" CommandParameter="2" Margin="0,0,4,4" />
-            <Button Classes="chrome" Classes.active="{Binding IsPresetHighQuality}"
-                    Content="{x:Static loc:Strings.HighQuality}"
-                    Command="{Binding SelectQualityPresetCommand}" CommandParameter="3" Margin="0,0,4,4" />
-            <Button Classes="chrome" Classes.active="{Binding IsPresetFastest}"
-                    Content="{x:Static loc:Strings.Fastest}"
-                    Command="{Binding SelectQualityPresetCommand}" CommandParameter="4" Margin="0,0,4,4" />
-            <Button Classes="chrome" Classes.active="{Binding IsCustomQuality}"
-                    Content="{x:Static loc:Strings.Custom}"
-                    Command="{Binding SelectQualityPresetCommand}" CommandParameter="5" Margin="0,0,4,4" />
-          </WrapPanel>
-
-          <WrapPanel Orientation="Horizontal">
-            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,16,4">
-              <TextBlock Text="{x:Static loc:Strings.Bitrate}" FontSize="11"
-                         Foreground="{DynamicResource SessionMutedBrush}" VerticalAlignment="Center" />
-              <Slider Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
-                      Width="140" VerticalAlignment="Center"
-                      Value="{Binding CustomBitrateMbps, Mode=TwoWay}" />
-              <TextBlock Text="{Binding CustomBitrateText}" Classes="mono" FontSize="11"
-                         Foreground="{DynamicResource SessionTextBrush}" MinWidth="56"
-                         VerticalAlignment="Center" />
-            </StackPanel>
-
-            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,14,4">
-              <TextBlock Text="{x:Static loc:Strings.FrameRate}" FontSize="11"
-                         Foreground="{DynamicResource SessionMutedBrush}" VerticalAlignment="Center" />
-              <ComboBox Classes="chrome" MinWidth="88"
-                        ItemsSource="{Binding FpsOptions}"
-                        SelectedIndex="{Binding CustomFpsIndex, Mode=TwoWay}" />
-            </StackPanel>
-
-            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,14,4">
-              <TextBlock Text="{x:Static loc:Strings.ColorFormat}" FontSize="11"
-                         Foreground="{DynamicResource SessionMutedBrush}" VerticalAlignment="Center" />
-              <ComboBox Classes="chrome" MinWidth="128"
-                        ItemsSource="{Binding ChromaOptions}"
-                        SelectedIndex="{Binding CustomChromaIndex, Mode=TwoWay}" />
-            </StackPanel>
-
-            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,4,4">
-              <TextBlock Text="{x:Static loc:Strings.Codec}" FontSize="11"
-                         Foreground="{DynamicResource SessionMutedBrush}" VerticalAlignment="Center" />
-              <ComboBox Classes="chrome" MinWidth="86"
-                        ItemsSource="{Binding CodecOptions}"
-                        SelectedIndex="{Binding CustomCodecIndex, Mode=TwoWay}" />
-            </StackPanel>
-          </WrapPanel>
-        </StackPanel>
-      </Border>
-
-      <Border Grid.Row="3" Name="ActionStrip" IsVisible="False" Background="{DynamicResource SessionBarBrush}"
-              BorderBrush="{DynamicResource SessionHairlineBrush}" BorderThickness="0,0,0,1" Padding="14,8">
-        <WrapPanel Orientation="Horizontal">
-          <Button Classes="chrome" Content="{x:Static loc:Strings.ReadRemoteClipboard}" Click="CopyClipboard_Click" Margin="0,0,6,0"
-                  IsVisible="{Binding Main.IsAndroid}" />
-          <Button Classes="chrome" Content="{x:Static loc:Strings.SendLocalClipboard}" Click="SendClipboard_Click" Margin="0,0,6,0"
-                  IsVisible="{Binding Main.IsAndroid}" />
-          <Button Classes="chrome" Content="{x:Static loc:Strings.SendFiles}" Click="SendFile_Click" Margin="0,0,6,0" />
-          <Button Classes="chrome" Content="{x:Static loc:Strings.RequestKeyframe}" Click="RequestKeyFrame_Click" Margin="0,0,6,0" />
-          <Button Classes="chrome" Content="{x:Static loc:Strings.ReleaseAllKeys}" Click="ReleaseKeys_Click" Margin="0,0,6,0" />
-          <Button Classes="chrome" Content="{Binding QualityButtonText}" Click="Quality_Click" Margin="0,0,6,0"
-                  IsVisible="{Binding Main.IsAndroid}" />
-          <Button Classes="chrome" Content="{Binding HudToggleText}" Click="Hud_Click" Margin="0,0,6,0" />
-          <Button Classes="chrome" Content="{x:Static loc:Strings.HideToolbar}" Click="HideChrome_Click" Margin="0,0,6,0" />
-        </WrapPanel>
-      </Border>
-
       <!-- The native video surface fills the picture rect; the rest is the
            letterbox the input mapper assumes. The cursor overlay is drawn by
            Avalonia above the native surface and never receives pointer events.
            On Android the picture is composited behind this page, so the page
            and this row go transparent there (see SessionView.axaml.cs). -->
-      <Border Grid.Row="4" Name="VideoArea" Background="Black" ClipToBounds="True" Focusable="True"
+      <Border Grid.Row="2" Name="VideoArea" Background="Black" ClipToBounds="True" Focusable="True"
               PointerMoved="VideoArea_PointerMoved"
               PointerPressed="VideoArea_PointerPressed"
               PointerReleased="VideoArea_PointerReleased"
@@ -172,12 +95,12 @@
         </Grid>
       </Border>
 
-      <views:SessionHudView Grid.Row="4" Name="FloatingHud"
+      <views:SessionHudView Grid.Row="2" Name="FloatingHud"
                             DataContext="{Binding HudState}"
                             HorizontalAlignment="Left" VerticalAlignment="Top"
                             Margin="12" />
 
-      <Border Grid.Row="5" Background="{DynamicResource SessionBarBrush}" Padding="14,8"
+      <Border Grid.Row="3" Background="{DynamicResource SessionBarBrush}" Padding="14,8"
               IsVisible="{Binding FileProgressText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
         <TextBlock Text="{Binding FileProgressText}" FontSize="12"
                    Foreground="{DynamicResource SessionTextBrush}" />
@@ -185,11 +108,11 @@
 
       <!-- On-screen PC keyboard / shortcuts panel. Living in its own row keeps
            the video viewport above it instead of covering the picture. -->
-      <controls:VirtualKeyboardView Grid.Row="6" Name="KeyboardPanel" IsVisible="False" />
+      <controls:VirtualKeyboardView Grid.Row="4" Name="KeyboardPanel" IsVisible="False" />
 
       <!-- Phone toolbar: the actions a thumb needs while watching the picture.
-           Clipboard has two directions, so it opens the action strip. -->
-      <Border Grid.Row="7" IsVisible="{Binding ShowMobileToolbar}" Background="{DynamicResource SessionBarBrush}"
+           Clipboard has two directions, so it opens the more menu. -->
+      <Border Grid.Row="5" IsVisible="{Binding ShowMobileToolbar}" Background="{DynamicResource SessionBarBrush}"
               BorderBrush="{DynamicResource SessionHairlineBrush}" BorderThickness="0,1,0,0" Padding="6">
         <Grid ColumnDefinitions="*,*,*,*,*">
           <Button Grid.Column="0" Classes="chrome" Content="{x:Static loc:Strings.Keyboard}" Click="Keyboard_Click"

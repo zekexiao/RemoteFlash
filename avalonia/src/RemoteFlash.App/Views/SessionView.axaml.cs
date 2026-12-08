@@ -1,6 +1,8 @@
+using System.Collections;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -35,6 +37,8 @@ public partial class SessionView : UserControl
     private Func<SessionController, Control>? _pendingVideo;
     private ICursorOverlay? _cursorOverlay;
     private ISessionHudOverlay? _hudOverlay;
+    private MenuFlyout? _qualityMenu;
+    private MenuFlyout? _moreMenu;
     private TopLevel? _topLevel;
     private Border? _transparencyFallback;
 
@@ -67,9 +71,7 @@ public partial class SessionView : UserControl
         UpdateSessionTransparency();
         // The view instance can outlive a session (Android recreates it), so
         // start every session with the chrome in its default state.
-        ActionStrip.IsVisible = false;
-        QualityStrip.IsVisible = false;
-        QualityButton.Classes.Set("active", false);
+        CloseMenus();
         SetChromeHidden(false);
         _window = TopLevel.GetTopLevel(this) as Window;
         if (_window is not null)
@@ -162,9 +164,7 @@ public partial class SessionView : UserControl
             _fullScreen = false;
             PlatformFeatures.SetFullscreen(false);
         }
-        ActionStrip.IsVisible = false;
-        QualityStrip.IsVisible = false;
-        QualityButton.Classes.Set("active", false);
+        CloseMenus();
         SetChromeHidden(false);
         PlatformFeatures.HideSoftKeyboard?.Invoke();
         _clipboardTimer.Stop();
@@ -237,9 +237,7 @@ public partial class SessionView : UserControl
             {
                 _heldUsages.Clear();
                 CloseIme();
-                ActionStrip.IsVisible = false;
-                QualityStrip.IsVisible = false;
-                QualityButton.Classes.Set("active", false);
+                CloseMenus();
                 KeyboardPanel.IsVisible = false;
                 SetKeyboardCapture(false);
             }
@@ -255,8 +253,7 @@ public partial class SessionView : UserControl
             UpdateKeyboardCapture();
             if (Vm is { InSession: false })
             {
-                QualityStrip.IsVisible = false;
-                QualityButton.Classes.Set("active", false);
+                CloseMenus();
                 ClearVideoHost();
             }
             UpdateHud();
@@ -630,48 +627,227 @@ public partial class SessionView : UserControl
 
     private void Quality_Click(object? sender, RoutedEventArgs e)
     {
-        var open = !QualityStrip.IsVisible;
-        QualityStrip.IsVisible = open;
-        QualityButton.Classes.Set("active", open);
-        if (open)
-            ActionStrip.IsVisible = false;
-        Dispatcher.UIThread.Post(UpdateHud, DispatcherPriority.Render);
+        if (Vm is not { } vm)
+            return;
+        _moreMenu?.Hide();
+        if (_qualityMenu is { IsOpen: true })
+        {
+            _qualityMenu.Hide();
+            return;
+        }
+        _qualityMenu ??= CreateMenuFlyout(QualityButton);
+        PopulateQualityMenu(_qualityMenu.Items, vm);
+        QualityButton.Classes.Set("active", true);
+        _qualityMenu.ShowAt(QualityButton);
     }
 
     private void More_Click(object? sender, RoutedEventArgs e)
     {
-        var open = !ActionStrip.IsVisible;
-        ActionStrip.IsVisible = open;
-        if (open)
+        if (Vm is not { } vm)
+            return;
+        _qualityMenu?.Hide();
+        if (_moreMenu is { IsOpen: true })
         {
-            QualityStrip.IsVisible = false;
-            QualityButton.Classes.Set("active", false);
+            _moreMenu.Hide();
+            return;
         }
-        Dispatcher.UIThread.Post(UpdateHud, DispatcherPriority.Render);
-        // The overflow panel is chrome, not a place to type: keep the keyboard
-        // going to the host.
-        VideoArea.Focus();
+        var anchor = sender as Control ?? MoreButton;
+        _moreMenu ??= CreateMenuFlyout(MoreButton);
+        PopulateMoreMenu(_moreMenu.Items, vm);
+        MoreButton.Classes.Set("active", true);
+        _moreMenu.ShowAt(anchor);
+    }
+
+    private MenuFlyout CreateMenuFlyout(Button ownerButton)
+    {
+        var flyout = new MenuFlyout
+        {
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+        };
+        flyout.Closed += (_, _) =>
+        {
+            ownerButton.Classes.Set("active", false);
+            VideoArea.Focus();
+        };
+        return flyout;
+    }
+
+    private void PopulateQualityMenu(IList items, SessionViewModel vm)
+    {
+        items.Clear();
+        for (var i = 0; i < SessionQuality.PresetCount; ++i)
+        {
+            var presetIndex = i;
+            var presetItem = new MenuItem
+            {
+                Header = vm.QualityOptions[i],
+                ToggleType = MenuItemToggleType.Radio,
+                GroupName = "QualityPreset",
+                IsChecked = vm.SelectedQuality == i,
+            };
+            presetItem.Click += (_, _) => vm.SelectedQuality = presetIndex;
+            items.Add(presetItem);
+        }
+
+        items.Add(new Separator());
+
+        var active = vm.ResolveCurrentQuality();
+        var bitrateLabel = active.BitrateMbps > 0
+            ? string.Format(Strings.BitrateMbpsFormat, active.BitrateMbps)
+            : Strings.Auto;
+        var bitrateMenu = new MenuItem { Header = $"{Strings.Bitrate} · {bitrateLabel}" };
+        foreach (var mbps in SessionQuality.BitrateMenuValues)
+        {
+            var value = mbps;
+            var label = value == 0 ? Strings.Auto : string.Format(Strings.BitrateMbpsFormat, value);
+            var option = new MenuItem
+            {
+                Header = label,
+                ToggleType = MenuItemToggleType.Radio,
+                GroupName = "CustomBitrate",
+                IsChecked = vm.IsCustomQuality && vm.CustomBitrateMbps == value,
+            };
+            option.Click += (_, _) =>
+            {
+                vm.CustomBitrateMbps = value;
+                vm.SelectedQuality = SessionQuality.CustomIndex;
+            };
+            bitrateMenu.Items.Add(option);
+        }
+        items.Add(bitrateMenu);
+
+        var fpsIndex = SessionQuality.FpsIndexFor(active.Fps);
+        var fpsMenu = new MenuItem { Header = $"{Strings.FrameRate} · {vm.FpsOptions[fpsIndex]}" };
+        for (var i = 0; i < vm.FpsOptions.Count; ++i)
+        {
+            var index = i;
+            var option = new MenuItem
+            {
+                Header = vm.FpsOptions[i],
+                ToggleType = MenuItemToggleType.Radio,
+                GroupName = "CustomFps",
+                IsChecked = vm.IsCustomQuality && vm.CustomFpsIndex == index,
+            };
+            option.Click += (_, _) =>
+            {
+                vm.CustomFpsIndex = index;
+                vm.SelectedQuality = SessionQuality.CustomIndex;
+            };
+            fpsMenu.Items.Add(option);
+        }
+        items.Add(fpsMenu);
+
+        var chromaIndex = SessionQuality.ChromaIndexFor(active.Chroma);
+        var chromaMenu = new MenuItem { Header = $"{Strings.ColorFormat} · {vm.ChromaOptions[chromaIndex]}" };
+        for (var i = 0; i < vm.ChromaOptions.Count; ++i)
+        {
+            var index = i;
+            var option = new MenuItem
+            {
+                Header = vm.ChromaOptions[i],
+                ToggleType = MenuItemToggleType.Radio,
+                GroupName = "CustomChroma",
+                IsChecked = vm.IsCustomQuality && vm.CustomChromaIndex == index,
+            };
+            option.Click += (_, _) =>
+            {
+                vm.CustomChromaIndex = index;
+                vm.SelectedQuality = SessionQuality.CustomIndex;
+            };
+            chromaMenu.Items.Add(option);
+        }
+        items.Add(chromaMenu);
+
+        var codecIndex = SessionQuality.CodecIndexFor(active.Codec);
+        var codecMenu = new MenuItem { Header = $"{Strings.Codec} · {vm.CodecOptions[codecIndex]}" };
+        for (var i = 0; i < vm.CodecOptions.Count; ++i)
+        {
+            var index = i;
+            var option = new MenuItem
+            {
+                Header = vm.CodecOptions[i],
+                ToggleType = MenuItemToggleType.Radio,
+                GroupName = "CustomCodec",
+                IsChecked = vm.IsCustomQuality && vm.CustomCodecIndex == index,
+            };
+            option.Click += (_, _) =>
+            {
+                vm.CustomCodecIndex = index;
+                vm.SelectedQuality = SessionQuality.CustomIndex;
+            };
+            codecMenu.Items.Add(option);
+        }
+        items.Add(codecMenu);
+    }
+
+    private void PopulateMoreMenu(IList items, SessionViewModel vm)
+    {
+        items.Clear();
+
+        var hudItem = new MenuItem
+        {
+            Header = Strings.FloatingHud,
+            ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = vm.ShowHud,
+        };
+        hudItem.Click += (_, _) => vm.ShowHud = !vm.ShowHud;
+        items.Add(hudItem);
+
+        if (vm.Main.IsAndroid)
+        {
+            var qualitySubmenu = new MenuItem { Header = $"{Strings.Quality} · {vm.QualityButtonText}" };
+            PopulateQualityMenu(qualitySubmenu.Items, vm);
+            items.Add(qualitySubmenu);
+
+            items.Add(new Separator());
+
+            var readClip = new MenuItem { Header = Strings.ReadRemoteClipboard };
+            readClip.Click += CopyClipboard_Click;
+            items.Add(readClip);
+
+            var sendClip = new MenuItem { Header = Strings.SendLocalClipboard };
+            sendClip.Click += SendClipboard_Click;
+            items.Add(sendClip);
+        }
+
+        items.Add(new Separator());
+
+        var sendFiles = new MenuItem { Header = Strings.SendFiles };
+        sendFiles.Click += SendFile_Click;
+        items.Add(sendFiles);
+
+        var keyframe = new MenuItem { Header = Strings.RequestKeyframe };
+        keyframe.Click += RequestKeyFrame_Click;
+        items.Add(keyframe);
+
+        var releaseKeys = new MenuItem { Header = Strings.ReleaseAllKeys };
+        releaseKeys.Click += ReleaseKeys_Click;
+        items.Add(releaseKeys);
+
+        items.Add(new Separator());
+
+        var hideBar = new MenuItem { Header = Strings.HideToolbar };
+        hideBar.Click += HideChrome_Click;
+        items.Add(hideBar);
+    }
+
+    private void CloseMenus()
+    {
+        _qualityMenu?.Hide();
+        _moreMenu?.Hide();
+        QualityButton.Classes.Set("active", false);
+        MoreButton.Classes.Set("active", false);
     }
 
     private void CloseMore()
     {
-        ActionStrip.IsVisible = false;
-        Dispatcher.UIThread.Post(UpdateHud, DispatcherPriority.Render);
+        CloseMenus();
         VideoArea.Focus();
-    }
-
-    private void Hud_Click(object? sender, RoutedEventArgs e)
-    {
-        if (Vm is { } vm)
-            vm.ShowHud = !vm.ShowHud;
-        CloseMore();
     }
 
     private void HideChrome_Click(object? sender, RoutedEventArgs e)
     {
-        ActionStrip.IsVisible = false;
-        QualityStrip.IsVisible = false;
-        QualityButton.Classes.Set("active", false);
+        CloseMenus();
         SetChromeHidden(true);
         Dispatcher.UIThread.Post(UpdateHud, DispatcherPriority.Render);
         VideoArea.Focus();
@@ -693,9 +869,7 @@ public partial class SessionView : UserControl
 
     private void FullScreen_Click(object? sender, RoutedEventArgs e)
     {
-        ActionStrip.IsVisible = false;
-        QualityStrip.IsVisible = false;
-        QualityButton.Classes.Set("active", false);
+        CloseMenus();
         if (OperatingSystem.IsAndroid())
         {
             _fullScreen = !_fullScreen;
@@ -819,7 +993,7 @@ public partial class SessionView : UserControl
 
     private async void SendFile_Click(object? sender, RoutedEventArgs e)
     {
-        ActionStrip.IsVisible = false;
+        CloseMenus();
         if (Vm is not { } vm)
             return;
         var top = TopLevel.GetTopLevel(this);
@@ -867,9 +1041,7 @@ public partial class SessionView : UserControl
 
     private void Disconnect_Click(object? sender, RoutedEventArgs e)
     {
-        ActionStrip.IsVisible = false;
-        QualityStrip.IsVisible = false;
-        QualityButton.Classes.Set("active", false);
+        CloseMenus();
         // The confirmation is the shared in-app sheet, so phone and desktop
         // behave the same and no dialog window is needed.
         Vm?.Main.ConfirmDisconnect();
