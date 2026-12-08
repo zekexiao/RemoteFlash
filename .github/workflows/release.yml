@@ -4,13 +4,8 @@ on:
   push:
     tags: ['v*']
 
-# A vMAJOR.MINOR.PATCH tag on main publishes a stable release: it verifies the
-# tag against every version source, builds the same artifacts as CI (Windows
-# installer, arm64 APK), then attaches them to a GitHub Release. The relay
-# image is published separately by relay-image.yml on the same tag.
-
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -23,31 +18,27 @@ jobs:
       version: ${{ steps.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      # Fails when the tag, CMakeLists.txt or the installer script disagree, so
-      # a release can never be labelled with the wrong version.
-      - name: Check version sources
+      - name: Check tag and version
         id: check
         run: |
+          git merge-base --is-ancestor HEAD origin/main
           python tools/version.py check "$GITHUB_REF_NAME"
           echo "version=$(python tools/version.py show)" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: verify
     uses: ./.github/workflows/build-windows.yml
-    with:
-      channel: release
-      version: ${{ needs.verify.outputs.version }}
 
   android:
     needs: verify
     uses: ./.github/workflows/build-android.yml
-    with:
-      version: ${{ needs.verify.outputs.version }}
     # Reusable workflows do not get repository secrets implicitly. The Android
     # job needs the keystore secrets to sign the release APK; it fails the build
     # instead of publishing a debug-signed APK when they are missing.
@@ -56,26 +47,42 @@ jobs:
   macos:
     needs: verify
     uses: ./.github/workflows/build-macos.yml
-    with:
-      channel: release
-      version: ${{ needs.verify.outputs.version }}
+
+  linux:
+    needs: verify
+    uses: ./.github/workflows/build-linux.yml
+
+  relay:
+    needs: [windows, android, macos, linux]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/relay-image.yml
 
   publish:
-    needs: [verify, windows, android, macos]
+    needs: [verify, relay]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      # Both reusable workflows run in this workflow run, so their artifacts
-      # are visible here: installer, APK and every .sha256 sidecar.
       - uses: actions/download-artifact@v4
         with:
           pattern: remoteflash-*
           path: dist
           merge-multiple: true
 
-      - name: List release assets
-        run: ls -l dist
+      - name: Verify release assets
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          for suffix in setup.exe arm64.apk macos-arm64.zip macos-x64.zip linux-x64.tar.gz; do
+            asset="remoteflash-${VERSION}-${suffix}"
+            test -s "$asset"
+            sha256sum -c "$asset.sha256"
+          done
 
       - name: Publish GitHub release
         env:

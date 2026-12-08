@@ -3,7 +3,6 @@ name: relay-image
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
     paths:
       - 'relay/forwarder/**'
@@ -14,6 +13,7 @@ on:
       - 'docker-compose*.yml'
       - '.github/workflows/relay-image.yml'
   workflow_dispatch:
+  workflow_call:
 
 # Publishes the relay image (master + forwarder) to GHCR. Release tags drive
 # semver tags; main keeps a rolling edge tag; pull requests only build and
@@ -25,10 +25,11 @@ permissions:
 
 concurrency:
   group: relay-image-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   image:
+    needs: smoke
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

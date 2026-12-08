@@ -133,7 +133,7 @@ dotnet publish avalonia/src/RemoteFlash.Desktop/RemoteFlash.Desktop.csproj `
 
 [构建预设](../CMakePresets.json)使用系统 vcpkg（`VCPKG_ROOT`），vcpkg 依赖见[清单](../vcpkg.json)。首次配置完成后可运行 [build.ps1](../build.ps1)（`powershell -ExecutionPolicy Bypass -File build.ps1`）构建、测试并把 Avalonia 桌面端发布到 `build/win-release/app`，日志写入 `build_log.txt`；它会先关闭占用构建输出的当前用户 `remoteflash*` 进程，这一步不需要提权。已安装的服务以 LocalSystem 运行，只能由管理员停止，脚本默认不去动它：服务二进制被锁时构建直接失败并提示先手动停服务，加 `-Elevate` 才会经 UAC 停止服务。没有 CMake 缓存时会自动配置；加 `-Configure` 可强制重新配置，加 `-Installer` 可继续生成安装包（需要先发布客户端），只改 C++ 时加 `-SkipAvalonia`，不想跑测试时加 `-SkipTests`。
 
-从 `build/win-release/app/` 启动 `remoteflash.exe`。便携分发时保留整个目录，目标机器需安装 x64 Microsoft Visual C++ Redistributable。CI 在 `main` 推送时维护 `alpha` 预发行版（Windows 安装包、macOS app 与 arm64 APK 挂在同一处），`v*` 标签触发正式发布。
+从 `build/win-release/app/` 启动 `remoteflash.exe`。便携分发时保留整个目录，目标机器需安装 x64 Microsoft Visual C++ Redistributable。
 
 ## 构建 macOS 控制端
 
@@ -226,19 +226,7 @@ Android 端提供同样的设备、共享本机、设置三页，以及 Keystore
 
 ## 版本与发布
 
-版本号以根 [CMakeLists.txt](../CMakeLists.txt) 的 `project(remoteflash VERSION x.y.z)` 为唯一来源。[avalonia/Directory.Build.props](../avalonia/Directory.Build.props) 在构建时从同一行读取版本，写入 .NET 程序集版本，所以客户端「设置 → 关于」显示的版本和 Android 的 `ApplicationDisplayVersion` 都来自它；`tools/version.py` 只需同步 Inno Setup 的 `AppVersion` 和单调递增的 Android `ApplicationVersion`（versionCode）。发布使用 `vMAJOR.MINOR.PATCH` 标签，打在 `main` 上：
-
-```bash
-python tools/version.py show             # 当前版本
-python tools/version.py bump patch       # 每次发版递增补丁位，例如 0.1.0 -> 0.1.1
-git commit -am "Release 0.1.1"
-git tag v0.1.1
-git push origin main v0.1.1
-```
-
-`bump` 也接受 `major`、`minor` 或显式版本号；项目目前不稳定，常规发布只递增补丁位，功能和协议稳定后再启用次版本号。`bump` 可以重复执行：如果某个文件被手工改花，用当前版本再跑一次即可修复。版本号只接受 `MAJOR.MINOR.PATCH`，预发布版本通过滚动 `alpha` 发布，不单独打标签。
-
-[release 工作流](../.github/workflows/release.yml)在标签推送后先校验 CMake 和 Inno Setup 的版本号与标签一致（客户端和 Android 的显示版本直接读取 CMake），再用同一份代码构建 Windows 安装包（`remoteflash-0.2.0-setup.exe`）、arm64 APK（`remoteflash-0.2.0-arm64.apk`）和 macOS arm64/x64 app zip（`remoteflash-0.2.0-macos-arm64.zip` 等），创建 GitHub Release 并附上 SHA-256；中继镜像工作流同时发布对应版本镜像。配置仓库的 Android 签名 secrets 后，滚动 alpha 和正式 APK 共用同一把 keystore 签名；正式构建缺少签名材料会直接失败，配置方法见 [avalonia/README.md](../avalonia/README.md#android-发布签名)。
+正式发版步骤、产物和客户端更新方式见[发布指南](RELEASE.md)。
 
 ## 文档
 

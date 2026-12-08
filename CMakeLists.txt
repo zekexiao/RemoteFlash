@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(remoteflash VERSION 0.2.2 LANGUAGES CXX)
+project(remoteflash VERSION 0.3.0 LANGUAGES CXX)
 
 if(APPLE)
   list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")

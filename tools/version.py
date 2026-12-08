@@ -20,8 +20,9 @@ CMAKE = ROOT / "CMakeLists.txt"
 ISS = ROOT / "tools" / "installer" / "remoteflash.iss"
 ANDROID = ROOT / "avalonia" / "src" / "RemoteFlash.Android" / "RemoteFlash.Android.csproj"
 
-VERSION = r"\d+\.\d+\.\d+"
-CMAKE_RE = re.compile(rf"^(project\(remoteflash VERSION )({VERSION})", re.MULTILINE)
+NUMBER = r"(?:0|[1-9][0-9]*)"
+VERSION = rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
+CMAKE_RE = re.compile(rf"^(project\(remoteflash VERSION )({VERSION})(?=[ )])", re.MULTILINE)
 ISS_DEFAULT_RE = re.compile(rf'(#define AppVersion ")({VERSION})(")')
 # The installer must derive its numeric file version from AppVersion rather
 # than hardcoding one, so this line is checked structurally, not bumped.
@@ -178,9 +179,7 @@ def main(argv: list[str]) -> int:
         return 0
 
     print(f"updated {', '.join(changed)} to {version}")
-    print(f"next: git commit -am 'Release {version}'")
-    print(f"      git tag v{version}")
-    print(f"      git push origin main v{version}")
+    print(f"next: python tools/version.py check v{version}, then open a PR (see docs/RELEASE.md)")
     return 0
 
 

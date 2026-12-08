@@ -5,13 +5,14 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
   group: linux-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   linux-x11:
@@ -34,6 +35,9 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.x'
+
+      - name: Test Avalonia client
+        run: dotnet test avalonia/tests/RemoteFlash.App.Tests -c Release
 
       - name: Setup vcpkg
         run: |
@@ -68,10 +72,18 @@ jobs:
 
       # upload-artifact drops the executable bit; a tarball keeps it.
       - name: Package app
-        run: tar -czf build/remoteflash-linux-x64.tar.gz -C build/linux-release app
+        working-directory: build
+        run: |
+          version=$(python3 ../tools/version.py show)
+          archive="remoteflash-${version}-linux-x64.tar.gz"
+          tar -czf "$archive" -C linux-release app
+          sha256sum "$archive" > "$archive.sha256"
+          echo "ARCHIVE=$PWD/$archive" >> "$GITHUB_ENV"
 
       - name: Upload app
         uses: actions/upload-artifact@v4
         with:
           name: remoteflash-linux-x64
-          path: build/remoteflash-linux-x64.tar.gz
+          path: |
+            ${{ env.ARCHIVE }}
+            ${{ env.ARCHIVE }}.sha256

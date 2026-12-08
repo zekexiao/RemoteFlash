@@ -5,13 +5,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  # Called by release.yml on v* tags; main keeps the rolling alpha APK.
   workflow_call:
-    inputs:
-      version:
-        description: Release version x.y.z; empty produces an alpha build
-        type: string
-        default: ''
     # Optional so forks and secret-less repositories can still build, but a
     # release build refuses to produce a debug-signed APK.
     secrets:
@@ -27,7 +21,7 @@ on:
         required: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: android-${{ github.ref }}
@@ -38,10 +32,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ANDROID_NDK_VERSION: 28.2.13676358
-      VERSION: ${{ inputs.version }}
       # Pull requests never see the release keystore, even when they come from
       # a branch in this repository. Everything else signs when the secrets are
-      # present, so the rolling alpha and stable releases share one identity.
+      # present, so installed copies signed with this key can be upgraded.
       ANDROID_SIGNING_CONFIGURED: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_BASE64 != '' && 'yes' || '' }}
     steps:
       - uses: actions/checkout@v4
@@ -190,7 +183,7 @@ jobs:
               -p:AndroidSigningStorePass=env:ANDROID_KEYSTORE_PASSWORD
               -p:AndroidSigningKeyPass=env:ANDROID_KEY_PASSWORD
             )
-          elif [ -n "$VERSION" ]; then
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
             echo "release builds need ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD" >&2
             exit 1
           fi
@@ -261,14 +254,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          hash=$(git rev-parse --short HEAD)
-          if [ -n "$VERSION" ]; then
-            out="remoteflash-${VERSION}-arm64.apk"
-            artifact="remoteflash-android-${VERSION}"
-          else
-            out="remoteflash-alpha-${hash}.apk"
-            artifact="remoteflash-alpha-android"
-          fi
+          version=$(python3 tools/version.py show)
+          out="remoteflash-${version}-arm64.apk"
           apk="${APK_PATH:?Verify APK signature did not export APK_PATH}"
           if [ ! -f "$apk" ]; then
             echo "APK was not produced" >&2
@@ -278,28 +265,12 @@ jobs:
           cp "$apk" "$out"
           sha256sum "$out" > "$out.sha256"
           echo "APK=$PWD/$out" >> "$GITHUB_ENV"
-          echo "ARTIFACT=$artifact" >> "$GITHUB_ENV"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.ARTIFACT }}
+          name: remoteflash-android-arm64
           path: |
-            remoteflash-*.apk
-            remoteflash-*.apk.sha256
+            ${{ env.APK }}
+            ${{ env.APK }}.sha256
           retention-days: 30
-
-      # Only main-branch builds replace the rolling alpha prerelease, which is
-      # shared with the Windows installer build. A tag push reaches this
-      # workflow through release.yml and publishes a real release instead.
-      - name: Update rolling alpha prerelease
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          python3 tools/alpha_release.py \
-            --hash "$(git rev-parse --short HEAD)" \
-            --prune 'remoteflash-alpha-*.apk*' \
-            "$APK" "$APK.sha256"
