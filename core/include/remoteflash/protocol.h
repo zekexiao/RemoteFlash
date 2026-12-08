@@ -411,13 +411,6 @@ static_assert(kKeyReplySignedBodySize <= 2 * kHandshakeChunkSize);
 
 inline constexpr size_t kHandshakeTranscriptSize =
     kHandshakeKeySize + kHandshakeCiphertextSize + kIdentityPublicKeySize + 1;
-inline void buildHandshakeTranscript(uint8_t out[kHandshakeTranscriptSize], const HandshakePublicKey& clientKey,
-                                     const KeyReply& r) {
-    std::memcpy(out, clientKey.data(), kHandshakeKeySize);
-    std::memcpy(out + kHandshakeKeySize, r.ciphertext.data(), kHandshakeCiphertextSize);
-    std::memcpy(out + kHandshakeKeySize + kHandshakeCiphertextSize, r.identityKey.data(), kIdentityPublicKeySize);
-    out[kHandshakeKeySize + kHandshakeCiphertextSize + kIdentityPublicKeySize] = r.version;
-}
 
 // A v3 host cannot parse a v4/v5 Hello (the key field grew from 32 to 1216
 // bytes), so a newer client facing one gets no reply at all. The reverse
@@ -530,8 +523,27 @@ class ByteWriter {
 public:
     explicit ByteWriter(std::span<uint8_t> buf) : p_(buf.data()), end_(buf.data() + buf.size()), begin_(buf.data()) {}
 
+    template <typename T, typename... Rest>
+    void put(const T& v, const Rest&... rest) {
+        putOne(v);
+        (putOne(rest), ...);
+    }
+    void putBytes(std::span<const uint8_t> b) {
+        if (static_cast<size_t>(end_ - p_) < b.size()) {
+            ok_ = false;
+            return;
+        }
+        if (!b.empty()) {
+            std::memcpy(p_, b.data(), b.size());
+            p_ += b.size();
+        }
+    }
+    bool ok() const { return ok_; }
+    size_t size() const { return static_cast<size_t>(p_ - begin_); }
+
+private:
     template <typename T>
-    void put(T v) {
+    void putOne(T v) {
         if (static_cast<size_t>(end_ - p_) < sizeof(T)) {
             ok_ = false;
             return;
@@ -539,18 +551,12 @@ public:
         for (size_t i = 0; i < sizeof(T); ++i)
             *p_++ = static_cast<uint8_t>(static_cast<uint64_t>(v) >> (8 * i));
     }
-    void putBytes(std::span<const uint8_t> b) {
-        if (static_cast<size_t>(end_ - p_) < b.size()) {
-            ok_ = false;
-            return;
-        }
-        std::memcpy(p_, b.data(), b.size());
-        p_ += b.size();
+    void putOne(std::span<const uint8_t> b) { putBytes(b); }
+    template <size_t N>
+    void putOne(const std::array<uint8_t, N>& b) {
+        putBytes(b);
     }
-    bool ok() const { return ok_; }
-    size_t size() const { return static_cast<size_t>(p_ - begin_); }
 
-private:
     uint8_t* p_;
     uint8_t* end_;
     uint8_t* begin_;
@@ -572,6 +578,23 @@ public:
             v |= static_cast<uint64_t>(*p_++) << (8 * i);
         return static_cast<T>(v);
     }
+    template <typename... Fields>
+    bool get(Fields&... fields) {
+        (getOne(fields), ...);
+        return ok();
+    }
+    template <typename... Fields>
+    bool getExact(Fields&... fields) {
+        return rest().size() == (sizeof(Fields) + ...) && get(fields...);
+    }
+    bool getBytes(std::span<uint8_t> out) {
+        const auto bytes = rest();
+        if (!take(out.size()))
+            return false;
+        if (!out.empty())
+            std::memcpy(out.data(), bytes.data(), out.size());
+        return true;
+    }
     bool take(size_t n) {
         if (static_cast<size_t>(end_ - p_) < n) {
             ok_ = false;
@@ -585,48 +608,58 @@ public:
     bool ok() const { return ok_; }
 
 private:
+    template <typename T>
+    void getOne(T& v) {
+        v = get<T>();
+    }
+    template <size_t N>
+    void getOne(std::array<uint8_t, N>& b) {
+        getBytes(b);
+    }
+
     const uint8_t* p_;
     const uint8_t* end_;
     bool ok_ = true;
 };
 
+namespace protocol_detail {
+
+template <typename... Fields>
+size_t writeFields(std::span<uint8_t> out, const Fields&... fields) {
+    ByteWriter w(out);
+    w.put(fields...);
+    return w.ok() ? w.size() : 0;
+}
+
+// Callers of these fixed-body parsers dispatch on the tag before parsing.
+template <size_t BodySize, typename... Fields>
+bool readTaggedBody(std::span<const uint8_t> msg, Fields&... fields) {
+    static_assert(BodySize == (sizeof(Fields) + ...));
+    if (msg.size() != 1 + BodySize)
+        return false;
+    ByteReader r(msg.subspan(1));
+    return r.get(fields...);
+}
+
+}  // namespace protocol_detail
+
 inline void write(ByteWriter& w, const PacketHeader& h) {
-    w.put(static_cast<uint8_t>(h.channel));
-    w.put(h.flags);
-    w.put(h.session);
-    w.put(h.seq);
+    w.put(h.channel, h.flags, h.session, h.seq);
 }
 
 inline PacketHeader readPacketHeader(ByteReader& r) {
     PacketHeader h;
-    h.channel = static_cast<Channel>(r.get<uint8_t>());
-    h.flags = r.get<uint8_t>();
-    h.session = r.get<uint16_t>();
-    h.seq = r.get<uint64_t>();
+    r.get(h.channel, h.flags, h.session, h.seq);
     return h;
 }
 
 inline void write(ByteWriter& w, const VideoHeader& h) {
-    w.put(h.frameId);
-    w.put(h.fragIndex);
-    w.put(h.fragCount);
-    w.put(static_cast<uint8_t>(h.type));
-    w.put(static_cast<uint8_t>(h.codec));
-    w.put(h.reserved);
-    w.put(h.captureTsUs);
-    w.put(h.frameSize);
+    w.put(h.frameId, h.fragIndex, h.fragCount, h.type, h.codec, h.reserved, h.captureTsUs, h.frameSize);
 }
 
 inline VideoHeader readVideoHeader(ByteReader& r) {
     VideoHeader h;
-    h.frameId = r.get<uint32_t>();
-    h.fragIndex = r.get<uint16_t>();
-    h.fragCount = r.get<uint16_t>();
-    h.type = static_cast<FrameType>(r.get<uint8_t>());
-    h.codec = static_cast<Codec>(r.get<uint8_t>());
-    h.reserved = r.get<uint16_t>();
-    h.captureTsUs = r.get<uint64_t>();
-    h.frameSize = r.get<uint32_t>();
+    r.get(h.frameId, h.fragIndex, h.fragCount, h.type, h.codec, h.reserved, h.captureTsUs, h.frameSize);
     return h;
 }
 
@@ -639,13 +672,10 @@ inline size_t helloSize(const Hello& m) {
 
 inline size_t writeHelloBody(uint8_t* out, const Hello& m) {
     ByteWriter w({out, helloSize(m)});
-    w.put(m.flags);
-    w.put(m.lastFrameId);
+    w.put(m.flags, m.lastFrameId);
     if (m.flags & kHelloHasKey)
         w.putBytes(m.publicKey);
-    w.put(m.codecCaps);
-    w.put(m.natType);
-    w.put(m.version);
+    w.put(m.codecCaps, m.natType, m.version);
     return w.ok() ? w.size() : 0;
 }
 
@@ -654,22 +684,13 @@ inline size_t writeHelloBody(uint8_t* out, const Hello& m) {
 inline std::optional<Hello> parseHelloBody(std::span<const uint8_t> body) {
     ByteReader r(body);
     Hello m;
-    m.flags = r.get<uint8_t>();
-    m.lastFrameId = r.get<uint32_t>();
+    r.get(m.flags, m.lastFrameId);
     const bool hasKey = (m.flags & kHelloHasKey) != 0;
     if (body.size() != (hasKey ? kHelloFullSize : kHelloMetaSize))
         return std::nullopt;
-    if (hasKey) {
-        const auto rest = r.rest();
-        if (rest.size() < kHandshakeKeySize + 3)
-            return std::nullopt;
-        std::memcpy(m.publicKey.data(), rest.data(), kHandshakeKeySize);
-        r.take(kHandshakeKeySize);
-    }
-    m.codecCaps = r.get<uint8_t>();
-    m.natType = r.get<uint8_t>();
-    m.version = r.get<uint8_t>();
-    if (!r.ok() || !r.rest().empty())
+    if (hasKey)
+        r.getBytes(m.publicKey);
+    if (!r.getExact(m.codecCaps, m.natType, m.version))
         return std::nullopt;
     return m;
 }
@@ -684,10 +705,7 @@ struct HandshakePart {
 };
 
 inline void write(ByteWriter& w, const HandshakePart& m) {
-    w.put(static_cast<uint8_t>(m.type));
-    w.put(m.index);
-    w.put(m.count);
-    w.putBytes(m.body);
+    w.put(m.type, m.index, m.count, m.body);
 }
 
 inline constexpr size_t kHandshakePartDatagramSize =
@@ -771,10 +789,7 @@ inline size_t keyReplyBodySize(const KeyReply& m) {
 
 inline size_t writeKeyReplyBody(uint8_t* out, const KeyReply& m) {
     ByteWriter w({out, keyReplyBodySize(m)});
-    w.putBytes(m.ciphertext);
-    w.putBytes(m.clientKeyHash);
-    w.putBytes(m.identityKey);
-    w.put(m.version);
+    w.put(m.ciphertext, m.clientKeyHash, m.identityKey, m.version);
     if (m.hasSignature)
         w.putBytes(m.signature);
     return w.ok() ? w.size() : 0;
@@ -786,28 +801,23 @@ inline std::optional<KeyReply> parseKeyReplyBody(std::span<const uint8_t> body) 
     if (!signedForm && body.size() != kKeyReplyBodySize)
         return std::nullopt;
     ByteReader r(body);
-    const auto rest = r.rest();
-    std::memcpy(m.ciphertext.data(), rest.data(), kHandshakeCiphertextSize);
-    std::memcpy(m.clientKeyHash.data(), rest.data() + kHandshakeCiphertextSize, kHandshakeKeyHashSize);
-    std::memcpy(m.identityKey.data(), rest.data() + kHandshakeCiphertextSize + kHandshakeKeyHashSize,
-                kIdentityPublicKeySize);
-    r.take(kHandshakeCiphertextSize + kHandshakeKeyHashSize + kIdentityPublicKeySize);
-    m.version = r.get<uint8_t>();
-    if (signedForm) {
-        std::memcpy(m.signature.data(), r.rest().data(), kHandshakeSignatureSize);
-        r.take(kHandshakeSignatureSize);
-        m.hasSignature = true;
-    }
+    r.get(m.ciphertext, m.clientKeyHash, m.identityKey, m.version);
+    if (signedForm)
+        r.getBytes(m.signature);
+    m.hasSignature = signedForm;
     if (!r.ok() || !r.rest().empty())
         return std::nullopt;
     return m;
 }
 
+inline void buildHandshakeTranscript(uint8_t out[kHandshakeTranscriptSize], const HandshakePublicKey& clientKey,
+                                     const KeyReply& r) {
+    ByteWriter w({out, kHandshakeTranscriptSize});
+    w.put(clientKey, r.ciphertext, r.identityKey, r.version);
+}
+
 inline void write(ByteWriter& w, const LegacyKeyReply& m) {
-    w.put(static_cast<uint8_t>(ControlType::KeyReply));
-    w.putBytes(m.serverKey);
-    w.putBytes(m.clientKey);
-    w.put(m.version);
+    w.put(ControlType::KeyReply, m.serverKey, m.clientKey, m.version);
 }
 
 inline LegacyKeyReply readLegacyKeyReply(ByteReader& r) {
@@ -816,11 +826,7 @@ inline LegacyKeyReply readLegacyKeyReply(ByteReader& r) {
         r.fail();
         return {};
     }
-    const auto rest = r.rest();
-    std::memcpy(m.serverKey.data(), rest.data(), kLegacyHandshakeKeySize);
-    std::memcpy(m.clientKey.data(), rest.data() + kLegacyHandshakeKeySize, kLegacyHandshakeKeySize);
-    r.take(2 * kLegacyHandshakeKeySize);
-    m.version = r.get<uint8_t>();
+    r.get(m.serverKey, m.clientKey, m.version);
     return m;
 }
 
@@ -830,112 +836,69 @@ inline LegacyKeyReply readLegacyKeyReply(ByteReader& r) {
 struct Bye {};
 
 inline void write(ByteWriter& w, const Bye&) {
-    w.put(static_cast<uint8_t>(ControlType::Bye));
+    w.put(ControlType::Bye);
 }
 
 inline void write(ByteWriter& w, const Ping& m) {
-    w.put(static_cast<uint8_t>(ControlType::Ping));
-    w.put(m.clientTsUs);
-    w.put(m.seq);
-    w.put(m.txRecords);
-    w.put(m.rxRecords);
+    w.put(ControlType::Ping, m.clientTsUs, m.seq, m.txRecords, m.rxRecords);
 }
 
 inline void write(ByteWriter& w, const Pong& m) {
-    w.put(static_cast<uint8_t>(ControlType::Pong));
-    w.put(m.clientTsUs);
-    w.put(m.hostTsUs);
-    w.put(m.seq);
-    w.put(m.hostTxRecords);
-    w.put(m.hostRxRecords);
+    w.put(ControlType::Pong, m.clientTsUs, m.hostTsUs, m.seq, m.hostTxRecords, m.hostRxRecords);
 }
 
 inline Ping readPing(ByteReader& r) {
     Ping m;
-    m.clientTsUs = r.get<uint64_t>();
-    m.seq = r.get<uint32_t>();
-    m.txRecords = r.get<uint32_t>();
-    m.rxRecords = r.get<uint32_t>();
+    r.get(m.clientTsUs, m.seq, m.txRecords, m.rxRecords);
     return m;
 }
 
 inline Pong readPong(ByteReader& r) {
     Pong m;
-    m.clientTsUs = r.get<uint64_t>();
-    m.hostTsUs = r.get<uint64_t>();
-    m.seq = r.get<uint32_t>();
-    m.hostTxRecords = r.get<uint32_t>();
-    m.hostRxRecords = r.get<uint32_t>();
+    r.get(m.clientTsUs, m.hostTsUs, m.seq, m.hostTxRecords, m.hostRxRecords);
     return m;
 }
 
 inline void write(ByteWriter& w, const SwitchPathMsg& m) {
-    w.put(static_cast<uint8_t>(ControlType::SwitchPath));
-    w.put(m.nonce);
+    w.put(ControlType::SwitchPath, m.nonce);
 }
 
 inline SwitchPathMsg readSwitchPath(ByteReader& r) {
-    SwitchPathMsg m;
-    m.nonce = r.get<uint64_t>();
-    return m;
+    return {r.get<uint64_t>()};
 }
 
 inline void write(ByteWriter& w, const SwitchAckMsg& m) {
-    w.put(static_cast<uint8_t>(ControlType::SwitchAck));
-    w.put(m.nonce);
-    w.put(m.status);
+    w.put(ControlType::SwitchAck, m.nonce, m.status);
 }
 
 inline SwitchAckMsg readSwitchAck(ByteReader& r) {
     SwitchAckMsg m;
-    m.nonce = r.get<uint64_t>();
-    m.status = r.get<uint8_t>();
+    r.get(m.nonce, m.status);
     return m;
 }
 
 inline void write(ByteWriter& w, const Feedback& m) {
-    w.put(static_cast<uint8_t>(ControlType::Feedback));
-    w.put(m.windowMs);
-    w.put(m.packetsReceived);
-    w.put(m.packetsLost);
-    w.put(m.framesLost);
-    w.put(m.rttUs);
-    w.put(m.latencyUs);
+    w.put(ControlType::Feedback, m.windowMs, m.packetsReceived, m.packetsLost, m.framesLost, m.rttUs, m.latencyUs);
 }
 
 inline Feedback readFeedback(ByteReader& r) {
     Feedback m;
-    m.windowMs = r.get<uint32_t>();
-    m.packetsReceived = r.get<uint32_t>();
-    m.packetsLost = r.get<uint32_t>();
-    m.framesLost = r.get<uint32_t>();
-    m.rttUs = r.get<uint32_t>();
-    m.latencyUs = r.get<uint32_t>();
+    r.get(m.windowMs, m.packetsReceived, m.packetsLost, m.framesLost, m.rttUs, m.latencyUs);
     return m;
 }
 
 inline void write(ByteWriter& w, const CursorPos& m) {
-    w.put(static_cast<uint8_t>(ControlType::CursorPos));
-    w.put(m.x);
-    w.put(m.y);
-    w.put(m.visible);
-    w.put(m.shape);
+    w.put(ControlType::CursorPos, m.x, m.y, m.visible, m.shape);
 }
 
 inline CursorPos readCursorPos(ByteReader& r) {
     CursorPos m;
-    m.x = r.get<uint16_t>();
-    m.y = r.get<uint16_t>();
-    m.visible = r.get<uint8_t>();
-    m.shape = r.get<uint8_t>();
+    r.get(m.x, m.y, m.visible, m.shape);
     return m;
 }
 
 inline void write(ByteWriter& w, const Nack& m) {
-    w.put(static_cast<uint8_t>(ControlType::Nack));
-    w.put(m.frameId);
-    w.put(m.fragCount);
-    w.putBytes(m.bitmap);
+    w.put(ControlType::Nack, m.frameId, m.fragCount, m.bitmap);
 }
 
 // The returned bitmap span refers into the reader's buffer. Malformed lengths
@@ -943,8 +906,7 @@ inline void write(ByteWriter& w, const Nack& m) {
 // empty Nack that the caller silently ignores.
 inline Nack readNack(ByteReader& r) {
     Nack m;
-    m.frameId = r.get<uint32_t>();
-    m.fragCount = r.get<uint16_t>();
+    r.get(m.frameId, m.fragCount);
     const size_t bytes = (static_cast<size_t>(m.fragCount) + 7) / 8;
     const auto rest = r.rest();
     if (bytes == 0 || bytes > kMaxNackBitmapBytes || rest.size() != bytes) {
@@ -956,13 +918,7 @@ inline Nack readNack(ByteReader& r) {
 }
 
 inline void write(ByteWriter& w, const PointerMoveMsg& m) {
-    w.put(static_cast<uint8_t>(ControlType::PointerMove));
-    w.put(m.auth.senderAllowRev);
-    w.put(m.auth.receiverAllowRev);
-    w.put(m.pointerSeq);
-    w.put(m.x);
-    w.put(m.y);
-    w.put(m.afterOp);
+    w.put(ControlType::PointerMove, m.auth.senderAllowRev, m.auth.receiverAllowRev, m.pointerSeq, m.x, m.y, m.afterOp);
 }
 
 // Exact length enforced: kPointerMoveBodySize + 1 after the type byte.
@@ -972,34 +928,26 @@ inline PointerMoveMsg readPointerMove(ByteReader& r) {
         r.fail();
         return m;
     }
-    m.auth.senderAllowRev = r.get<uint64_t>();
-    m.auth.receiverAllowRev = r.get<uint64_t>();
-    m.pointerSeq = r.get<uint64_t>();
-    m.x = r.get<uint16_t>();
-    m.y = r.get<uint16_t>();
-    m.afterOp = r.get<uint64_t>();
+    r.get(m.auth.senderAllowRev, m.auth.receiverAllowRev, m.pointerSeq, m.x, m.y, m.afterOp);
     return m;
 }
 
 inline void write(ByteWriter& w, const ProbeRequestMsg& m) {
-    w.put(static_cast<uint8_t>(ControlType::ProbeRequest));
-    w.put(m.id);
+    w.put(ControlType::ProbeRequest, m.id);
 }
 inline ProbeRequestMsg readProbeRequest(ByteReader& r) {
     return {r.get<uint64_t>()};
 }
 
 inline void write(ByteWriter& w, const ProbeSentMsg& m) {
-    w.put(static_cast<uint8_t>(ControlType::ProbeSent));
-    w.put(m.id);
+    w.put(ControlType::ProbeSent, m.id);
 }
 inline ProbeSentMsg readProbeSent(ByteReader& r) {
     return {r.get<uint64_t>()};
 }
 
 inline void write(ByteWriter& w, const ProbeAckMsg& m) {
-    w.put(static_cast<uint8_t>(ControlType::ProbeAck));
-    w.put(m.id);
+    w.put(ControlType::ProbeAck, m.id);
 }
 inline ProbeAckMsg readProbeAck(ByteReader& r) {
     return {r.get<uint64_t>()};
@@ -1012,8 +960,7 @@ inline size_t writeProbeData(std::span<uint8_t> out, uint64_t id) {
     if (out.size() < 1 + 8 + kProbePadding)
         return 0;
     ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ControlType::ProbeData));
-    w.put(id);
+    w.put(ControlType::ProbeData, id);
     const size_t header = w.size();
     std::memset(out.data() + header, 0, kProbePadding);
     return header + kProbePadding;
@@ -1032,163 +979,89 @@ inline uint64_t readProbeData(ByteReader& r) {
 // ---------------------------------------------------------------------------
 
 inline void write(ByteWriter& w, const AllowAuth& a) {
-    w.put(a.senderAllowRev);
-    w.put(a.receiverAllowRev);
+    w.put(a.senderAllowRev, a.receiverAllowRev);
 }
 
 inline bool read(ByteReader& r, AllowAuth& a) {
-    a.senderAllowRev = r.get<uint64_t>();
-    a.receiverAllowRev = r.get<uint64_t>();
-    return r.ok();
+    return r.get(a.senderAllowRev, a.receiverAllowRev);
 }
 
 inline size_t buildSessionOpen(std::span<uint8_t> out, uint32_t caps, uint32_t allow, uint64_t nonce) {
-    ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ReliableApp::SessionOpen));
-    w.put(caps);
-    w.put(allow);
-    w.put(nonce);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::writeFields(out, ReliableApp::SessionOpen, caps, allow, nonce);
 }
 
 inline size_t buildAllowUpdate(std::span<uint8_t> out, uint64_t revision, uint32_t allow) {
-    ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ReliableApp::AllowUpdate));
-    w.put(revision);
-    w.put(allow);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::writeFields(out, ReliableApp::AllowUpdate, revision, allow);
 }
 
 inline bool parseAllowUpdate(std::span<const uint8_t> msg, AllowUpdateMsg& out) {
-    if (msg.size() != 1 + kAllowUpdateBodySize)
-        return false;
-    ByteReader r(msg.subspan(1));
-    out.revision = r.get<uint64_t>();
-    out.allow = r.get<uint32_t>();
-    return r.ok();
+    return protocol_detail::readTaggedBody<kAllowUpdateBodySize>(msg, out.revision, out.allow);
 }
 
 inline bool parseSessionOpen(std::span<const uint8_t> msg, SessionOpenMsg& out) {
-    if (msg.size() != 1 + kSessionOpenBodySize)
-        return false;
-    ByteReader r(msg.subspan(1));
-    out.caps = r.get<uint32_t>();
-    out.allow = r.get<uint32_t>();
-    out.nonce = r.get<uint64_t>();
-    return r.ok() && out.nonce != 0;
+    return protocol_detail::readTaggedBody<kSessionOpenBodySize>(msg, out.caps, out.allow, out.nonce) && out.nonce != 0;
 }
 
 inline size_t buildSessionConfig(std::span<uint8_t> out, const SessionConfigMsg& m) {
-    ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ReliableApp::SessionConfig));
-    w.put(m.revision);
-    w.put(m.bitrateCapMbps);
-    w.put(m.fpsCap);
-    w.put(m.codec);
-    w.put(m.chroma);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::writeFields(out, ReliableApp::SessionConfig, m.revision, m.bitrateCapMbps, m.fpsCap,
+                                        m.codec, m.chroma);
 }
 
 inline bool parseSessionConfig(std::span<const uint8_t> msg, SessionConfigMsg& out) {
-    if (msg.size() != 1 + kSessionConfigBodySize)
-        return false;
-    ByteReader r(msg.subspan(1));
-    out.revision = r.get<uint64_t>();
-    out.bitrateCapMbps = r.get<uint32_t>();
-    out.fpsCap = r.get<uint16_t>();
-    out.codec = r.get<uint8_t>();
-    out.chroma = r.get<uint8_t>();
-    return r.ok();
+    return protocol_detail::readTaggedBody<kSessionConfigBodySize>(msg, out.revision, out.bitrateCapMbps, out.fpsCap,
+                                                                   out.codec, out.chroma);
 }
 
 inline size_t buildMediaInfo(std::span<uint8_t> out, const MediaInfoMsg& m) {
-    ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ReliableApp::MediaInfo));
-    w.put(m.codecCaps);
-    w.put(m.chromaCaps);
-    w.put(m.maxFps);
-    w.put(m.maxBitrateMbps);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::writeFields(out, ReliableApp::MediaInfo, m.codecCaps, m.chromaCaps, m.maxFps,
+                                        m.maxBitrateMbps);
 }
 
 inline bool parseMediaInfo(std::span<const uint8_t> msg, MediaInfoMsg& out) {
-    if (msg.size() != 1 + kMediaInfoBodySize)
-        return false;
-    ByteReader r(msg.subspan(1));
-    out.codecCaps = r.get<uint8_t>();
-    out.chromaCaps = r.get<uint8_t>();
-    out.maxFps = r.get<uint16_t>();
-    out.maxBitrateMbps = r.get<uint16_t>();
-    return r.ok();
+    return protocol_detail::readTaggedBody<kMediaInfoBodySize>(msg, out.codecCaps, out.chromaCaps, out.maxFps,
+                                                               out.maxBitrateMbps);
 }
 
-inline void buildInputOpHeader(ByteWriter& w, const AllowAuth& auth, uint64_t seq, InputOpKind kind) {
-    w.put(static_cast<uint8_t>(ReliableApp::InputOp));
-    write(w, auth);
-    w.put(seq);
-    w.put(static_cast<uint8_t>(kind));
+namespace protocol_detail {
+
+template <typename... Fields>
+size_t buildInputOp(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, InputOpKind kind,
+                    const Fields&... fields) {
+    return writeFields(out, ReliableApp::InputOp, auth.senderAllowRev, auth.receiverAllowRev, seq, kind, fields...);
 }
+
+}  // namespace protocol_detail
 
 inline size_t buildInputOpKey(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, uint16_t page,
                               uint16_t usage, uint8_t down) {
-    ByteWriter w(out);
-    buildInputOpHeader(w, auth, seq, InputOpKind::Key);
-    w.put(page);
-    w.put(usage);
-    w.put(down);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::buildInputOp(out, auth, seq, InputOpKind::Key, page, usage, down);
 }
 
 inline size_t buildInputOpCommitText(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq,
                                      std::span<const uint8_t> utf8) {
-    ByteWriter w(out);
-    buildInputOpHeader(w, auth, seq, InputOpKind::CommitText);
-    w.putBytes(utf8);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::buildInputOp(out, auth, seq, InputOpKind::CommitText, utf8);
 }
 
 inline size_t buildInputOpEdit(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, uint8_t action) {
-    ByteWriter w(out);
-    buildInputOpHeader(w, auth, seq, InputOpKind::Edit);
-    w.put(action);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::buildInputOp(out, auth, seq, InputOpKind::Edit, action);
 }
 
 inline size_t buildInputOpButton(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, uint8_t button,
                                  uint8_t down, uint16_t x, uint16_t y, uint64_t pointerSeq) {
-    ByteWriter w(out);
-    buildInputOpHeader(w, auth, seq, InputOpKind::Button);
-    w.put(button);
-    w.put(down);
-    w.put(x);
-    w.put(y);
-    w.put(pointerSeq);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::buildInputOp(out, auth, seq, InputOpKind::Button, button, down, x, y, pointerSeq);
 }
 
 inline size_t buildInputOpWheel(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, int16_t dx, int16_t dy,
                                 uint16_t x, uint16_t y, uint64_t pointerSeq) {
-    ByteWriter w(out);
-    buildInputOpHeader(w, auth, seq, InputOpKind::Wheel);
-    w.put(dx);
-    w.put(dy);
-    w.put(x);
-    w.put(y);
-    w.put(pointerSeq);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::buildInputOp(out, auth, seq, InputOpKind::Wheel, dx, dy, x, y, pointerSeq);
 }
 
 inline size_t buildInputOpReleaseAll(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq) {
-    ByteWriter w(out);
-    buildInputOpHeader(w, auth, seq, InputOpKind::ReleaseAll);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::buildInputOp(out, auth, seq, InputOpKind::ReleaseAll);
 }
 
 inline size_t buildInputOpPaste(std::span<uint8_t> out, const AllowAuth& auth, uint64_t seq, uint64_t clock) {
-    ByteWriter w(out);
-    buildInputOpHeader(w, auth, seq, InputOpKind::Paste);
-    w.put(clock);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::buildInputOp(out, auth, seq, InputOpKind::Paste, clock);
 }
 
 // Parses an InputOp message body after the ReliableApp tag. Validates the
@@ -1197,63 +1070,23 @@ inline bool parseInputOp(std::span<const uint8_t> msg, InputOpMsg& out) {
     if (msg.size() < 1 + kAllowAuthSize + 8 + 1)
         return false;
     ByteReader r(msg);
-    if (static_cast<ReliableApp>(r.get<uint8_t>()) != ReliableApp::InputOp)
-        return false;
-    if (!read(r, out.auth))
-        return false;
-    out.seq = r.get<uint64_t>();
-    out.kind = static_cast<InputOpKind>(r.get<uint8_t>());
-    if (!r.ok())
+    if (r.get<ReliableApp>() != ReliableApp::InputOp || !read(r, out.auth) || !r.get(out.seq, out.kind))
         return false;
     const size_t body = r.rest().size();
     switch (out.kind) {
-    case InputOpKind::Key: {
-        if (body != 5)
-            return false;
-        out.page = r.get<uint16_t>();
-        out.usage = r.get<uint16_t>();
-        out.down = r.get<uint8_t>();
-        return r.ok() && r.rest().empty();
-    }
+    case InputOpKind::Key: return r.getExact(out.page, out.usage, out.down);
     case InputOpKind::CommitText: {
         if (body < 1 || body > kCommitTextMaxBytes)
             return false;
         out.text = r.rest();
         return true;
     }
-    case InputOpKind::Edit: {
-        if (body != 1)
-            return false;
-        out.action = r.get<uint8_t>();
-        return r.ok() && out.action >= 1 && out.action <= 3 && r.rest().empty();
-    }
-    case InputOpKind::Button: {
-        if (body != 14)
-            return false;
-        out.button = r.get<uint8_t>();
-        out.down = r.get<uint8_t>();
-        out.x = r.get<uint16_t>();
-        out.y = r.get<uint16_t>();
-        out.pointerSeq = r.get<uint64_t>();
-        return r.ok() && out.button <= kInputMouseButtonMax && r.rest().empty();
-    }
-    case InputOpKind::Wheel: {
-        if (body != 16)
-            return false;
-        out.dx = r.get<int16_t>();
-        out.dy = r.get<int16_t>();
-        out.x = r.get<uint16_t>();
-        out.y = r.get<uint16_t>();
-        out.pointerSeq = r.get<uint64_t>();
-        return r.ok() && r.rest().empty();
-    }
+    case InputOpKind::Edit: return r.getExact(out.action) && out.action >= 1 && out.action <= 3;
+    case InputOpKind::Button:
+        return r.getExact(out.button, out.down, out.x, out.y, out.pointerSeq) && out.button <= kInputMouseButtonMax;
+    case InputOpKind::Wheel: return r.getExact(out.dx, out.dy, out.x, out.y, out.pointerSeq);
     case InputOpKind::ReleaseAll: return body == 0;
-    case InputOpKind::Paste: {
-        if (body != 8)
-            return false;
-        out.clock = r.get<uint64_t>();
-        return r.ok() && r.rest().empty();
-    }
+    case InputOpKind::Paste: return r.getExact(out.clock);
     }
     return false;
 }
@@ -1265,11 +1098,9 @@ inline size_t buildClipUpdate(std::span<uint8_t> out, const AllowAuth& auth, uin
     if (mode == ClipMode::Clear && !text.empty())
         return 0;
     ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ReliableApp::ClipUpdate));
+    w.put(ReliableApp::ClipUpdate);
     write(w, auth);
-    w.put(clock);
-    w.put(static_cast<uint8_t>(mode));
-    w.putBytes(text);
+    w.put(clock, mode, text);
     return w.ok() ? w.size() : 0;
 }
 
@@ -1281,8 +1112,7 @@ inline bool parseClipUpdate(std::span<const uint8_t> msg, ClipUpdateMsg& out) {
         return false;
     if (!read(r, out.auth))
         return false;
-    out.clock = r.get<uint64_t>();
-    out.mode = r.get<uint8_t>();
+    r.get(out.clock, out.mode);
     out.data = r.rest();
     if (!r.ok() ||
         (out.mode != static_cast<uint8_t>(ClipMode::Text) && out.mode != static_cast<uint8_t>(ClipMode::Clear)))
@@ -1293,75 +1123,41 @@ inline bool parseClipUpdate(std::span<const uint8_t> msg, ClipUpdateMsg& out) {
 }
 
 inline size_t buildClipResult(std::span<uint8_t> out, uint64_t clock, ClipStatus status) {
-    ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ReliableApp::ClipResult));
-    w.put(clock);
-    w.put(static_cast<uint8_t>(status));
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::writeFields(out, ReliableApp::ClipResult, clock, status);
 }
 
 inline bool parseClipResult(std::span<const uint8_t> msg, ClipResultMsg& out) {
-    if (msg.size() != 1 + kClipResultBodySize)
-        return false;
-    ByteReader r(msg.subspan(1));
-    out.clock = r.get<uint64_t>();
-    out.status = r.get<uint8_t>();
-    return r.ok() && r.rest().empty() && out.status <= 3;
+    return protocol_detail::readTaggedBody<kClipResultBodySize>(msg, out.clock, out.status) && out.status <= 3;
 }
 
 inline size_t buildPasteResult(std::span<uint8_t> out, uint64_t seq, PasteStatus status) {
-    ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ReliableApp::PasteResult));
-    w.put(seq);
-    w.put(static_cast<uint8_t>(status));
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::writeFields(out, ReliableApp::PasteResult, seq, status);
 }
 
 inline bool parsePasteResult(std::span<const uint8_t> msg, PasteResultMsg& out) {
-    if (msg.size() != 1 + kPasteResultBodySize)
-        return false;
-    ByteReader r(msg.subspan(1));
-    out.seq = r.get<uint64_t>();
-    out.status = r.get<uint8_t>();
-    return r.ok() && r.rest().empty() && out.status <= 3;
+    return protocol_detail::readTaggedBody<kPasteResultBodySize>(msg, out.seq, out.status) && out.status <= 3;
 }
 
 inline size_t buildFileResult(std::span<uint8_t> out, uint32_t fileId, uint32_t part, FileStatus status) {
-    ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ReliableApp::FileResult));
-    w.put(fileId);
-    w.put(part);
-    w.put(static_cast<uint8_t>(status));
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::writeFields(out, ReliableApp::FileResult, fileId, part, status);
 }
 
 inline bool parseFileResult(std::span<const uint8_t> msg, FileResultMsg& out) {
-    if (msg.size() != 1 + kFileResultBodySize)
-        return false;
-    ByteReader r(msg.subspan(1));
-    out.fileId = r.get<uint32_t>();
-    out.part = r.get<uint32_t>();
-    out.status = r.get<uint8_t>();
-    return r.ok() && r.rest().empty() && out.status <= 2;
+    return protocol_detail::readTaggedBody<kFileResultBodySize>(msg, out.fileId, out.part, out.status) &&
+           out.status <= 2;
 }
 
 inline size_t buildFileResume(std::span<uint8_t> out, uint32_t fileId, uint32_t bitmapOffset, bool last,
                               std::span<const uint8_t> bitmap) {
-    ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ReliableApp::FileResume));
-    w.put(fileId);
-    w.put(bitmapOffset);
-    w.put(static_cast<uint8_t>(last));
-    w.putBytes(bitmap);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::writeFields(out, ReliableApp::FileResume, fileId, bitmapOffset, static_cast<uint8_t>(last),
+                                        bitmap);
 }
 
 inline bool parseFileResume(std::span<const uint8_t> msg, FileResumeMsg& out) {
     if (msg.size() < 1 + kFileResumeHeaderSize || msg.size() > 1 + kFileResumeHeaderSize + kFileResumeSliceBytes)
         return false;
     ByteReader r(msg.subspan(1));
-    out.fileId = r.get<uint32_t>();
-    out.bitmapOffset = r.get<uint32_t>();
+    r.get(out.fileId, out.bitmapOffset);
     const uint8_t last = r.get<uint8_t>();
     out.last = last == 1;
     out.bitmap = r.rest();
@@ -1381,20 +1177,12 @@ struct ReliableChunk {
 
 inline size_t writeReliableChunk(std::span<uint8_t> out, uint32_t messageId, uint16_t fragIndex, uint16_t fragCount,
                                  std::span<const uint8_t> payload) {
-    ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ControlType::ReliableChunk));
-    w.put(messageId);
-    w.put(fragIndex);
-    w.put(fragCount);
-    w.putBytes(payload);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::writeFields(out, ControlType::ReliableChunk, messageId, fragIndex, fragCount, payload);
 }
 
 inline ReliableChunk readReliableChunk(ByteReader& r) {
     ReliableChunk m;
-    m.messageId = r.get<uint32_t>();
-    m.fragIndex = r.get<uint16_t>();
-    m.fragCount = r.get<uint16_t>();
+    r.get(m.messageId, m.fragIndex, m.fragCount);
     m.payload = r.rest();
     if (m.payload.empty())
         r.fail();
@@ -1402,11 +1190,7 @@ inline ReliableChunk readReliableChunk(ByteReader& r) {
 }
 
 inline size_t writeReliableAck(std::span<uint8_t> out, uint32_t messageId, uint64_t bitmap) {
-    ByteWriter w(out);
-    w.put(static_cast<uint8_t>(ControlType::ReliableAck));
-    w.put(messageId);
-    w.put(bitmap);
-    return w.ok() ? w.size() : 0;
+    return protocol_detail::writeFields(out, ControlType::ReliableAck, messageId, bitmap);
 }
 
 // Builds a control datagram into buf, returns its size (0 on overflow).
