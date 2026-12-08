@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -54,7 +55,6 @@ public sealed class HostManager : IDisposable
 
     public event Action<bool>? RunningChanged;
     public event Action<string, string>? HostEvent; // event name, value
-    public event Action<string>? LogReceived;
 
     public bool Running => _running;
     public string? LastError { get; private set; }
@@ -209,10 +209,38 @@ public sealed class HostManager : IDisposable
         {
             var root = Environment.GetEnvironmentVariable("REMOTEFLASH_HOST_APPDATA");
             if (string.IsNullOrEmpty(root))
-                root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                root = Environment.GetEnvironmentVariable(OperatingSystem.IsWindows() ? "APPDATA" : "XDG_CONFIG_HOME");
+            if (string.IsNullOrEmpty(root) && !OperatingSystem.IsWindows() &&
+                Environment.GetEnvironmentVariable("HOME") is { Length: > 0 } home)
+                root = Path.Combine(home, ".config");
             if (string.IsNullOrEmpty(root))
                 root = Path.GetTempPath();
             return Path.Combine(root, "remoteflash");
+        }
+    }
+
+    internal FileInfo? FindDiagnosticLog()
+    {
+        bool useService;
+        lock (_gate)
+            useService = _service is not null || (_process is null && ServiceInstalled);
+        var stateDirectory = useService ? @"C:\ProgramData\remoteflash" : PortableStateDirectory;
+        return FindLatestHostLog(Path.Combine(stateDirectory, "logs"));
+    }
+
+    internal static FileInfo? FindLatestHostLog(string directory)
+    {
+        try
+        {
+            return new DirectoryInfo(directory).EnumerateFiles("host_*.log")
+                .Where(file => file.Name.Length == "host_yyyy-MM-dd.log".Length &&
+                    DateOnly.TryParseExact(file.Name.AsSpan(5, 10), "yyyy-MM-dd",
+                        CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+                .MaxBy(file => file.Name, StringComparer.Ordinal);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
         }
     }
 
@@ -579,25 +607,17 @@ public sealed class HostManager : IDisposable
 
     private void OnLine(string? line, bool service)
     {
-        if (string.IsNullOrEmpty(line))
+        if (line is null || !line.StartsWith("@event ", StringComparison.Ordinal))
             return;
 
-        if (line.StartsWith("@event ", StringComparison.Ordinal))
-        {
-            var body = line[7..];
-            var split = body.IndexOf(' ');
-            var name = split < 0 ? body : body[..split];
-            var value = split < 0 ? "" : body[(split + 1)..];
-            if (service && name == "service")
-                HandleServiceEvent(value);
-            else
-                HostEvent?.Invoke(name, value);
-            return;
-        }
-
-        if (line.StartsWith("access password:", StringComparison.Ordinal))
-            return;
-        LogReceived?.Invoke(line);
+        var body = line[7..];
+        var split = body.IndexOf(' ');
+        var name = split < 0 ? body : body[..split];
+        var value = split < 0 ? "" : body[(split + 1)..];
+        if (service && name == "service")
+            HandleServiceEvent(value);
+        else
+            HostEvent?.Invoke(name, value);
     }
 
     private void HandleServiceEvent(string value)

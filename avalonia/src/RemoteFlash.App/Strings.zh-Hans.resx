@@ -330,6 +330,9 @@
   <data name="CouldNotDetermineTheProgramPath" xml:space="preserve">
     <value>无法确定程序路径</value>
   </data>
+  <data name="CouldNotOpenDiagnosticLog" xml:space="preserve">
+    <value>无法打开诊断日志文件。</value>
+  </data>
   <data name="CouldNotOpenTheFilePicker" xml:space="preserve">
     <value>无法打开文件选择器</value>
   </data>
@@ -420,8 +423,11 @@
   <data name="Devices" xml:space="preserve">
     <value>设备</value>
   </data>
-  <data name="DiagnosticLog" xml:space="preserve">
-    <value>诊断日志</value>
+  <data name="DiagnosticLogAccessDenied" xml:space="preserve">
+    <value>没有权限打开诊断日志文件。</value>
+  </data>
+  <data name="DiagnosticLogNotFound" xml:space="preserve">
+    <value>未找到诊断日志文件。</value>
   </data>
   <data name="DirectIP" xml:space="preserve">
     <value>IP 直连</value>
@@ -755,6 +761,9 @@
   </data>
   <data name="OnScreenKeyboardOpened" xml:space="preserve">
     <value>手机键盘已打开</value>
+  </data>
+  <data name="OpenDiagnosticLog" xml:space="preserve">
+    <value>打开诊断日志文件</value>
   </data>
   <data name="OpenRemoteFlash" xml:space="preserve">
     <value>打开 remoteflash</value>

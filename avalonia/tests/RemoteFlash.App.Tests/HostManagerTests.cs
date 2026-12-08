@@ -7,6 +7,38 @@ namespace RemoteFlash.App.Tests;
 public sealed class HostManagerTests
 {
     [Fact]
+    public void DiagnosticLogUsesLatestDatedHostFileInPortableState()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        const string variable = "REMOTEFLASH_HOST_APPDATA";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, root.FullName);
+            using var manager = new HostManager();
+            Assert.Null(manager.FindDiagnosticLog());
+
+            var logs = Directory.CreateDirectory(Path.Combine(root.FullName, "remoteflash", "logs"));
+            File.WriteAllText(Path.Combine(logs.FullName, "service_2026-12-09.log"), "");
+            File.WriteAllText(Path.Combine(logs.FullName, "host_9999-99-99.log"), "");
+            Assert.Null(manager.FindDiagnosticLog());
+
+            var latest = Path.Combine(logs.FullName, "host_2026-12-08.log");
+            File.WriteAllText(latest, "");
+            File.WriteAllText(Path.Combine(logs.FullName, "host_2026-12-07.log"), "");
+            Assert.Equal(latest, manager.FindDiagnosticLog()?.FullName);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task PortableEnrollmentUsesTheHostStateDirectory()
     {
         if (!OperatingSystem.IsLinux())

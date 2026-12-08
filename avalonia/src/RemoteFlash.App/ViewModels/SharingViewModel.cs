@@ -25,7 +25,6 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                 : Strings.BackgroundHostIsNotRunning
             : Strings.WindowsHostMissing;
         Hosting.HostEvent += OnHostEvent;
-        Hosting.LogReceived += OnHostLog;
         Hosting.RunningChanged += running => Dispatcher.UIThread.Post(() =>
         {
             ShareRunning = running;
@@ -43,11 +42,9 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         ShareQr?.Dispose();
         ShareQr = null;
         Hosting.HostEvent -= OnHostEvent;
-        Hosting.LogReceived -= OnHostLog;
         Hosting.Dispose();
     }
 
-    private readonly List<string> _logLines = [];
     private bool _streaming;
     public HostManager Hosting { get; } = new();
     public bool CanShareHost => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
@@ -63,7 +60,6 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _hostFingerprint = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]
     private string _hostStatus = "";
-    [ObservableProperty] private string _hostLog = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]
     private string _shareError = "";
     [ObservableProperty] private string _localAddresses = "";
@@ -410,17 +406,6 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
             if (error == "elevation-required")
                 HostStatus = Strings.WaitingForAdministratorApproval;
         }
-    }
-
-    private void OnHostLog(string line)
-    {
-        Dispatcher.UIThread.Post(() =>
-        {
-            _logLines.Add(line);
-            while (_logLines.Count > 400)
-                _logLines.RemoveAt(0);
-            HostLog = string.Join('\n', _logLines);
-        });
     }
 
     internal static string GetLocalAddresses()
