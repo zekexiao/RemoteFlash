@@ -191,6 +191,10 @@ void testServiceSettings() {
     HostConfig roundTrip;
     CHECK(parseStart(serializeStart(config), roundTrip) && roundTrip.sameHostArgs(config));
     CHECK(!parseStart("start unknown=1", roundTrip));
+    CHECK(!parseStart("start serverMode=forward relay=127.0.0.1", roundTrip));
+    CHECK(parseStart("start serverMode=forward relay=127.0.0.1 relayKey=test-key", roundTrip));
+    CHECK(!parseStart("start serverMode=direct-ip relay=127.0.0.1", roundTrip));
+    CHECK(!parseStart("start serverMode=enterprise relay=127.0.0.1 relayKey=test-key", roundTrip));
 
     std::ostringstream ini;
     writeConfigFields(ini, config, ConfigFormat::Ini);

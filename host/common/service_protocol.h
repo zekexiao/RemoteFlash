@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdlib>
 #include <sstream>
 #include <string>
@@ -77,13 +78,16 @@ struct HostConfig {
     bool adaptive = true;
     std::string relay;
     std::string relayKey;
+    std::string serverMode = "legacy";
+    std::string issuerKey;
     bool forceRelay = false;
     int tempPasswordMode = 0;  // 0 after-use, 1 daily
 
     bool sameHostArgs(const HostConfig& o) const {
         return port == o.port && fps == o.fps && bitrateMbps == o.bitrateMbps && codec == o.codec &&
                chroma == o.chroma && monitor == o.monitor && adaptive == o.adaptive && relay == o.relay &&
-               relayKey == o.relayKey && forceRelay == o.forceRelay && tempPasswordMode == o.tempPasswordMode;
+               relayKey == o.relayKey && serverMode == o.serverMode && issuerKey == o.issuerKey &&
+               forceRelay == o.forceRelay && tempPasswordMode == o.tempPasswordMode;
     }
 };
 
@@ -99,10 +103,24 @@ inline bool validChroma(std::string_view value) {
     return value == "auto" || value == "420" || value == "444" || value == "gray";
 }
 
-inline bool validHostConfig(const HostConfig& c) {
+inline bool validServerMode(const HostConfig& c, bool checkCredential = true) {
+    if (c.serverMode == "legacy")
+        return c.issuerKey.empty();
+    if (c.serverMode == "direct-ip")
+        return c.relay.empty() && c.relayKey.empty() && c.issuerKey.empty() && !c.forceRelay;
+    if (c.serverMode == "forward")
+        return !c.relay.empty() && (!checkCredential || !c.relayKey.empty()) && c.issuerKey.empty();
+    if (c.serverMode != "enterprise" || c.relay.empty() || !c.relayKey.empty() || c.issuerKey.size() != 64)
+        return false;
+    return std::ranges::all_of(c.issuerKey, [](char ch) {
+        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+    });
+}
+
+inline bool validHostConfig(const HostConfig& c, bool checkCredential = true) {
     return c.port > 0 && c.port <= 65535 && validHostRates(c.fps, c.bitrateMbps) && c.monitor >= 0 &&
            validCodec(c.codec) && validChroma(c.chroma) && c.tempPasswordMode >= 0 && c.tempPasswordMode <= 1 &&
-           (!c.forceRelay || !c.relay.empty());
+           (!c.forceRelay || !c.relay.empty()) && validServerMode(c, checkCredential);
 }
 
 enum class ConfigFormat { Start, Ini };
@@ -117,6 +135,8 @@ void visitConfigFields(Config& c, ConfigFormat format, Visit visit) {
     visit("monitor", c.monitor);
     visit("adaptive", c.adaptive);
     visit("relay", c.relay);
+    visit("serverMode", c.serverMode);
+    visit("issuerKey", c.issuerKey);
     if (format == ConfigFormat::Start)
         visit("relayKey", c.relayKey);
     visit("forceRelay", c.forceRelay);
@@ -176,6 +196,8 @@ void visitHostArgs(Config& c, Visit visit) {
     visit("--no-adaptive", c.adaptive, !c.adaptive);
     visit("--relay", c.relay, !c.relay.empty());
     visit("--relay-key", c.relayKey, !c.relayKey.empty());
+    visit("--server-mode", c.serverMode, c.serverMode != "legacy");
+    visit("--issuer-key", c.issuerKey, !c.issuerKey.empty());
     visit("--force-relay", c.forceRelay, c.forceRelay);
 }
 

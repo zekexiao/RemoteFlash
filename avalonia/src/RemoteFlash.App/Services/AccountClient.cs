@@ -39,7 +39,9 @@ public sealed record AccountCertRefresh(string DeviceId, byte[] Cert, string Pla
 // Deployment capabilities reported by GET /v1/meta. The account listener and
 // the relay listener share one master; the client must not guess from the
 // presence of an address whether account login or an access key applies.
-public sealed record MasterCapabilities(bool Account, bool AccessKey, int TicketTtl, int EnrollmentTtl);
+public sealed record MasterCapabilities(bool Account, bool AccessKey, int TicketTtl, int EnrollmentTtl,
+                                        string? Mode = null, string? DeploymentId = null, bool AccountRequired = false,
+                                        string? IssuerKey = null);
 
 // Minimal client for the master's account control plane. The same endpoints
 // are documented in relay/master/README.md; requests are intentionally plain

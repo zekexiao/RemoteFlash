@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using RemoteFlash.Native;
 
 namespace RemoteFlash.App.Services;
 
@@ -12,11 +13,13 @@ namespace RemoteFlash.App.Services;
 // The compact form is the canonical output because it is short enough for a
 // chat message; the URI form mirrors remoteflash://connect links and keeps the
 // key separate from the endpoint when it contains punctuation.
-public sealed record RelayLink(string Address, string Key);
+public sealed record RelayLink(string Address, string Key, ServerMode Mode = ServerMode.Legacy);
 
 public static class RelayLinkFormat
 {
     public const string UriPrefix = "remoteflash://master?";
+    public const string ForwardPrefix = "remoteflash://forward?";
+    public const string EnterprisePrefix = "remoteflash://enterprise?";
     public const int DefaultPort = 47810;
 
     public static string Format(string address, string key)
@@ -29,6 +32,39 @@ public static class RelayLinkFormat
 
         var endpoint = host.Contains(':') ? $"[{host}]:{port}" : $"{host}:{port}";
         return key.Length == 0 ? endpoint : $"{endpoint}#{key}";
+    }
+
+    public static string Format(ServerProfile profile)
+    {
+        if (!TryParseAddress(profile.Endpoint, DefaultPort, out var host, out var port))
+            return "";
+        return profile.Mode switch
+        {
+            ServerMode.Forward => $"{ForwardPrefix}host={Uri.EscapeDataString(host)}&port={port}",
+            ServerMode.Enterprise => $"{EnterprisePrefix}host={Uri.EscapeDataString(host)}&port={port}",
+            ServerMode.Legacy => Format(profile.Endpoint, ""),
+            _ => "",
+        };
+    }
+
+    internal static string NormalizeEndpoint(string address, ServerMode mode)
+    {
+        if (!TryParseAddress(address.Trim(), mode == ServerMode.Forward ? 47811 : DefaultPort, out var host, out var port) ||
+            !ValidHost(host))
+            return "";
+        if (IPAddress.TryParse(host, out var ip))
+            return ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+                ? $"{ip}:{port}"
+                : mode == ServerMode.Forward ? "" : $"[{ip}]:{port}";
+        try
+        {
+            var canonical = new IdnMapping().GetAscii(host.TrimEnd('.')).ToLowerInvariant();
+            return Uri.CheckHostName(canonical) == UriHostNameType.Dns ? $"{canonical}:{port}" : "";
+        }
+        catch (ArgumentException)
+        {
+            return "";
+        }
     }
 
     public static bool TryParse(string text, out RelayLink link, out string error)
@@ -46,9 +82,14 @@ public static class RelayLinkFormat
         string? host = null;
         string? key = null;
         int? port = null;
-        if (value.StartsWith(UriPrefix, StringComparison.OrdinalIgnoreCase))
+        var mode = value.StartsWith(ForwardPrefix, StringComparison.OrdinalIgnoreCase) ? ServerMode.Forward :
+                   value.StartsWith(EnterprisePrefix, StringComparison.OrdinalIgnoreCase) ? ServerMode.Enterprise :
+                   ServerMode.Legacy;
+        var prefix = mode == ServerMode.Forward ? ForwardPrefix :
+                     mode == ServerMode.Enterprise ? EnterprisePrefix : UriPrefix;
+        if (value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
         {
-            foreach (var part in value[UriPrefix.Length..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+            foreach (var part in value[prefix.Length..].Split('&', StringSplitOptions.RemoveEmptyEntries))
             {
                 var pair = part.Split('=', 2);
                 if (pair.Length != 2)
@@ -114,7 +155,7 @@ public static class RelayLinkFormat
             if (parsedHost.StartsWith('[') && parsedHost.EndsWith(']') && parsedHost.Length > 2)
                 parsedHost = parsedHost[1..^1];
         }
-        else if (!TryParseAddress(host, DefaultPort, out parsedHost, out parsedPort))
+        else if (!TryParseAddress(host, mode == ServerMode.Forward ? 47811 : DefaultPort, out parsedHost, out parsedPort))
         {
             error = Strings.InvalidRelayConnectionServer;
             return false;
@@ -127,7 +168,7 @@ public static class RelayLinkFormat
         }
 
         key ??= "";
-        if (key.Any(char.IsWhiteSpace))
+        if (key.Any(char.IsWhiteSpace) || (mode == ServerMode.Enterprise && key.Length > 0))
         {
             error = Strings.InvalidRelayConnectionAccessKey;
             return false;
@@ -136,7 +177,12 @@ public static class RelayLinkFormat
         var address = parsedHost.Contains(':')
             ? $"[{parsedHost}]:{parsedPort}"
             : $"{parsedHost}:{parsedPort}";
-        link = new RelayLink(address, key);
+        if (mode != ServerMode.Legacy && NormalizeEndpoint(address, mode).Length == 0)
+        {
+            error = Strings.InvalidRelayConnectionServer;
+            return false;
+        }
+        link = new RelayLink(address, key, mode);
         return true;
     }
 

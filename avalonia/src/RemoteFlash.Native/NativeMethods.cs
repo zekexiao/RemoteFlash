@@ -25,7 +25,7 @@ internal static class NativeMethods
     internal delegate int RelayProxyResolver(IntPtr destination, IntPtr proxyHost, int hostSize, out int proxyPort);
 
     [DllImport(Library)]
-    internal static extern int rf_start(
+    internal static extern int rf_start_v2(
         IntPtr handle,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? host,
         int port,
@@ -41,7 +41,9 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? proxyHost,
         int proxyPort,
         int proxySocks5,
-        RelayProxyResolver? relayProxyResolver);
+        RelayProxyResolver? relayProxyResolver,
+        int deploymentMode,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? deploymentId);
 
     [DllImport(Library)]
     internal static extern void rf_set_account_ticket(IntPtr handle, [In] byte[] accountTicket, int length);

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using RemoteFlash.Native;
 
 namespace RemoteFlash.App.Services;
 
@@ -18,7 +19,18 @@ public sealed record HostConfig(
     string Relay,
     string RelayKey,
     bool ForceRelay,
-    int TempPasswordMode);
+    int TempPasswordMode,
+    ServerMode ServerMode = ServerMode.Legacy,
+    string IssuerKey = "")
+{
+    internal string ModeArgument => ServerMode switch
+    {
+        ServerMode.DirectIp => "direct-ip",
+        ServerMode.Forward => "forward",
+        ServerMode.Enterprise => "enterprise",
+        _ => "legacy",
+    };
+}
 
 // The host state directory, not control.json, owns enrollment.
 public sealed record HostEnrollmentStatus(string DeviceId, long CertExpiresAt, string RefreshToken)
@@ -843,6 +855,10 @@ public sealed class HostManager : IDisposable
             if (_config.ForceRelay)
                 args.Add("--force-relay");
         }
+        if (_config.ServerMode != ServerMode.Legacy)
+            Add("--server-mode", _config.ModeArgument);
+        if (_config.IssuerKey.Length > 0)
+            Add("--issuer-key", _config.IssuerKey);
         Add("--temp-password-mode", _config.TempPasswordMode == 1 ? "daily" : "after-use");
 
         var psi = new ProcessStartInfo

@@ -44,9 +44,10 @@ void StreamClient::NetSession::pumpRendezvous(uint64_t now) {
     if (client.idMode_ && client.relayEnabled_ && !udpPathDead && !active && !openInFlight) {
         const bool expired = udpLookupSentUs == 0 || now - udpLookupSentUs >= 2'000'000;
         const bool stalePair = udpPairedAtUs != 0 && now - udpPairedAtUs >= 5'000'000 && !anyUdpProofed();
-        if (expired || stalePair) {
+        if ((expired || stalePair) && (!forwardTofu() || !latestUdpCandidate(&Candidate::relay))) {
             uint8_t msg[256];
-            const size_t sz = writeLookup(msg, client.deviceId_, client.accountTicketSnapshot(), client.relayKey_);
+            const auto ticket = forwardTofu() ? std::vector<uint8_t>{} : client.accountTicketSnapshot();
+            const size_t sz = writeLookup(msg, client.deviceId_, ticket, client.relayKey_);
             client.sock_.send(masterUdp, {msg, sz});
             udpLookupSentUs = now;
             if (firstLookupUs == 0)
@@ -65,7 +66,8 @@ void StreamClient::NetSession::pumpRendezvous(uint64_t now) {
 
     // TCP lookup scheduling: the initial race when UDP has no proof yet. While
     // a session is live, the standby warm-up below keeps one TCP path around.
-    if (tcpPlaneEnabled && !tcpCandidateLive() && !active && tcpRaceTriggered && now >= tcpLookupNextUs) {
+    if (tcpPlaneEnabled && !tcpCandidateLive() && !active && tcpRaceTriggered && now >= tcpLookupNextUs &&
+        !(forwardTofu() && hostKeyPending)) {
         tcpLookupNextUs = now + kTcpRetryUs;
         startTcpLookup();
     }
@@ -115,7 +117,11 @@ bool StreamClient::NetSession::decodeLookup(const uint8_t* buf, size_t n, Lookup
         return false;
     }
     const std::optional<std::array<uint8_t, 32>> suppliedKey = out.hostKey;
-    if (decideHostKey(pinnedHostKey, suppliedKey, expectedHostKey) == HostKeyDecision::Refuse) {
+    const bool changed =
+        forwardTofu()
+            ? (pinnedHostKey && *pinnedHostKey != out.hostKey) || (hostKeyPending && hostKeyCandidate != out.hostKey)
+            : decideHostKey(pinnedHostKey, suppliedKey, expectedHostKey) == HostKeyDecision::Refuse;
+    if (changed) {
         remoteflash::log::error(
             "client: host identity key CHANGED for id %s - reinstalled host or "
             "compromised key supply; refusing to connect (delete %s to reset the pin)\n",
@@ -131,9 +137,15 @@ void StreamClient::NetSession::handleUdpLookupReply(const LookupAnswer& answer) 
     if (active)
         return;  // a late offer must not disturb the live session
     Candidate* udpCand = latestUdpCandidate(&Candidate::relay);
+    if (forwardTofu() && hostKeyPending)
+        return;
     if (!udpCand) {
         udpCand = makeCandidate(Xport::Udp).get();
         udpCand->relay = true;
+    }
+    if (forwardTofu()) {
+        udpLookupHostKey = answer.hostKey;
+        udpCand->lookupHostKey = answer.hostKey;
     }
     const uint64_t now = nowUs();
     const bool tokenChanged = !udpCand->binding.matches(answer.token);
@@ -171,7 +183,7 @@ bool StreamClient::NetSession::handleRelayDatagram(const Endpoint& from, const u
         remoteflash::relay::isControl(buf, n) &&
         static_cast<remoteflash::relay::Type>(buf[4]) == remoteflash::relay::Type::Punch) {
         Candidate* direct = latestUdpCandidate(&Candidate::direct);
-        if (direct && from.ip == direct->udp.ip && from != direct->udp) {
+        if (direct && !(forwardTofu() && hostKeyPending) && from.ip == direct->udp.ip && from != direct->udp) {
             direct->udp = from;
             remoteflash::log::info("client: direct path follows punch source %s\n", from.toString().c_str());
         }
@@ -186,6 +198,8 @@ bool StreamClient::NetSession::handleRelayDatagram(const Endpoint& from, const u
             if (decodeLookup(buf, n, answer, udpLookupMiss))
                 handleUdpLookupReply(answer);
         } else if (type == remoteflash::relay::Type::PeerInfo && !client.forceRelay_ && client.idMode_) {
+            if (forwardTofu() && (!udpLookupHostKey || hostKeyPending))
+                return true;
             remoteflash::relay::PeerInfoView peer;
             if (!remoteflash::relay::readPeerInfo(buf, n, peer))
                 return true;
@@ -195,6 +209,8 @@ bool StreamClient::NetSession::handleRelayDatagram(const Endpoint& from, const u
                 direct = makeCandidate(Xport::Udp).get();
                 direct->direct = true;
             }
+            if (forwardTofu())
+                direct->lookupHostKey = udpLookupHostKey;
             if (direct->udp != ep) {
                 direct->udp = ep;
                 direct->createdAtUs = nowUs();
@@ -210,7 +226,7 @@ void StreamClient::NetSession::handleMasterTcpRecord(const uint8_t* rec, size_t 
     LookupAnswer answer;
     if (!decodeLookup(rec, n, answer, tcpLookupMiss))
         return;
-    startTcpCandidate(answer.token, answer.mac, answer.forwarder);
+    startTcpCandidate(answer);
 }
 
 std::optional<TcpProxy> StreamClient::NetSession::resolveRelayProxy(const std::string& destination) {
@@ -227,15 +243,18 @@ std::optional<TcpProxy> StreamClient::NetSession::resolveRelayProxy(const std::s
     return std::nullopt;
 }
 
-void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd) {
+void StreamClient::NetSession::startTcpCandidate(const LookupAnswer& answer) {
     if (tcpCandidateLive())
         return;  // one TCP standby is enough to compare against UDP
+    const auto& fwd = answer.forwarder;
     const auto proxy = resolveRelayProxy(fwd.toString());
     if (!proxy)
         return;
     auto sp = makeCandidate(Xport::Tcp);
     Candidate* raw = sp.get();
-    raw->binding.assign(token, mac);
+    raw->binding.assign(answer.token, answer.mac);
+    if (forwardTofu())
+        raw->lookupHostKey = answer.hostKey;
     raw->udp = fwd;
     auto tcp = std::make_shared<TcpConn>();
     raw->tcp = tcp;
@@ -309,7 +328,7 @@ void StreamClient::NetSession::startTcpLookup() {
     std::weak_ptr<TcpConn> connWeak(job->conn);
     const std::string id = client.deviceId_;
     const std::string relayKey = client.relayKey_;
-    const std::vector<uint8_t> accountTicket = client.accountTicketSnapshot();
+    const auto accountTicket = forwardTofu() ? std::vector<uint8_t>{} : client.accountTicketSnapshot();
     const auto finish = [this, jobWeak, connWeak] {
         auto job = jobWeak.lock();
         auto conn = connWeak.lock();

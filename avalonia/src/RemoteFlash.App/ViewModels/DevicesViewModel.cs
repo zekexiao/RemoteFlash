@@ -87,11 +87,19 @@ public sealed partial class DevicesViewModel : ObservableObject
     internal static string TargetKey(ConnectionProfile profile) =>
         !string.IsNullOrEmpty(profile.DeviceId) ? profile.DeviceId : $"{profile.Host}:{profile.Port}";
 
-    internal string? CachedPassword(string target) =>
-        SecretStore.Unprotect(Main.Settings.PasswordBlobs.GetValueOrDefault(target));
+    private string PasswordKey(string target) => ConnectionTarget.ValidDeviceId(target)
+        ? Main.Preferences.Server.PasswordScope(target, Main.Preferences.DeploymentId)
+        : target;
 
-    internal void CachePassword(string target, string password)
+    internal string? CachedPassword(string target) =>
+        SecretStore.Unprotect(Main.Settings.PasswordBlobs.GetValueOrDefault(PasswordKey(target)));
+
+    internal void CachePassword(ConnectionProfile profile, string password)
     {
+        var target = profile.DeviceId.Length == 0 ? TargetKey(profile) :
+            new ServerProfile(profile.ServerMode, profile.Relay).PasswordScope(profile.DeviceId, profile.DeploymentId);
+        if (target.Length == 0)
+            return;
         if (!Main.Preferences.RememberPasswords || string.IsNullOrEmpty(password))
         {
             Main.Settings.PasswordBlobs.Remove(target);
@@ -166,7 +174,7 @@ public sealed partial class DevicesViewModel : ObservableObject
             {
                 Key = key, Title = title, Subtitle = subtitle, Source = source,
                 LastSeenText = DescribeLastSeen(seenAt),
-                HasSavedPassword = Main.Settings.PasswordBlobs.ContainsKey(key),
+                HasSavedPassword = Main.Settings.PasswordBlobs.ContainsKey(PasswordKey(key)),
                 DeviceId = deviceId, Host = host, PortText = port.ToString(CultureInfo.InvariantCulture),
                 Saved = saved, Account = account,
                 Recent = recent,
@@ -246,7 +254,7 @@ public sealed partial class DevicesViewModel : ObservableObject
         {
             return;
         }
-        Main.Settings.PasswordBlobs.Remove(entry.Key);
+        Main.Settings.PasswordBlobs.Remove(PasswordKey(entry.Key));
         Main.Preferences.SaveSettings();
         RefreshDeviceEntries();
         Notice = Strings.Format(Strings.RemovedDevice, entry.Title);
@@ -259,7 +267,7 @@ public sealed partial class DevicesViewModel : ObservableObject
             return;
         if (SelectedDevice == entry)
             DeviceDetailOpen = false;
-        Main.Settings.PasswordBlobs.Remove(entry.Key);
+        Main.Settings.PasswordBlobs.Remove(PasswordKey(entry.Key));
         Main.Preferences.SaveSettings();
         Notice = Strings.Format(Strings.ClearedDevicePassword, entry.Title);
         RefreshDeviceEntries();

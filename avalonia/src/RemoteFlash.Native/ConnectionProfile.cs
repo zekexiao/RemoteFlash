@@ -4,6 +4,14 @@ namespace RemoteFlash.Native;
 // the one shown on the host before any encrypted traffic starts.
 public sealed record HostKeyPrompt(string Target, string Fingerprint);
 
+public enum ServerMode
+{
+    Legacy = 0,
+    DirectIp = 1,
+    Forward = 2,
+    Enterprise = 3,
+}
+
 public sealed class ConnectionProfile
 {
     public string Host { get; init; } = "";
@@ -13,6 +21,8 @@ public sealed class ConnectionProfile
     public string Password { get; init; } = "";
     public string Relay { get; init; } = "";
     public string RelayKey { get; init; } = "";
+    public ServerMode ServerMode { get; init; }
+    public string DeploymentId { get; init; } = "";
     public bool ForceRelay { get; init; }
     public bool RelayTcpOnly { get; init; }
     public Uri? RelayProxy { get; init; }

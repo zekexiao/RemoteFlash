@@ -1,6 +1,7 @@
 #include "stream_client.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -20,11 +21,38 @@ uint16_t normCoord(float v) {
     return static_cast<uint16_t>(std::clamp(v, 0.0f, 1.0f) * 65535.0f);
 }
 
+bool deploymentLabel(std::string_view value) {
+    return !value.empty() && value.size() <= 253 && std::ranges::all_of(value, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.';
+    });
+}
+
+std::string canonicalForward(std::string_view spec) {
+    const auto colon = spec.find(':');
+    auto host = spec.substr(0, colon);
+    if (host.ends_with('.'))
+        host.remove_suffix(1);
+    uint16_t port = relay::kDefaultForwarderPort;
+    if (!deploymentLabel(host))
+        return {};
+    if (colon != std::string_view::npos) {
+        const auto portText = spec.substr(colon + 1);
+        const auto [end, error] = std::from_chars(portText.data(), portText.data() + portText.size(), port);
+        if (error != std::errc{} || end != portText.data() + portText.size() || port == 0)
+            return {};
+    }
+    std::string result(host);
+    for (char& c : result)
+        if (c >= 'A' && c <= 'Z')
+            c += 'a' - 'A';
+    return result + ":" + std::to_string(port);
+}
+
 }  // namespace
 
 bool StreamClient::start(const std::string& host, uint16_t port, std::string password, const std::string& relay,
                          const std::string& id, bool forceRelay, bool relayTcpOnly, TcpProxy proxy,
-                         RelayProxyResolver relayProxyResolver) {
+                         RelayProxyResolver relayProxyResolver, Deployment deployment, std::string deploymentId) {
     stop();
     idMode_ = !id.empty();
     forceRelay_ = forceRelay;
@@ -56,12 +84,20 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     }
     hostName_ = host;
     hostPort_ = port;
-    relaySpec_ = relay;
+    deployment_ = deployment;
+    relaySpec_ = deployment_ == Deployment::Forward ? canonicalForward(relay) : relay;
+    if ((deployment_ == Deployment::DirectIp && (idMode_ || relayEnabled_ || !relayKey_.empty())) ||
+        (deployment_ == Deployment::Forward &&
+         (!idMode_ || relaySpec_.empty() || relayKey_.empty() || !accountTicketSnapshot().empty())) ||
+        (deployment_ == Deployment::Enterprise && (!idMode_ || !deploymentLabel(deploymentId) || !relayKey_.empty())))
+        return false;
     password_ = std::move(password);
-    // The pin is keyed by the device id in id mode and by the address the user
-    // typed in direct mode: there is no other stable name for a host with no
-    // rendezvous entry.
-    pinKey_ = idMode_ ? deviceId_ : "ip:" + hostName_ + ":" + std::to_string(hostPort_);
+    if (deployment_ == Deployment::Forward)
+        pinKey_ = "forward:" + relaySpec_ + "#" + deviceId_;
+    else if (deployment_ == Deployment::Enterprise)
+        pinKey_ = "enterprise:" + deploymentId + "#" + deviceId_;
+    else
+        pinKey_ = idMode_ ? deviceId_ : "ip:" + hostName_ + ":" + std::to_string(hostPort_);
     clearHostKeyPrompt();
     hostKeyDecision_ = 0;
     stats.failReason = kSessionFailNone;
@@ -78,8 +114,11 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     fileFailReason = kFileFailNone;
     fileBytesDone = 0;
     fileBytesTotal = 0;
-    loadAccountTicketFile();
-    if (accountTicketSnapshot().empty()) {
+    if (deployment_ == Deployment::Legacy || deployment_ == Deployment::Enterprise)
+        loadAccountTicketFile();
+    if (deployment_ == Deployment::Enterprise && accountTicketSnapshot().empty())
+        return false;
+    if (deployment_ == Deployment::Legacy && accountTicketSnapshot().empty()) {
         std::string ticketPath;
         {
             std::lock_guard lk(ticketMutex_);

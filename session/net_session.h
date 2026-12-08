@@ -87,6 +87,7 @@ private:
         HandshakeKeyPair kp;
         HandshakeAssembly replyAsm;
         std::optional<std::array<uint8_t, 32>> verifiedHostKey;
+        std::optional<std::array<uint8_t, 32>> lookupHostKey;
         bool proofed = false;  // authenticated Pong answered our Ping
         bool active = false;
         bool quiet = false;  // session moved away: no app traffic, keep probing
@@ -213,6 +214,7 @@ private:
     const std::string knownHosts = detail::knownHostsPath(client.stateDir_);
     std::optional<std::array<uint8_t, 32>> pinnedHostKey = loadHostKeyPin(knownHosts, client.pinKey_);
     std::optional<std::array<uint8_t, 32>> expectedHostKey = pinnedHostKey;
+    std::optional<std::array<uint8_t, 32>> udpLookupHostKey;
     // Direct first contact: the candidate whose key is waiting for the user,
     // and the key itself (a prompt is per target, not per candidate).
     Candidate* hostKeyPending = nullptr;
@@ -464,7 +466,8 @@ private:
     Candidate* latestUdpCandidate(bool Candidate::* role);
     void handleMasterTcpRecord(const uint8_t* rec, size_t n);
     std::optional<TcpProxy> resolveRelayProxy(const std::string& destination);
-    void startTcpCandidate(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd);
+    void startTcpCandidate(const LookupAnswer& answer);
+    bool forwardTofu() const { return client.deployment_ == Deployment::Forward; }
     void startTcpLookup();
     void pumpNatProbe(uint64_t now);
     void pumpRendezvous(uint64_t now);

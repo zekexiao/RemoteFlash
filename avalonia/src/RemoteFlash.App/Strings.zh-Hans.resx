@@ -1484,4 +1484,13 @@
   <data name="YouAreUpToDate" xml:space="preserve">
     <value>已是最新版本。</value>
   </data>
+  <data name="ConnectionModeDirectIp" xml:space="preserve"><value>IP 直连</value></data>
+  <data name="ConnectionModeForward" xml:space="preserve"><value>独立 Forward</value></data>
+  <data name="ConnectionModeEnterprise" xml:space="preserve"><value>企业部署</value></data>
+  <data name="ForwardAccessKeyRequired" xml:space="preserve"><value>独立 Forward 需要服务器访问密钥。</value></data>
+  <data name="EnterpriseSignInRequired" xml:space="preserve"><value>连接前请登录当前企业服务器。</value></data>
+  <data name="EnterpriseEnrollmentRequired" xml:space="preserve"><value>共享前请在当前企业部署中登记此主机。</value></data>
+  <data name="VerifyForwardHostFingerprint" xml:space="preserve"><value>请通过可信渠道与主机核对指纹。服务器访问密钥无法证明主机身份。</value></data>
+  <data name="ServerProfileMismatch" xml:space="preserve"><value>服务器与所选部署不匹配，或不支持此模式。</value></data>
+  <data name="EnterpriseAccountOrigin" xml:space="preserve"><value>企业账号 HTTPS 源（可选，默认为服务器主机名）</value></data>
 </root>

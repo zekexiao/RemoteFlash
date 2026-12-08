@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using QRCoder;
 using RemoteFlash.App.Services;
+using RemoteFlash.Native;
 
 namespace RemoteFlash.App.ViewModels;
 
@@ -247,13 +248,24 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         }
         var preferences = Main.Preferences;
         var relayEnabled = preferences.RelayEnabled;
-        if (preferences.RelayAddress.Trim().Length > 0 && !relayEnabled)
+        if (preferences.ShowServerEndpoint && !relayEnabled)
         {
             error = Strings.CheckRelayAddress;
             return false;
         }
         var relay = relayEnabled ? preferences.Relay : "";
-        var relayKey = relayEnabled ? preferences.RelayKey.Trim() : "";
+        var relayKey = preferences.ConnectionMode is ServerMode.Legacy or ServerMode.Forward
+            ? preferences.RelayKey.Trim() : "";
+        if (preferences.ConnectionMode == ServerMode.Forward && relayKey.Length == 0)
+        {
+            error = Strings.ForwardAccessKeyRequired;
+            return false;
+        }
+        if (preferences.IsEnterprise && !preferences.HasEnterpriseEnrollment)
+        {
+            error = Strings.EnterpriseEnrollmentRequired;
+            return false;
+        }
         if (relayKey.Any(char.IsWhiteSpace))
         {
             error = Strings.RelayKeySpacesInServiceMode;
@@ -262,7 +274,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         // 0 / "auto" mean "no host override": the host follows the display and
         // its encoder, while each client sends its own media requirement.
         config = new HostConfig(port, 0, 0, "auto", "auto", monitor, HostAdaptive, relay,
-                                relayKey, relayEnabled && HostForceRelay, TempPasswordDaily ? 1 : 0);
+                                relayKey, relayEnabled && HostForceRelay, TempPasswordDaily ? 1 : 0,
+                                preferences.ConnectionMode, preferences.EnterpriseIssuerKey);
         return true;
     }
 

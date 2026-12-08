@@ -92,7 +92,7 @@ public sealed class SessionController : IDisposable
         Stats.Reset();
 
         var ticket = profile.AccountTicket ?? Array.Empty<byte>();
-        return NativeMethods.rf_start(
+        return NativeMethods.rf_start_v2(
             handle,
             profile.Host,
             profile.Port,
@@ -108,7 +108,9 @@ public sealed class SessionController : IDisposable
             profile.RelayProxy?.IdnHost,
             profile.RelayProxy?.Port ?? 0,
             profile.RelayProxy?.Scheme == "socks5" ? 1 : 0,
-            _relayProxyResolver) != 0;
+            _relayProxyResolver,
+            (int)profile.ServerMode,
+            profile.DeploymentId) != 0;
     }
 
     private static int ResolveProxy(Func<string, Uri?> resolve, IntPtr destination, IntPtr host, int size, out int port)

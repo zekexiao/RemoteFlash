@@ -1484,4 +1484,13 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   <data name="YouAreUpToDate" xml:space="preserve">
     <value>You’re up to date.</value>
   </data>
+  <data name="ConnectionModeDirectIp" xml:space="preserve"><value>Direct IP</value></data>
+  <data name="ConnectionModeForward" xml:space="preserve"><value>Standalone Forward</value></data>
+  <data name="ConnectionModeEnterprise" xml:space="preserve"><value>Enterprise</value></data>
+  <data name="ForwardAccessKeyRequired" xml:space="preserve"><value>Standalone Forward requires a server access key.</value></data>
+  <data name="EnterpriseSignInRequired" xml:space="preserve"><value>Sign in to this enterprise server before connecting.</value></data>
+  <data name="EnterpriseEnrollmentRequired" xml:space="preserve"><value>Enroll this host with the current enterprise deployment before sharing.</value></data>
+  <data name="VerifyForwardHostFingerprint" xml:space="preserve"><value>Verify this fingerprint with the host through a trusted channel. The server access key does not prove the host’s identity.</value></data>
+  <data name="ServerProfileMismatch" xml:space="preserve"><value>The server does not match the selected deployment or does not support this mode.</value></data>
+  <data name="EnterpriseAccountOrigin" xml:space="preserve"><value>Enterprise account HTTPS origin (optional; defaults to the server host)</value></data>
 </root>

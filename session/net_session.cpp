@@ -276,11 +276,11 @@ void StreamClient::NetSession::requestHostKeyConfirmation(Candidate& c, const st
     }
     client.hostKeyDecision_ = 0;
     StreamClient::HostKeyPrompt prompt;
-    prompt.target = client.hostName_ + ":" + std::to_string(client.hostPort_);
+    prompt.target = forwardTofu() ? client.relaySpec_ + " #" + client.deviceId_
+                                  : client.hostName_ + ":" + std::to_string(client.hostPort_);
     prompt.fingerprint = formatFingerprint(hostKeyCandidate);
     client.setHostKeyPrompt(std::move(prompt));
-    remoteflash::log::info("client: first direct connection to %s:%u awaits host key confirmation\n",
-                           client.hostName_.c_str(), static_cast<unsigned>(client.hostPort_));
+    remoteflash::log::info("client: first connection to %s awaits host key confirmation\n", client.pinKey_.c_str());
 }
 
 void StreamClient::NetSession::pollHostKeyDecision(uint64_t now) {

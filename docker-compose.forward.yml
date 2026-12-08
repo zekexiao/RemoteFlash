@@ -1,0 +1,36 @@
+name: remoteflash-forward
+
+services:
+  forwarder:
+    build:
+      context: .
+      dockerfile: relay/forwarder/Dockerfile
+      target: standalone
+    restart: unless-stopped
+    command:
+      - --standalone
+      - --port
+      - "47811"
+      - --advertise-ip
+      - ${REMOTEFLASH_PUBLIC_IP:?set the public IPv4 address}
+      - --advertise-port
+      - ${REMOTEFLASH_FORWARD_PORT:-47811}
+      - --access-key-file
+      - /run/secrets/forward_access_key
+      - --state-file
+      - /data/device-bindings
+    ports:
+      - "${REMOTEFLASH_FORWARD_PORT:-47811}:47811/udp"
+      - "${REMOTEFLASH_FORWARD_PORT:-47811}:47811/tcp"
+      - "${REMOTEFLASH_FORWARD_NAT_PORT:-47813}:47813/udp"
+    volumes:
+      - bindings:/data
+    secrets:
+      - forward_access_key
+
+secrets:
+  forward_access_key:
+    file: ${REMOTEFLASH_FORWARD_KEY_FILE:?set the path to the access key file}
+
+volumes:
+  bindings:

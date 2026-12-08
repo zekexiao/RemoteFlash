@@ -41,6 +41,17 @@ if(Python3_Interpreter_FOUND AND TARGET remoteflash_forwarder)
 endif()
 
 if(Python3_Interpreter_FOUND AND TARGET remoteflash_avalonia_ffi)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET remoteflash_forwarder AND TARGET remoteflash_host)
+    find_program(XVFB_RUN xvfb-run)
+    find_program(XAUTH xauth)
+    if(XVFB_RUN AND XAUTH)
+      add_test(NAME standalone_host_trust_e2e
+        COMMAND ${XVFB_RUN} -a ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/standalone_host_trust_e2e.py $<TARGET_FILE:remoteflash_forwarder>
+                $<TARGET_FILE:remoteflash_host> $<TARGET_FILE:remoteflash_avalonia_ffi>)
+      set_tests_properties(standalone_host_trust_e2e PROPERTIES TIMEOUT 40)
+    endif()
+  endif()
   add_test(NAME native_ffi_lifecycle
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/native_ffi_lifecycle.py
             $<TARGET_FILE:remoteflash_avalonia_ffi>)

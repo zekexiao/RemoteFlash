@@ -50,6 +50,10 @@ public sealed class ControlSettings : IJsonOnDeserialized
     // on that host, so the control center stores this one address and derives
     // the account URL from it (AccountServer in MainViewModel).
     public string RelayAddress { get; set; } = "";
+    public ServerProfile? ServerProfile { get; set; }
+    public Dictionary<string, string> ServerKeyBlobs { get; set; } = [];
+    public string AccountDeploymentId { get; set; } = "";
+    public string HostEnrollmentDeploymentId { get; set; } = "";
     public bool ForceRelay { get; set; }
     public int TempPasswordMode { get; set; }
 
@@ -135,11 +139,15 @@ public sealed class ControlSettings : IJsonOnDeserialized
 
     void IJsonOnDeserialized.OnDeserialized()
     {
+        ServerKeyBlobs ??= [];
         PasswordBlobs ??= [];
         HostSessionOptions ??= [];
         Devices ??= [];
         Recents ??= [];
     }
+
+    internal ServerProfile EffectiveServer => ServerProfile ??
+        new(RelayAddress.Length == 0 ? ServerMode.DirectIp : ServerMode.Legacy, RelayAddress);
 
     internal SessionOptions GetSessionOptions(ConnectionTarget target) =>
         HostSessionOptions.TryGetValue(target.Key.ToLowerInvariant(), out var options) ? options

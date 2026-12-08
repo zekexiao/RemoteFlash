@@ -412,6 +412,11 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
         // or made-up reply is dropped before spending a decapsulation on it.
         if (reply.clientKeyHash != handshakeKeyHash(c.kp.publicKey))
             return;
+        if (forwardTofu() && (!reply.hasSignature || !c.lookupHostKey || *c.lookupHostKey != reply.identityKey)) {
+            client.stats.failReason = kSessionFailBadSignature;
+            client.run_ = false;
+            return;
+        }
         if (expectedHostKey) {
             if (!verifyKeyReply(reply, c.kp.publicKey, expectedHostKey->data())) {
                 // A pinned direct host that no longer matches is the
@@ -425,7 +430,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
                 return;
             }
             c.verifiedHostKey = expectedHostKey;
-        } else if (!client.idMode_) {
+        } else if (!client.idMode_ || forwardTofu()) {
             // First direct contact: there is no master and no pin yet, so the
             // reply is verified against the identity key it carries. That only
             // proves the peer holds the private key - a first-contact MITM can

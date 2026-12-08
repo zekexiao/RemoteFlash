@@ -19,11 +19,11 @@ public static class ServiceProtocol
     public static string? SerializeStart(HostConfig config)
     {
         if (HasWhitespace(config.Codec) || HasWhitespace(config.Chroma) || HasWhitespace(config.Relay) ||
-            HasWhitespace(config.RelayKey))
+            HasWhitespace(config.RelayKey) || HasWhitespace(config.IssuerKey))
             return null;
 
         return string.Create(CultureInfo.InvariantCulture,
-            $"start port={config.Port} fps={config.Fps} bitrate={config.BitrateMbps} codec={config.Codec} chroma={config.Chroma} monitor={config.Monitor} adaptive={(config.Adaptive ? 1 : 0)} relay={config.Relay} relayKey={config.RelayKey} forceRelay={(config.ForceRelay ? 1 : 0)} tempmode={config.TempPasswordMode}");
+            $"start port={config.Port} fps={config.Fps} bitrate={config.BitrateMbps} codec={config.Codec} chroma={config.Chroma} monitor={config.Monitor} adaptive={(config.Adaptive ? 1 : 0)} relay={config.Relay} relayKey={config.RelayKey} forceRelay={(config.ForceRelay ? 1 : 0)} tempmode={config.TempPasswordMode} serverMode={config.ModeArgument} issuerKey={config.IssuerKey}");
     }
 
     private static bool HasWhitespace(string value) => value.Any(char.IsWhiteSpace);

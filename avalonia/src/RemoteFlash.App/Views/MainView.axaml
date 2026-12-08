@@ -80,7 +80,7 @@
                 Margin="24">
           <StackPanel Spacing="12">
             <TextBlock Text="{x:Static loc:Strings.VerifyRemoteComputer}" Classes="sheetTitle" />
-            <TextBlock Text="{x:Static loc:Strings.FirstDirectIpVerification}"
+            <TextBlock Text="{Binding ActiveSession.FingerprintVerificationHelp}"
                        Classes="secondary" TextWrapping="Wrap" />
             <Border Classes="inset">
               <StackPanel Spacing="4">

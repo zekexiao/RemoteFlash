@@ -142,6 +142,8 @@ struct OpDesc {
 // InputOp / clipboard / file messages with authorization revisions.
 class StreamClient {
 public:
+    enum class Deployment { Legacy, DirectIp, Forward, Enterprise };
+
     StreamClient() = default;
     ~StreamClient() { stop(); }
 
@@ -153,7 +155,8 @@ public:
     // master/forwarder ports; IP mode stays UDP-direct only.
     bool start(const std::string& host, uint16_t port, std::string password, const std::string& relay = "",
                const std::string& id = "", bool forceRelay = false, bool relayTcpOnly = false, TcpProxy proxy = {},
-               RelayProxyResolver relayProxyResolver = nullptr);
+               RelayProxyResolver relayProxyResolver = nullptr, Deployment deployment = Deployment::Legacy,
+               std::string deploymentId = {});
     // Optional relay credential. `relayKey` is the deployment access key used
     // when the master has --access-key; `accountTicket` is a control-plane
     // signed session ticket used when the master has --account-pubkey. Call
@@ -326,13 +329,14 @@ private:
     std::string hostName_;
     uint16_t hostPort_ = 0;
     std::string relaySpec_;
+    Deployment deployment_ = Deployment::Legacy;
     std::string password_;
     std::string relayKey_;
     mutable std::mutex ticketMutex_;
     std::vector<uint8_t> accountTicket_;
     std::string accountTicketPath_;
     std::string stateDir_;
-    std::string pinKey_;  // known_hosts entry: device id, or "ip:host:port" in direct mode
+    std::string pinKey_;
     std::thread net_;
     std::atomic<bool> run_{false};
 

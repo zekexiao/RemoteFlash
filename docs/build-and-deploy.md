@@ -12,6 +12,24 @@
 
 ## 部署中继
 
+### 独立 Forward（不运行 master 或账号服务）
+
+在服务器上准备一个由随机数生成的访问密钥文件，不要将密钥提交到仓库。用源代码模板启动独立镜像：
+
+```sh
+umask 077
+openssl rand -hex 32 > "$HOME/remoteflash-forward.key"
+export REMOTEFLASH_FORWARD_KEY_FILE="$HOME/remoteflash-forward.key"
+export REMOTEFLASH_PUBLIC_IP=203.0.113.10
+docker compose -f docker-compose.forward.yml up -d --build
+```
+
+向主机和控制端提供实际的公开 IPv4 或解析到它的域名、端口 47811 和访问密钥；默认分享链接只含地址，例如 `remoteflash://forward?host=forward.example.com&port=47811`。防火墙需放行 47811/TCP、47811/UDP 和 47813/UDP。若配置 `REMOTEFLASH_FORWARD_PORT`，须同时将 `REMOTEFLASH_FORWARD_NAT_PORT` 设为外部端口加 2；两个 UDP 端口也需要正确映射。此模式没有 8081 或 HTTP 服务。需要禁止披露打洞地址时，在命令中附加 `--relay-only`。
+
+备份绑定卷（仅存 ID 和主机公钥）及密钥文件；重启不会保留在线状态或配对。需移除绑定时停止服务，以相同状态卷离线运行 `remoteflash_forwarder --standalone --state-file /data/device-bindings --forget-id 123456789`。控制端已保存的指纹不会因此删除。旧 keyed 集群切换时，应另开端口并逐台注册、独立核对公钥指纹，不得直接共享 master 的 SQLite 文件；旧账号票据不能转换为 Forward 访问密钥。
+
+### 既有 master + worker 部署
+
 在装有 Docker Compose 的服务器上，从仓库根目录执行。将示例地址换成控制端和共享主机都能访问的公网 IPv4 地址，并输入此部署专用的高强度随机密钥。保留该密钥供后续部署使用。
 
 ```bash

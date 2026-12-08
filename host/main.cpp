@@ -37,6 +37,7 @@
 #include "remoteflash/packetizer.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/relay_protocol.h"
+#include "remoteflash/relay_auth.h"
 #include "remoteflash/uv_socket.h"
 
 using namespace remoteflash;
@@ -124,7 +125,9 @@ bool parseArgs(int argc, char** argv, Options& o) {
         return false;
     if ((!o.relayKey.empty() || !o.accountCert.empty()) && o.relay.empty())
         return false;
-    return service::validHostRates(o.fps, o.bitrateMbps) && o.port != 0;
+    if ((o.serverMode == "direct-ip" || o.serverMode == "forward") && !o.accountCert.empty())
+        return false;
+    return service::validHostRates(o.fps, o.bitrateMbps) && o.port != 0 && service::validServerMode(o);
 }
 
 // No --bitrate given: the host advertises no fixed ceiling to the client, but
@@ -700,6 +703,7 @@ int main(int argc, char** argv) {
             "usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] "
             "[--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] "
             "[--relay host[:port]] [--relay-key key] [--account-cert file] [--state-dir dir] [--force-relay] "
+            "[--server-mode legacy|direct-ip|forward|enterprise] [--issuer-key hex] "
             "[--no-adaptive] [--no-harden-state]\n");
         return 2;
     }
@@ -814,7 +818,7 @@ int main(int argc, char** argv) {
 
     std::vector<uint8_t> accountCert;
     std::string certPath = opt.accountCert.empty() ? remoteflash::state::file("account.cert") : opt.accountCert;
-    if (!certPath.empty()) {
+    if (!certPath.empty() && (opt.serverMode == "legacy" || opt.serverMode == "enterprise")) {
         std::ifstream in(certPath, std::ios::binary);
         accountCert.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         if (accountCert.empty() && !std::filesystem::exists(certPath)) {
@@ -835,7 +839,24 @@ int main(int argc, char** argv) {
                 remoteflash::log::error("account certificate is bound to a different host identity\n");
                 return 1;
             }
+            if (opt.serverMode == "enterprise") {
+                std::array<uint8_t, crypto_sign_PUBLICKEYBYTES> issuer{};
+                const auto now = remoteflash::relay::authNowSec();
+                if (sodium_hex2bin(issuer.data(), issuer.size(), opt.issuerKey.data(), opt.issuerKey.size(), nullptr,
+                                   nullptr, nullptr) != 0 ||
+                    cert.issuedAt > now || cert.notAfter <= now ||
+                    crypto_sign_verify_detached(accountCert.data() + remoteflash::relay::kDeviceCertSignedSize,
+                                                accountCert.data(), remoteflash::relay::kDeviceCertSignedSize,
+                                                issuer.data()) != 0) {
+                    remoteflash::log::error("enterprise certificate is expired or has an unrecognized issuer\n");
+                    return 1;
+                }
+            }
         }
+    }
+    if (opt.serverMode == "enterprise" && accountCert.empty()) {
+        remoteflash::log::error("enterprise sharing requires an enrolled device certificate\n");
+        return 1;
     }
 
     auto media = createMediaBackend();
@@ -862,17 +883,18 @@ int main(int argc, char** argv) {
     std::optional<Endpoint> relayEp;
     if (!opt.relay.empty()) {
         std::string relayHost = opt.relay;
-        uint16_t relayPort = remoteflash::relay::kDefaultPort;
+        uint16_t relayPort =
+            opt.serverMode == "forward" ? remoteflash::relay::kDefaultForwarderPort : remoteflash::relay::kDefaultPort;
         if (const auto colon = relayHost.rfind(':'); colon != std::string::npos) {
             relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
             relayHost.resize(colon);
         }
         relayEp = Endpoint::resolve(relayHost, relayPort);
         if (!relayEp) {
-            remoteflash::log::error("cannot resolve master %s\n", opt.relay.c_str());
+            remoteflash::log::error("cannot resolve rendezvous server %s\n", opt.relay.c_str());
             return 1;
         }
-        remoteflash::log::info("registering with master %s every 10s\n", relayEp->toString().c_str());
+        remoteflash::log::info("registering with rendezvous server %s every 10s\n", relayEp->toString().c_str());
         remoteflash::log::event("relay", "registering");
     }
 

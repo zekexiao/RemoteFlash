@@ -44,6 +44,19 @@ RF_API int rf_start(void* h, const char* host, int port, const char* password, c
                     int relay_tcp_only, const char* proxy_host, int proxy_port, int proxy_socks5,
                     rf_relay_proxy_resolver relay_proxy_resolver);
 
+enum rf_deployment_mode {
+    RF_DEPLOYMENT_LEGACY = 0,
+    RF_DEPLOYMENT_DIRECT_IP = 1,
+    RF_DEPLOYMENT_FORWARD = 2,
+    RF_DEPLOYMENT_ENTERPRISE = 3,
+};
+
+RF_API int rf_start_v2(void* h, const char* host, int port, const char* password, const char* relay,
+                       const char* relay_key, const char* id, const void* account_ticket, int account_ticket_len,
+                       int force_relay, int codec_caps, int relay_tcp_only, const char* proxy_host, int proxy_port,
+                       int proxy_socks5, rf_relay_proxy_resolver relay_proxy_resolver, int deployment_mode,
+                       const char* deployment_id);
+
 // Replaces the signed control-plane ticket used by later rendezvous lookups.
 RF_API void rf_set_account_ticket(void* h, const void* account_ticket, int account_ticket_len);
 

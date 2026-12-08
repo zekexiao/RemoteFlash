@@ -810,7 +810,7 @@ void ServiceRuntime::loadConfig() {
         const std::string value = line.substr(eq + 1);
         readConfigField(cfg_, key, value, ConfigFormat::Ini);
     }
-    if (!validHostConfig(cfg_))
+    if (!validHostConfig(cfg_, false))
         cfg_ = HostConfig{};
 }
 

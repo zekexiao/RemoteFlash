@@ -232,6 +232,8 @@ public sealed partial class SessionViewModel : ObservableObject
     private string _targetText = "";
     [ObservableProperty] private bool _promptVisible;
     [ObservableProperty] private string _promptTarget = "";
+    public string FingerprintVerificationHelp => _activeProfile?.ServerMode == ServerMode.Forward
+        ? Strings.VerifyForwardHostFingerprint : Strings.FirstDirectIpVerification;
     [ObservableProperty] private string _promptFingerprint = "";
 
     public bool ShowConnectionStatus => IsBusy || Error.Length > 0;
@@ -489,6 +491,19 @@ public sealed partial class SessionViewModel : ObservableObject
             }
             target = ConnectionTarget.ForAddress(host, port);
         }
+        var server = Main.Preferences.Server;
+        var serverMode = target.IsDeviceId ? server.Mode : ServerMode.DirectIp;
+        var deploymentId = serverMode == ServerMode.Enterprise ? Main.Preferences.DeploymentId : "";
+        if (serverMode == ServerMode.Forward && string.IsNullOrWhiteSpace(Main.Preferences.RelayKey))
+        {
+            Error = Strings.ForwardAccessKeyRequired;
+            return;
+        }
+        if (serverMode == ServerMode.Enterprise && (deploymentId.Length == 0 || !Main.Preferences.AccountSignedIn))
+        {
+            Error = deploymentId.Length == 0 ? Strings.ServerProfileMismatch : Strings.EnterpriseSignInRequired;
+            return;
+        }
         if (Password.Length is < 4 or > 32)
         {
             Error = Strings.PasswordLength;
@@ -500,7 +515,8 @@ public sealed partial class SessionViewModel : ObservableObject
         IsBusy = true;
         Status = Strings.Starting;
         byte[]? accountTicket = null;
-        if (Main.Preferences.AccountSignedIn && target.IsDeviceId)
+        if (serverMode == ServerMode.Enterprise ||
+            serverMode == ServerMode.Legacy && Main.Preferences.AccountSignedIn && target.IsDeviceId)
         {
             Status = Strings.RequestingASessionTicket;
             accountTicket = await Main.Preferences.GetAccountTicketAsync(target.DeviceId, false);
@@ -508,6 +524,14 @@ public sealed partial class SessionViewModel : ObservableObject
             {
                 IsBusy = false;
                 Status = Strings.NotConnected;
+                return;
+            }
+            if (server != Main.Preferences.Server ||
+                (serverMode == ServerMode.Enterprise && deploymentId != Main.Preferences.DeploymentId))
+            {
+                IsBusy = false;
+                Status = Strings.NotConnected;
+                Error = Strings.ServerProfileMismatch;
                 return;
             }
             if (accountTicket is null)
@@ -543,8 +567,10 @@ public sealed partial class SessionViewModel : ObservableObject
             Host = target.Host,
             Port = target.Port,
             Password = Password,
-            Relay = target.IsDeviceId ? Main.Preferences.Relay : "",
-            RelayKey = target.IsDeviceId ? Main.Preferences.RelayKey.Trim() : "",
+            Relay = target.IsDeviceId ? server.Endpoint : "",
+            RelayKey = serverMode is ServerMode.Forward or ServerMode.Legacy ? Main.Preferences.RelayKey.Trim() : "",
+            ServerMode = serverMode,
+            DeploymentId = deploymentId,
             DeviceId = target.DeviceId,
             ForceRelay = target.IsDeviceId && ForceRelay,
             RelayTcpOnly = appProxy.Enabled,
@@ -589,7 +615,7 @@ public sealed partial class SessionViewModel : ObservableObject
         Status = Strings.Connecting;
         _connectStartedUtc = DateTime.UtcNow;
         _deadline = _connectStartedUtc.AddSeconds(25);
-        Main.DeviceList.CachePassword(DevicesViewModel.TargetKey(profile), Password);
+        Main.DeviceList.CachePassword(profile, Password);
         Main.Preferences.SaveSettings();
         _stateTimer.Start();
         _statsTimer.Start();
@@ -644,7 +670,7 @@ public sealed partial class SessionViewModel : ObservableObject
         if (prompt is not null)
         {
             _initialProbe.NoteHostAnswer();
-            if (AutoAcceptFingerprint)
+            if (AutoAcceptFingerprint && _activeProfile?.ServerMode != ServerMode.Forward)
             {
                 if (_autoAcceptedFingerprint != prompt.Fingerprint)
                 {
@@ -661,6 +687,7 @@ public sealed partial class SessionViewModel : ObservableObject
             {
                 PromptTarget = prompt.Target;
                 PromptFingerprint = prompt.Fingerprint;
+                OnPropertyChanged(nameof(FingerprintVerificationHelp));
                 PromptVisible = true;
             }
             _deadline = DateTime.UtcNow.AddSeconds(25);
@@ -797,9 +824,23 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             if (_accountTicketInUse && profile.DeviceId.Length > 0)
             {
+                if (profile.ServerMode != Main.Preferences.ConnectionMode || profile.Relay != Main.Preferences.Relay ||
+                    (profile.ServerMode == ServerMode.Enterprise && profile.DeploymentId != Main.Preferences.DeploymentId))
+                {
+                    Error = Strings.ServerProfileMismatch;
+                    await CloseSessionAsync(true);
+                    return;
+                }
                 var ticket = await Main.Preferences.GetAccountTicketAsync(profile.DeviceId, false);
                 if (!InSession || _closing)
                     return;
+                if (profile.ServerMode != Main.Preferences.ConnectionMode || profile.Relay != Main.Preferences.Relay ||
+                    (profile.ServerMode == ServerMode.Enterprise && profile.DeploymentId != Main.Preferences.DeploymentId))
+                {
+                    Error = Strings.ServerProfileMismatch;
+                    await CloseSessionAsync(true);
+                    return;
+                }
                 if (ticket is null)
                 {
                     // Keep the native session's last ticket; the account timer
@@ -815,6 +856,8 @@ public sealed partial class SessionViewModel : ObservableObject
                     Password = profile.Password,
                     Relay = profile.Relay,
                     RelayKey = profile.RelayKey,
+                    ServerMode = profile.ServerMode,
+                    DeploymentId = profile.DeploymentId,
                     DeviceId = profile.DeviceId,
                     ForceRelay = profile.ForceRelay,
                     RelayTcpOnly = profile.RelayTcpOnly,

@@ -35,7 +35,17 @@ RUN cmake -B build \
       -DREMOTEFLASH_BUILD_MASTER=OFF \
   && cmake --build build --target remoteflash_forwarder --parallel
 
-FROM mcr.microsoft.com/dotnet/aspnet:11.0
+FROM debian:bookworm-slim AS standalone
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends libuv1 libsodium23 \
+  && rm -rf /var/lib/apt/lists/*
+COPY --from=cppbuild /src/build/bin/remoteflash_forwarder /usr/local/bin/remoteflash_forwarder
+WORKDIR /data
+VOLUME ["/data"]
+EXPOSE 47811/udp 47811/tcp 47813/udp
+ENTRYPOINT ["remoteflash_forwarder"]
+
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS relay
 RUN apt-get update \
   && apt-get install -y --no-install-recommends libuv1 libsodium23 ca-certificates \
   && rm -rf /var/lib/apt/lists/*
