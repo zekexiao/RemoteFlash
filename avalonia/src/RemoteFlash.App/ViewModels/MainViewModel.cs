@@ -47,6 +47,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private SessionViewModel? _sheetSession;
     private string _pendingDisplayName = "";
+    private DeviceEntry? _pendingDeviceEntry;
 
     // Sheets are in-app overlays so they also work on Android.
     [ObservableProperty] private bool _sheetVisible;
@@ -62,7 +63,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _sheetError = "";
     [ObservableProperty] private string _sheetPrimaryText = Strings.Confirm;
     private Func<Task>? _sheetPrimary;
-    private AccountDevice? _sheetShareDevice;
+    private DeviceEntry? _sheetShareDevice;
 
     public string AppVersion { get; } =
         typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
@@ -140,10 +141,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // A second connect to a target that already has a tab selects that tab.
     internal SessionViewModel? FindSession(SessionViewModel form)
     {
-        var key = form.ConnectByDeviceId ? form.DeviceId.Trim() : $"{form.Host.Trim()}:{form.PortText.Trim()}";
+        var scope = DeviceList.CurrentDeviceScope;
         return Sessions.FirstOrDefault(session => session is { InSession: true, ActiveProfile: { } profile } &&
-                                                  string.Equals(DevicesViewModel.TargetKey(profile), key,
-                                                      StringComparison.OrdinalIgnoreCase));
+            (form.ConnectByDeviceId
+                ? DevicesViewModel.MatchesScopedDevice(profile.DeviceId, DevicesViewModel.DeviceScope(profile),
+                    form.DeviceId.Trim(), scope)
+                : profile.DeviceId.Length == 0 && string.Equals(DevicesViewModel.TargetKey(profile),
+                    $"{form.Host.Trim()}:{form.PortText.Trim()}", StringComparison.OrdinalIgnoreCase)));
     }
 
     internal async Task ConnectNewSessionAsync(string displayName = "")
@@ -261,8 +265,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void OpenConnectSheetFor(DeviceEntry? entry, DeviceConnectMode mode)
     {
-        if (entry is null)
+        if (entry is null || !DeviceList.IsCurrent(entry))
             return;
+        _pendingDeviceEntry = entry;
         RemoteSession.SetConnectMode(mode);
         DeviceList.SelectedDevice = entry;
         SheetIsDanger = false;
@@ -300,6 +305,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SheetTarget = "";
         SheetPrimaryText = Strings.Connect;
         _pendingDisplayName = "";
+        _pendingDeviceEntry = null;
         RemoteSession.Password = "";
         RemoteSession.ConnectByDeviceId = Preferences.RelayEnabled && ConnectionTarget.ValidDeviceId(RemoteSession.DeviceId.Trim());
         ShowSheet(SheetKind.Quick, ConnectFromSheetAsync);
@@ -308,9 +314,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenShareSheet(DeviceEntry? entry)
     {
-        if (entry is not { CanShare: true, Account: { } device })
+        if (entry is not { CanShare: true } || !DeviceList.IsCurrent(entry))
             return;
-        _sheetShareDevice = device;
+        _sheetShareDevice = entry;
         SheetIsDanger = false;
         SheetTitle = Strings.Format(Strings.ShareDevice, entry.Title);
         SheetMessage = Strings.AccountShareHelp;
@@ -391,6 +397,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private Task ConnectFromSheetAsync()
     {
+        if (_pendingDeviceEntry is { } entry && !DeviceList.IsCurrent(entry))
+        {
+            SheetError = Strings.ServerProfileMismatch;
+            return Task.CompletedTask;
+        }
         if (RemoteSession.Host.Trim().Length == 0 && (!Preferences.RelayEnabled || RemoteSession.DeviceId.Trim().Length == 0))
         {
             SheetError = Preferences.RelayEnabled ? Strings.EnterADeviceIDOrHostAddress : Strings.EnterAHostAddress;
@@ -417,6 +428,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task ShareFromSheetAsync()
     {
+        if (_sheetShareDevice is not { Account: { } device } entry || !DeviceList.IsCurrent(entry))
+        {
+            SheetError = Strings.ServerProfileMismatch;
+            return;
+        }
         var email = SheetInput.Trim();
         if (email.Length == 0 || !email.Contains('@'))
         {
@@ -424,8 +440,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         SheetVisible = false;
-        if (_sheetShareDevice is { } device)
-            await Preferences.ShareAccountDeviceAsync(device, email, "control");
+        await Preferences.ShareAccountDeviceAsync(device, email, "control");
     }
 
     // Automation/CI hook: the desktop head can prefill and connect without

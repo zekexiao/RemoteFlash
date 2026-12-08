@@ -10,6 +10,7 @@ public sealed class ManagedDevice
     // the relay) or by a LAN address (Host+Port, no master involved). Exactly
     // one of the two shapes is filled in.
     public string Id { get; set; } = "";
+    public string DeploymentScope { get; set; } = "";
     public string Name { get; set; } = "";
     public string Group { get; set; } = "";
     public string Host { get; set; } = "";
@@ -24,6 +25,7 @@ public sealed class ManagedDevice
 public sealed class RecentConnection
 {
     public string Target { get; set; } = "";
+    public string DeploymentScope { get; set; } = "";
     public string Host { get; set; } = "";
     public int Port { get; set; } = 47800;
     public string DeviceId { get; set; } = "";

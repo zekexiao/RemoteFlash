@@ -34,6 +34,7 @@ public sealed class DeviceEntry
     public RecentConnection? Recent { get; init; }
 
     internal ServerMode ServerMode { get; init; }
+    internal string DeploymentScope { get; init; } = "";
     public bool CanShare => Account is not null && ServerMode == ServerMode.Legacy;
 
     public ConnectionTargetKind TargetKind =>

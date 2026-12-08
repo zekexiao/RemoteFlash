@@ -546,6 +546,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         settings.AccountHostName = AccountHostName.Trim();
 
+        Main.DeviceList.ScopeLegacyRecords(settings.EffectiveServer);
         settings.Devices = Main.DeviceList.Devices.ToList();
         settings.Recents = Main.DeviceList.Recents.ToList();
         settings.Save();
@@ -957,9 +958,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (!RelayEnabled || !AccountSignedIn)
             return;
+        var origin = AccountServer;
+        var token = _accountToken;
+        var scope = Main.DeviceList.CurrentDeviceScope;
+        bool IsCurrent() => origin == AccountServer && token == _accountToken && scope == Main.DeviceList.CurrentDeviceScope;
         try
         {
-            var devices = await _account.DevicesAsync(AccountServer, _accountToken);
+            var devices = await _account.DevicesAsync(origin, token);
+            if (!IsCurrent())
+                return;
+            Main.DeviceList.AccountDeviceScope = scope;
             Main.DeviceList.AccountDevices.Clear();
             foreach (var device in devices)
                 Main.DeviceList.AccountDevices.Add(device);
@@ -967,7 +975,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (AccountException error)
         {
-            await HandleAccountAuthFailureAsync(error);
+            if (IsCurrent())
+                await HandleAccountAuthFailureAsync(error);
         }
     }
 

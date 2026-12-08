@@ -8,6 +8,10 @@ public sealed record ServerProfile(ServerMode Mode, string Address, string Accou
 
     public string CredentialScope => Endpoint.Length == 0 ? "" : $"{Mode.ToString().ToLowerInvariant()}:{Endpoint}";
 
+    internal string DeviceScope(string deploymentId) => Mode == ServerMode.Enterprise
+        ? deploymentId.Length == 0 ? "" : $"enterprise:{deploymentId}"
+        : CredentialScope;
+
     public string PasswordScope(string deviceId, string deploymentId) => Mode switch
     {
         ServerMode.Forward => $"forward:{Endpoint}#{deviceId}",

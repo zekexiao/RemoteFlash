@@ -70,4 +70,28 @@ public sealed class ForwardProfileTests
         Assert.NotEqual(enterprise.PasswordScope("123456789", "deployment-a"),
                         enterprise.PasswordScope("123456789", "deployment-b"));
     }
+
+    [Theory]
+    [InlineData(ServerMode.Enterprise, "relay.example:47810", "org-a", "relay.example:47810", "org-b", false)]
+    [InlineData(ServerMode.Enterprise, "relay.example:47810", "org-a", "other.example:47810", "org-a", true)]
+    [InlineData(ServerMode.Enterprise, "relay.example:47810", "", "relay.example:47810", "", false)]
+    [InlineData(ServerMode.Forward, "EXAMPLE.com.:47811", "", "example.com:47811", "", true)]
+    [InlineData(ServerMode.Forward, "example.com:47811", "", "example.com:47812", "", false)]
+    [InlineData(ServerMode.Legacy, "example.com:47810", "", "example.net:47810", "", false)]
+    public void SameDeviceIdOnlyMatchesInsideTheSameDeployment(ServerMode mode, string address, string deployment,
+        string nextAddress, string nextDeployment, bool matches)
+    {
+        const string id = "123456789";
+        var profile = new ConnectionProfile { DeviceId = id, ServerMode = mode, DeploymentId = deployment, Relay = address };
+        var currentScope = new ServerProfile(mode, nextAddress).DeviceScope(nextDeployment);
+        Assert.Equal(matches, DevicesViewModel.MatchesScopedDevice(id, DevicesViewModel.DeviceScope(profile), id, currentScope));
+    }
+
+    [Fact]
+    public void OnlyLegacyProfilesAdoptUnscopedSavedRecords()
+    {
+        Assert.Equal("legacy:example.com:47810", DevicesViewModel.LegacyDeviceScope(new(ServerMode.Legacy, "example.com")));
+        Assert.Empty(DevicesViewModel.LegacyDeviceScope(new(ServerMode.Forward, "example.com")));
+        Assert.Empty(DevicesViewModel.LegacyDeviceScope(new(ServerMode.Enterprise, "example.com")));
+    }
 }
