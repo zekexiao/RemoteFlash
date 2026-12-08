@@ -6,6 +6,66 @@ namespace RemoteFlash.App.Tests;
 
 public sealed class HostManagerTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DiagnosticLogUsesMostRecentlyWrittenFileAcrossHostModes(bool portableIsNewer)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var portable = root.CreateSubdirectory("portable").FullName;
+            var service = root.CreateSubdirectory("service").FullName;
+            var portableLog = Path.Combine(portable, "host_2026-12-08.log");
+            var serviceLog = Path.Combine(service, "host_2026-12-08.log");
+            File.WriteAllText(portableLog, "");
+            File.WriteAllText(serviceLog, "");
+            var older = new DateTime(2026, 12, 8, 10, 0, 0, DateTimeKind.Utc);
+            var newer = older.AddMinutes(5);
+            File.SetLastWriteTimeUtc(portableLog, portableIsNewer ? newer : older);
+            File.SetLastWriteTimeUtc(serviceLog, portableIsNewer ? older : newer);
+
+            Assert.Equal(portableIsNewer ? portableLog : serviceLog,
+                HostManager.FindLatestHostLog(portable, service)?.FullName);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DiagnosticLogUsesLatestDatedHostFileInPortableState()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        const string variable = "REMOTEFLASH_HOST_APPDATA";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, root.FullName);
+            using var manager = new HostManager();
+            Assert.Null(manager.FindDiagnosticLog());
+
+            var logs = Directory.CreateDirectory(Path.Combine(root.FullName, "remoteflash", "logs"));
+            File.WriteAllText(Path.Combine(logs.FullName, "service_2026-12-09.log"), "");
+            File.WriteAllText(Path.Combine(logs.FullName, "host_9999-99-99.log"), "");
+            Assert.Null(manager.FindDiagnosticLog());
+
+            var latest = Path.Combine(logs.FullName, "host_2026-12-08.log");
+            File.WriteAllText(latest, "");
+            File.WriteAllText(Path.Combine(logs.FullName, "host_2026-12-07.log"), "");
+            Assert.Equal(latest, manager.FindDiagnosticLog()?.FullName);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task PortableEnrollmentUsesTheHostStateDirectory()
     {

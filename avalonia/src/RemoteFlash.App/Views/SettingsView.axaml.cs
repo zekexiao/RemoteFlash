@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using RemoteFlash.App.ViewModels;
 
 namespace RemoteFlash.App.Views;
@@ -13,6 +15,30 @@ public partial class SettingsView : UserControl
     }
 
     private SettingsViewModel? Vm => DataContext as SettingsViewModel;
+
+    private async void OpenDiagnosticLog_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm || TopLevel.GetTopLevel(this)?.Launcher is not { } launcher)
+            return;
+
+        DiagnosticLogStatus.Text = null;
+        try
+        {
+            var file = vm.Main.Sharing.Hosting.FindDiagnosticLog();
+            if (file is null || !file.Exists)
+                DiagnosticLogStatus.Text = Strings.DiagnosticLogNotFound;
+            else if (!await launcher.LaunchFileInfoAsync(file))
+                DiagnosticLogStatus.Text = Strings.CouldNotOpenDiagnosticLog;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            DiagnosticLogStatus.Text = Strings.DiagnosticLogAccessDenied;
+        }
+        catch (Exception error) when (error is IOException or Win32Exception)
+        {
+            DiagnosticLogStatus.Text = Strings.CouldNotOpenDiagnosticLog;
+        }
+    }
 
     private async void CopyRelayLink_Click(object? sender, RoutedEventArgs e)
     {

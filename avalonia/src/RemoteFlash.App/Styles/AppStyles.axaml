@@ -531,7 +531,7 @@
     <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
   </Style>
 
-  <!-- Collapsible rows (share links, fingerprint, log): a full-width row with a
+  <!-- Collapsible rows (share links, fingerprint): a full-width row with a
        chevron that turns when the row is open. The selector names ToggleButton
        on purpose: Avalonia type selectors match the control's StyleKey only, so
        "Button.fold" would never reach a ToggleButton and the row would keep
@@ -563,12 +563,24 @@
     <Setter Property="CornerRadius" Value="0" />
   </Style>
 
+  <Style Selector="ToggleButton.fold.foldFirst /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="11,11,0,0" />
+  </Style>
+
+  <Style Selector="ToggleButton.fold.foldLast:not(:checked) /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="0,0,11,11" />
+  </Style>
+
   <Style Selector="ToggleButton.fold:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
   </Style>
 
+  <Style Selector="ToggleButton.fold:pressed">
+    <Setter Property="RenderTransform" Value="none" />
+  </Style>
+
   <Style Selector="ToggleButton.fold:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+    <Setter Property="Background" Value="{DynamicResource ControlPressedBrush}" />
   </Style>
 
   <Style Selector="ToggleButton.fold:checked /template/ ContentPresenter#PART_ContentPresenter">
@@ -580,11 +592,18 @@
   </Style>
 
   <Style Selector="ToggleButton.fold:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+    <Setter Property="Background" Value="{DynamicResource ControlPressedBrush}" />
   </Style>
 
   <Style Selector="ToggleButton.fold Path.icon">
     <Setter Property="Stroke" Value="{DynamicResource MutedTextBrush}" />
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+    <Setter Property="Stretch" Value="None" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+    <Setter Property="StrokeJoin" Value="Round" />
+    <Setter Property="Data" Value="M4 1l6 6-6 6" />
     <Setter Property="RenderTransform">
       <RotateTransform Angle="0" />
     </Setter>

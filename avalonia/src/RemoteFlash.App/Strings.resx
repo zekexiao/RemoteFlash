@@ -339,6 +339,9 @@
   <data name="CouldNotDetermineTheProgramPath" xml:space="preserve">
     <value>Could not determine the program path</value>
   </data>
+  <data name="CouldNotOpenDiagnosticLog" xml:space="preserve">
+    <value>Could not open the diagnostic log file.</value>
+  </data>
   <data name="CouldNotOpenTheFilePicker" xml:space="preserve">
     <value>Could not open the file picker</value>
   </data>
@@ -432,8 +435,11 @@
   <data name="Devices" xml:space="preserve">
     <value>Devices</value>
   </data>
-  <data name="DiagnosticLog" xml:space="preserve">
-    <value>Diagnostic log</value>
+  <data name="DiagnosticLogAccessDenied" xml:space="preserve">
+    <value>You do not have permission to open the diagnostic log file.</value>
+  </data>
+  <data name="DiagnosticLogNotFound" xml:space="preserve">
+    <value>No diagnostic log file was found.</value>
   </data>
   <data name="DirectIP" xml:space="preserve">
     <value>Direct IP</value>
@@ -770,6 +776,9 @@
   </data>
   <data name="OnScreenKeyboardOpened" xml:space="preserve">
     <value>On-screen keyboard opened</value>
+  </data>
+  <data name="OpenDiagnosticLog" xml:space="preserve">
+    <value>Open diagnostic log file</value>
   </data>
   <data name="OpenRemoteFlash" xml:space="preserve">
     <value>Open RemoteFlash</value>
