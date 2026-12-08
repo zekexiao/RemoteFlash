@@ -315,6 +315,24 @@ public sealed partial class SessionViewModel : ObservableObject
     public MediaQualityConfig ResolveCurrentQuality() =>
         SessionQuality.Resolve(SelectedQuality, CustomBitrateMbps, CustomFpsValue, CustomCodecValue, CustomChromaValue);
 
+    public void ApplyCustomQuality(int bitrateMbps, int fpsIndex, int chromaIndex, int codecIndex)
+    {
+        _suppressQualitySync = true;
+        try
+        {
+            CustomBitrateMbps = SessionQuality.ClampBitrate(bitrateMbps);
+            CustomFpsIndex = Math.Clamp(fpsIndex, 0, SessionQuality.FpsValues.Length - 1);
+            CustomChromaIndex = Math.Clamp(chromaIndex, 0, SessionQuality.ChromaValues.Length - 1);
+            CustomCodecIndex = Math.Clamp(codecIndex, 0, SessionQuality.CodecValues.Length - 1);
+            SelectedQuality = SessionQuality.CustomIndex;
+        }
+        finally
+        {
+            _suppressQualitySync = false;
+        }
+        OnCustomParameterChanged();
+    }
+
     [RelayCommand]
     private void SelectQualityPreset(string? parameter)
     {

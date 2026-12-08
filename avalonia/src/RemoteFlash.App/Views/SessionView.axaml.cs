@@ -705,13 +705,9 @@ public partial class SessionView : UserControl
                 Header = label,
                 ToggleType = MenuItemToggleType.Radio,
                 GroupName = "CustomBitrate",
-                IsChecked = vm.IsCustomQuality && vm.CustomBitrateMbps == value,
+                IsChecked = active.BitrateMbps == value,
             };
-            option.Click += (_, _) =>
-            {
-                vm.CustomBitrateMbps = value;
-                vm.SelectedQuality = SessionQuality.CustomIndex;
-            };
+            option.Click += (_, _) => ApplyCustomQualityChange(vm, bitrateMbps: value);
             bitrateMenu.Items.Add(option);
         }
         items.Add(bitrateMenu);
@@ -726,13 +722,9 @@ public partial class SessionView : UserControl
                 Header = vm.FpsOptions[i],
                 ToggleType = MenuItemToggleType.Radio,
                 GroupName = "CustomFps",
-                IsChecked = vm.IsCustomQuality && vm.CustomFpsIndex == index,
+                IsChecked = fpsIndex == index,
             };
-            option.Click += (_, _) =>
-            {
-                vm.CustomFpsIndex = index;
-                vm.SelectedQuality = SessionQuality.CustomIndex;
-            };
+            option.Click += (_, _) => ApplyCustomQualityChange(vm, fpsIndex: index);
             fpsMenu.Items.Add(option);
         }
         items.Add(fpsMenu);
@@ -747,13 +739,9 @@ public partial class SessionView : UserControl
                 Header = vm.ChromaOptions[i],
                 ToggleType = MenuItemToggleType.Radio,
                 GroupName = "CustomChroma",
-                IsChecked = vm.IsCustomQuality && vm.CustomChromaIndex == index,
+                IsChecked = chromaIndex == index,
             };
-            option.Click += (_, _) =>
-            {
-                vm.CustomChromaIndex = index;
-                vm.SelectedQuality = SessionQuality.CustomIndex;
-            };
+            option.Click += (_, _) => ApplyCustomQualityChange(vm, chromaIndex: index);
             chromaMenu.Items.Add(option);
         }
         items.Add(chromaMenu);
@@ -768,16 +756,32 @@ public partial class SessionView : UserControl
                 Header = vm.CodecOptions[i],
                 ToggleType = MenuItemToggleType.Radio,
                 GroupName = "CustomCodec",
-                IsChecked = vm.IsCustomQuality && vm.CustomCodecIndex == index,
+                IsChecked = codecIndex == index,
             };
-            option.Click += (_, _) =>
-            {
-                vm.CustomCodecIndex = index;
-                vm.SelectedQuality = SessionQuality.CustomIndex;
-            };
+            option.Click += (_, _) => ApplyCustomQualityChange(vm, codecIndex: index);
             codecMenu.Items.Add(option);
         }
         items.Add(codecMenu);
+    }
+
+    private static void ApplyCustomQualityChange(SessionViewModel vm, int? bitrateMbps = null,
+                                                 int? fpsIndex = null, int? chromaIndex = null, int? codecIndex = null)
+    {
+        var active = vm.ResolveCurrentQuality();
+        var activeFpsIndex = SessionQuality.FpsIndexFor(active.Fps);
+        var activeChromaIndex = SessionQuality.ChromaIndexFor(active.Chroma);
+        var activeCodecIndex = SessionQuality.CodecIndexFor(active.Codec);
+        if ((bitrateMbps is null || bitrateMbps.Value == active.BitrateMbps) &&
+            (fpsIndex is null || fpsIndex.Value == activeFpsIndex) &&
+            (chromaIndex is null || chromaIndex.Value == activeChromaIndex) &&
+            (codecIndex is null || codecIndex.Value == activeCodecIndex))
+            return;
+
+        var nextBitrate = bitrateMbps ?? active.BitrateMbps;
+        var nextFps = fpsIndex ?? activeFpsIndex;
+        var nextChroma = chromaIndex ?? activeChromaIndex;
+        var nextCodec = codecIndex ?? activeCodecIndex;
+        vm.ApplyCustomQuality(nextBitrate, nextFps, nextChroma, nextCodec);
     }
 
     private void PopulateMoreMenu(IList items, SessionViewModel vm)
