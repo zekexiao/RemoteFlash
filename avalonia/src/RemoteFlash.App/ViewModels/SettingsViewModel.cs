@@ -589,9 +589,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (AccountException error) when (error.Status is 403 or 404)
         {
-            // This device is gone or not shared with the account; the account
-            // itself and sessions to other devices are fine.
+            // This device is gone or no longer shared with the account: end its
+            // sessions, but the account and sessions to other devices are fine.
+            _tickets.Remove(deviceId);
             AccountStatus = error.Message;
+            await EndAccountSessionAsync(error.Message, deviceId);
             return null;
         }
         catch (AccountException error) when (error.IsAuthorizationFailure)
@@ -670,9 +672,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         _lastTicketDevice = "";
     }
 
-    private Task EndAccountSessionAsync(string error)
+    private Task EndAccountSessionAsync(string error, string? deviceId = null)
     {
-        var sessions = Main.Sessions.Where(session => session.UsesAccountTicket).ToList();
+        var sessions = Main.Sessions.Where(session => session.UsesAccountTicket &&
+            (deviceId is null || string.Equals(session.ActiveProfile?.DeviceId, deviceId, StringComparison.Ordinal)))
+            .ToList();
         foreach (var session in sessions)
             session.Error = error;
         return Task.WhenAll(sessions.Select(session => session.CloseSessionAsync(true)));
