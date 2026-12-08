@@ -1085,7 +1085,9 @@ public partial class SessionView : UserControl
                 // Android pickers return content:// URIs; copy through the
                 // provider into the app cache so the native sender can open a
                 // real filesystem path.
-                var cache = Path.Combine(Path.GetTempPath(), "remoteflash-upload");
+                // One directory per copy: uploads of the same name to several
+                // sessions must not overwrite each other's queued file.
+                var cache = Path.Combine(Path.GetTempPath(), "remoteflash-upload", Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(cache);
                 var name = string.IsNullOrWhiteSpace(files[0].Name) ? $"upload-{Guid.NewGuid():N}" : files[0].Name;
                 path = Path.Combine(cache, name);
