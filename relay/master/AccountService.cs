@@ -9,6 +9,7 @@
 // Users, sessions, devices, enrollments and shares live in the master SQLite
 // database.
 
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -377,7 +378,7 @@ public sealed partial class AccountService
         return token;
     }
 
-    public (AccountUser User, string Token) Signup(string email, string password)
+    private AccountUser CreateUser(string email, string password)
     {
         email = email.Trim().ToLowerInvariant();
         if (email.Length > MaxEmailLength || !EmailPattern().IsMatch(email))
@@ -390,28 +391,29 @@ public sealed partial class AccountService
             throw new AccountException(400, "weak_password", "密码至少 8 位");
         }
         byte[] salt = RandomNumberGenerator.GetBytes(16);
-        byte[] digest = Pbkdf2Sha256(Encoding.UTF8.GetBytes(password), salt, _iterations);
-        string userId = RandomHex(16);
-        byte[] tenant = RandomNumberGenerator.GetBytes(16);
+        return new AccountUser
+        {
+            Id = RandomHex(16),
+            Email = email,
+            PasswordSalt = salt,
+            PasswordHash = Pbkdf2Sha256(Encoding.UTF8.GetBytes(password), salt, _iterations),
+            PasswordIterations = _iterations,
+            TenantId = RandomNumberGenerator.GetBytes(16),
+            Plan = "free",
+            CreatedAt = Now(),
+            Status = "active",
+        };
+    }
 
+    public (AccountUser User, string Token) Signup(string email, string password)
+    {
+        var user = CreateUser(email, password);
         lock (_gate)
         {
-            if (FindUserByEmailLocked(email) is not null)
+            if (FindUserByEmailLocked(user.Email) is not null)
             {
                 throw new AccountException(409, "email_taken", "该邮箱已注册");
             }
-            var user = new AccountUser
-            {
-                Id = userId,
-                Email = email,
-                PasswordSalt = salt,
-                PasswordHash = digest,
-                PasswordIterations = _iterations,
-                TenantId = tenant,
-                Plan = "free",
-                CreatedAt = Now(),
-                Status = "active",
-            };
             _data.Users[user.Id] = user;
             string token = IssueSessionLocked(user.Id);
             try
@@ -425,6 +427,23 @@ public sealed partial class AccountService
                 throw;
             }
             return (Clone(user), token);
+        }
+    }
+
+    internal T ProvisionOidcUser<T>(string email, Func<DbTransaction, AccountUser, T> provision)
+    {
+        var user = CreateUser(email, Convert.ToHexString(RandomNumberGenerator.GetBytes(24)));
+        lock (_gate)
+        {
+            if (FindUserByEmailLocked(user.Email) is not null)
+                throw new AccountException(409, "email_taken", "该邮箱已注册");
+            var result = _store!.EnterpriseTransaction(tx =>
+            {
+                _store.InsertAccountUser(tx, user);
+                return provision(tx, user);
+            });
+            _data.Users.Add(user.Id, user);
+            return result;
         }
     }
 

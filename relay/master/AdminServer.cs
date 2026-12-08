@@ -358,13 +358,10 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
                 string email = Field(body, "email");
                 if (oidc is not null && (subject.Length is < 1 or > 256 || subject.Any(char.IsControl)))
                     throw new AccountException(400, "bad_subject", "Identity provider subject required");
-                if (member.Length == 0 && oidc is not null && email.Length > 0)
-                {
-                    var (user, token) = account.Signup(email, Convert.ToHexString(RandomNumberGenerator.GetBytes(24)));
-                    account.Logout(token);
-                    member = user.Id;
-                }
-                await Json(c, orgs.Bootstrap(name, member, subject), 201).ConfigureAwait(false);
+                var organization = member.Length == 0 && oidc is not null && email.Length > 0
+                    ? account.ProvisionOidcUser(email, (tx, user) => EnterpriseDirectory.Bootstrap(tx, name, user.Id, subject))
+                    : orgs.Bootstrap(name, member, subject);
+                await Json(c, organization, 201).ConfigureAwait(false);
             });
             Map("/admin/v1/orgs", null, c => c.Request.Method switch
             {
@@ -392,16 +389,14 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
                 Map(root + "/members/invite", post, async c =>
                 {
                     string org = Org(c), actor = Actor(c);
-                    orgs.RequireOrganizationAdmin(org, actor);
                     using var body = await ReadBodyAsync(c).ConfigureAwait(false);
                     string subject = Field(body, "subject");
-                    if (subject.Length is < 1 or > 256 || subject.Any(char.IsControl) ||
-                        orgs.AccountForSubject(subject) is not null)
-                        throw new AccountException(409, "bad_subject", "Invalid or already assigned identity subject");
-                    var (user, token) = account.Signup(Field(body, "email"),
-                        Convert.ToHexString(RandomNumberGenerator.GetBytes(24)));
-                    account.Logout(token);
-                    orgs.AddMember(org, actor, user.Id, subject);
+                    orgs.RequireOrganizationAdmin(org, actor);
+                    var user = account.ProvisionOidcUser(Field(body, "email"), (tx, user) =>
+                    {
+                        EnterpriseDirectory.AddMember(tx, org, actor, user.Id, subject);
+                        return user;
+                    });
                     await Json(c, account.PublicUser(user), 201).ConfigureAwait(false);
                 });
             Map(root + "/members/import", post, Admin(async c =>

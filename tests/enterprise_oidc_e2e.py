@@ -288,7 +288,10 @@ def main():
                 assert status == 201, result
                 return "/admin/v1/orgs/" + result["id"]
             alice, bob, viewer = (label + suffix for label in ("alice", "bob", "viewer"))
-            mine, other = org(alice), org(bob)
+            mine = org(alice)
+            assert api("/admin/v1/orgs", "POST",
+                       {"name": bob, "email": bob + "@example.com", "subject": alice}, key=True)[0] == 409
+            other = org(bob)
             token = login(alice)
             assert api(mine + "/members", token=token)[0] == 200
             assert api(other + "/members", token=token)[0] == 403
@@ -296,6 +299,8 @@ def main():
             assert api(mine + "/audit", token=token, admin=False)[0] == 404
             status, group = api(mine + "/groups/create", "POST", {"name": "Lab"}, token=token)
             assert status == 201
+            assert api(mine + "/members/invite", "POST",
+                       {"email": viewer + "@example.com", "subject": alice}, token=token)[0] == 409
             status, member = api(mine + "/members/invite", "POST",
                 {"email": viewer + "@example.com", "subject": viewer}, token=token)
             assert status == 201, member

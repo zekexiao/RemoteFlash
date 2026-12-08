@@ -526,11 +526,7 @@ public sealed class Store : IDisposable
                 delete.ExecuteNonQuery();
             }
 
-            InsertRows(transaction, Users, UserColumns, data.Users.Values.Select(user => new object[]
-            {
-                user.Id, user.Email, user.PasswordSalt, user.PasswordHash, user.PasswordIterations,
-                user.TenantId, user.Plan, user.CreatedAt, user.Status,
-            }));
+            InsertRows(transaction, Users, UserColumns, data.Users.Values.Select(UserRow));
             InsertRows(transaction, Sessions, SessionColumns, data.Sessions.Select(entry => new object[]
             {
                 entry.Key, entry.Value.UserId, entry.Value.CreatedAt, entry.Value.ExpiresAt,
@@ -553,6 +549,15 @@ public sealed class Store : IDisposable
             transaction.Commit();
         }
     }
+
+    internal void InsertAccountUser(DbTransaction tx, AccountUser user) =>
+        InsertRows(tx, Users, UserColumns, [UserRow(user)]);
+
+    private static object[] UserRow(AccountUser user) =>
+    [
+        user.Id, user.Email, user.PasswordSalt, user.PasswordHash, user.PasswordIterations,
+        user.TenantId, user.Plan, user.CreatedAt, user.Status,
+    ];
 
     private static IEnumerable<object[]> ShareRows(Dictionary<string, string> shares)
     {

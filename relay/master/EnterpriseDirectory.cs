@@ -118,7 +118,10 @@ public sealed class EnterpriseDirectory(Store store)
         WHERE m.member = @p0 AND u.status = 'active'
         """, r => new Organization(r.GetString(0), r.GetString(1)), actor).SingleOrDefault());
 
-    public Organization Bootstrap(string name, string actor, string subject = "") => store.EnterpriseTransaction(tx =>
+    public Organization Bootstrap(string name, string actor, string subject = "") =>
+        store.EnterpriseTransaction(tx => Bootstrap(tx, name, actor, subject));
+
+    internal static Organization Bootstrap(DbTransaction tx, string name, string actor, string subject)
     {
         if (!AccountService.ValidUserId(actor))
             throw Missing();
@@ -134,7 +137,7 @@ public sealed class EnterpriseDirectory(Store store)
         if (subject.Length > 0)
             SetSubject(tx, org, "bootstrap", actor, subject);
         return new Organization(org, name);
-    });
+    }
 
     public string? AccountForSubject(string subject) => store.EnterpriseTransaction(tx => Query(tx, """
         SELECT m.member FROM enterprise_members m JOIN account_users u ON u.id = m.member AND u.status = 'active'
@@ -186,21 +189,24 @@ public sealed class EnterpriseDirectory(Store store)
     });
 
     public void AddMember(string org, string actor, string member, string subject, bool bootstrap = false) =>
-        store.EnterpriseTransaction(tx =>
-        {
-            if (!bootstrap)
-                RequireAdmin(tx, org, actor);
-            if (Execute(tx, """
-                INSERT INTO enterprise_members(org, member, role)
-                SELECT o.id, u.id, 'member' FROM enterprise_organizations o CROSS JOIN account_users u
-                WHERE o.id = @p0 AND u.id = @p1 AND u.status = 'active'
-                ON CONFLICT DO NOTHING
-                """, org, member) != 1)
-                throw new AccountException(409, "cannot_assign_member", "Account missing or already assigned");
-            SetSubject(tx, org, actor, member, subject);
-            Record(tx, org, actor, "member_add", member);
-            return true;
-        });
+        store.EnterpriseTransaction(tx => AddMember(tx, org, actor, member, subject, bootstrap));
+
+    internal static bool AddMember(DbTransaction tx, string org, string actor, string member, string subject,
+        bool bootstrap = false)
+    {
+        if (!bootstrap)
+            RequireAdmin(tx, org, actor);
+        if (Execute(tx, """
+            INSERT INTO enterprise_members(org, member, role)
+            SELECT o.id, u.id, 'member' FROM enterprise_organizations o CROSS JOIN account_users u
+            WHERE o.id = @p0 AND u.id = @p1 AND u.status = 'active'
+            ON CONFLICT DO NOTHING
+            """, org, member) != 1)
+            throw new AccountException(409, "cannot_assign_member", "Account missing or already assigned");
+        SetSubject(tx, org, actor, member, subject);
+        Record(tx, org, actor, "member_add", member);
+        return true;
+    }
 
     public List<OrganizationGroup> Groups(string org, string actor, int limit, int offset) =>
         store.EnterpriseTransaction(tx =>
