@@ -147,12 +147,29 @@ public sealed class AccountDeviceView
     [JsonPropertyName("plan")] public string? Plan { get; set; }
 }
 
-public sealed class AccountAdminSnapshot
-{
-    [JsonPropertyName("users")] public List<Dictionary<string, object?>> Users { get; set; } = [];
-    [JsonPropertyName("devices")] public List<Dictionary<string, object?>> Devices { get; set; } = [];
-    [JsonPropertyName("shares")] public List<Dictionary<string, object?>> Shares { get; set; } = [];
-}
+public sealed record AccountPublicUser(string Id, string Email, string Plan,
+    [property: JsonPropertyName("tenant_id")] string TenantId,
+    [property: JsonPropertyName("max_devices")] int MaxDevices,
+    [property: JsonPropertyName("max_bitrate_mbps")] ushort MaxBitrateMbps);
+
+public sealed record AccountAdminUser(string Id, string Email, string Plan, string Status,
+    [property: JsonPropertyName("created_at")] long CreatedAt,
+    [property: JsonPropertyName("tenant_id")] string TenantId);
+
+public sealed record AccountAdminDevice(
+    [property: JsonPropertyName("device_id")] string DeviceId,
+    [property: JsonPropertyName("user_id")] string UserId, string Name,
+    [property: JsonPropertyName("created_at")] long CreatedAt,
+    [property: JsonPropertyName("last_seen")] long LastSeen);
+
+public sealed record AccountAdminShare(
+    [property: JsonPropertyName("device_id")] string DeviceId,
+    [property: JsonPropertyName("user_id")] string UserId, string Email, string Permission);
+
+public sealed record AccountAdminSnapshot(
+    List<AccountAdminUser> Users, List<AccountAdminDevice> Devices, List<AccountAdminShare> Shares);
+
+public sealed record AccountStats(int Users, int Devices, int Shares);
 
 public sealed class AccountException(int status, string code, string message) : Exception(message)
 {
@@ -1021,32 +1038,19 @@ public sealed partial class AccountService
     {
         lock (_gate)
         {
-            var users = new List<Dictionary<string, object?>>(_data.Users.Count);
+            var users = new List<AccountAdminUser>(_data.Users.Count);
             foreach (AccountUser user in _data.Users.Values)
             {
-                users.Add(new Dictionary<string, object?>
-                {
-                    ["id"] = user.Id,
-                    ["email"] = user.Email,
-                    ["plan"] = user.Plan,
-                    ["status"] = user.Status,
-                    ["created_at"] = user.CreatedAt,
-                    ["tenant_id"] = Convert.ToBase64String(user.TenantId),
-                });
+                users.Add(new AccountAdminUser(user.Id, user.Email, user.Plan, user.Status,
+                    user.CreatedAt, Convert.ToBase64String(user.TenantId)));
             }
-            var devices = new List<Dictionary<string, object?>>(_data.Devices.Count);
+            var devices = new List<AccountAdminDevice>(_data.Devices.Count);
             foreach (AccountDevice device in _data.Devices.Values)
             {
-                devices.Add(new Dictionary<string, object?>
-                {
-                    ["device_id"] = device.DeviceId,
-                    ["user_id"] = device.UserId,
-                    ["name"] = device.Name,
-                    ["created_at"] = device.CreatedAt,
-                    ["last_seen"] = device.LastSeen,
-                });
+                devices.Add(new AccountAdminDevice(device.DeviceId, device.UserId, device.Name,
+                    device.CreatedAt, device.LastSeen));
             }
-            var shares = new List<Dictionary<string, object?>>(_data.Shares.Count);
+            var shares = new List<AccountAdminShare>(_data.Shares.Count);
             foreach (var (key, permission) in _data.Shares)
             {
                 int slash = key.IndexOf('/');
@@ -1056,47 +1060,27 @@ public sealed partial class AccountService
                 }
                 string deviceId = key[..slash];
                 string userId = key[(slash + 1)..];
-                shares.Add(new Dictionary<string, object?>
-                {
-                    ["device_id"] = deviceId,
-                    ["user_id"] = userId,
-                    ["email"] = _data.Users.TryGetValue(userId, out AccountUser? grantee) ? grantee.Email : "",
-                    ["permission"] = permission,
-                });
+                string email = _data.Users.TryGetValue(userId, out AccountUser? grantee) ? grantee.Email : "";
+                shares.Add(new AccountAdminShare(deviceId, userId, email, permission));
             }
-            users.Sort((left, right) => ((long)left["created_at"]!).CompareTo((long)right["created_at"]!));
-            devices.Sort((left, right) => ((long)left["created_at"]!).CompareTo((long)right["created_at"]!));
-            shares.Sort((left, right) => string.CompareOrdinal(
-                (string)left["device_id"]!, (string)right["device_id"]!));
-            return new AccountAdminSnapshot { Users = users, Devices = devices, Shares = shares };
+            users.Sort((left, right) => left.CreatedAt.CompareTo(right.CreatedAt));
+            devices.Sort((left, right) => left.CreatedAt.CompareTo(right.CreatedAt));
+            shares.Sort((left, right) => string.CompareOrdinal(left.DeviceId, right.DeviceId));
+            return new AccountAdminSnapshot(users, devices, shares);
         }
     }
 
-    public Dictionary<string, int> Stats()
+    public AccountStats Stats()
     {
         lock (_gate)
         {
-            return new Dictionary<string, int>
-            {
-                ["users"] = _data.Users.Count,
-                ["devices"] = _data.Devices.Count,
-                ["shares"] = _data.Shares.Count,
-            };
+            return new AccountStats(_data.Users.Count, _data.Devices.Count, _data.Shares.Count);
         }
     }
 
-    public Dictionary<string, object?> PublicUser(AccountUser user)
-    {
-        return new Dictionary<string, object?>
-        {
-            ["id"] = user.Id,
-            ["email"] = user.Email,
-            ["plan"] = user.Plan,
-            ["tenant_id"] = Convert.ToBase64String(user.TenantId),
-            ["max_devices"] = MaxDevicesForPlan(user.Plan),
-            ["max_bitrate_mbps"] = MaxBitrateForPlan(user.Plan),
-        };
-    }
+    public AccountPublicUser PublicUser(AccountUser user) =>
+        new(user.Id, user.Email, user.Plan, Convert.ToBase64String(user.TenantId),
+            MaxDevicesForPlan(user.Plan), MaxBitrateForPlan(user.Plan));
 
     public byte[] MakeDeviceCert(string deviceId, ReadOnlySpan<byte> hostKey, ReadOnlySpan<byte> tenant, ushort maxBitrate)
     {

@@ -114,11 +114,11 @@ public sealed class AccountTests : IDisposable
             AccountAdminSnapshot snapshot = service.AdminSnapshot();
             Assert.Equal(2, snapshot.Users.Count);
             Assert.Single(snapshot.Devices);
-            Dictionary<string, object?> sharedRow = Assert.Single(snapshot.Shares);
-            Assert.Equal(claim.DeviceId, sharedRow["device_id"]);
-            Assert.Equal(guest.Id, sharedRow["user_id"]);
-            Assert.Equal("guest@example.com", sharedRow["email"]);
-            Assert.Equal("view", sharedRow["permission"]);
+            AccountAdminShare sharedRow = Assert.Single(snapshot.Shares);
+            Assert.Equal(claim.DeviceId, sharedRow.DeviceId);
+            Assert.Equal(guest.Id, sharedRow.UserId);
+            Assert.Equal("guest@example.com", sharedRow.Email);
+            Assert.Equal("view", sharedRow.Permission);
 
             service.RemoveShare(claim.DeviceId, guest.Id);
             Assert.Empty(service.DevicesFor(guest.Id));
