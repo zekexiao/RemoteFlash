@@ -33,7 +33,7 @@ public sealed class RecentConnection
 // Control-center state persisted next to known_hosts. Passwords are never
 // written here: the access password is entered per connection, and the
 // permanent host password belongs to the host/service credential store.
-public sealed class ControlSettings
+public sealed class ControlSettings : IJsonOnDeserialized
 {
     public int HostPort { get; set; } = 47800;
     public int Fps { get; set; } = 144;
@@ -103,22 +103,16 @@ public sealed class ControlSettings
     [JsonIgnore]
     public static string FilePath => Path.Combine(SessionController.StateDirectory, "control.json");
 
-    public static ControlSettings Load()
+    public static ControlSettings Load() => Load(null);
+
+    internal static ControlSettings Load(string? path)
     {
         try
         {
-            if (File.Exists(FilePath))
-            {
-                var text = File.ReadAllText(FilePath);
-                var loaded = JsonSerializer.Deserialize(text, ControlSettingsJsonContext.Default.ControlSettings);
-                if (loaded is not null)
-                {
-                    loaded.PasswordBlobs ??= [];
-                    loaded.Devices ??= [];
-                    loaded.Recents ??= [];
-                    return loaded;
-                }
-            }
+            path ??= FilePath;
+            if (File.Exists(path))
+                return JsonSerializer.Deserialize(File.ReadAllText(path), ControlSettingsJsonContext.Default.ControlSettings)
+                    ?? new ControlSettings();
         }
         catch (IOException)
         {
@@ -127,6 +121,13 @@ public sealed class ControlSettings
         {
         }
         return new ControlSettings();
+    }
+
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        PasswordBlobs ??= [];
+        Devices ??= [];
+        Recents ??= [];
     }
 
     // "https://relay.example.com" and "relay.example.com:47810" both mean the
@@ -147,11 +148,13 @@ public sealed class ControlSettings
         return text;
     }
 
-    public void Save()
+    public void Save() => Save(null);
+
+    internal void Save(string? path)
     {
         try
         {
-            var path = FilePath;
+            path ??= FilePath;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(this, ControlSettingsJsonContext.Default.ControlSettings));
@@ -177,8 +180,6 @@ public sealed class ControlSettings
     }
 }
 
-// Source-generated so control.json keeps working after trimming/NativeAOT,
-// where the reflection-based serializer is unavailable.
 [JsonSourceGenerationOptions(
     WriteIndented = true,
     PropertyNameCaseInsensitive = true,
