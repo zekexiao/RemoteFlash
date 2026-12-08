@@ -45,10 +45,6 @@ struct HostPath : remoteflash::PathLink {
     uint64_t lastPrincipalSwapUs = 0;
     uint64_t lastSwapLogUs = 0;
 
-    uint8_t bindToken[remoteflash::relay::kTokenSize] = {};
-    uint8_t bindMac[remoteflash::relay::kRelayTokenMacSize] = {};
-    bool hasBindMac = false;
-
     remoteflash::Hello hello;
     // Slices of the handshake messages, the only ones that span two datagrams.
     // Steady-state traffic never touches this.

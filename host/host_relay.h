@@ -34,7 +34,6 @@ public:
     // A live path still uses this forwarder, so its relay slot must stay warm.
     virtual bool udpPathAlive(const Endpoint& forwarder) = 0;
     virtual bool udpForwarderBusy(const Endpoint& forwarder) = 0;
-    virtual bool sessionActive() = 0;
     virtual bool shuttingDown() const = 0;
 };
 
@@ -68,8 +67,7 @@ public:
 
 private:
     void acceptPairOffer(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd, bool tcp);
-    void handleControl(const uint8_t* data, size_t n);
-    void handleMasterRecord(const uint8_t* rec, size_t n);
+    void handleMasterRecord(const uint8_t* data, size_t n, bool tcp);
     void ensureMasterTcp();
     void sendBind();
     void sendPunch();
@@ -98,9 +96,7 @@ private:
 
     std::optional<Endpoint> forwarderEp;
     std::vector<Endpoint> allowedForwarders;
-    uint8_t pairToken[remoteflash::relay::kTokenSize] = {};
-    uint8_t pairMac[remoteflash::relay::kRelayTokenMacSize] = {};
-    bool hasPairMac = false;
+    remoteflash::relay::Binding binding;
     uint64_t pairOfferUs = 0;
     uint64_t lastBindUs = 0;
     uint64_t lastRegisterUs = 0;

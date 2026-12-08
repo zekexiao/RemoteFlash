@@ -764,6 +764,15 @@ inline uint8_t handshakePartCount(size_t bodySize) {
     return static_cast<uint8_t>((bodySize + kHandshakeChunkSize - 1) / kHandshakeChunkSize);
 }
 
+template <typename Send>
+void sendHandshakeParts(ControlType type, std::span<const uint8_t> body, Send send) {
+    const uint8_t count = handshakePartCount(body.size());
+    for (uint8_t i = 0; i < count; ++i)
+        send(HandshakePart{
+            type, i, count,
+            body.subspan(static_cast<size_t>(i) * kHandshakeChunkSize, handshakeSliceLength(i, body.size()))});
+}
+
 // The whole body size implied by a message's slice count. Both handshake
 // messages use exactly two shapes, one slice or two.
 inline size_t helloBodySizeForCount(uint8_t count) {

@@ -31,13 +31,7 @@ void RelayLink::start(uint64_t nowUs) {
 }
 
 void RelayLink::pump(uint64_t now) {
-    if (natProbe.started() && !natProbe.done()) {
-        Endpoint dest[2];
-        uint8_t probes[2][remoteflash::relay::kNatProbeSize];
-        if (const int count = natProbe.poll(now, dest, probes))
-            for (int i = 0; i < count; ++i)
-                sock.send(dest[i], {probes[i], remoteflash::relay::kNatProbeSize});
-    }
+    natProbe.sendDue(now, [&](const Endpoint& to, std::span<const uint8_t> data) { sock.send(to, data); });
     if (natProbe.done() && !natTypeLogged) {
         natTypeLogged = true;
         remoteflash::log::info("nat type: %s\n", natTypeName(natProbe.type()));
@@ -55,7 +49,7 @@ bool RelayLink::consumeProbe(const Endpoint& from, const uint8_t* data, size_t n
 bool RelayLink::consumeControl(const Endpoint& from, const uint8_t* data, size_t n) {
     if (n < 5 || !relayEp || !(from == *relayEp) || !remoteflash::relay::isControl(data, n))
         return false;
-    handleControl(data, n);
+    handleMasterRecord(data, n, false);
     return true;
 }
 
@@ -78,15 +72,15 @@ void RelayLink::shutdown() {
     }
 }
 
-void RelayLink::handleControl(const uint8_t* data, size_t n) {
+void RelayLink::handleMasterRecord(const uint8_t* data, size_t n, bool tcp) {
     remoteflash::relay::PairOfferView offer;
     if (remoteflash::relay::readPairOffer(data, n, offer)) {
         acceptPairOffer(offer.token, offer.tokenMac, remoteflash::endpointFromWire(offer.fwdIpNbo, offer.fwdPortNbo),
-                        false);
+                        tcp);
         return;
     }
     remoteflash::relay::PeerInfoView peer;
-    if (!forceRelay && remoteflash::relay::readPeerInfo(data, n, peer)) {
+    if (!tcp && !forceRelay && remoteflash::relay::readPeerInfo(data, n, peer)) {
         const Endpoint ep = remoteflash::endpointFromWire(peer.ipNbo, peer.portNbo);
         const uint64_t until = nowUs() + 10'000'000;
         bool updated = false;
@@ -107,22 +101,10 @@ void RelayLink::handleControl(const uint8_t* data, size_t n) {
         remoteflash::log::info("hole punching towards %s\n", ep.toString().c_str());
         return;
     }
-    if (n != remoteflash::relay::kRegisterAckSize ||
+    if (n != remoteflash::relay::kRegisterAckSize || (tcp && !remoteflash::relay::isControl(data, n)) ||
         static_cast<remoteflash::relay::Type>(data[4]) != remoteflash::relay::Type::RegisterAck)
         return;
     handleRegisterAck(static_cast<remoteflash::relay::Status>(data[5]));
-}
-
-void RelayLink::handleMasterRecord(const uint8_t* rec, size_t n) {
-    remoteflash::relay::PairOfferView offer;
-    if (remoteflash::relay::readPairOffer(rec, n, offer)) {
-        acceptPairOffer(offer.token, offer.tokenMac, remoteflash::endpointFromWire(offer.fwdIpNbo, offer.fwdPortNbo),
-                        true);
-        return;
-    }
-    if (n == remoteflash::relay::kRegisterAckSize && remoteflash::relay::isControl(rec, n) &&
-        static_cast<remoteflash::relay::Type>(rec[4]) == remoteflash::relay::Type::RegisterAck)
-        handleRegisterAck(static_cast<remoteflash::relay::Status>(rec[5]));
 }
 
 void RelayLink::acceptPairOffer(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd, bool tcp) {
@@ -141,10 +123,7 @@ void RelayLink::acceptPairOffer(const uint8_t* token, const uint8_t* mac, const 
                                    fwd.toString().c_str());
             return;
         }
-        std::memcpy(pairToken, token, remoteflash::relay::kTokenSize);
-        hasPairMac = mac != nullptr;
-        if (hasPairMac)
-            std::memcpy(pairMac, mac, remoteflash::relay::kRelayTokenMacSize);
+        binding.assign(token, mac);
         forwarderEp = fwd;
         if (std::find(allowedForwarders.begin(), allowedForwarders.end(), fwd) == allowedForwarders.end()) {
             if (allowedForwarders.size() >= 16)
@@ -170,9 +149,7 @@ void RelayLink::sendBind() {
     if (now - lastBindUs < 2'000'000)
         return;
     lastBindUs = now;
-    uint8_t msg[64];
-    const size_t n = remoteflash::relay::writeBind(msg, pairToken, hasPairMac ? pairMac : nullptr);
-    sock.send(*forwarderEp, {msg, n});
+    binding.send([&](std::span<const uint8_t> bytes) { sock.send(*forwarderEp, bytes); });
 }
 
 void RelayLink::sendPunch() {
@@ -289,7 +266,7 @@ void RelayLink::ensureMasterTcp() {
                 if (host.shuttingDown())
                     return;
                 if (masterTcp == conn)
-                    handleMasterRecord(copy.data(), copy.size());
+                    handleMasterRecord(copy.data(), copy.size(), true);
             });
         },
         [this, conn] {
@@ -347,10 +324,7 @@ void HostNetwork::forwarderPaired(const uint8_t* token, const uint8_t* mac, cons
     path->peerIp = fwd.ip;
     path->createdAtUs = nowUs();
     path->lastValidUs = path->createdAtUs;
-    std::memcpy(path->bindToken, token, remoteflash::relay::kTokenSize);
-    path->hasBindMac = mac != nullptr;
-    if (path->hasBindMac)
-        std::memcpy(path->bindMac, mac, remoteflash::relay::kRelayTokenMacSize);
+    path->binding.assign(token, mac);
     auto conn = std::make_shared<TcpConn>();
     path->tcp = conn;
     paths.push_back(path);
@@ -364,9 +338,7 @@ void HostNetwork::forwarderPaired(const uint8_t* token, const uint8_t* mac, cons
                 auto p = weak.lock();
                 if (!p || p->drop || p->tcp != conn)
                     return;
-                uint8_t b[64];
-                const size_t bn = remoteflash::relay::writeBind(b, p->bindToken, p->hasBindMac ? p->bindMac : nullptr);
-                conn->sendRecord({b, bn}, /*priority=*/true);
+                sendForwarderBind(*p);
                 remoteflash::log::info("tcp candidate %llu bound to forwarder %s\n",
                                        static_cast<unsigned long long>(p->id), fwd.toString().c_str());
             });
@@ -411,10 +383,6 @@ bool HostNetwork::udpForwarderBusy(const Endpoint& forwarder) {
         if (!p->drop && p->isActive() && p->kind == HostPath::Kind::Udp && p->udp == forwarder)
             return true;
     return false;
-}
-
-bool HostNetwork::sessionActive() {
-    return !sessions.empty();
 }
 
 bool HostNetwork::shuttingDown() const {

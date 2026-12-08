@@ -17,21 +17,18 @@ extern "C" {
 }
 
 #include "dxgi_frame_source.h"
+#include "ffmpeg_common.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/log.h"
 
 namespace remoteflash::media::windows {
 
+using ffmpeg::logAvError;
+
 namespace {
 
 constexpr unsigned kVendorAmd = 0x1002;
 constexpr unsigned kVendorNvidia = 0x10DE;
-
-void logAvError(const char* what, int err) {
-    char buf[AV_ERROR_MAX_STRING_SIZE] = {};
-    av_strerror(err, buf, sizeof(buf));
-    remoteflash::log::error("encoder: %s: %s\n", what, buf);
-}
 
 // Encoders with a NULL list do not declare a restriction; let avcodec_open2
 // have the final word.
@@ -45,28 +42,6 @@ bool acceptsPixelFormat(const AVCodec* codec, AVPixelFormat format) {
 }
 
 }  // namespace
-
-FfmpegFrame::FfmpegFrame() : frame_(av_frame_alloc()) {}
-FfmpegFrame::~FfmpegFrame() {
-    av_frame_free(&frame_);
-}
-// The D3D11 converter needs the texture, not the owning AVFrame wrapper. Frames
-// in system memory have no texture; the converter then reads cpuPlanes().
-void* FfmpegFrame::nativeHandle() noexcept {
-    if (!frame_ || !frame_->hw_frames_ctx)
-        return nullptr;
-    return frame_->data[0];
-}
-
-bool FfmpegFrame::cpuPlanes(PlaneView* planes, int count) noexcept {
-    if (!frame_ || frame_->hw_frames_ctx)
-        return false;
-    for (int i = 0; i < count && i < AV_NUM_DATA_POINTERS; ++i) {
-        planes[i].data = frame_->data[i];
-        planes[i].linesize = frame_->linesize[i];
-    }
-    return true;
-}
 
 FfmpegEncoder::~FfmpegEncoder() {
     close();
@@ -166,29 +141,12 @@ bool FfmpegEncoder::open(const char* encoderName, const EncoderConfig& config) {
     ctx_ = avcodec_alloc_context3(codec);
     const bool amf = std::string_view(encoderName).ends_with("_amf");
 
-    ctx_->width = config.width;
-    ctx_->height = config.height;
-    ctx_->time_base = {1, config.fps};
-    ctx_->framerate = {config.fps, 1};
-    ctx_->pix_fmt = pixFormat;
+    ffmpeg::configureVideo(ctx_, config, pixFormat, amf ? INT16_MAX : INT_MAX);
     if (!cpuFrames_) {
         ctx_->sw_pix_fmt = AV_PIX_FMT_NV12;
         ctx_->hw_device_ctx = av_buffer_ref(hwDevice_);
         ctx_->hw_frames_ctx = av_buffer_ref(hwFrames_);
     }
-    ctx_->bit_rate = config.bitrate;
-    ctx_->rc_max_rate = config.bitrate;
-    // About two frames of VBV: tight enough to keep frame sizes even.
-    ctx_->rc_buffer_size = static_cast<int>(config.bitrate * 2 / config.fps);
-    // No periodic key frames; they are sent on demand. AMF rejects huge GOPs.
-    ctx_->gop_size = amf ? INT16_MAX : INT_MAX;
-    ctx_->keyint_min = ctx_->gop_size;
-    ctx_->max_b_frames = 0;
-    ctx_->flags |= AV_CODEC_FLAG_LOW_DELAY;
-    ctx_->color_range = AVCOL_RANGE_MPEG;
-    ctx_->colorspace = AVCOL_SPC_BT709;
-    ctx_->color_primaries = AVCOL_PRI_BT709;
-    ctx_->color_trc = AVCOL_TRC_BT709;
 
     void* p = ctx_->priv_data;
     if (cpuFrames_) {
@@ -206,12 +164,7 @@ bool FfmpegEncoder::open(const char* encoderName, const EncoderConfig& config) {
         // Frames allowed in the encoder at once before submit() blocks.
         av_opt_set(p, "async_depth", "4", 0);
     } else {
-        av_opt_set(p, "preset", "p1", 0);
-        av_opt_set(p, "tune", "ull", 0);
-        av_opt_set(p, "rc", "cbr", 0);
-        av_opt_set(p, "zerolatency", "1", 0);
-        av_opt_set(p, "delay", "0", 0);
-        av_opt_set(p, "forced-idr", "1", 0);
+        ffmpeg::configureNvenc(p);
     }
 
     if (int err = avcodec_open2(ctx_, codec, nullptr); err < 0) {
@@ -223,19 +176,10 @@ bool FfmpegEncoder::open(const char* encoderName, const EncoderConfig& config) {
 }
 
 FramePtr FfmpegEncoder::acquireFrame() {
-    auto frame = std::make_unique<FfmpegFrame>();
-    if (!frame->valid())
-        return {};
-    AVFrame* native = frame->get();
-    if (cpuFrames_) {
-        native->format = AV_PIX_FMT_YUV444P;
-        native->width = width_;
-        native->height = height_;
-        if (av_frame_get_buffer(native, 0) < 0)
-            return {};
-        return frame;
-    }
-    if (av_hwframe_get_buffer(hwFrames_, native, 0) < 0)
+    if (cpuFrames_)
+        return ffmpeg::acquireCpuFrame(AV_PIX_FMT_YUV444P, width_, height_);
+    auto frame = std::make_unique<ffmpeg::Frame>();
+    if (!frame->get() || av_hwframe_get_buffer(hwFrames_, frame->get(), 0) < 0)
         return {};
     return frame;
 }
@@ -272,13 +216,8 @@ bool FfmpegEncoder::popTimestamp(int64_t pts, uint64_t& captureTsUs) {
 }
 
 bool FfmpegEncoder::submit(Frame& frame, bool forceKey, uint64_t captureTsUs) {
-    AVFrame* native = static_cast<FfmpegFrame&>(frame).get();
-    native->pts = pts_++;
-    native->pict_type = forceKey ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
-    if (forceKey)
-        native->flags |= AV_FRAME_FLAG_KEY;
-    else
-        native->flags &= ~AV_FRAME_FLAG_KEY;
+    AVFrame* native = static_cast<ffmpeg::Frame&>(frame).get();
+    ffmpeg::setFrameTiming(native, pts_++, forceKey);
 
     if (int err = avcodec_send_frame(ctx_, native); err < 0) {
         logAvError("send_frame", err);
@@ -294,28 +233,18 @@ bool FfmpegEncoder::supportsRuntimeBitrate() const {
 bool FfmpegEncoder::setBitrate(int64_t bitrate) {
     if (!ctx_ || !supportsRuntimeBitrate() || bitrate <= 0)
         return false;
-    ctx_->bit_rate = bitrate;
-    ctx_->rc_max_rate = bitrate;
     const int fps = std::max(1, ctx_->framerate.num / std::max(1, ctx_->framerate.den));
-    ctx_->rc_buffer_size = static_cast<int>(bitrate * 2 / fps);
+    ffmpeg::configureBitrate(ctx_, bitrate, fps);
     return true;
 }
 
 bool FfmpegEncoder::poll(const Output& out) {
-    for (;;) {
-        const int err = avcodec_receive_packet(ctx_, pkt_);
-        if (err == AVERROR(EAGAIN) || err == AVERROR_EOF)
-            return true;
-        if (err < 0) {
-            logAvError("receive_packet", err);
-            return false;
-        }
+    return ffmpeg::drain(ctx_, pkt_, [&](std::span<const uint8_t> bytes, bool key, int64_t pts) {
         uint64_t captureTsUs = 0;
-        if (!popTimestamp(pkt_->pts, captureTsUs))
+        if (!popTimestamp(pts, captureTsUs))
             captureTsUs = nowUs();
-        out({pkt_->data, static_cast<size_t>(pkt_->size)}, (pkt_->flags & AV_PKT_FLAG_KEY) != 0, captureTsUs);
-        av_packet_unref(pkt_);
-    }
+        out(bytes, key, captureTsUs);
+    });
 }
 
 namespace {

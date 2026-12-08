@@ -83,10 +83,6 @@ private:
     // are the shared PathLink; the rest is client-side measurement, handshake
     // and switch bookkeeping.
     struct Candidate : PathLink {
-        uint8_t bindToken[remoteflash::relay::kTokenSize] = {};
-        uint8_t bindMac[remoteflash::relay::kRelayTokenMacSize] = {};
-        bool hasBindMac = false;
-        bool hasToken = false;
         bool tcpBound = false;  // Bind has been queued on the TCP stream
         HandshakeKeyPair kp;
         HandshakeAssembly replyAsm;
@@ -410,6 +406,7 @@ private:
     void runOnLoop(std::function<void()> fn);
     void deactivateSession(const char* why);
     void activateSession(Candidate& c);
+    void resetSessionEpoch();
     void noteUnauthenticatedHandshake();
     void openOnPending();
     // First-contact direct handshake: publish the fingerprint, then wait for
@@ -462,6 +459,7 @@ private:
     bool decodeLookup(const uint8_t* buf, size_t n, LookupAnswer& out);
     bool handleRelayDatagram(const Endpoint& from, const uint8_t* buf, size_t n);
     void handleUdpLookupReply(const LookupAnswer& answer);
+    Candidate* latestUdpCandidate(bool Candidate::* role);
     void handleMasterTcpRecord(const uint8_t* rec, size_t n);
     std::optional<TcpProxy> resolveRelayProxy(const std::string& destination);
     void startTcpCandidate(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd);
@@ -472,10 +470,7 @@ private:
 
 template <typename Msg>
 bool StreamClient::NetSession::sendMessage(Candidate& c, const Msg& msg) {
-    uint8_t payload[kMaxDatagram];
-    ByteWriter w(payload);
-    write(w, msg);
-    return w.ok() && sendRecord(c, {payload, w.size()});
+    return !c.drop && sendControlMessage(c, client.sock_, msg, c.ch.encrypted, !udpPathDead);
 }
 
 }  // namespace remoteflash

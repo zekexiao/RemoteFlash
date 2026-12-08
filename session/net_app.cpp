@@ -64,7 +64,10 @@ void StreamClient::NetSession::failFileTransfer(const char* why, FileFail reason
 }
 
 void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_t>& msg) {
-    switch (static_cast<ReliableApp>(msg[0])) {
+    const auto type = static_cast<ReliableApp>(msg[0]);
+    if (type != ReliableApp::SessionOpen && type != ReliableApp::AllowUpdate && &c != active)
+        return;
+    switch (type) {
     case ReliableApp::SessionOpen: {
         if (&c != pending)
             break;  // only the one submission's reply has meaning
@@ -110,8 +113,6 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
         break;
     }
     case ReliableApp::ClipUpdate: {
-        if (&c != active)
-            break;
         ClipUpdateMsg clip;
         if (!parseClipUpdate(msg, clip))
             break;
@@ -166,8 +167,6 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
         break;
     }
     case ReliableApp::ClipResult: {
-        if (&c != active)
-            break;
         ClipResultMsg res;
         if (!parseClipResult(msg, res))
             break;
@@ -178,7 +177,7 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
         break;
     }
     case ReliableApp::FileResult: {
-        if (&c != active || !fileSend)
+        if (!fileSend)
             break;
         FileResultMsg res;
         if (!parseFileResult(msg, res))
@@ -219,7 +218,7 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
         break;
     }
     case ReliableApp::FileResume: {
-        if (&c != active || !fileSend)
+        if (!fileSend)
             break;
         FileResumeMsg resume;
         if (!parseFileResume(msg, resume))
@@ -234,8 +233,6 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
         break;
     }
     case ReliableApp::PasteResult: {
-        if (&c != active)
-            break;
         PasteResultMsg pr;
         if (!parsePasteResult(msg, pr))
             break;
@@ -246,8 +243,6 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
         break;
     }
     case ReliableApp::MediaInfo: {
-        if (&c != active)
-            break;
         MediaInfoMsg info;
         if (!parseMediaInfo(msg, info))
             break;
@@ -559,13 +554,9 @@ void StreamClient::NetSession::pumpActiveSession(uint64_t now) {
         client.stats.lossEvents = reassembler.lossEvents();
         std::vector<NackRequest> nacks;
         reassembler.collectNacks(now, rttHint, nacks);
-        for (const auto& req : nacks) {
-            uint8_t payload[16 + kMaxNackBitmapBytes];
-            ByteWriter w(payload);
-            write(w, Nack{req.frameId, req.fragCount, {req.bitmap.data(), req.bitmap.size()}});
-            if (w.ok() && sendRecord(c, {payload, w.size()}))
+        for (const auto& req : nacks)
+            if (sendMessage(c, Nack{req.frameId, req.fragCount, req.bitmap}))
                 ++client.stats.nacksSent;
-        }
     }
 
     // Feedback every 500 ms; TCP reports keep the loss counters at zero.
