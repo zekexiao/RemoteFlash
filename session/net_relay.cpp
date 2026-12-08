@@ -75,7 +75,7 @@ void StreamClient::NetSession::pumpRendezvous(uint64_t now) {
 
     // Master job watchdog (covers dial hangs without callbacks).
     for (auto it = masterJobs.begin(); it != masterJobs.end();) {
-        if (now - (*it)->startedUs > 12'000'000) {
+        if (now > (*it)->startedUs + 12'000'000) {
             auto conn = (*it)->conn;
             it = masterJobs.erase(it);
             if (conn)
@@ -223,6 +223,20 @@ void StreamClient::NetSession::handleMasterTcpRecord(const uint8_t* rec, size_t 
 void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd) {
     if (tcpCandidateLive())
         return;  // one TCP standby is enough to compare against UDP
+    TcpProxy proxy = client.relayProxy_;
+    if (client.forwarderProxyResolver_) {
+        char host[256]{};
+        int port = 0;
+        const auto route = client.forwarderProxyResolver_(fwd.toString().c_str(), host, sizeof(host), &port);
+        if (route == 0) {
+            proxy = {};
+        } else if ((route == 1 || route == 2) && port > 0 && port <= 65535 && host[0] && !host[255]) {
+            proxy = {host, static_cast<uint16_t>(port), route == 2};
+        } else {
+            remoteflash::log::warn("client: cannot resolve proxy for forwarder %s\n", fwd.toString().c_str());
+            return;
+        }
+    }
     auto sp = makeCandidate(Xport::Tcp);
     Candidate* raw = sp.get();
     std::memcpy(raw->bindToken, token, remoteflash::relay::kTokenSize);
@@ -273,7 +287,7 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uin
                 killCandidate(*s);
             });
         },
-        TcpConn::kDefaultConnectTimeoutMs, client.relayProxy_);
+        TcpConn::kDefaultConnectTimeoutMs, proxy);
     if (!ok) {
         remoteflash::log::warn("client: cannot start tcp connection to %s\n", fwd.toString().c_str());
         killCandidate(*raw);

@@ -275,6 +275,9 @@ public sealed partial class SessionViewModel : ObservableObject
             ForceRelay = target.IsDeviceId && ForceRelay,
             RelayTcpOnly = appProxy.Enabled,
             RelayProxy = relayProxy,
+            ResolveForwarderProxy = appProxy.Enabled && string.IsNullOrWhiteSpace(appProxy.Address)
+                ? destination => appProxy.RelayProxy(new Uri($"https://{destination}"))
+                : null,
             CodecCaps = CodecCaps,
             AccountTicket = accountTicket,
         };
@@ -553,6 +556,7 @@ public sealed partial class SessionViewModel : ObservableObject
                     ForceRelay = profile.ForceRelay,
                     RelayTcpOnly = profile.RelayTcpOnly,
                     RelayProxy = profile.RelayProxy,
+                    ResolveForwarderProxy = profile.ResolveForwarderProxy,
                     CodecCaps = profile.CodecCaps,
                     AccountTicket = ticket,
                 };

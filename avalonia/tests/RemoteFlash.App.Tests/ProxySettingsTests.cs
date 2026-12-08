@@ -54,6 +54,17 @@ public sealed class ProxySettingsTests
     }
 
     [Fact]
+    public void SystemProxyBypassIsEvaluatedForEachRelayDestination()
+    {
+        var proxy = new Uri("http://proxy.example:8080");
+        var system = new WebProxy(proxy) { BypassList = [@"^https://master\.example:47810$"] };
+        var options = new HttpProxyOptions(true, "");
+
+        Assert.Null(options.RelayProxy(new Uri("https://master.example:47810"), system));
+        Assert.Equal(proxy, options.RelayProxy(new Uri("https://forwarder.example:47811"), system));
+    }
+
+    [Fact]
     public async Task AccountDiscoveryUsesTheCurrentAppProxy()
     {
         using var proxy = new TcpListener(IPAddress.Loopback, 0);

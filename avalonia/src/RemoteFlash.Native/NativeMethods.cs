@@ -21,6 +21,9 @@ internal static class NativeMethods
     [DllImport(Library)]
     internal static extern void rf_set_state_dir(IntPtr handle, [MarshalAs(UnmanagedType.LPUTF8Str)] string dir);
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int RelayProxyResolver(IntPtr destination, IntPtr proxyHost, int hostSize, out int proxyPort);
+
     [DllImport(Library)]
     internal static extern int rf_start(
         IntPtr handle,
@@ -37,7 +40,8 @@ internal static class NativeMethods
         int relayTcpOnly,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? proxyHost,
         int proxyPort,
-        int proxySocks5);
+        int proxySocks5,
+        RelayProxyResolver? forwarderProxyResolver);
 
     [DllImport(Library)]
     internal static extern void rf_set_account_ticket(IntPtr handle, [In] byte[] accountTicket, int length);

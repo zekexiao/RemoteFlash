@@ -20,6 +20,8 @@
 
 namespace remoteflash {
 
+using RelayProxyResolver = int (*)(const char* destination, char* proxyHost, int proxyHostSize, int* proxyPort);
+
 enum SessionFail : int {
     kSessionFailNone = 0,
     kSessionFailHostKeyChanged = 1,
@@ -149,7 +151,8 @@ public:
     // The device-id mode also drives the TCP fallback plane on the same
     // master/forwarder ports; IP mode stays UDP-direct only.
     bool start(const std::string& host, uint16_t port, std::string password, const std::string& relay = "",
-               const std::string& id = "", bool forceRelay = false, bool relayTcpOnly = false, TcpProxy proxy = {});
+               const std::string& id = "", bool forceRelay = false, bool relayTcpOnly = false, TcpProxy proxy = {},
+               RelayProxyResolver forwarderProxyResolver = nullptr);
     // Optional relay credential. `relayKey` is the deployment access key used
     // when the master has --access-key; `accountTicket` is a control-plane
     // signed session ticket used when the master has --account-pubkey. Call
@@ -303,6 +306,7 @@ private:
     bool forceRelay_ = false;
     bool relayTcpOnly_ = false;
     TcpProxy relayProxy_;
+    RelayProxyResolver forwarderProxyResolver_ = nullptr;
     bool relayEnabled_ = false;
     std::string deviceId_;
     std::string hostName_;

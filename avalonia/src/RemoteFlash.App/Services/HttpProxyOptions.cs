@@ -29,7 +29,7 @@ internal readonly record struct HttpProxyOptions(bool Enabled, string Address)
         return new SocketsHttpHandler { UseProxy = true, Proxy = uri is null ? null : new WebProxy(uri) };
     }
 
-    internal Uri? RelayProxy(Uri master)
+    internal Uri? RelayProxy(Uri destination, IWebProxy? system = null)
     {
         if (!Enabled)
             return null;
@@ -38,11 +38,11 @@ internal readonly record struct HttpProxyOptions(bool Enabled, string Address)
         if (proxy is not null)
             return proxy;
 
-        var system = HttpClient.DefaultProxy;
-        if (system.IsBypassed(master))
+        system ??= HttpClient.DefaultProxy;
+        if (system.IsBypassed(destination))
             return null;
-        var route = system.GetProxy(master);
-        if (route is null || route == master)
+        var route = system.GetProxy(destination);
+        if (route is null || route == destination)
             return null;
         if (!TryParseAddress(route.AbsoluteUri, out proxy))
             throw new InvalidOperationException("TCP 中继仅支持无凭据的 HTTP 或 SOCKS5 代理");
