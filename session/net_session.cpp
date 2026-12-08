@@ -456,6 +456,9 @@ void StreamClient::NetSession::publishConnectStage() {
             stage = kConnectHandshaking;
         else if (anyCand || !(client.idMode_ && client.relayEnabled_))
             stage = kConnectProbing;  // candidates exist, or direct mode has no rendezvous
+        // A miss on just one plane must not preempt discovery on the other.
+        else if (tcpLookupMiss && (udpPathDead || udpLookupMiss))
+            stage = kConnectHostUnavailable;
         else
             stage = kConnectRendezvous;  // device-id mode before the first pairing reply
     }

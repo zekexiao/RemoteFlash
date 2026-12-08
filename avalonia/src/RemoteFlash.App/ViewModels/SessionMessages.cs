@@ -25,6 +25,7 @@ internal static class SessionMessages
         ConnectStage.Probing => Strings.HostProbeTimeout,
         ConnectStage.Handshaking => Strings.HandshakeTimeout,
         ConnectStage.Activating => Strings.ActivationTimeout,
+        ConnectStage.HostUnavailable => Strings.HostUnavailable,
         _ => Strings.HostTimeout,
     };
 

@@ -592,13 +592,16 @@
     <value>主机身份密钥已变更，已拒绝连接；主机若已重装，请清除已信任主机指纹后重试</value>
   </data>
   <data name="HostProbeTimeout" xml:space="preserve">
-    <value>连接超时：主机没有响应，可能离线或 NAT 不通</value>
+    <value>主机未响应。请确认主机已开启共享且网络可达。</value>
   </data>
   <data name="HostSharingSetupHelp" xml:space="preserve">
     <value>端口和要共享的显示器由这台电脑决定；画质、码率、编码器和色彩模式由连接的控制端按自己的网络和设备选择。保存后，正在进行的共享会重启。</value>
   </data>
   <data name="HostTimeout" xml:space="preserve">
     <value>连接超时：主机无响应</value>
+  </data>
+  <data name="HostUnavailable" xml:space="preserve">
+    <value>设备不可用。请检查设备 ID，并确认主机已开启共享。</value>
   </data>
   <data name="InitializingScreenCapture" xml:space="preserve">
     <value>正在初始化采集</value>
