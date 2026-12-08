@@ -287,8 +287,7 @@ public partial class SessionView : UserControl
             return;
         }
 
-        var hudState = vm.HudState;
-        var wantHud = vm.InSession && (vm.ShowHud || !vm.SessionConnected || vm.Error.Length > 0 || hudState.ShowStatusText);
+        var wantHud = vm.InSession && (vm.ShowHud || !vm.SessionConnected || vm.Error.Length > 0);
         var blocked = vm.Main.SheetVisible || vm.PromptVisible;
         var useNativeOverlay = _hudOverlay is not null && !OperatingSystem.IsAndroid() &&
                                VideoSlot.Content is NativeControlHost;
