@@ -206,12 +206,13 @@ void clipboardThread(ClipboardState& clip) {
             if (status == static_cast<uint8_t>(remoteflash::ClipStatus::Applied)) {
                 clip.lastKnown =
                     item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Text) ? item.utf8 : std::string();
+                clip.appliedSessionId = item.sessionId;
                 clip.appliedClock = item.clock;
                 clip.appliedOrigin = remoteflash::ClipOrigin::Client;
                 clip.appliedLocalGen = clip.localGen;
             }
-            clip.results.push_back({item.clock, status});
-            while (clip.results.size() > 8)
+            clip.results.push_back({item.sessionId, item.clock, status, item.mode, std::move(item.utf8)});
+            while (clip.results.size() > 32)
                 clip.results.pop_front();
         }
 

@@ -14,16 +14,15 @@
 #include "shared_state.h"
 
 HostNetwork::HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
-                         std::atomic<uint64_t>& videoSeq, remoteflash::media::DisplayBounds monRect,
-                         Passwords& passwords, std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay,
-                         ClipboardState& clip, const HostIdentity& identity, std::string relayKey,
-                         std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo)
+                         remoteflash::media::DisplayBounds monRect, Passwords& passwords,
+                         std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip,
+                         const HostIdentity& identity, std::string relayKey, std::vector<uint8_t> accountCert,
+                         MediaInfoMsg mediaInfo)
     : sock(sock),
       hostPort(hostPort),
       state(state),
       store(store),
       session(session),
-      videoSeq(videoSeq),
       monRect(monRect),
       passwords(passwords),
       clip(clip),
@@ -32,11 +31,77 @@ HostNetwork::HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, 
       relay(sock, *this, identity, std::move(deviceId), std::move(relayEp), forceRelay, std::move(relayKey),
             std::move(accountCert), passwords) {}
 
-uint32_t HostNetwork::effective() {
-    if (!activePath)
+uint32_t HostNetwork::effective(const HostSession& s) const {
+    if (!s.activePath)
         return 0;
-    const AuthzSnapshot local{kHostCaps, hostAllow, hostAllowRev};
-    return remoteflash::effectiveAllow(local, clientAuthz.snapshot());
+    const AuthzSnapshot local{kHostCaps, s.hostAllow, s.hostAllowRev};
+    return remoteflash::effectiveAllow(local, s.clientAuthz.snapshot());
+}
+
+HostSession* HostNetwork::sessionForPath(const HostPath& p) {
+    if (p.sessionId == 0)
+        return nullptr;
+    return sessionById(p.sessionId);
+}
+
+HostSession* HostNetwork::sessionById(uint64_t id) {
+    if (id == 0)
+        return nullptr;
+    for (auto& s : sessions)
+        if (s->id == id)
+            return s.get();
+    return nullptr;
+}
+
+HostSession* HostNetwork::sessionForNonce(uint64_t nonce) {
+    if (nonce == 0)
+        return nullptr;
+    for (auto& s : sessions)
+        if (s->nonce == nonce)
+            return s.get();
+    return nullptr;
+}
+
+void HostNetwork::syncVideoTarget(const HostSession& s, bool requestKey) {
+    if (!s.activePath)
+        return;
+    const HostPath& p = *s.activePath;
+    std::lock_guard lk(state.m);
+    VideoTarget* t = nullptr;
+    for (auto& entry : state.targets) {
+        if (entry.sessionId == s.id) {
+            t = &entry;
+            break;
+        }
+    }
+    if (!t) {
+        state.targets.emplace_back();
+        t = &state.targets.back();
+        t->sessionId = s.id;
+    }
+    t->encrypted = p.ch.encrypted;
+    t->txKey = p.ch.keys.tx;
+    t->videoSeq = p.videoSeq;
+    t->sink = {};
+    if (p.kind == HostPath::Kind::Tcp)
+        t->sink.tcp = p.tcp;
+    else
+        t->sink.udp = p.udp;
+    t->media = s.media;
+    t->clientNatType = p.hello.natType;
+    t->lastFrameId = (p.hello.flags & kHelloHasLastFrame) ? std::optional<uint32_t>(p.hello.lastFrameId) : std::nullopt;
+    t->lastHelloUs = p.lastHelloUs ? p.lastHelloUs : nowUs();
+    if (requestKey)
+        state.keyRequested = true;
+}
+
+void HostNetwork::removeVideoTarget(uint64_t sessionId) {
+    std::lock_guard lk(state.m);
+    state.targets.erase(std::remove_if(state.targets.begin(), state.targets.end(),
+                                       [sessionId](const VideoTarget& t) { return t.sessionId == sessionId; }),
+                        state.targets.end());
+    if (state.targets.empty())
+        state.keyRequested = false;
 }
 
 bool HostNetwork::sendTo(HostPath& p, std::span<const uint8_t> payload, bool encrypt) {
@@ -50,63 +115,59 @@ void HostNetwork::resetPathKeys(HostPath& p) {
     p.ciphertext = {};
     p.helloAsm.reset();
     p.ch.reset();
+    p.videoSeq = std::make_shared<std::atomic<uint64_t>>(1);
     p.altKeys.clear();
     p.sessionUsedTemp = false;
+    p.tempKeyGen = 0;
     p.stagedAllow.reset();
     p.trialsLeft = 0;
 }
 
-void HostNetwork::endActiveSession(const char* why, bool announce, bool keepFiles) {
-    const bool hadSession = activePath != nullptr || slot.active();
-    if (hadSession)
-        remoteflash::log::info("session closed (%s)\n", why);
-    injectReleaseAllHeld();
-    inputPipe.reset();
-    pendingMove.reset();
-    lastPointerSeq = 0;
-    lastConsumedSeq = 0;
-    pendingApps.clear();
+void HostNetwork::endSession(HostSession& s, const char* why, bool announce, bool keepFiles) {
+    const uint64_t sid = s.id;
+    const uint64_t nonce = s.nonce;
+    remoteflash::log::info("session %llu closed (%s)\n", static_cast<unsigned long long>(sid), why);
+    injectReleaseAllHeld(sid);
+    s.inputPipe.reset();
+    s.pendingMove.reset();
+    s.lastPointerSeq = 0;
+    s.lastConsumedSeq = 0;
+    s.pendingApps.clear();
     // Keep upload metadata across a real disconnect: the same client (same
     // SessionOpen nonce) can reconnect and resume from the chunk bitmap. A
     // path switch keeps the handles open and continues on the new path.
-    if (!keepFiles)
-        retireIncomingFiles(files, nowUs());
-    clientAuthz.reset();
-    hostAllow = kHostAllow;
-    hostAllowRev = 1;
-    lastConfigRev = 0;
-    g_shared.clientCapBitrateMbps.store(0);
-    g_shared.clientCapFps.store(0);
-    g_shared.clientCodecPref.store(kMediaCodecAuto);
-    g_shared.clientChromaPref.store(kMediaChromaAuto);
-    slot.release();
-    sessionNonce = 0;
-    if (activePath)
-        activePath->active = false;
-    activePath = nullptr;
+    if (!keepFiles && nonce != 0)
+        retireIncomingFiles(files, nonce, nowUs());
+    s.clientAuthz.reset();
+    s.slot.release();
+    if (s.activePath) {
+        s.activePath->sessionId = 0;
+        s.activePath = nullptr;
+    }
+    removeVideoTarget(sid);
+
+    sessions.erase(std::remove_if(sessions.begin(), sessions.end(), [sid](const auto& ptr) { return ptr->id == sid; }),
+                   sessions.end());
+
     {
         std::lock_guard lk(clip.m);
-        clip.incoming.clear();
-        clip.outgoing.clear();
-        clip.results.clear();
-        clip.appliedClock = 0;
-        clip.appliedLocalGen = 0;
+        clip.incoming.erase(std::remove_if(clip.incoming.begin(), clip.incoming.end(),
+                                           [sid](const IncomingClip& c) { return c.sessionId == sid; }),
+                            clip.incoming.end());
+        clip.results.erase(std::remove_if(clip.results.begin(), clip.results.end(),
+                                          [sid](const ClipApplyResult& r) { return r.sessionId == sid; }),
+                           clip.results.end());
+        if (clip.appliedSessionId == sid) {
+            clip.appliedSessionId = 0;
+            clip.appliedClock = 0;
+            clip.appliedLocalGen = 0;
+        }
+        if (sessions.empty())
+            clip.outgoing.clear();
     }
-    clipClock.reset();
-    currentClipClock = 0;
-    currentClipOrigin = 0;
-    currentClipStatus = 0;
-    {
-        std::lock_guard lk(state.m);
-        state.active = false;
-        state.encrypted = false;
-        state.sink = {};
-        state.txKey = {};
-        state.keyRequested = false;
-        state.lastFrameId.reset();
-        state.lastHelloUs = 0;
-    }
-    if (hadSession && announce)
+
+    remoteflash::log::event("clients", std::to_string(sessions.size()).c_str());
+    if (sessions.empty() && announce)
         remoteflash::log::event("state", "listening");
 }
 
@@ -115,8 +176,8 @@ void HostNetwork::dropPath(HostPath& p, const char* why) {
         return;
     remoteflash::log::info("path %llu dropped (%s)\n", static_cast<unsigned long long>(p.id), why);
     p.drop = true;
-    if (p.active)
-        endActiveSession(why);  // candidates never disturb an active session
+    if (HostSession* s = sessionForPath(p))
+        endSession(*s, why);  // candidates never disturb any active session
     if (p.tcp) {
         auto conn = p.tcp;
         p.tcp.reset();
@@ -132,58 +193,38 @@ void HostNetwork::terminatePath(HostPath& p, const char* why) {
     dropPath(p, why);
 }
 
-bool HostNetwork::activatePath(HostPath& p, const SessionOpenMsg& request) {
-    activePath = &p;
-    p.active = true;
-    clientAuthz.reset();
-    const auto verdict = clientAuthz.installInitial(request.caps, request.allow);
+bool HostNetwork::activatePath(HostSession& s, HostPath& p, const SessionOpenMsg& request) {
+    const bool firstClient = sessions.size() == 1;
+    s.activePath = &p;
+    p.sessionId = s.id;
+    s.clientAuthz.reset();
+    const auto verdict = s.clientAuthz.installInitial(request.caps, request.allow);
     if (verdict != NegotiationVerdict::Installed && verdict != NegotiationVerdict::Duplicate) {
-        endActiveSession("invalid SessionOpen authorization");
+        endSession(s, "invalid SessionOpen authorization");
         return false;
     }
     if (p.stagedAllow) {
         bool reset = false;
-        clientAuthz.applyUpdate(p.stagedAllow->revision, p.stagedAllow->allow, reset);
+        s.clientAuthz.applyUpdate(p.stagedAllow->revision, p.stagedAllow->allow, reset);
         p.stagedAllow.reset();
     }
-    hostAllow = kHostAllow;
-    hostAllowRev = 1;
-    inputPipe.reset();
-    lastConsumedSeq = 0;
-    lastPointerSeq = 0;
-    pendingMove.reset();
-    clipClock.reset();
-    {
-        std::lock_guard lk(state.m);
-        state.active = true;
-        state.encrypted = p.ch.encrypted;
-        state.txKey = p.ch.keys.tx;
-        state.sink = {};
-        if (p.kind == HostPath::Kind::Tcp)
-            state.sink.tcp = p.tcp;
-        else
-            state.sink.udp = p.udp;
-        state.codecCaps = p.hello.codecCaps;
-        state.clientNatType = p.hello.natType;
-        state.lastFrameId =
-            (p.hello.flags & kHelloHasLastFrame) ? std::optional<uint32_t>(p.hello.lastFrameId) : std::nullopt;
-        state.lastHelloUs = nowUs();
-        state.keyRequested = true;
-    }
-    // Standby paths stay alive: the client scores them and moves the session
-    // with SwitchPath instead of paying a fresh rendezvous and handshake.
-    // Paths from another principal can never carry this session's nonce, and
-    // the standby cap below bounds the resources they can hold.
-    for (auto& other : paths) {
-        if (other.get() == &p || other->drop)
-            continue;
-        other->active = false;
-        other->ch.rtx.reset();  // queued app replies belong to the previous epoch
-    }
-    const uint32_t eff = effective();
-    remoteflash::log::info("session activated over %s, effective allow 0x%x\n",
-                           p.kind == HostPath::Kind::Tcp ? "tcp" : "udp", eff);
-    remoteflash::log::event("state", "connected");
+    s.hostAllow = kHostAllow;
+    s.hostAllowRev = 1;
+    s.media.codecCaps = p.hello.codecCaps;
+    s.inputPipe.reset();
+    s.lastConsumedSeq = 0;
+    s.lastPointerSeq = 0;
+    s.pendingMove.reset();
+    s.clipClock.reset();
+    s.cursorSent = false;
+    syncVideoTarget(s, /*requestKey=*/true);
+    const uint32_t eff = effective(s);
+    remoteflash::log::info("session %llu activated over %s, effective allow 0x%x (clients: %zu)\n",
+                           static_cast<unsigned long long>(s.id), p.kind == HostPath::Kind::Tcp ? "tcp" : "udp", eff,
+                           sessions.size());
+    remoteflash::log::event("clients", std::to_string(sessions.size()).c_str());
+    if (firstClient)
+        remoteflash::log::event("state", "connected");
     return true;
 }
 
@@ -199,7 +240,7 @@ void HostNetwork::housekeeping() {
     for (auto& p : paths) {
         if (p->drop)
             continue;
-        if (p->active) {
+        if (p->isActive()) {
             if (now - p->lastValidUs > kClientTimeoutUs) {
                 dropPath(*p, "client timed out");
                 continue;
@@ -211,36 +252,45 @@ void HostNetwork::housekeeping() {
         pumpReliable(*p, now);
     }
 
-    if (activePath) {
-        runInputPipeline(now);
-        pumpClipboard(*activePath);
-        if (now - lastClipSweepUs > 5'000'000) {
-            lastClipSweepUs = now;
-            activePath->ch.rrx.sweep(now);
-            constexpr uint64_t kLiveFileTtlUs = 60'000'000;
-            constexpr uint64_t kRetiredFileTtlUs = 10ull * 60 * 1000 * 1000;  // reconnect/resume window
-            for (auto it = files.begin(); it != files.end();) {
-                const uint64_t ttl = it->second.retiredAtUs != 0 ? kRetiredFileTtlUs : kLiveFileTtlUs;
-                if (now - it->second.lastTouchedUs > ttl) {
-                    if (it->second.received == it->second.chunkCount)
-                        remoteflash::log::debug("file transfer: %s completion record expired\n",
-                                                it->second.displayName.c_str());
-                    else
-                        remoteflash::log::warn(
-                            "file transfer: %s incomplete, resume window expired - keeping partial file\n",
-                            it->second.displayName.c_str());
-                    it->second.out.close();
-                    it = files.erase(it);
-                } else {
-                    ++it;
-                }
-            }
+    // Run each session's input pipeline; a fatal gap terminates only that session.
+    for (size_t i = 0; i < sessions.size();) {
+        const uint64_t sid = sessions[i]->id;
+        runInputPipeline(*sessions[i], now);
+        if (i < sessions.size() && sessions[i]->id == sid) {
+            auto& pending = sessions[i]->pendingApps;
+            while (!pending.empty() && now - pending.front().receivedUs > kPendingAppAgeUs)
+                pending.pop_front();
+            ++i;
         }
     }
 
-    // Drop expired authorization staging.
-    while (!pendingApps.empty() && now - pendingApps.front().receivedUs > kPendingAppAgeUs)
-        pendingApps.pop_front();
+    pumpClipboard();
+
+    if (now - lastClipSweepUs > 5'000'000) {
+        lastClipSweepUs = now;
+        for (auto& s : sessions) {
+            if (s->activePath && !s->activePath->drop)
+                s->activePath->ch.rrx.sweep(now);
+        }
+        constexpr uint64_t kLiveFileTtlUs = 60'000'000;
+        constexpr uint64_t kRetiredFileTtlUs = 10ull * 60 * 1000 * 1000;  // reconnect/resume window
+        for (auto it = files.begin(); it != files.end();) {
+            const uint64_t ttl = it->second.retiredAtUs != 0 ? kRetiredFileTtlUs : kLiveFileTtlUs;
+            if (now - it->second.lastTouchedUs > ttl) {
+                if (it->second.received == it->second.chunkCount)
+                    remoteflash::log::debug("file transfer: %s completion record expired\n",
+                                            it->second.displayName.c_str());
+                else
+                    remoteflash::log::warn(
+                        "file transfer: %s incomplete, resume window expired - keeping partial file\n",
+                        it->second.displayName.c_str());
+                it->second.out.close();
+                it = files.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
 
     paths.erase(std::remove_if(paths.begin(), paths.end(), [](const auto& p) { return p->drop; }), paths.end());
 }
@@ -267,9 +317,11 @@ void HostNetwork::run() {
     std::promise<void> shutdownDone;
     sock.post([&] {
         shutdownRequested.store(true);
-        if (activePath && activePath->ch.encrypted) {
-            for (int i = 0; i < 3; ++i)
-                sendMessage(*activePath, Bye{});
+        for (auto& s : sessions) {
+            if (s->activePath && s->activePath->ch.encrypted) {
+                for (int i = 0; i < 3; ++i)
+                    sendMessage(*s->activePath, Bye{});
+            }
         }
         relay.shutdown();
         for (auto& p : paths) {
@@ -286,12 +338,10 @@ void HostNetwork::run() {
 }
 
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
-                   std::atomic<uint64_t>& videoSeq, remoteflash::media::DisplayBounds monRect, Passwords& passwords,
-                   std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip,
-                   const HostIdentity& identity, std::string relayKey, std::vector<uint8_t> accountCert,
-                   MediaInfoMsg mediaInfo) {
-    HostNetwork net(sock, hostPort, state, store, session, videoSeq, monRect, passwords, std::move(relayEp),
-                    std::move(deviceId), forceRelay, clip, identity, std::move(relayKey), std::move(accountCert),
-                    mediaInfo);
+                   remoteflash::media::DisplayBounds monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
+                   std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity,
+                   std::string relayKey, std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo) {
+    HostNetwork net(sock, hostPort, state, store, session, monRect, passwords, std::move(relayEp), std::move(deviceId),
+                    forceRelay, clip, identity, std::move(relayKey), std::move(accountCert), mediaInfo);
     net.run();
 }

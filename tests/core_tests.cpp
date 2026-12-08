@@ -2023,6 +2023,90 @@ static void testFecRecovery() {
     }
 }
 
+static void testMultiClientMediaAggregation() {
+    // Empty and single-client cases preserve exact values.
+    {
+        const auto empty = aggregateMediaNeeds({});
+        CHECK(empty.codecCaps == 0 && empty.capBitrateMbps == 0 && empty.capFps == 0);
+        CHECK(empty.codecPref == kMediaCodecAuto && empty.chromaPref == kMediaChromaAuto);
+    }
+    {
+        const ClientMediaNeed one{kCodecCapH264 | kCodecCapHevc | kCodecCapChroma444, 25, 120,
+                                  static_cast<uint8_t>(Codec::Hevc), kMediaChromaYuv444};
+        const auto res = aggregateMediaNeeds({&one, 1});
+        CHECK(res.codecCaps == one.codecCaps && res.capBitrateMbps == 25 && res.capFps == 120);
+        CHECK(res.codecPref == static_cast<uint8_t>(Codec::Hevc) && res.chromaPref == kMediaChromaYuv444);
+    }
+    // Intersection of codec caps and minimum non-zero bitrate/fps ceilings.
+    {
+        const std::vector<ClientMediaNeed> clients = {
+            {kCodecCapH264 | kCodecCapHevc | kCodecCapChroma444, 30, 120, static_cast<uint8_t>(Codec::Hevc),
+             kMediaChromaYuv444},
+            {kCodecCapH264, 0, 60, kMediaCodecAuto, kMediaChromaAuto},
+        };
+        const auto res = aggregateMediaNeeds(clients);
+        CHECK(res.codecCaps == kCodecCapH264);
+        CHECK(res.capBitrateMbps == 30);
+        CHECK(res.capFps == 60);
+        CHECK(res.codecPref == static_cast<uint8_t>(Codec::Hevc));
+        CHECK(res.chromaPref == kMediaChromaYuv444);
+    }
+    // Conflicting codec preferences fall back to H.264; conflicting 4:4:4 vs 4:2:0 picks 4:2:0.
+    {
+        const std::vector<ClientMediaNeed> clients = {
+            {kCodecCapH264 | kCodecCapHevc, 20, 60, static_cast<uint8_t>(Codec::Hevc), kMediaChromaYuv444},
+            {kCodecCapH264 | kCodecCapHevc, 10, 30, static_cast<uint8_t>(Codec::H264), kMediaChromaYuv420},
+        };
+        const auto res = aggregateMediaNeeds(clients);
+        CHECK(res.capBitrateMbps == 10 && res.capFps == 30);
+        CHECK(res.codecPref == static_cast<uint8_t>(Codec::H264));
+        CHECK(res.chromaPref == kMediaChromaYuv420);
+    }
+    // Unknown codecCaps (0) does not wipe out another client's known caps.
+    {
+        const std::vector<ClientMediaNeed> clients = {
+            {0, 0, 0, kMediaCodecAuto, kMediaChromaGray},
+            {kCodecCapH264 | kCodecCapHevc, 15, 0, kMediaCodecAuto, kMediaChromaAuto},
+        };
+        const auto res = aggregateMediaNeeds(clients);
+        CHECK(res.codecCaps == (kCodecCapH264 | kCodecCapHevc));
+        CHECK(res.capBitrateMbps == 15 && res.capFps == 0);
+        CHECK(res.chromaPref == kMediaChromaGray);
+        CHECK(!res.codecCapsConflict);
+    }
+    // Disjoint codec caps do not collapse to 0 ("unrestricted") and flag conflict.
+    {
+        const std::vector<ClientMediaNeed> clients = {
+            {kCodecCapH264, 0, 0, kMediaCodecAuto, kMediaChromaAuto},
+            {kCodecCapHevc, 0, 0, kMediaCodecAuto, kMediaChromaAuto},
+        };
+        const auto res = aggregateMediaNeeds(clients);
+        CHECK(res.codecCaps == kCodecCapH264);
+        CHECK(res.codecCapsConflict);
+    }
+}
+
+static void testRewritePacketSeq() {
+    std::atomic<uint64_t> seq{1};
+    const auto data = makeData(2500, 3);
+    std::vector<Datagram> frags;
+    CHECK(packetizeFrame(
+        {9, FrameType::Key, Codec::Hevc, 12345}, data, 42, seq,
+        [&](std::span<const uint8_t> d) { frags.emplace_back(d.begin(), d.end()); }, 2));
+    CHECK(frags.size() >= 3);
+    Datagram copy = frags[0];
+    CHECK(rewritePacketSeq(copy, 0x0102030405060708ull));
+    ByteReader r(copy);
+    const PacketHeader ph = readPacketHeader(r);
+    const VideoHeader vh = readVideoHeader(r);
+    CHECK(r.ok());
+    CHECK(ph.channel == Channel::Video && ph.session == 42 && ph.seq == 0x0102030405060708ull);
+    CHECK(vh.frameId == 9 && vh.fragIndex == 0 && vh.type == FrameType::Key);
+    // Short buffer rejected.
+    uint8_t small[8] = {};
+    CHECK(!rewritePacketSeq(small, 1));
+}
+
 int main() {
     testHeaderRoundTrip();
     testPacketizeSizes();
@@ -2069,6 +2153,8 @@ int main() {
     testV3InputPipeline();
     testHidKeyboardMap();
     testV3ClipClock();
+    testMultiClientMediaAggregation();
+    testRewritePacketSeq();
     if (g_failures == 0)
         std::printf("all core tests passed\n");
     return g_failures == 0 ? 0 : 1;

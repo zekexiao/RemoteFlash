@@ -9,52 +9,52 @@
 #include "input_inject.h"
 #include "remoteflash/clock.h"
 
-void HostNetwork::clearPendingInput() {
-    inputPipe.clearPending();
-    pendingMove.reset();
-    lastPointerSeq = 0;
-    lastConsumedSeq = 0;
-    injectReleaseAllHeld();
+void HostNetwork::clearPendingInput(HostSession& s) {
+    s.inputPipe.clearPending();
+    s.pendingMove.reset();
+    s.lastPointerSeq = 0;
+    s.lastConsumedSeq = 0;
+    injectReleaseAllHeld(s.id);
 }
 
-void HostNetwork::applyPendingMove() {
-    if (!pendingMove || !activePath)
+void HostNetwork::applyPendingMove(HostSession& s) {
+    if (!s.pendingMove || !s.activePath)
         return;
-    if (pendingMove->afterOp == 0 || pendingMove->afterOp <= lastConsumedSeq) {
-        injectPointerMove(pendingMove->x, pendingMove->y, monRect);
-        pendingMove.reset();
+    if (s.pendingMove->afterOp == 0 || s.pendingMove->afterOp <= s.lastConsumedSeq) {
+        injectPointerMove(s.pendingMove->x, s.pendingMove->y, monRect);
+        s.pendingMove.reset();
     }
 }
 
-void HostNetwork::executeOp(const std::vector<uint8_t>& msg) {
+void HostNetwork::executeOp(HostSession& s, const std::vector<uint8_t>& msg) {
     InputOpMsg op;
     if (!parseInputOp(msg, op))
         return;
     if (op.kind == InputOpKind::Paste) {
-        queuePasteResult(op.seq, doPaste(op.clock));
+        queuePasteResult(s, op.seq, doPaste(s, op.clock));
         return;
     }
-    injectInputOp(op, monRect);
+    injectInputOp(s.id, op, monRect);
     if (op.kind == InputOpKind::Button || op.kind == InputOpKind::Wheel) {
-        lastPointerSeq = std::max(lastPointerSeq, op.pointerSeq);
-        if (pendingMove && pendingMove->pointerSeq <= op.pointerSeq)
-            pendingMove.reset();
-        applyPendingMove();
+        s.lastPointerSeq = std::max(s.lastPointerSeq, op.pointerSeq);
+        if (s.pendingMove && s.pendingMove->pointerSeq <= op.pointerSeq)
+            s.pendingMove.reset();
+        applyPendingMove(s);
     }
 }
 
-InputPipeline::Verdict HostNetwork::gate(uint64_t seq, const std::vector<uint8_t>& msg) {
+InputPipeline::Verdict HostNetwork::gate(const HostSession& s, uint64_t seq, const std::vector<uint8_t>& msg) const {
     (void)seq;
     InputOpMsg op;
     if (!parseInputOp(msg, op))
         return InputPipeline::Verdict::ConsumeStale;
     if (op.kind == InputOpKind::ReleaseAll)
         return InputPipeline::Verdict::Execute;  // cleanup is always allowed
-    if (op.auth.senderAllowRev > clientAuthz.revision())
+    if (op.auth.senderAllowRev > s.clientAuthz.revision())
         return InputPipeline::Verdict::Wait;  // AllowUpdate not here yet
-    if (op.auth.receiverAllowRev > hostAllowRev)
+    if (op.auth.receiverAllowRev > s.hostAllowRev)
         return InputPipeline::Verdict::Wait;
-    if (op.auth.senderAllowRev < clientAuthz.revision() || op.auth.receiverAllowRev < hostAllowRev)
+    if (op.auth.senderAllowRev < s.clientAuthz.revision() || op.auth.receiverAllowRev < s.hostAllowRev)
         return InputPipeline::Verdict::ConsumeStale;  // consume in order, never execute
     uint32_t required = 0;
     switch (op.kind) {
@@ -66,57 +66,59 @@ InputPipeline::Verdict HostNetwork::gate(uint64_t seq, const std::vector<uint8_t
     case InputOpKind::Paste: required = kCapPasteVersioned; break;
     default: break;
     }
-    return (effective() & required) ? InputPipeline::Verdict::Execute : InputPipeline::Verdict::ConsumeStale;
+    return (effective(s) & required) ? InputPipeline::Verdict::Execute : InputPipeline::Verdict::ConsumeStale;
 }
 
-void HostNetwork::runInputPipeline(uint64_t now) {
+void HostNetwork::runInputPipeline(HostSession& s, uint64_t now) {
     std::vector<std::vector<uint8_t>> executed;
     bool fatal = false;
-    inputPipe.tick(now, [this](uint64_t s, const std::vector<uint8_t>& m) { return gate(s, m); }, executed, fatal);
+    s.inputPipe.tick(
+        now, [this, &s](uint64_t seq, const std::vector<uint8_t>& m) { return gate(s, seq, m); }, executed, fatal);
     if (fatal) {
-        if (activePath)
-            terminatePath(*activePath, "input sequence gap");
+        if (s.activePath)
+            terminatePath(*s.activePath, "input sequence gap");
         return;
     }
     for (const auto& msg : executed)
-        executeOp(msg);
-    lastConsumedSeq = std::max(lastConsumedSeq, inputPipe.nextSeq() - 1);
-    applyPendingMove();
+        executeOp(s, msg);
+    s.lastConsumedSeq = std::max(s.lastConsumedSeq, s.inputPipe.nextSeq() - 1);
+    applyPendingMove(s);
 }
 
 void HostNetwork::handlePointerMove(HostPath& p, const PointerMoveMsg& move) {
-    if (&p != activePath)
+    HostSession* s = sessionForPath(p);
+    if (!s)
         return;
-    if (move.auth.senderAllowRev != clientAuthz.revision() || move.auth.receiverAllowRev != hostAllowRev)
+    if (move.auth.senderAllowRev != s->clientAuthz.revision() || move.auth.receiverAllowRev != s->hostAllowRev)
         return;
-    if (!(effective() & kCapPointer))
+    if (!(effective(*s) & kCapPointer))
         return;
-    if (move.pointerSeq <= lastPointerSeq)
+    if (move.pointerSeq <= s->lastPointerSeq)
         return;
-    lastPointerSeq = move.pointerSeq;
-    if (move.afterOp == 0 || move.afterOp <= lastConsumedSeq) {
+    s->lastPointerSeq = move.pointerSeq;
+    if (move.afterOp == 0 || move.afterOp <= s->lastConsumedSeq) {
         injectPointerMove(move.x, move.y, monRect);
-        if (pendingMove && pendingMove->pointerSeq <= move.pointerSeq)
-            pendingMove.reset();
-    } else if (!pendingMove || move.pointerSeq >= pendingMove->pointerSeq) {
-        pendingMove = move;
+        if (s->pendingMove && s->pendingMove->pointerSeq <= move.pointerSeq)
+            s->pendingMove.reset();
+    } else if (!s->pendingMove || move.pointerSeq >= s->pendingMove->pointerSeq) {
+        s->pendingMove = move;
     }
 }
 
-void HostNetwork::queuePasteResult(uint64_t seq, PasteStatus status) {
-    if (!activePath)
+void HostNetwork::queuePasteResult(HostSession& s, uint64_t seq, PasteStatus status) {
+    if (!s.activePath)
         return;
     uint8_t m[32];
     const size_t n = buildPasteResult(m, seq, status);
     if (n)
-        activePath->ch.rtx.queue({m, n});
+        s.activePath->ch.rtx.queue({m, n});
 }
 
-PasteStatus HostNetwork::doPaste(uint64_t clock) {
-    if (!(effective() & kCapPasteVersioned))
+PasteStatus HostNetwork::doPaste(const HostSession& s, uint64_t clock) {
+    if (!(effective(s) & kCapPasteVersioned))
         return PasteStatus::Denied;
     std::lock_guard lk(clip.m);
-    if (clip.appliedClock != clock || clip.appliedLocalGen != clip.localGen)
+    if (clip.appliedSessionId != s.id || clip.appliedClock != clock || clip.appliedLocalGen != clip.localGen)
         return PasteStatus::Stale;
     injectPasteShortcut();
     return PasteStatus::Committed;

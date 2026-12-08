@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <unordered_map>
 
 #include "remoteflash/hid_keyboard.h"
 #include "remoteflash/log.h"
@@ -67,11 +68,32 @@ XInput& x() {
     return input;
 }
 
-std::set<KeyCode> g_heldKeys;
-std::set<uint8_t> g_heldButtons;
-int g_wheelRemX = 0;
-int g_wheelRemY = 0;
+std::unordered_map<uint64_t, std::set<KeyCode>> g_heldKeys;
+std::unordered_map<uint64_t, std::set<uint8_t>> g_heldButtons;
+struct WheelRem {
+    int x = 0;
+    int y = 0;
+};
+std::unordered_map<uint64_t, WheelRem> g_wheelRem;
 constexpr int kWheelDelta = 120;
+
+bool anySessionHoldsKey(KeyCode code) {
+    for (const auto& [sid, keys] : g_heldKeys) {
+        (void)sid;
+        if (keys.contains(code))
+            return true;
+    }
+    return false;
+}
+
+bool anySessionHoldsButton(uint8_t button) {
+    for (const auto& [sid, buttons] : g_heldButtons) {
+        (void)sid;
+        if (buttons.contains(button))
+            return true;
+    }
+    return false;
+}
 
 KeyCode keyCodeFor(const HidScanMap& m) {
     const int evdev = hidScanToEvdev(m.scan, m.ext != 0);
@@ -98,18 +120,34 @@ void rawButton(unsigned xButton, bool down) {
     XTestFakeButtonEvent(x().dpy.get(), xButton, down ? True : False, CurrentTime);
 }
 
-void mouseButton(uint8_t button, bool down) {
+void sendMouseButton(uint8_t button, bool down) {
     if (button > kInputMouseButtonMax || !x().usable)
         return;
     // left, right, middle, back (X1), forward (X2)
     static const unsigned xButtons[] = {1, 3, 2, 8, 9};
     rawButton(xButtons[button], down);
     flush();
-    if (down)
-        g_heldButtons.insert(button);
-    else
-        g_heldButtons.erase(button);
     ++g_inpButtons;
+}
+
+void mouseButton(uint64_t sessionId, uint8_t button, bool down) {
+    if (button > kInputMouseButtonMax || !x().usable)
+        return;
+    if (down) {
+        auto& held = g_heldButtons[sessionId];
+        const bool alreadyAny = anySessionHoldsButton(button);
+        held.insert(button);
+        if (!alreadyAny)
+            sendMouseButton(button, true);
+    } else {
+        if (auto it = g_heldButtons.find(sessionId); it != g_heldButtons.end()) {
+            it->second.erase(button);
+            if (it->second.empty())
+                g_heldButtons.erase(it);
+        }
+        if (!anySessionHoldsButton(button))
+            sendMouseButton(button, false);
+    }
 }
 
 void keyCodeEvent(KeyCode code, bool down) {
@@ -235,17 +273,20 @@ void wheelClicks(int clicks, unsigned positiveButton, unsigned negativeButton) {
     }
 }
 
-void wheel(int dx, int dy) {
+void wheel(uint64_t sessionId, int dx, int dy) {
     if (!x().usable)
         return;
-    // Keep fractional 120-unit remainders across events (§4). Positive dy
-    // scrolls away from the user (X button 4), positive dx to the right (7).
-    g_wheelRemX += dx;
-    g_wheelRemY += dy;
-    const int clicksY = g_wheelRemY / kWheelDelta;
-    const int clicksX = g_wheelRemX / kWheelDelta;
-    g_wheelRemY -= clicksY * kWheelDelta;
-    g_wheelRemX -= clicksX * kWheelDelta;
+    // Keep fractional 120-unit remainders per session across events (§4).
+    // Positive dy scrolls away from the user (X button 4), positive dx to the right (7).
+    WheelRem& rem = g_wheelRem[sessionId];
+    rem.x += dx;
+    rem.y += dy;
+    const int clicksY = rem.y / kWheelDelta;
+    const int clicksX = rem.x / kWheelDelta;
+    rem.y -= clicksY * kWheelDelta;
+    rem.x -= clicksX * kWheelDelta;
+    if (rem.x == 0 && rem.y == 0)
+        g_wheelRem.erase(sessionId);
     wheelClicks(clicksY, 4, 5);
     wheelClicks(clicksX, 7, 6);
     flush();
@@ -258,7 +299,7 @@ void injectPointerMove(uint16_t px, uint16_t py, const media::DisplayBounds& mon
     ++g_inpMoves;
 }
 
-void injectInputOp(const InputOpMsg& op, const media::DisplayBounds& mon) {
+void injectInputOp(uint64_t sessionId, const InputOpMsg& op, const media::DisplayBounds& mon) {
     switch (op.kind) {
     case InputOpKind::Key: {
         if (op.page != kHidPageKeyboard)
@@ -270,12 +311,19 @@ void injectInputOp(const InputOpMsg& op, const media::DisplayBounds& mon) {
         if (!code)
             return;
         if (op.down) {
-            if (!g_heldKeys.insert(code).second)
+            auto& held = g_heldKeys[sessionId];
+            if (!held.insert(code).second)
                 return;  // duplicate down adds no held state (host repeats itself)
+            keyCodeEvent(code, true);
         } else {
-            g_heldKeys.erase(code);
+            if (auto it = g_heldKeys.find(sessionId); it != g_heldKeys.end()) {
+                it->second.erase(code);
+                if (it->second.empty())
+                    g_heldKeys.erase(it);
+            }
+            if (!anySessionHoldsKey(code))
+                keyCodeEvent(code, false);
         }
-        keyCodeEvent(code, op.down != 0);
         flush();
         return;
     }
@@ -286,26 +334,36 @@ void injectInputOp(const InputOpMsg& op, const media::DisplayBounds& mon) {
     case InputOpKind::Button:
         moveAbsolute(op.x, op.y, mon);
         g_inpMoves++;
-        mouseButton(op.button, op.down != 0);
+        mouseButton(sessionId, op.button, op.down != 0);
         return;
     case InputOpKind::Wheel:
         moveAbsolute(op.x, op.y, mon);
         g_inpMoves++;
-        wheel(op.dx, op.dy);
+        wheel(sessionId, op.dx, op.dy);
         return;
-    case InputOpKind::ReleaseAll: injectReleaseAllHeld(); return;
+    case InputOpKind::ReleaseAll: injectReleaseAllHeld(sessionId); return;
     case InputOpKind::Paste: injectPasteShortcut(); return;
     }
 }
 
-void injectReleaseAllHeld() {
-    for (const KeyCode code : g_heldKeys)
-        keyCodeEvent(code, false);
-    g_heldKeys.clear();
-    for (const uint8_t b : std::set<uint8_t>(g_heldButtons))
-        mouseButton(b, false);
-    g_heldButtons.clear();
-    g_wheelRemX = g_wheelRemY = 0;
+void injectReleaseAllHeld(uint64_t sessionId) {
+    if (auto it = g_heldKeys.find(sessionId); it != g_heldKeys.end()) {
+        std::set<KeyCode> keys = std::move(it->second);
+        g_heldKeys.erase(it);
+        for (const KeyCode code : keys) {
+            if (!anySessionHoldsKey(code))
+                keyCodeEvent(code, false);
+        }
+    }
+    if (auto it = g_heldButtons.find(sessionId); it != g_heldButtons.end()) {
+        std::set<uint8_t> buttons = std::move(it->second);
+        g_heldButtons.erase(it);
+        for (const uint8_t b : buttons) {
+            if (!anySessionHoldsButton(b))
+                sendMouseButton(b, false);
+        }
+    }
+    g_wheelRem.erase(sessionId);
     if (x().usable)
         flush();
 }
@@ -315,10 +373,10 @@ void injectPasteShortcut() {
     static const HidScanMap v{0x19, 0x2F, 0};
     const KeyCode ctrlCode = keyCodeFor(ctrl);
     const KeyCode vCode = keyCodeFor(v);
-    // Synthesize only the transitions the user is not already holding, so the
+    // Synthesize only the transitions no user is already holding, so the
     // held-key bookkeeping stays exact (see the Windows injector).
-    const bool ctrlHeld = g_heldKeys.contains(ctrlCode);
-    const bool vHeld = g_heldKeys.contains(vCode);
+    const bool ctrlHeld = anySessionHoldsKey(ctrlCode);
+    const bool vHeld = anySessionHoldsKey(vCode);
     if (!ctrlHeld)
         keyCodeEvent(ctrlCode, true);
     if (!vHeld) {

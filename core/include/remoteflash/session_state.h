@@ -315,4 +315,96 @@ private:
     uint64_t clock_ = 0;
 };
 
+// ---------------------------------------------------------------------------
+// Multi-client media constraint aggregation
+// ---------------------------------------------------------------------------
+
+// One connected client's codec capabilities (Hello) and media ceilings
+// (SessionConfig). Zero numeric caps mean "no client ceiling"; codecCaps 0
+// means "unknown / unrestricted".
+struct ClientMediaNeed {
+    uint8_t codecCaps = 0;
+    uint32_t capBitrateMbps = 0;
+    int capFps = 0;
+    uint8_t codecPref = kMediaCodecAuto;
+    uint8_t chromaPref = kMediaChromaAuto;
+    bool codecCapsConflict = false;  // set by aggregateMediaNeeds when clients have disjoint codec bits
+};
+
+// Combines media constraints across all active clients sharing one host encode
+// pipeline:
+// - codecCaps: intersection of non-zero client capability masks (0 if none);
+//   when two clients advertise disjoint codec bits, keeps the earlier mask
+//   instead of collapsing to 0 ("unrestricted") and sets codecCapsConflict.
+// - capBitrateMbps / capFps: smallest non-zero ceiling (0 if none)
+// - codecPref: H.264 wins over HEVC when clients disagree, so every client can
+//   decode; auto when no client specifies a preference
+// - chromaPref: YUV 4:2:0 wins over 4:4:4/gray when explicitly requested; gray
+//   is honored when no client explicitly requires color; 4:4:4 only when
+//   requested and no client restricts to 4:2:0/gray (codecCaps intersection
+//   still gates whether 4:4:4 is usable)
+inline ClientMediaNeed aggregateMediaNeeds(std::span<const ClientMediaNeed> needs) {
+    ClientMediaNeed out;
+    if (needs.empty())
+        return out;
+    if (needs.size() == 1)
+        return needs[0];
+
+    constexpr uint8_t kCodecBits = kCodecCapH264 | kCodecCapHevc;
+    bool hasCaps = false;
+    uint8_t capsIntersect = 0xff;
+    bool wantH264 = false;
+    bool wantHevc = false;
+    bool wantYuv420 = false;
+    bool wantGray = false;
+    bool wantYuv444 = false;
+
+    for (const auto& c : needs) {
+        if (c.codecCaps != 0) {
+            if (!hasCaps) {
+                capsIntersect = c.codecCaps;
+                hasCaps = true;
+            } else {
+                const uint8_t next = static_cast<uint8_t>(capsIntersect & c.codecCaps);
+                if ((next & kCodecBits) == 0 && (capsIntersect & kCodecBits) != 0 && (c.codecCaps & kCodecBits) != 0)
+                    out.codecCapsConflict = true;
+                else
+                    capsIntersect = next;
+            }
+        }
+        if (c.capBitrateMbps > 0 && (out.capBitrateMbps == 0 || c.capBitrateMbps < out.capBitrateMbps))
+            out.capBitrateMbps = c.capBitrateMbps;
+        if (c.capFps > 0 && (out.capFps == 0 || c.capFps < out.capFps))
+            out.capFps = c.capFps;
+
+        if (c.codecPref == static_cast<uint8_t>(Codec::H264))
+            wantH264 = true;
+        else if (c.codecPref == static_cast<uint8_t>(Codec::Hevc))
+            wantHevc = true;
+
+        if (c.chromaPref == kMediaChromaYuv420)
+            wantYuv420 = true;
+        else if (c.chromaPref == kMediaChromaGray)
+            wantGray = true;
+        else if (c.chromaPref == kMediaChromaYuv444)
+            wantYuv444 = true;
+    }
+
+    out.codecCaps = hasCaps ? capsIntersect : 0;
+    if (wantH264)
+        out.codecPref = static_cast<uint8_t>(Codec::H264);
+    else if (wantHevc)
+        out.codecPref = static_cast<uint8_t>(Codec::Hevc);
+
+    if (wantYuv420)
+        out.chromaPref = kMediaChromaYuv420;
+    else if (wantGray && !wantYuv444)
+        out.chromaPref = kMediaChromaGray;
+    else if (wantYuv444 && !wantGray)
+        out.chromaPref = kMediaChromaYuv444;
+    else if (wantGray && wantYuv444)
+        out.chromaPref = kMediaChromaYuv420;
+    return out;
+}
+
 }  // namespace remoteflash

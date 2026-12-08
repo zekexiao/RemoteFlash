@@ -33,6 +33,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
             {
                 SharePassword = "";
                 RelayState = 0;
+                ConnectedClients = 0;
+                _streaming = false;
             }
         });
     }
@@ -48,6 +50,7 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
 
     private readonly List<string> _logLines = [];
     private readonly object _logLock = new();
+    private bool _streaming;
     public HostManager Hosting { get; } = new();
     public bool CanShareHost => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
 
@@ -56,6 +59,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     private bool _shareRunning;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]
     private bool _clientConnected;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]
+    private int _connectedClients;
     [ObservableProperty] private string _sharePassword = "";
     [ObservableProperty] private string _hostDeviceId = "";
     [ObservableProperty] private string _hostFingerprint = "";
@@ -83,8 +88,13 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         string.IsNullOrEmpty(LocalAddresses) ? "本机地址未知" : LocalAddresses;
 
     public ConnectionStatus LocalConnectionStatus => new(
-        !ShareRunning ? "本机未共享" : ClientConnected ? "客户端已连接" : "本机共享",
-        ShareError.Length > 0 ? ShareError : ClientConnected && HostStatus == "客户端已连接" ? "" : HostStatus,
+        !ShareRunning ? "本机未共享"
+            : ClientConnected ? (ConnectedClients > 1 ? $"已连接 {ConnectedClients} 个客户端" : "客户端已连接")
+            : "本机共享",
+        ShareError.Length > 0 ? ShareError
+            : ClientConnected && (HostStatus == "客户端已连接" || HostStatus == $"已连接 {ConnectedClients} 个客户端")
+                ? ""
+                : HostStatus,
         ShareError.Length > 0 ? ConnectionPhase.Error :
         !ShareRunning ? ConnectionPhase.Idle :
         ClientConnected ? ConnectionPhase.Connected : ConnectionPhase.Pending);
@@ -92,7 +102,11 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     partial void OnShareRunningChanged(bool value)
     {
         if (!value)
+        {
             ClientConnected = false;
+            ConnectedClients = 0;
+            _streaming = false;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -307,15 +321,50 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                     break;
                 }
                 break;
+            case "clients":
+                if (int.TryParse(value, out var count) && count >= 0)
+                {
+                    ConnectedClients = count;
+                    ClientConnected = count > 0;
+                    if (count == 0)
+                    {
+                        _streaming = false;
+                        HostStatus = "等待客户端连接";
+                    }
+                    else
+                    {
+                        HostStatus = _streaming
+                            ? count > 1 ? $"正在推流（{count} 个客户端）" : "正在推流"
+                            : count > 1 ? $"已连接 {count} 个客户端" : "客户端已连接";
+                    }
+                }
+                break;
             case "state":
-                if (value is "capturing" or "listening" or "connected" or "streaming")
-                    ClientConnected = value is "connected" or "streaming";
+                if (value == "listening")
+                {
+                    ConnectedClients = 0;
+                    _streaming = false;
+                    ClientConnected = false;
+                }
+                else if (value == "capturing")
+                {
+                    ClientConnected = false;
+                }
+                else if (value == "connected")
+                {
+                    ClientConnected = true;
+                }
+                else if (value == "streaming")
+                {
+                    _streaming = true;
+                    ClientConnected = true;
+                }
                 HostStatus = value switch
                 {
                     "capturing" => "正在初始化采集",
                     "listening" => "等待客户端连接",
-                    "connected" => "客户端已连接",
-                    "streaming" => "正在推流",
+                    "connected" => ConnectedClients > 1 ? $"已连接 {ConnectedClients} 个客户端" : "客户端已连接",
+                    "streaming" => ConnectedClients > 1 ? $"正在推流（{ConnectedClients} 个客户端）" : "正在推流",
                     _ => HostStatus,
                 };
                 break;
@@ -332,6 +381,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         {
             ShareRunning = true;
             ClientConnected = false;
+            ConnectedClients = 0;
+            _streaming = false;
             ShareError = "";
             HostStatus = "正在启动后台...";
         }
@@ -351,6 +402,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         {
             ShareRunning = true;
             ClientConnected = false;
+            ConnectedClients = 0;
+            _streaming = false;
             ShareError = "";
             HostStatus = "等待控制台用户登录后才能启动共享";
         }

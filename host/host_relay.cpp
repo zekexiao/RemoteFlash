@@ -3,6 +3,7 @@
 
 #include "host_relay.h"
 
+#include <algorithm>
 #include <cstring>
 #include <utility>
 
@@ -59,7 +60,14 @@ bool RelayLink::consumeControl(const Endpoint& from, const uint8_t* data, size_t
 }
 
 bool RelayLink::blockedSource(const Endpoint& from) const {
-    return forceRelay && relayEp && !(forwarderEp && from == *forwarderEp);
+    if (!forceRelay || !relayEp)
+        return false;
+    if (forwarderEp && from == *forwarderEp)
+        return false;
+    for (const auto& ep : allowedForwarders)
+        if (from == ep)
+            return false;
+    return true;
 }
 
 void RelayLink::shutdown() {
@@ -79,12 +87,23 @@ void RelayLink::handleControl(const uint8_t* data, size_t n) {
     }
     remoteflash::relay::PeerInfoView peer;
     if (!forceRelay && remoteflash::relay::readPeerInfo(data, n, peer)) {
-        if (host.sessionActive())
-            return;
         const Endpoint ep = remoteflash::endpointFromWire(peer.ipNbo, peer.portNbo);
-        punchEp = ep;
-        punchUntilUs = nowUs() + 10'000'000;
-        lastPunchUs = 0;
+        const uint64_t until = nowUs() + 10'000'000;
+        bool updated = false;
+        for (auto& p : punches) {
+            if (p.ep == ep) {
+                p.untilUs = until;
+                p.lastPunchUs = 0;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            constexpr size_t kMaxPunchTargets = 8;
+            if (punches.size() >= kMaxPunchTargets)
+                punches.erase(punches.begin());
+            punches.push_back({ep, until, 0});
+        }
         remoteflash::log::info("hole punching towards %s\n", ep.toString().c_str());
         return;
     }
@@ -112,11 +131,26 @@ void RelayLink::acceptPairOffer(const uint8_t* token, const uint8_t* mac, const 
     // without a new rendezvous.
     remoteflash::log::info("pair offer (%s) via %s\n", tcp ? "tcp" : "udp", fwd.toString().c_str());
     if (!tcp) {
+        // The UDP forwarder maps the host's single UDP socket endpoint to one
+        // binding token at a time. Sending a second Bind to the same forwarder
+        // while an active UDP path is already using it would hijack the first
+        // client's traffic; the new client still has direct/hole-punch and TCP
+        // relay paths available.
+        if (host.udpForwarderBusy(fwd)) {
+            remoteflash::log::info("udp forwarder %s already in use by an active path; keeping existing binding\n",
+                                   fwd.toString().c_str());
+            return;
+        }
         std::memcpy(pairToken, token, remoteflash::relay::kTokenSize);
         hasPairMac = mac != nullptr;
         if (hasPairMac)
             std::memcpy(pairMac, mac, remoteflash::relay::kRelayTokenMacSize);
         forwarderEp = fwd;
+        if (std::find(allowedForwarders.begin(), allowedForwarders.end(), fwd) == allowedForwarders.end()) {
+            if (allowedForwarders.size() >= 16)
+                allowedForwarders.erase(allowedForwarders.begin());
+            allowedForwarders.push_back(fwd);
+        }
         pairOfferUs = nowUs();
         lastBindUs = 0;
         remoteflash::log::info("paired via udp forwarder %s\n", fwd.toString().c_str());
@@ -142,19 +176,22 @@ void RelayLink::sendBind() {
 }
 
 void RelayLink::sendPunch() {
-    if (!punchEp)
+    if (punches.empty())
         return;
     const uint64_t now = nowUs();
-    if (now > punchUntilUs) {
-        punchEp.reset();
-        return;
+    for (auto it = punches.begin(); it != punches.end();) {
+        if (now > it->untilUs) {
+            it = punches.erase(it);
+            continue;
+        }
+        if (now - it->lastPunchUs >= 500'000) {
+            it->lastPunchUs = now;
+            uint8_t msg[8];
+            const size_t n = remoteflash::relay::writePunch(msg);
+            sock.send(it->ep, {msg, n});
+        }
+        ++it;
     }
-    if (now - lastPunchUs < 500'000)
-        return;
-    lastPunchUs = now;
-    uint8_t msg[8];
-    const size_t n = remoteflash::relay::writePunch(msg);
-    sock.send(*punchEp, {msg, n});
 }
 
 size_t RelayLink::writeRegistration(std::span<uint8_t> out) {
@@ -280,16 +317,28 @@ void RelayLink::ensureMasterTcp() {
 void HostNetwork::forwarderPaired(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd, bool tcp) {
     if (!tcp)
         return;  // the UDP path appears with the client's first forwarded datagram
-    // TCP forwarder session: close an unused candidate first, then dial.
+    // Cap idle TCP candidates without disturbing other clients' active or
+    // standby TCP connections.
+    constexpr size_t kMaxTcpPaths = 32;
+    size_t tcpPaths = 0;
+    HostPath* disposableUnenc = nullptr;
+    HostPath* disposableStandby = nullptr;
     for (auto& other : paths) {
-        if (other->kind == HostPath::Kind::Tcp && !other->drop && !other->active) {
-            other->drop = true;
-            if (other->tcp) {
-                auto conn = other->tcp;
-                other->tcp.reset();
-                conn->close();
-            }
+        if (other->drop || other->kind != HostPath::Kind::Tcp)
+            continue;
+        ++tcpPaths;
+        if (!other->isActive()) {
+            if (!other->ch.encrypted && (!disposableUnenc || other->lastValidUs < disposableUnenc->lastValidUs))
+                disposableUnenc = other.get();
+            if (!disposableStandby || other->lastValidUs < disposableStandby->lastValidUs)
+                disposableStandby = other.get();
         }
+    }
+    if (tcpPaths >= kMaxTcpPaths) {
+        HostPath* victim = disposableUnenc ? disposableUnenc : disposableStandby;
+        if (!victim)
+            return;
+        dropPath(*victim, "tcp candidate evicted");
     }
     auto path = std::make_shared<HostPath>();
     path->id = nextPathId++;
@@ -357,8 +406,15 @@ bool HostNetwork::udpPathAlive(const Endpoint& forwarder) {
     return false;
 }
 
+bool HostNetwork::udpForwarderBusy(const Endpoint& forwarder) {
+    for (const auto& p : paths)
+        if (!p->drop && p->isActive() && p->kind == HostPath::Kind::Udp && p->udp == forwarder)
+            return true;
+    return false;
+}
+
 bool HostNetwork::sessionActive() {
-    return activePath != nullptr;
+    return !sessions.empty();
 }
 
 bool HostNetwork::shuttingDown() const {
