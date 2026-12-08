@@ -1494,6 +1494,7 @@
   <data name="VerifyForwardHostFingerprint" xml:space="preserve"><value>请通过可信渠道与主机核对指纹。服务器访问密钥无法证明主机身份。</value></data>
   <data name="ServerProfileMismatch" xml:space="preserve"><value>服务器与所选部署不匹配，或不支持此模式。</value></data>
   <data name="HostEnrollmentServerMismatch" xml:space="preserve"><value>此主机的登记与所选服务器不匹配。请切换到登记此主机的服务器；如果登记已迁移，请联系管理员。</value></data>
+  <data name="MigratedEnrollmentClearedLocally" xml:space="preserve"><value>仅清除了本机的登记。服务器上的旧登记未被删除。现在可以重新登记此主机。</value></data>
   <data name="EnterpriseAccountOrigin" xml:space="preserve"><value>企业账号 HTTPS 源（可选，默认为服务器主机名）</value></data>
   <data name="OidcSignIn" xml:space="preserve"><value>通过身份提供方登录</value></data>
   <data name="OidcConfirmation" xml:space="preserve"><value>请在浏览器中输入此验证码以确认登录：{0}</value></data>

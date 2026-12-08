@@ -14,10 +14,23 @@ public sealed class ForwardProfileTests
     [InlineData(ServerMode.Enterprise, "deployment", "other", false)]
     [InlineData(ServerMode.Legacy, "", "", true)]
     [InlineData(ServerMode.Legacy, "deployment", "", false)]
-    public void RefreshAndUnlinkRequireTheEnrollmentToMatchTheSelectedServer(
+    public void RefreshRequiresTheEnrollmentToMatchTheSelectedServer(
         ServerMode mode, string enrolled, string current, bool matches)
     {
         Assert.Equal(matches, SettingsViewModel.EnrollmentMatchesServer(mode, enrolled, current));
+    }
+
+    [Fact]
+    public void MigratedEnterpriseEnrollmentCanBeClearedLocallyButCannotSendARefreshToken()
+    {
+        const ServerMode mode = ServerMode.Enterprise;
+        Assert.False(SettingsViewModel.EnrollmentMatchesServer(mode, "", "current"));
+        Assert.Equal(SettingsViewModel.EnrollmentUnlink.MigratedLocalOnly,
+            SettingsViewModel.GetEnrollmentUnlink(true, mode, "", "current"));
+        Assert.Equal(SettingsViewModel.EnrollmentUnlink.Mismatch,
+            SettingsViewModel.GetEnrollmentUnlink(true, mode, "old", "current"));
+        Assert.Equal(SettingsViewModel.EnrollmentUnlink.ServerAndLocal,
+            SettingsViewModel.GetEnrollmentUnlink(true, mode, "current", "current"));
     }
 
     [Theory]

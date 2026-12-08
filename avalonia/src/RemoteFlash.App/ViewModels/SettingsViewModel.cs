@@ -1069,6 +1069,18 @@ public sealed partial class SettingsViewModel : ObservableObject
         _ => false,
     };
 
+    internal enum EnrollmentUnlink { NotEnrolled, ServerAndLocal, MigratedLocalOnly, Mismatch }
+
+    internal static EnrollmentUnlink GetEnrollmentUnlink(bool enrolled, ServerMode mode, string binding, string current)
+    {
+        if (!enrolled)
+            return EnrollmentUnlink.NotEnrolled;
+        if (EnrollmentMatchesServer(mode, binding, current))
+            return EnrollmentUnlink.ServerAndLocal;
+        return mode == ServerMode.Enterprise && binding.Length == 0
+            ? EnrollmentUnlink.MigratedLocalOnly : EnrollmentUnlink.Mismatch;
+    }
+
     [RelayCommand]
     private Task RefreshHostCertificateAsync() => RunHostEnrollmentAsync(async () =>
     {
@@ -1122,13 +1134,15 @@ public sealed partial class SettingsViewModel : ObservableObject
             AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotUnlinkTheAccount;
             return;
         }
-        if (_hostEnrollment.Enrolled)
+        var unlink = GetEnrollmentUnlink(_hostEnrollment.Enrolled, ConnectionMode,
+            Main.Settings.HostEnrollmentDeploymentId, DeploymentId);
+        if (unlink == EnrollmentUnlink.Mismatch)
         {
-            if (!EnrollmentMatchesServer(ConnectionMode, Main.Settings.HostEnrollmentDeploymentId, DeploymentId))
-            {
-                AccountStatus = Strings.HostEnrollmentServerMismatch;
-                return;
-            }
+            AccountStatus = Strings.HostEnrollmentServerMismatch;
+            return;
+        }
+        if (unlink == EnrollmentUnlink.ServerAndLocal)
+        {
             if (!AccountSignedIn || _accountToken.Length == 0)
             {
                 AccountStatus = Strings.SignInBeforeUnlinking;
@@ -1161,8 +1175,10 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         Main.Settings.HostEnrollmentDeploymentId = "";
         SaveHostEnrollment(HostEnrollmentStatus.None);
-        await RefreshAccountDevicesAsync();
-        AccountStatus = Strings.ThisComputerHasBeenUnlinked;
+        if (unlink != EnrollmentUnlink.MigratedLocalOnly)
+            await RefreshAccountDevicesAsync();
+        AccountStatus = unlink == EnrollmentUnlink.MigratedLocalOnly
+            ? Strings.MigratedEnrollmentClearedLocally : Strings.ThisComputerHasBeenUnlinked;
         RestartSharingAfterEnrollment(Strings.AccountUnlinkedRestarting, Strings.AccountUnlinkedPending);
     }, reportAccountErrors: false);
 
