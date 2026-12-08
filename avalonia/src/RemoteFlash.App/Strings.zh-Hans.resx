@@ -177,11 +177,17 @@
   <data name="Characters" xml:space="preserve">
     <value>4–32 个字符</value>
   </data>
+  <data name="CheckForUpdates" xml:space="preserve">
+    <value>检查更新</value>
+  </data>
   <data name="CheckForUpdatesAutomatically" xml:space="preserve">
     <value>自动检查更新</value>
   </data>
   <data name="CheckRelayAddress" xml:space="preserve">
     <value>中继地址格式无效，请检查「设置 → 连接方式」</value>
+  </data>
+  <data name="CheckingForUpdates" xml:space="preserve">
+    <value>正在检查更新…</value>
   </data>
   <data name="CheckingServerCapabilities" xml:space="preserve">
     <value>正在确认服务器能力...</value>
@@ -1218,6 +1224,9 @@
   <data name="UpdateAvailable" xml:space="preserve">
     <value>发现新版本 {0}</value>
   </data>
+  <data name="UpdateCheckFailed" xml:space="preserve">
+    <value>无法检查更新，请重试。</value>
+  </data>
   <data name="UpdateFailed" xml:space="preserve">
     <value>无法下载、校验或打开更新。请重试，或前往 GitHub Releases。</value>
   </data>
@@ -1429,5 +1438,8 @@
   </data>
   <data name="FpsFormat" xml:space="preserve">
     <value>{0} fps</value>
+  </data>
+  <data name="YouAreUpToDate" xml:space="preserve">
+    <value>已是最新版本。</value>
   </data>
 </root>

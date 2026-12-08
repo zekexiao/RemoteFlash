@@ -333,7 +333,14 @@
         <Border Classes="card pad">
           <StackPanel Spacing="2">
             <TextBlock Text="{Binding Main.AppVersion, StringFormat='RemoteFlash {0}'}" FontSize="13" FontWeight="SemiBold" />
-            <CheckBox Content="{x:Static loc:Strings.CheckForUpdatesAutomatically}" IsChecked="{Binding Main.Updates.AutomaticChecks}" />
+            <WrapPanel>
+              <CheckBox Content="{x:Static loc:Strings.CheckForUpdatesAutomatically}"
+                        IsChecked="{Binding Main.Updates.AutomaticChecks}" Margin="0,0,12,0" />
+              <Button Content="{x:Static loc:Strings.CheckForUpdates}"
+                      Command="{Binding Main.Updates.CheckForUpdatesCommand}" VerticalAlignment="Center" />
+            </WrapPanel>
+            <TextBlock Text="{Binding Main.Updates.CheckStatus}" Classes="muted" TextWrapping="Wrap"
+                       IsVisible="{Binding Main.Updates.CheckStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="{x:Static loc:Strings.EncryptionHelp}" Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
         </Border>

@@ -177,11 +177,17 @@
   <data name="Characters" xml:space="preserve">
     <value>4–32 characters</value>
   </data>
+  <data name="CheckForUpdates" xml:space="preserve">
+    <value>Check for updates</value>
+  </data>
   <data name="CheckForUpdatesAutomatically" xml:space="preserve">
     <value>Check for updates automatically</value>
   </data>
   <data name="CheckRelayAddress" xml:space="preserve">
     <value>Invalid relay address. Check Settings → Connection method.</value>
+  </data>
+  <data name="CheckingForUpdates" xml:space="preserve">
+    <value>Checking for updates…</value>
   </data>
   <data name="CheckingServerCapabilities" xml:space="preserve">
     <value>Checking server capabilities…</value>
@@ -1218,6 +1224,9 @@
   <data name="UpdateAvailable" xml:space="preserve">
     <value>Version {0} is available</value>
   </data>
+  <data name="UpdateCheckFailed" xml:space="preserve">
+    <value>Could not check for updates. Try again.</value>
+  </data>
   <data name="UpdateFailed" xml:space="preserve">
     <value>Could not download, verify, or open the update. Try again or visit GitHub Releases.</value>
   </data>
@@ -1429,5 +1438,8 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   </data>
   <data name="FpsFormat" xml:space="preserve">
     <value>{0} fps</value>
+  </data>
+  <data name="YouAreUpToDate" xml:space="preserve">
+    <value>You’re up to date.</value>
   </data>
 </root>
