@@ -31,9 +31,10 @@
           </Border>
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
             <Button Name="QualityButton" Classes="chrome" Content="{Binding QualityButtonText}"
-                    Click="Quality_Click" />
+                    Click="Quality_Click" IsVisible="{Binding !Main.IsAndroid}" />
             <Button Name="HudButton" Classes="chrome" Classes.active="{Binding ShowHud}"
-                    Content="{x:Static loc:Strings.HudShort}" Command="{Binding ToggleHudCommand}" />
+                    Content="{x:Static loc:Strings.HudShort}" Command="{Binding ToggleHudCommand}"
+                    IsVisible="{Binding !Main.IsAndroid}" />
             <Button Classes="chrome" Content="{x:Static loc:Strings.FullScreen}" Click="FullScreen_Click" IsVisible="{Binding !Main.IsAndroid}" />
             <Button Classes="chrome" Content="{x:Static loc:Strings.TakeControl}" Click="TakeControl_Click" IsVisible="{Binding WatchMode}" />
             <Button Classes="chrome" Content="{x:Static loc:Strings.More}" Click="More_Click" />
@@ -133,6 +134,8 @@
           <Button Classes="chrome" Content="{x:Static loc:Strings.SendFiles}" Click="SendFile_Click" Margin="0,0,6,0" />
           <Button Classes="chrome" Content="{x:Static loc:Strings.RequestKeyframe}" Click="RequestKeyFrame_Click" Margin="0,0,6,0" />
           <Button Classes="chrome" Content="{x:Static loc:Strings.ReleaseAllKeys}" Click="ReleaseKeys_Click" Margin="0,0,6,0" />
+          <Button Classes="chrome" Content="{Binding QualityButtonText}" Click="Quality_Click" Margin="0,0,6,0"
+                  IsVisible="{Binding Main.IsAndroid}" />
           <Button Classes="chrome" Content="{Binding HudToggleText}" Click="Hud_Click" Margin="0,0,6,0" />
           <Button Classes="chrome" Content="{x:Static loc:Strings.HideToolbar}" Click="HideChrome_Click" Margin="0,0,6,0" />
         </WrapPanel>
