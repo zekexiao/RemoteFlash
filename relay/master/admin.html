@@ -9,33 +9,22 @@
 <body>
 <div id="login" class="login">
   <form id="loginForm" class="login-card" autocomplete="off">
-    <div class="login-mark">rf</div>
+    <div class="mark">rf</div>
     <h1>remoteflash 控制台</h1>
-    <p class="login-hint">输入 master 的管理密钥。密钥只保存在当前浏览器；回环地址未设置密钥时可留空。</p>
-    <label class="field">
-      <span>管理密钥</span>
-      <input id="adminKey" type="password" autocomplete="current-password" placeholder="--admin-key">
-    </label>
-    <label class="check">
-      <input id="rememberKey" type="checkbox">
-      <span>记住此浏览器</span>
-    </label>
+    <p class="muted">输入 master 的管理密钥。密钥只保存在当前浏览器；回环地址未设置密钥时可留空。</p>
+    <label class="field"><span>管理密钥</span><input id="adminKey" type="password" autocomplete="current-password" placeholder="--admin-key"></label>
+    <label class="check"><input id="rememberKey" type="checkbox"><span>记住此浏览器</span></label>
     <button id="loginBtn" class="btn primary block" type="submit">连接</button>
-    <div id="loginError" class="form-error" role="alert"></div>
+    <div id="loginError" class="bad" role="alert"></div>
   </form>
 </div>
 
 <div id="shell" hidden>
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark">rf</span>
-      <h1>remoteflash 控制台</h1>
-    </div>
-    <div class="topbar-meta">
-      <span id="connState" class="conn">已连接</span>
-      <button id="refreshBtn" class="btn ghost" type="button">刷新</button>
-      <button id="logoutBtn" class="btn ghost" type="button">退出</button>
-    </div>
+    <span class="mark">rf</span><h1>remoteflash 控制台</h1>
+    <span id="connState" class="conn">已连接</span>
+    <button id="refreshBtn" class="btn ghost" type="button">刷新</button>
+    <button id="logoutBtn" class="btn ghost" type="button">退出</button>
   </header>
 
   <main class="page">
@@ -48,122 +37,69 @@
 
     <section id="view-overview" class="view" role="tabpanel">
       <div class="cards">
-        <div class="card"><div class="label">运行时间</div><div class="value" id="uptime">—</div></div>
-        <div class="card"><div class="label">在线主机</div><div class="value" id="hostCount">—</div></div>
-        <div class="card"><div class="label">可用转发服务</div><div class="value" id="fwdCount">—</div></div>
-        <div class="card"><div class="label">累计配对</div><div class="value" id="pairs">—</div></div>
-        <div class="card"><div class="label">ID 绑定</div><div class="value" id="bindings">—</div></div>
+        <div class="card">运行时间<b data-stat="uptime">—</b></div>
+        <div class="card">在线主机<b data-stat="hosts">—</b></div>
+        <div class="card">可用转发服务<b data-stat="forwarders">—</b></div>
+        <div class="card">累计配对<b data-stat="pairs">—</b></div>
+        <div class="card">ID 绑定<b data-stat="bindings">—</b></div>
       </div>
-
-      <div id="accountOverview" class="cards subcards" hidden>
-        <div class="card"><div class="label">账号</div><div class="value" id="statUsers">—</div></div>
-        <div class="card"><div class="label">账号设备</div><div class="value" id="statDevices">—</div></div>
-        <div class="card"><div class="label">设备共享</div><div class="value" id="statShares">—</div></div>
-        <div class="card"><div class="label">在线账号设备</div><div class="value" id="statOnline">—</div></div>
+      <div class="cards" data-account hidden>
+        <div class="card">账号<b data-stat="users">—</b></div>
+        <div class="card">账号设备<b data-stat="devices">—</b></div>
+        <div class="card">设备共享<b data-stat="shares">—</b></div>
+        <div class="card">在线账号设备<b data-stat="online">—</b></div>
       </div>
-
-      <div class="panel note-panel">
+      <div class="panel">
         <h2>说明</h2>
-        <p class="muted">
-          中继数据面只做发现和配对，不接触视频内容。账号页由 master 内置的账号控制面提供；
-          管理密钥只保存在本机浏览器，不会写入日志。
-        </p>
+        <p class="muted">中继数据面只做发现和配对，不接触视频内容。账号页由 master 内置的账号控制面提供；管理密钥只保存在本机浏览器，不会写入日志。</p>
       </div>
     </section>
 
     <section id="view-relay" class="view" role="tabpanel" hidden>
       <div class="toolbar">
-        <label class="search">
-          <span class="sr-only">搜索主机</span>
-          <input id="relaySearch" type="search" placeholder="搜索设备 ID、地址或公钥…">
-        </label>
-        <span class="toolbar-text muted" id="relaySummary">—</span>
+        <input data-filter="relay.query" type="search" aria-label="搜索主机" placeholder="搜索设备 ID、地址或公钥…">
+        <span class="muted" data-stat="relaySummary">—</span>
       </div>
-
-      <div class="panel">
-        <div class="panel-head"><h2>UDP 主机</h2><span class="count" id="hostCountUdp">0</span></div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>设备 ID</th><th>来源</th><th>最近心跳</th><th>身份</th><th>权益</th><th></th></tr></thead>
-            <tbody id="hostsUdp"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-head"><h2>TCP 主机</h2><span class="count" id="hostCountTcp">0</span></div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>设备 ID</th><th>来源</th><th>最近心跳</th><th>身份</th><th>权益</th><th></th></tr></thead>
-            <tbody id="hostsTcp"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-head"><h2>UDP 转发服务</h2><span class="count" id="fwdCountUdp">0</span></div>
-        <div class="table-wrap">
-          <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="fwdUdp"></tbody></table>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-head"><h2>TCP 转发服务</h2><span class="count" id="fwdCountTcp">0</span></div>
-        <div class="table-wrap">
-          <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="fwdTcp"></tbody></table>
-        </div>
-      </div>
+      <div class="panel"><h2>UDP 主机 <span class="count" data-stat="hostsUdp">0</span></h2>
+        <table><thead><tr><th>设备 ID</th><th>来源</th><th>最近心跳</th><th>身份</th><th>权益</th><th></th></tr></thead><tbody id="hostsUdp"></tbody></table></div>
+      <div class="panel"><h2>TCP 主机 <span class="count" data-stat="hostsTcp">0</span></h2>
+        <table><thead><tr><th>设备 ID</th><th>来源</th><th>最近心跳</th><th>身份</th><th>权益</th><th></th></tr></thead><tbody id="hostsTcp"></tbody></table></div>
+      <div class="panel"><h2>UDP 转发服务 <span class="count" data-stat="forwardersUdp">0</span></h2>
+        <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="forwardersUdp"></tbody></table></div>
+      <div class="panel"><h2>TCP 转发服务 <span class="count" data-stat="forwardersTcp">0</span></h2>
+        <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="forwardersTcp"></tbody></table></div>
     </section>
 
     <section id="view-accounts" class="view" role="tabpanel" hidden>
-      <div id="accountUnavailable" class="panel empty-panel" hidden>
+      <div class="panel" data-account="off" hidden>
         <h2>账号控制面未启用</h2>
         <p class="muted">启动 master 时添加 <code>--account-dir</code> 才会提供账号与设备管理。</p>
       </div>
-
-      <div id="accountContent" hidden>
-        <div class="cards subcards">
-          <div class="card"><div class="label">账号</div><div class="value" id="accUsers">—</div></div>
-          <div class="card"><div class="label">设备</div><div class="value" id="accDevices">—</div></div>
-          <div class="card"><div class="label">共享</div><div class="value" id="accShares">—</div></div>
-          <div class="card"><div class="label">在线设备</div><div class="value" id="accOnline">—</div></div>
+      <div data-account hidden>
+        <div class="cards">
+          <div class="card">账号<b data-stat="users">—</b></div>
+          <div class="card">设备<b data-stat="devices">—</b></div>
+          <div class="card">共享<b data-stat="shares">—</b></div>
+          <div class="card">在线设备<b data-stat="online">—</b></div>
         </div>
-
         <div class="toolbar">
-          <label class="search">
-            <span class="sr-only">搜索账号</span>
-            <input id="accountSearch" type="search" placeholder="搜索邮箱、设备 ID 或名称…">
-          </label>
-          <select id="planFilter" aria-label="套餐筛选">
-            <option value="">全部套餐</option>
-            <option value="free">free</option>
-            <option value="pro">pro</option>
+          <input data-filter="account.query" type="search" aria-label="搜索账号" placeholder="搜索邮箱、设备 ID 或名称…">
+          <select data-filter="account.plan" aria-label="套餐筛选">
+            <option value="">全部套餐</option><option value="free">free</option><option value="pro">pro</option>
           </select>
-          <select id="statusFilter" aria-label="状态筛选">
-            <option value="">全部状态</option>
-            <option value="active">正常</option>
-            <option value="disabled">停用</option>
+          <select data-filter="account.status" aria-label="状态筛选">
+            <option value="">全部状态</option><option value="active">正常</option><option value="disabled">停用</option>
           </select>
-          <select id="accountSort" aria-label="排序">
-            <option value="created">按注册时间</option>
-            <option value="email">按邮箱</option>
-            <option value="plan">按套餐</option>
-            <option value="devices">按设备数</option>
+          <select data-filter="account.sort" aria-label="排序">
+            <option value="created">按注册时间</option><option value="email">按邮箱</option>
+            <option value="plan">按套餐</option><option value="devices">按设备数</option>
           </select>
-          <span class="toolbar-text muted" id="accountSummary">—</span>
+          <span class="muted" data-stat="accountSummary">—</span>
         </div>
-
         <div class="panel">
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>邮箱</th><th>套餐</th><th>状态</th><th>设备</th><th class="right">操作</th></tr></thead>
-              <tbody id="accountRows"></tbody>
-            </table>
-          </div>
-          <div class="pager" id="accountPager" hidden>
-            <button class="btn small" type="button" data-page="account" data-dir="-1">上一页</button>
-            <span id="accountPageLabel">—</span>
-            <button class="btn small" type="button" data-page="account" data-dir="1">下一页</button>
+          <table><thead><tr><th>邮箱</th><th>套餐</th><th>状态</th><th>设备</th><th class="right">操作</th></tr></thead><tbody id="accountRows"></tbody></table>
+          <div class="pager" data-pager="account" hidden>
+            <button class="btn small" type="button" data-dir="-1">上一页</button><span></span><button class="btn small" type="button" data-dir="1">下一页</button>
           </div>
         </div>
       </div>
@@ -171,32 +107,17 @@
 
     <section id="view-audit" class="view" role="tabpanel" hidden>
       <div class="toolbar">
-        <label class="search">
-          <span class="sr-only">搜索审计</span>
-          <input id="auditSearch" type="search" placeholder="搜索主体、详情或来源…">
-        </label>
-        <select id="auditKind" aria-label="事件类型">
-          <option value="">全部事件</option>
-          <option value="login_ok">登录成功</option>
-          <option value="login_fail">登录失败</option>
-          <option value="login_blocked">登录封禁</option>
-          <option value="signup">注册</option>
-          <option value="admin">管理员操作</option>
+        <input data-filter="audit.query" type="search" aria-label="搜索审计" placeholder="搜索主体、详情或来源…">
+        <select data-filter="audit.kind" aria-label="事件类型">
+          <option value="">全部事件</option><option value="login_ok">登录成功</option><option value="login_fail">登录失败</option>
+          <option value="login_blocked">登录封禁</option><option value="signup">注册</option><option value="admin">管理员操作</option>
         </select>
-        <span class="toolbar-text muted" id="auditSummary">—</span>
+        <span class="muted" data-stat="auditSummary">—</span>
       </div>
-
       <div class="panel">
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>时间</th><th>类型</th><th>主体</th><th>详情</th><th>来源</th></tr></thead>
-            <tbody id="auditRows"></tbody>
-          </table>
-        </div>
-        <div class="pager" id="auditPager" hidden>
-          <button class="btn small" type="button" data-page="audit" data-dir="-1">上一页</button>
-          <span id="auditPageLabel">—</span>
-          <button class="btn small" type="button" data-page="audit" data-dir="1">下一页</button>
+        <table><thead><tr><th>时间</th><th>类型</th><th>主体</th><th>详情</th><th>来源</th></tr></thead><tbody id="auditRows"></tbody></table>
+        <div class="pager" data-pager="audit" hidden>
+          <button class="btn small" type="button" data-dir="-1">上一页</button><span></span><button class="btn small" type="button" data-dir="1">下一页</button>
         </div>
       </div>
     </section>
@@ -204,12 +125,9 @@
 </div>
 
 <div id="modal" class="modal" hidden>
-  <div class="modal-backdrop" data-close="modal"></div>
+  <div class="backdrop" data-close></div>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-    <div class="modal-head">
-      <h2 id="modalTitle"></h2>
-      <button id="modalClose" class="icon-btn" type="button" aria-label="关闭" data-close="modal">×</button>
-    </div>
+    <div class="modal-head"><h2 id="modalTitle"></h2><button id="modalClose" class="icon-btn" type="button" aria-label="关闭" data-close>×</button></div>
     <div id="modalBody" class="modal-body"></div>
     <div id="modalFooter" class="modal-footer"></div>
   </div>
