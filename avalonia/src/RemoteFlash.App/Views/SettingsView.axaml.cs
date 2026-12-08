@@ -14,18 +14,6 @@ public partial class SettingsView : UserControl
 
     private SettingsViewModel? Vm => DataContext as SettingsViewModel;
 
-    private void AppearanceSystem_Click(object? sender, RoutedEventArgs e) => SetAppearance(0);
-
-    private void AppearanceLight_Click(object? sender, RoutedEventArgs e) => SetAppearance(1);
-
-    private void AppearanceDark_Click(object? sender, RoutedEventArgs e) => SetAppearance(2);
-
-    private void SetAppearance(int value)
-    {
-        if (Vm is { } vm)
-            vm.SelectedAppearance = value;
-    }
-
     private async void CopyRelayLink_Click(object? sender, RoutedEventArgs e)
     {
         if (Vm is not { } vm)

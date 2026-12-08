@@ -32,7 +32,6 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
             if (!running)
             {
                 SharePassword = "";
-                RelayState = 0;
                 ConnectedClients = 0;
                 _streaming = false;
             }
@@ -49,12 +48,10 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     }
 
     private readonly List<string> _logLines = [];
-    private readonly object _logLock = new();
     private bool _streaming;
     public HostManager Hosting { get; } = new();
     public bool CanShareHost => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
 
-    // Host/share state.
     [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]
     private bool _shareRunning;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]
@@ -69,23 +66,16 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _hostLog = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]
     private string _shareError = "";
-    [ObservableProperty] private int _relayState;
     [ObservableProperty] private string _localAddresses = "";
     [ObservableProperty] private string _shareLink = "";
     [ObservableProperty] private Bitmap? _shareQr;
 
-    // Host configuration. Port and monitor stay on the sharing side; the media
-    // requirement (bitrate, fps, codec, chroma) belongs to each connected
-    // client and is sent over SessionConfig, so it is not a host setting.
     [ObservableProperty] private string _hostPortText = "47800";
     [ObservableProperty] private string _hostMonitorText = "0";
     [ObservableProperty] private bool _hostAdaptive = true;
     [ObservableProperty] private bool _hostForceRelay;
     [ObservableProperty] private bool _tempPasswordDaily;
     [ObservableProperty] private string _permanentPassword = "";
-
-    public string ShareAddress =>
-        string.IsNullOrEmpty(LocalAddresses) ? Strings.LocalAddressUnknown : LocalAddresses;
 
     public ConnectionStatus LocalConnectionStatus => new(
         !ShareRunning ? Strings.NotSharingThisComputer
@@ -109,20 +99,11 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         }
     }
 
-    // ------------------------------------------------------------------
-    // Share control
-    // ------------------------------------------------------------------
-
     [RelayCommand]
     private async Task StartShareAsync()
     {
-        ShareError = "";
-        if (!TryBuildHostConfig(out var config, out var error))
-        {
-            ShareError = error;
+        if (!TrySaveHostSettings(out var config))
             return;
-        }
-        Main.Preferences.SaveSettings();
         ShareRunning = true;
         HostStatus = Strings.StartingBackgroundHost;
         var ok = await Task.Run(() => Hosting.Start(config, PermanentPassword));
@@ -141,7 +122,6 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         ShareRunning = false;
         SharePassword = "";
         ShareError = "";
-        RelayState = 0;
         HostStatus = Strings.BackgroundHostIsNotRunning;
     }
 
@@ -151,8 +131,6 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         Hosting.RotatePassword();
         HostStatus = Strings.RotatingTemporaryPassword;
     }
-
-    internal void ReportStatus(string message) => HostStatus = message;
 
     [RelayCommand]
     private void ApplyPermanentPassword()
@@ -221,13 +199,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ApplyHostSettingsAsync()
     {
-        ShareError = "";
-        if (!TryBuildHostConfig(out var config, out var error))
-        {
-            ShareError = error;
+        if (!TrySaveHostSettings(out var config))
             return;
-        }
-        Main.Preferences.SaveSettings();
         if (ShareRunning)
         {
             var ok = await Task.Run(() => Hosting.Start(config, PermanentPassword));
@@ -243,6 +216,18 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         }
         if (ShareRunning)
             Hosting.SetTempPasswordMode(TempPasswordDaily ? 1 : 0);
+    }
+
+    private bool TrySaveHostSettings(out HostConfig config)
+    {
+        ShareError = "";
+        if (!TryBuildHostConfig(out config, out var error))
+        {
+            ShareError = error;
+            return false;
+        }
+        Main.Preferences.SaveSettings();
+        return true;
     }
 
     private bool TryBuildHostConfig(out HostConfig config, out string error)
@@ -264,17 +249,15 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
             error = Strings.PermanentPasswordLength;
             return false;
         }
-        if (Main.Preferences.RelayAddress.Trim().Length > 0 && !Main.Preferences.RelayEnabled)
+        var preferences = Main.Preferences;
+        var relayEnabled = preferences.RelayEnabled;
+        if (preferences.RelayAddress.Trim().Length > 0 && !relayEnabled)
         {
             error = Strings.CheckRelayAddress;
             return false;
         }
-        // Without a relay the host only accepts direct LAN connections; drop a
-        // stale access key / forced-relay setting instead of failing or
-        // forwarding a meaningless endpoint.
-        var relay = Main.Preferences.RelayEnabled ? Main.Preferences.Relay : "";
-        var relayKey = Main.Preferences.RelayEnabled ? Main.Preferences.RelayKey.Trim() : "";
-        var forceRelay = Main.Preferences.RelayEnabled && HostForceRelay;
+        var relay = relayEnabled ? preferences.Relay : "";
+        var relayKey = relayEnabled ? preferences.RelayKey.Trim() : "";
         if (relayKey.Any(char.IsWhiteSpace))
         {
             error = Strings.RelayKeySpacesInServiceMode;
@@ -283,7 +266,7 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         // 0 / "auto" mean "no host override": the host follows the display and
         // its encoder, while each client sends its own media requirement.
         config = new HostConfig(port, 0, 0, "auto", "auto", monitor, HostAdaptive, relay,
-                                relayKey, forceRelay, TempPasswordDaily ? 1 : 0);
+                                relayKey, relayEnabled && HostForceRelay, TempPasswordDaily ? 1 : 0);
         return true;
     }
 
@@ -306,11 +289,9 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                 switch (value)
                 {
                 case "registering":
-                    RelayState = 1;
                     HostStatus = Strings.ConnectingToRelay;
                     break;
                 case "registered":
-                    RelayState = 2;
                     HostStatus = Strings.ConnectedToRelay;
                     break;
                 case "unauthorized":
@@ -402,7 +383,6 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         {
             ShareRunning = false;
             SharePassword = "";
-            RelayState = 0;
             if (value == "stopped")
                 HostStatus = Strings.BackgroundHostIsNotRunning;
             else
@@ -436,13 +416,10 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     {
         Dispatcher.UIThread.Post(() =>
         {
-            lock (_logLock)
-            {
-                _logLines.Add(line);
-                while (_logLines.Count > 400)
-                    _logLines.RemoveAt(0);
-                HostLog = string.Join('\n', _logLines);
-            }
+            _logLines.Add(line);
+            while (_logLines.Count > 400)
+                _logLines.RemoveAt(0);
+            HostLog = string.Join('\n', _logLines);
         });
     }
 

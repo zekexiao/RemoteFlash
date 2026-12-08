@@ -17,38 +17,16 @@ public sealed record HostConfig(
     string Relay,
     string RelayKey,
     bool ForceRelay,
-    int TempPasswordMode)
-{
-    public bool SameHostArgs(HostConfig other) => this == other;
-}
+    int TempPasswordMode);
 
-public enum HostMode
-{
-    Portable,
-    Service,
-}
-
-// The host state directory owns the enrollment: account.id, account.cert and
-// account.refresh. The control center reads this snapshot instead of keeping a
-// second copy in control.json, so resetting the host cannot leave the UI
-// claiming a registration that no longer exists.
+// The host state directory, not control.json, owns enrollment.
 public sealed record HostEnrollmentStatus(string DeviceId, long CertExpiresAt, string RefreshToken)
 {
     public static HostEnrollmentStatus None { get; } = new("", 0, "");
     public bool Enrolled => DeviceId.Length == 9;
 }
 
-// Owns the shared host. When RemoteFlash is installed as a Windows service the
-// control center drives that service over its named pipe, so the host runs as
-// SYSTEM in the active console session (lock screen, UAC, fast user switching).
-// Otherwise it launches remoteflash_host.exe as a portable child. Both modes
-// surface the same events and log lines; only the transport differs.
-//
-// Starting the SYSTEM host is privileged. The service rejects a non-elevated
-// "start" with "@event service error elevation-required"; this class then runs
-// the same executable as an elevated helper, which reconnects and re-sends the
-// start line. The normal connection stays open, so the host remains wanted
-// after the helper exits.
+// Drives the Windows service over a pipe or runs a portable child process.
 public sealed class HostManager : IDisposable
 {
     private static readonly int[] Backoffs = [1, 2, 4, 8, 16, 30];
@@ -62,26 +40,17 @@ public sealed class HostManager : IDisposable
     private HostConfig? _config;
     private string _permanent = "";
     private bool _wanted;
-    private bool _expectStop;
     private bool _disposed;
     private volatile bool _running;
     private int _backoffIndex;
     private int _generation;
-    private HostMode _mode = HostMode.Portable;
 
-    // Service connection identity. Detach/stop increments it so a late
-    // Closed callback from an old pipe cannot tear down the replacement.
+    // Ignore late close callbacks from replaced pipes.
     private long _serviceConnectionId;
-    private int _reconnectToken;
     private bool _serviceReconnectPending;
     private bool _elevationPending;
 
-    public HostManager()
-    {
-        // Linux needs no job object: the host exits when its stdin pipe closes.
-        if (OperatingSystem.IsWindows())
-            _job = CreateJob();
-    }
+    public HostManager() => _job = OperatingSystem.IsWindows() ? CreateJob() : IntPtr.Zero;
 
     public event Action<bool>? RunningChanged;
     public event Action<string, string>? HostEvent; // event name, value
@@ -90,22 +59,10 @@ public sealed class HostManager : IDisposable
     public bool Running => _running;
     public string? LastError { get; private set; }
 
-    public string? ExecutablePath => ResolveExecutable();
-    public bool Available => ExecutablePath is not null || ServiceInstalled;
+    public bool Available => ResolveExecutable() is not null || ServiceInstalled;
 
     public static bool ServiceInstalled => OperatingSystem.IsWindows() && WindowsServiceInfo.IsInstalled();
     public static bool ServiceRunning => OperatingSystem.IsWindows() && WindowsServiceInfo.IsRunning();
-
-    public HostMode Mode
-    {
-        get
-        {
-            lock (_gate)
-                return _mode;
-        }
-    }
-
-    public bool IsServiceMode => Mode == HostMode.Service;
 
     public static string ExecutableName => OperatingSystem.IsWindows() ? "remoteflash_host.exe" : "remoteflash_host";
 
@@ -147,7 +104,6 @@ public sealed class HostManager : IDisposable
             _permanent = permanentPassword ?? "";
             _wanted = true;
             _backoffIndex = 0;
-            _expectStop = false;
             LastError = null;
 
             if (_service is not null || (_process is null && OperatingSystem.IsWindows()))
@@ -156,7 +112,6 @@ public sealed class HostManager : IDisposable
                     StopProcessLocked();
                 if (TryUseServiceLocked())
                     return true;
-                _mode = HostMode.Portable;
             }
 
             return StartPortableLocked(config, previous);
@@ -166,7 +121,7 @@ public sealed class HostManager : IDisposable
     private bool StartPortableLocked(HostConfig config, HostConfig? previous)
     {
         var running = _process is { HasExited: false };
-        if (running && previous is not null && previous.SameHostArgs(config))
+        if (running && previous == config)
         {
             ApplyPermanentLocked();
             SetRunning(true);
@@ -195,7 +150,6 @@ public sealed class HostManager : IDisposable
     {
         _wanted = false;
         ++_generation;
-        ++_reconnectToken;
         _serviceReconnectPending = false;
         var service = _service;
         _service = null;
@@ -246,10 +200,6 @@ public sealed class HostManager : IDisposable
             service = _service;
         return service is not null && service.TryWriteLine(line);
     }
-
-    // ------------------------------------------------------------------
-    // Host-side account enrollment (account.cert / account.id)
-    // ------------------------------------------------------------------
 
     // State directory used by a portable host. The service owns a machine-wide
     // directory instead and is driven through the pipe.
@@ -404,43 +354,19 @@ public sealed class HostManager : IDisposable
     private byte[]? ReadPortablePublicKey()
     {
         var path = Path.Combine(PortableStateDirectory, "identity.key");
-        try
+        return WithPortableState<byte[]?>(() =>
         {
             var bytes = File.ReadAllBytes(path);
-            if (bytes.Length != 96)
-            {
-                LastError = Strings.InvalidHostIdentityFileFormat;
-                return null;
-            }
-            return bytes.AsSpan(0, 32).ToArray();
-        }
-        catch (FileNotFoundException)
-        {
-            LastError = Strings.MissingHostIdentity;
+            if (bytes.Length == 96)
+                return bytes.AsSpan(0, 32).ToArray();
+            LastError = Strings.InvalidHostIdentityFileFormat;
             return null;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            LastError = Strings.MissingHostIdentity;
-            return null;
-        }
-        catch (IOException error)
-        {
-            LastError = error.Message;
-            return null;
-        }
-        catch (UnauthorizedAccessException error)
-        {
-            LastError = error.Message;
-            return null;
-        }
+        }, null, missing: Strings.MissingHostIdentity);
     }
 
-    private bool WritePortableAccountCertificate(byte[] cert, string deviceId, string refreshToken)
-    {
-        try
+    private bool WritePortableAccountCertificate(byte[] cert, string deviceId, string refreshToken) =>
+        UpdatePortableState(directory =>
         {
-            var directory = PortableStateDirectory;
             Directory.CreateDirectory(directory);
             var certPath = Path.Combine(directory, "account.cert");
             var temp = certPath + ".tmp";
@@ -448,42 +374,25 @@ public sealed class HostManager : IDisposable
             File.Move(temp, certPath, true);
             File.WriteAllText(Path.Combine(directory, "account.id"), deviceId, new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(directory, "account.refresh"), refreshToken, new UTF8Encoding(false));
-            LastError = null;
-            return true;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            LastError = error.Message;
-            return false;
-        }
-    }
+        });
 
-    private HostEnrollmentStatus ReadPortableAccountStatus()
+    private HostEnrollmentStatus ReadPortableAccountStatus() => WithPortableState(() =>
     {
-        try
+        var directory = PortableStateDirectory;
+        var deviceId = ReadPortableText(Path.Combine(directory, "account.id"));
+        var refresh = ReadPortableText(Path.Combine(directory, "account.refresh"));
+        long expires = 0;
+        var certPath = Path.Combine(directory, "account.cert");
+        if (File.Exists(certPath))
         {
-            var directory = PortableStateDirectory;
-            var deviceId = ReadPortableText(Path.Combine(directory, "account.id"));
-            var refresh = ReadPortableText(Path.Combine(directory, "account.refresh"));
-            long expires = 0;
-            var certPath = Path.Combine(directory, "account.cert");
-            if (File.Exists(certPath))
-            {
-                var cert = File.ReadAllBytes(certPath);
-                // relay_protocol.h: device id (9) + host key (32) + tenant (16) +
-                // issued (8) + notAfter (8) after the type byte.
-                if (cert.Length == 140)
-                    expires = (long)BinaryPrimitives.ReadUInt64LittleEndian(cert.AsSpan(1 + 9 + 32 + 16 + 8));
-            }
-            LastError = null;
-            return new HostEnrollmentStatus(deviceId, expires, ValidRefreshToken(refresh) ? refresh : "");
+            var cert = File.ReadAllBytes(certPath);
+            // relay_protocol.h: notAfter follows type, device ID, host key, tenant and issued.
+            if (cert.Length == 140)
+                expires = (long)BinaryPrimitives.ReadUInt64LittleEndian(cert.AsSpan(1 + 9 + 32 + 16 + 8));
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            LastError = error.Message;
-            return HostEnrollmentStatus.None;
-        }
-    }
+        LastError = null;
+        return new HostEnrollmentStatus(deviceId, expires, ValidRefreshToken(refresh) ? refresh : "");
+    }, HostEnrollmentStatus.None);
 
     private static string ReadPortableText(string path)
     {
@@ -491,11 +400,7 @@ public sealed class HostManager : IDisposable
         {
             return File.Exists(path) ? File.ReadAllText(path).Trim() : "";
         }
-        catch (IOException)
-        {
-            return "";
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return "";
         }
@@ -505,21 +410,31 @@ public sealed class HostManager : IDisposable
         token.Length is > 0 and <= 128 &&
         token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
-    private bool ClearPortableAccountCertificate()
+    private bool ClearPortableAccountCertificate() => UpdatePortableState(directory =>
+    {
+        File.Delete(Path.Combine(directory, "account.cert"));
+        File.Delete(Path.Combine(directory, "account.id"));
+        File.Delete(Path.Combine(directory, "account.refresh"));
+    });
+
+    private bool UpdatePortableState(Action<string> update) => WithPortableState(() =>
+    {
+        update(PortableStateDirectory);
+        LastError = null;
+        return true;
+    }, false);
+
+    private T WithPortableState<T>(Func<T> operation, T fallback, string? missing = null)
     {
         try
         {
-            var directory = PortableStateDirectory;
-            File.Delete(Path.Combine(directory, "account.cert"));
-            File.Delete(Path.Combine(directory, "account.id"));
-            File.Delete(Path.Combine(directory, "account.refresh"));
-            LastError = null;
-            return true;
+            return operation();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            LastError = error.Message;
-            return false;
+            LastError = missing is not null && error is (FileNotFoundException or DirectoryNotFoundException)
+                ? missing : error.Message;
+            return fallback;
         }
     }
 
@@ -540,11 +455,8 @@ public sealed class HostManager : IDisposable
             return false;
         }
 
-        _mode = HostMode.Service;
         _serviceReconnectPending = false;
-        // The service persists the machine-DPAPI copy and forwards it to the
-        // SYSTEM host over stdin. An empty value is left alone so a previously
-        // configured permanent password is not cleared on every start.
+        // Starting must not clear the service's machine-DPAPI password.
         if (!string.IsNullOrEmpty(_permanent))
             pipe.TryWriteLine("permanent " + _permanent);
         return true;
@@ -587,9 +499,8 @@ public sealed class HostManager : IDisposable
     {
         var connectionId = ++_serviceConnectionId;
         _service = pipe;
-        _mode = HostMode.Service;
-        pipe.LineReceived += OnServiceLine;
-        pipe.Closed += error => OnServiceClosed(connectionId, error);
+        pipe.LineReceived += line => OnLine(line, service: true);
+        pipe.Closed += _ => OnServiceClosed(connectionId);
         pipe.StartReading();
     }
 
@@ -614,7 +525,7 @@ public sealed class HostManager : IDisposable
         return pipe.TryWriteLine(line);
     }
 
-    private void OnServiceClosed(long connectionId, Exception? error)
+    private void OnServiceClosed(long connectionId)
     {
         ServicePipe? pipe;
         bool reconnect;
@@ -627,7 +538,7 @@ public sealed class HostManager : IDisposable
             _service = null;
             ++_serviceConnectionId;
             reconnect = _wanted && !_disposed;
-            token = _reconnectToken;
+            token = _generation;
             _serviceReconnectPending = reconnect;
         }
 
@@ -651,57 +562,22 @@ public sealed class HostManager : IDisposable
 
             await Task.Delay(TimeSpan.FromSeconds(delay)).ConfigureAwait(false);
 
-            ServicePipe? pipe;
             lock (_gate)
             {
                 if (!ShouldReconnect(token))
                     return;
-                _serviceReconnectPending = false;
-                pipe = ConnectService();
-                if (pipe is null)
-                {
-                    _serviceReconnectPending = true;
+                if (!TryUseServiceLocked())
                     continue;
-                }
-                AdoptServiceLocked(pipe);
-            }
-
-            bool sent;
-            lock (_gate)
-                sent = _service is not null && SendStartLocked(_service);
-
-            if (!sent)
-            {
-                lock (_gate)
-                {
-                    if (_service is { } failed)
-                        DetachServiceLocked(failed);
-                    _serviceReconnectPending = true;
-                }
-                continue;
-            }
-
-            lock (_gate)
-            {
                 _backoffIndex = 0;
-                _mode = HostMode.Service;
-                if (!string.IsNullOrEmpty(_permanent) && _service is { } active)
-                    active.TryWriteLine("permanent " + _permanent);
             }
             return;
         }
     }
 
     private bool ShouldReconnect(int token) =>
-        !_disposed && _wanted && token == _reconnectToken && _serviceReconnectPending;
+        !_disposed && _wanted && token == _generation && _serviceReconnectPending;
 
-    private void OnServiceLine(string line) => OnLine(line, HandleServiceEvent);
-
-    private void OnProcessLine(string? line) => OnLine(line, PublishHostEvent);
-
-    private void PublishHostEvent(string name, string value) => HostEvent?.Invoke(name, value);
-
-    private void OnLine(string? line, Action<string, string> onEvent)
+    private void OnLine(string? line, bool service)
     {
         if (string.IsNullOrEmpty(line))
             return;
@@ -712,7 +588,10 @@ public sealed class HostManager : IDisposable
             var split = body.IndexOf(' ');
             var name = split < 0 ? body : body[..split];
             var value = split < 0 ? "" : body[(split + 1)..];
-            onEvent(name, value);
+            if (service && name == "service")
+                HandleServiceEvent(value);
+            else
+                HostEvent?.Invoke(name, value);
             return;
         }
 
@@ -721,14 +600,8 @@ public sealed class HostManager : IDisposable
         LogReceived?.Invoke(line);
     }
 
-    private void HandleServiceEvent(string name, string value)
+    private void HandleServiceEvent(string value)
     {
-        if (name != "service")
-        {
-            HostEvent?.Invoke(name, value);
-            return;
-        }
-
         switch (value)
         {
         case "starting":
@@ -889,7 +762,6 @@ public sealed class HostManager : IDisposable
 
     private bool LaunchLocked()
     {
-        _mode = HostMode.Portable;
         var exe = ResolveExecutable();
         if (exe is null || _config is null)
         {
@@ -961,15 +833,15 @@ public sealed class HostManager : IDisposable
         try
         {
             var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            process.OutputDataReceived += (_, e) => OnProcessLine(e.Data);
-            process.ErrorDataReceived += (_, e) => OnProcessLine(e.Data);
+            DataReceivedEventHandler onLine = (_, e) => OnLine(e.Data, service: false);
+            process.OutputDataReceived += onLine;
+            process.ErrorDataReceived += onLine;
             process.Exited += (_, _) => OnProcessExited(process);
             process.Start();
             HostEvent?.Invoke("service", "starting");
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             _process = process;
-            _expectStop = false;
             AssignToJob(process);
             LastError = null;
             SetRunning(true);
@@ -993,7 +865,6 @@ public sealed class HostManager : IDisposable
         _process = null;
         if (process is null)
             return;
-        _expectStop = true;
         try
         {
             if (!process.HasExited)
@@ -1032,27 +903,24 @@ public sealed class HostManager : IDisposable
         }
 
         int generation;
-        bool restart;
         lock (_gate)
         {
             if (!ReferenceEquals(_process, process))
                 return;
             _process = null;
             generation = _generation;
-            restart = _wanted && !_expectStop && !_disposed;
+            var restart = _wanted && !_disposed;
+            SetRunning(false);
             if (!restart)
             {
-                SetRunning(false);
                 if (!_wanted)
                     HostEvent?.Invoke("service", "stopped");
                 return;
             }
-            SetRunning(false);
             HostEvent?.Invoke("service", $"exited {code?.ToString() ?? "?"}");
         }
 
-        if (restart)
-            _ = RestartAfterBackoffAsync(generation);
+        _ = RestartAfterBackoffAsync(generation);
     }
 
     private async Task RestartAfterBackoffAsync(int generation)

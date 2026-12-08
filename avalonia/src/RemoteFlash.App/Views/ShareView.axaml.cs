@@ -40,6 +40,6 @@ public partial class ShareView : UserControl
         if (clipboard is null)
             return;
         await clipboard.SetTextAsync(text);
-        Vm?.ReportStatus(Strings.Format(Strings.CopiedItem, what));
+        Vm?.HostStatus = Strings.Format(Strings.CopiedItem, what);
     }
 }

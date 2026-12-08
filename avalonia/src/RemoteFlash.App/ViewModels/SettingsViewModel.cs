@@ -19,7 +19,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         Main = main;
         _account = new AccountApi(() => Main.Settings.AppProxy);
         _accountTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
-        _accountTimer.Tick += async (_, _) => await RefreshAccountTicketAsync(notify: true);
+        _accountTimer.Tick += async (_, _) => await RefreshAccountTicketAsync();
     }
 
     public MainViewModel Main { get; }
@@ -55,15 +55,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _relayLinkInput = "";
     [ObservableProperty] private string _relayLinkStatus = "";
 
-    // Appearance: follow the system, or pin one variant. The app re-skins itself
-    // from the theme dictionaries in App.axaml, so this only flips
-    // Application.RequestedThemeVariant.
-    public IReadOnlyList<string> AppearanceOptions { get; } = [Strings.FollowSystem, Strings.Light, Strings.Dark];
-    [ObservableProperty] private int _selectedAppearance;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsAppearanceSystem), nameof(IsAppearanceLight), nameof(IsAppearanceDark))]
+    private int _selectedAppearance;
 
     public bool IsAppearanceSystem => SelectedAppearance == 0;
     public bool IsAppearanceLight => SelectedAppearance == 1;
     public bool IsAppearanceDark => SelectedAppearance == 2;
+
+    [RelayCommand]
+    private void SetAppearance(string? value)
+    {
+        if (int.TryParse(value, out var appearance))
+            SelectedAppearance = Math.Clamp(appearance, 0, 2);
+    }
 
     partial void OnSelectedAppearanceChanged(int value)
     {
@@ -71,9 +75,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         Main.Settings.Appearance = clamped;
         Main.Settings.Save();
         ApplyAppearance(clamped);
-        OnPropertyChanged(nameof(IsAppearanceSystem));
-        OnPropertyChanged(nameof(IsAppearanceLight));
-        OnPropertyChanged(nameof(IsAppearanceDark));
     }
 
     internal static void ApplyAppearance(int value)
@@ -112,10 +113,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _relayProbeText = "";
     [ObservableProperty] private bool _relayProbeBusy;
 
-    // RelayAddress is the only relay setting. Device-ID connections use it for
-    // discovery; the account control plane is served by the same master, so
-    // AccountServer is derived instead of stored (loopback dev uses the admin
-    // port from docker-compose, everything else goes through HTTPS on 443).
+    // The same master provides device discovery and account services.
     public string Relay => ControlSettings.NormalizeRelayAddress(RelayAddress);
 
     internal Uri? ResolveRelayProxy(HttpProxyOptions options)
@@ -147,16 +145,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         ? Strings.DirectIpModeHelp
         : Strings.Format(Strings.ViaRelay, Relay);
 
-    // A relay (master) is what makes device IDs reachable. Whether the same
-    // master also serves accounts or expects an access key is a server
-    // capability (GET /v1/meta), not something the client infers from the
-    // address. Direct IP connections never need any of this.
     public bool RelayEnabled =>
         Relay.Length > 0 && RelayLinkFormat.Format(Relay, "").Length > 0;
 
-    public bool CapabilityKnown => _capabilities is not null;
-    public bool AccountCapability => _capabilities?.Account ?? false;
-    public bool AccessKeyCapability => _capabilities?.AccessKey ?? false;
     public bool ShowAccountSection => RelayEnabled && (_capabilities is null || _capabilities.Account);
     public bool ShowRelayKey => RelayEnabled && (_capabilities is null || _capabilities.AccessKey);
     public bool ShowAccountDevices => ShowAccountSection && AccountSignedIn;
@@ -176,8 +167,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         ? Strings.SettingsWithRelay
         : Strings.SettingsWithoutRelay;
 
-    // Password and device ID share one row on the share page; with no relay
-    // the device ID card disappears and the password card takes the row.
     public int ShareInfoColumnSpan => RelayEnabled ? 1 : 3;
 
     partial void OnRelayAddressChanged(string value)
@@ -187,7 +176,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(AccountServerDisplay));
         OnPropertyChanged(nameof(RelayDisplay));
         OnPropertyChanged(nameof(RelayEnabled));
-        OnPropertyChanged(nameof(CapabilityText));
         OnPropertyChanged(nameof(SettingsSubtitle));
         Main.DeviceList.NotifyRelayChanged();
         OnPropertyChanged(nameof(ShareInfoColumnSpan));
@@ -198,10 +186,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             Main.DeviceList.NewDeviceByDeviceId = false;
             Main.RemoteSession.ConnectByDeviceId = false;
         }
-        // An account token belongs to the master that issued it. Switching to a
-        // different valid relay drops the local session before the next request
-        // would fail with a confusing 401. Clearing the address keeps the token
-        // cached but hides the account surfaces.
+        // Keep the token when disabling relay, but not when switching masters.
         if (_settingsLoaded && RelayEnabled && _accountToken.Length > 0 &&
             !string.Equals(Main.Settings.AccountServerAddress, AccountServer, StringComparison.OrdinalIgnoreCase))
         {
@@ -212,10 +197,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             AccountStatus = Strings.TheServerChangedSignInAgain;
             Main.Settings.AccountServerAddress = "";
         }
-        // Rows that need a device ID are filtered out while the relay is off.
         Main.DeviceList.RefreshDeviceEntries();
-        // A share link built before the relay was removed may embed a device
-        // ID that can no longer be resolved.
         if (!RelayEnabled && Main.Sharing.ShareLink.Length > 0)
         {
             Main.Sharing.ShareLink = "";
@@ -230,9 +212,6 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void NotifyCapabilityChanged()
     {
-        OnPropertyChanged(nameof(CapabilityKnown));
-        OnPropertyChanged(nameof(AccountCapability));
-        OnPropertyChanged(nameof(AccessKeyCapability));
         OnPropertyChanged(nameof(CapabilityText));
         OnPropertyChanged(nameof(ShowAccountSection));
         OnPropertyChanged(nameof(ShowRelayKey));
@@ -259,41 +238,28 @@ public sealed partial class SettingsViewModel : ObservableObject
     private async Task RefreshCapabilitiesAsync()
     {
         var version = ++_capabilityQuery;
-        // Typing an address raises this once per keystroke; only the last one
-        // should reach the network.
         await Task.Delay(300);
         if (version != _capabilityQuery)
             return;
         var server = AccountServer;
-        if (!RelayEnabled || server.Length == 0)
-        {
-            ApplyCapabilities(null);
-            return;
-        }
-        // Treat the answer as unknown while the probe is in flight so an old
-        // capability cannot hide the correct inputs after an address change.
         ApplyCapabilities(null);
+        if (!RelayEnabled || server.Length == 0)
+            return;
+
+        MasterCapabilities? capabilities = null;
         try
         {
-            var capabilities = await _account.MetaAsync(server);
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (version == _capabilityQuery)
-                    ApplyCapabilities(capabilities);
-            });
+            capabilities = await _account.MetaAsync(server);
         }
         catch (Exception)
         {
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (version != _capabilityQuery)
-                    return;
-                // An unreachable account listener is not a fatal relay error. Keep
-                // both credential inputs visible so an access-key deployment that
-                // does not publish /v1/meta still works.
-                ApplyCapabilities(null);
-            });
+            // Keep both credential inputs for masters without /v1/meta.
         }
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (version == _capabilityQuery)
+                ApplyCapabilities(capabilities);
+        });
     }
 
     private void ApplyCapabilities(MasterCapabilities? capabilities)
@@ -313,15 +279,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         Main.DeviceList.RefreshDeviceEntries();
     }
 
-    // Pasting a relay link fills the address/key fields immediately.
-    // It deliberately does not save or probe; the user still confirms through
-    // the normal save path (login, connect or starting a share).
     partial void OnRelayLinkInputChanged(string value)
     {
         var text = value.Trim();
-        // A bare hostname is also a valid address, but auto-applying every
-        // keystroke while the user types one would keep overwriting the saved
-        // address. Only fill automatically for a complete-looking string.
+        // Do not autofill while the user is typing a bare hostname.
         var complete = text.StartsWith(RelayLinkFormat.UriPrefix, StringComparison.OrdinalIgnoreCase) ||
                        text.Contains('#') ||
                        text.Contains(':');
@@ -362,23 +323,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     internal void LoadSettingsIntoFields()
     {
-        var (settings, sharing, session) = (Main.Settings, Main.Sharing, Main.RemoteSession);
-        sharing.HostPortText = settings.HostPort.ToString(CultureInfo.InvariantCulture);
-        sharing.HostMonitorText = settings.Monitor.ToString(CultureInfo.InvariantCulture);
-        sharing.HostAdaptive = settings.Adaptive;
-        RelayAddress = settings.RelayAddress;
-        RelayKey = SecretStore.Unprotect(settings.RelayKeyBlob) ?? "";
-        sharing.HostForceRelay = settings.ForceRelay;
-        sharing.TempPasswordDaily = settings.TempPasswordMode == 1;
-        session.Host = settings.ConnectHost;
-        session.PortText = settings.ConnectPort;
-        session.DeviceId = settings.ConnectDeviceId;
-        session.ConnectByDeviceId = settings.ConnectByDeviceId && RelayEnabled &&
-                            ConnectionTarget.ValidDeviceId(settings.ConnectDeviceId.Trim());
-        session.ForceRelay = settings.ConnectForceRelay;
-        RememberPasswords = settings.RememberPasswords;
-        session.SelectedQuality = Math.Clamp(settings.DefaultQuality, 0, session.QualityOptions.Count - 1);
-        SelectedAppearance = Math.Clamp(settings.Appearance, 0, AppearanceOptions.Count - 1);
+        var settings = Main.Settings;
+        SyncSettingsFields(load: true);
+        SelectedAppearance = Math.Clamp(settings.Appearance, 0, 2);
         _startupLanguage = AppLocalization.Normalize(settings.Language);
         SelectedLanguage = (int)_startupLanguage;
 
@@ -427,39 +374,17 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     internal void SaveSettings()
     {
-        var (settings, sharing, session) = (Main.Settings, Main.Sharing, Main.RemoteSession);
-        if (int.TryParse(sharing.HostPortText, out var port))
-            settings.HostPort = port;
-        if (int.TryParse(sharing.HostMonitorText, out var monitor))
-            settings.Monitor = monitor;
-        settings.Adaptive = sharing.HostAdaptive;
-        settings.RelayAddress = RelayAddress.Trim();
-        if (SecretStore.Available)
-            settings.RelayKeyBlob = ProtectSetting(RelayKey.Trim(), settings.RelayKeyBlob);
-        settings.ForceRelay = sharing.HostForceRelay;
-        settings.TempPasswordMode = sharing.TempPasswordDaily ? 1 : 0;
-        settings.ConnectHost = session.Host;
-        settings.ConnectPort = session.PortText;
-        settings.ConnectDeviceId = session.DeviceId;
-        settings.ConnectByDeviceId = session.ConnectByDeviceId;
-        settings.ConnectForceRelay = session.ForceRelay;
-        settings.RememberPasswords = RememberPasswords;
-        settings.DefaultQuality = session.SelectedQuality;
-
+        var settings = Main.Settings;
+        SyncSettingsFields(load: false);
         settings.AccountEmail = AccountEmail.Trim();
         settings.AccountPlan = AccountPlan;
-        // Without a protector the in-memory secrets cannot be re-encrypted, and
-        // writing "" would destroy the still-valid ciphertext on disk. An empty
-        // plaintext still clears its blob (logout, revoked account).
+        // Preserve ciphertext when no protector is available.
         if (SecretStore.Available)
         {
             settings.AccountTokenBlob = ProtectSetting(_accountToken, settings.AccountTokenBlob);
             if (_cachedTicket is { Length: > 0 })
             {
-                // Keep the ticket blob and its metadata as one consistent
-                // snapshot. If encryption fails, preserving the old blob but
-                // writing the new device/expiry would make the next launch use
-                // that old ticket for the wrong device.
+                // Ticket metadata must match the encrypted blob.
                 var ticketBlob = SecretStore.Protect(Convert.ToBase64String(_cachedTicket));
                 if (ticketBlob is not null)
                 {
@@ -478,8 +403,44 @@ public sealed partial class SettingsViewModel : ObservableObject
         settings.AccountHostName = AccountHostName.Trim();
 
         settings.Devices = Main.DeviceList.Devices.ToList();
-        Main.Settings.Recents = Main.DeviceList.Recents.ToList();
-        Main.Settings.Save();
+        settings.Recents = Main.DeviceList.Recents.ToList();
+        settings.Save();
+    }
+
+    private void SyncSettingsFields(bool load)
+    {
+        var (settings, sharing, session) = (Main.Settings, Main.Sharing, Main.RemoteSession);
+        MapNumber(settings.HostPort, v => sharing.HostPortText = v, sharing.HostPortText, v => settings.HostPort = v);
+        MapNumber(settings.Monitor, v => sharing.HostMonitorText = v, sharing.HostMonitorText, v => settings.Monitor = v);
+        Map(settings.Adaptive, v => sharing.HostAdaptive = v, sharing.HostAdaptive, v => settings.Adaptive = v);
+        Map(settings.RelayAddress, v => RelayAddress = v, RelayAddress.Trim(), v => settings.RelayAddress = v);
+        if (load)
+            RelayKey = SecretStore.Unprotect(settings.RelayKeyBlob) ?? "";
+        else if (SecretStore.Available)
+            settings.RelayKeyBlob = ProtectSetting(RelayKey.Trim(), settings.RelayKeyBlob);
+        Map(settings.ForceRelay, v => sharing.HostForceRelay = v, sharing.HostForceRelay, v => settings.ForceRelay = v);
+        Map(settings.TempPasswordMode == 1, v => sharing.TempPasswordDaily = v, sharing.TempPasswordDaily,
+            v => settings.TempPasswordMode = v ? 1 : 0);
+        Map(settings.ConnectHost, v => session.Host = v, session.Host, v => settings.ConnectHost = v);
+        Map(settings.ConnectPort, v => session.PortText = v, session.PortText, v => settings.ConnectPort = v);
+        Map(settings.ConnectDeviceId, v => session.DeviceId = v, session.DeviceId, v => settings.ConnectDeviceId = v);
+        Map(settings.ConnectByDeviceId && RelayEnabled && ConnectionTarget.ValidDeviceId(settings.ConnectDeviceId.Trim()),
+            v => session.ConnectByDeviceId = v, session.ConnectByDeviceId, v => settings.ConnectByDeviceId = v);
+        Map(settings.ConnectForceRelay, v => session.ForceRelay = v, session.ForceRelay, v => settings.ConnectForceRelay = v);
+        Map(settings.RememberPasswords, v => RememberPasswords = v, RememberPasswords, v => settings.RememberPasswords = v);
+        Map(Math.Clamp(settings.DefaultQuality, 0, session.QualityOptions.Count - 1),
+            v => session.SelectedQuality = v, session.SelectedQuality, v => settings.DefaultQuality = v);
+
+        void Map<T>(T stored, Action<T> loadField, T field, Action<T> saveField) =>
+            (load ? loadField : saveField)(load ? stored : field);
+
+        void MapNumber(int stored, Action<string> loadField, string field, Action<int> saveField)
+        {
+            if (load)
+                loadField(stored.ToString(CultureInfo.InvariantCulture));
+            else if (int.TryParse(field, out var number))
+                saveField(number);
+        }
     }
 
     partial void OnRememberPasswordsChanged(bool value)
@@ -493,13 +454,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private Task ProbeMasterRelayAsync() => ProbeRelayAsync(Relay, "Master");
-
-    private async Task ProbeRelayAsync(string target, string label)
+    private async Task ProbeMasterRelayAsync()
     {
+        const string label = "Master";
         if (RelayProbeBusy)
             return;
-        var text = target.Trim();
+        var text = Relay.Trim();
         if (text.Length == 0)
         {
             RelayProbeText = Strings.EnterTheMasterServerAddressFirst;
@@ -629,7 +589,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         await GetAccountTicketAsync(deviceId, false);
     }
 
-    private async Task RefreshAccountTicketAsync(bool notify)
+    private async Task RefreshAccountTicketAsync()
     {
         if (!Main.RemoteSession.UsesAccountTicket || Main.RemoteSession.ActiveProfile is not { } profile)
             return;
@@ -645,8 +605,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_cachedTicketExpiresAt > 0 && _cachedTicketExpiresAt - now > 300)
             return;
         var ticket = await GetAccountTicketAsync(profile.DeviceId, true);
-        if (notify)
-            AccountStatus = ticket is null ? Strings.SessionTicketRefreshFailed : Strings.SessionTicketRefreshed;
+        AccountStatus = ticket is null ? Strings.SessionTicketRefreshFailed : Strings.SessionTicketRefreshed;
     }
 
     // A definitive 401/403/404 from a call that carries the account token means

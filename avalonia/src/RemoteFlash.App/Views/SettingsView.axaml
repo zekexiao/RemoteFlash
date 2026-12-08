@@ -25,11 +25,11 @@
                 <Border Grid.Column="1" Classes="segmentGroup" VerticalAlignment="Center">
                   <StackPanel Orientation="Horizontal" Spacing="2">
                     <Button Classes="segment" Classes.active="{Binding IsAppearanceSystem}" Content="{x:Static loc:Strings.FollowSystem}"
-                            Click="AppearanceSystem_Click" />
+                            Command="{Binding SetAppearanceCommand}" CommandParameter="0" />
                     <Button Classes="segment" Classes.active="{Binding IsAppearanceLight}" Content="{x:Static loc:Strings.Light}"
-                            Click="AppearanceLight_Click" />
+                            Command="{Binding SetAppearanceCommand}" CommandParameter="1" />
                     <Button Classes="segment" Classes.active="{Binding IsAppearanceDark}" Content="{x:Static loc:Strings.Dark}"
-                            Click="AppearanceDark_Click" />
+                            Command="{Binding SetAppearanceCommand}" CommandParameter="2" />
                   </StackPanel>
                 </Border>
               </Grid>

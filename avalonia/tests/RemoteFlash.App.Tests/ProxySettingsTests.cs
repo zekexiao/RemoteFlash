@@ -3,12 +3,55 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using RemoteFlash.App.Services;
+using RemoteFlash.App.ViewModels;
 using Xunit;
 
 namespace RemoteFlash.App.Tests;
 
 public sealed class ProxySettingsTests
 {
+    [Fact]
+    public void SettingsTogglesPersistAndRefreshOnlyTheAffectedProxyRoute()
+    {
+        const string stateDirectory = "REMOTEFLASH_STATE_DIR";
+        var previous = Environment.GetEnvironmentVariable(stateDirectory);
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            Environment.SetEnvironmentVariable(stateDirectory, directory.FullName);
+            var settings = new ControlSettings { UseAppProxy = true, UseUpdateProxy = false };
+            var appRefreshes = 0;
+            var updateRefreshes = 0;
+            var proxy = new ProxySettingsViewModel(settings, () => updateRefreshes++, () => appRefreshes++);
+            var notifications = new List<string?>();
+            proxy.PropertyChanged += (_, e) => notifications.Add(e.PropertyName);
+            using var updates = new UpdatesViewModel(settings, "0.0.0");
+
+            Assert.True(proxy.UseAppProxy);
+            Assert.False(proxy.UseUpdateProxy);
+            Assert.True(updates.AutomaticChecks);
+            proxy.UseAppProxy = false;
+            proxy.UseAppProxy = false;
+            Assert.False(proxy.ProxyEnabled);
+            Assert.Equal(new[] { nameof(proxy.UseAppProxy), nameof(proxy.ProxyEnabled) }, notifications);
+            proxy.UseUpdateProxy = true;
+            updates.AutomaticChecks = false;
+
+            Assert.True(proxy.ProxyEnabled);
+            Assert.Equal(1, appRefreshes);
+            Assert.Equal(1, updateRefreshes);
+            var saved = ControlSettings.Load();
+            Assert.False(saved.UseAppProxy);
+            Assert.True(saved.UseUpdateProxy);
+            Assert.False(saved.AutomaticUpdateChecks);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(stateDirectory, previous);
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("{}", true)]
     [InlineData("{\"UseUpdateProxy\":true}", true)]
