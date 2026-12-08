@@ -288,15 +288,15 @@ void StreamClient::NetSession::startTcpLookup() {
     job->conn = std::make_shared<TcpConn>();
     masterJobs.push_back(job);
     std::weak_ptr<MasterJob> jobWeak(job);
-    std::shared_ptr<TcpConn> conn = job->conn;
+    std::weak_ptr<TcpConn> connWeak(job->conn);
     const std::string id = client.deviceId_;
     const std::string relayKey = client.relayKey_;
     const std::vector<uint8_t> accountTicket = client.accountTicketSnapshot();
     const bool ok = job->conn->start(
         masterTcp,
-        [jobWeak, conn, id, relayKey, accountTicket] {
-            auto job = jobWeak.lock();
-            if (!job || job->conn != conn || !conn->connected())
+        [connWeak, id, relayKey, accountTicket] {
+            auto conn = connWeak.lock();
+            if (!conn || !conn->connected())
                 return;
             uint8_t rec[256];
             size_t n = remoteflash::relay::writeLookupId(rec, id.c_str());
@@ -306,23 +306,25 @@ void StreamClient::NetSession::startTcpLookup() {
                 n = remoteflash::relay::appendAccessKeyAuth(rec, n, relayKey);
             conn->sendRecord({rec, n});
         },
-        [&, jobWeak, conn](const uint8_t* rec, size_t n) {
+        [&, jobWeak, connWeak](const uint8_t* rec, size_t n) {
             std::vector<uint8_t> copy(rec, rec + n);
-            runOnLoop([&, jobWeak, conn, copy] {
-                if (auto job = jobWeak.lock()) {
-                    if (job->conn == conn)
-                        std::erase(masterJobs, job);
-                }
+            runOnLoop([&, jobWeak, connWeak, copy] {
+                auto job = jobWeak.lock();
+                auto conn = connWeak.lock();
+                if (!job || !conn || job->conn != conn)
+                    return;
+                std::erase(masterJobs, job);
                 conn->close();
                 handleMasterTcpRecord(copy.data(), copy.size());
             });
         },
-        [&, jobWeak, conn] {
-            runOnLoop([&, jobWeak, conn] {
-                if (auto job = jobWeak.lock()) {
-                    if (job->conn == conn)
-                        std::erase(masterJobs, job);
-                }
+        [&, jobWeak, connWeak] {
+            runOnLoop([&, jobWeak, connWeak] {
+                auto job = jobWeak.lock();
+                auto conn = connWeak.lock();
+                if (!job || !conn || job->conn != conn)
+                    return;
+                std::erase(masterJobs, job);
                 conn->close();
             });
         },
