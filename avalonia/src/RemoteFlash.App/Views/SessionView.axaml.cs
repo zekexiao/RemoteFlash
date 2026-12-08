@@ -103,7 +103,6 @@ public partial class SessionView : UserControl
         RemoteCursor.SizeChanged += OnCursorSizeChanged;
         VideoArea.SizeChanged += OnVideoAreaSizeChanged;
         VideoArea.LayoutUpdated += OnVideoAreaLayoutUpdated;
-        VideoSlot.LayoutUpdated += OnVideoAreaLayoutUpdated;
         UpdateHud();
         // Android reads and writes the clipboard only from the explicit
         // buttons; a background poll would upload the phone clipboard without
@@ -191,7 +190,6 @@ public partial class SessionView : UserControl
         RemoteCursor.SizeChanged -= OnCursorSizeChanged;
         VideoArea.SizeChanged -= OnVideoAreaSizeChanged;
         VideoArea.LayoutUpdated -= OnVideoAreaLayoutUpdated;
-        VideoSlot.LayoutUpdated -= OnVideoAreaLayoutUpdated;
         _window = null;
         _topLevel = null;
         _transparencyFallback = null;
@@ -302,14 +300,9 @@ public partial class SessionView : UserControl
 
             var topLevel = TopLevel.GetTopLevel(this);
             var scaling = topLevel?.RenderScaling ?? 1;
-            Control anchor = VideoSlot.IsAttachedToVisualTree() &&
-                             VideoSlot.Bounds.Width >= 1 &&
-                             VideoSlot.Bounds.Height >= 1
-                ? VideoSlot
-                : VideoArea;
-            var bounds = anchor.Bounds;
-            var topLeft = anchor.PointToScreen(new Point(0, 0));
-            var bottomRight = anchor.PointToScreen(new Point(bounds.Width, bounds.Height));
+            var bounds = VideoArea.Bounds;
+            var topLeft = VideoArea.PointToScreen(new Point(0, 0));
+            var bottomRight = VideoArea.PointToScreen(new Point(bounds.Width, bounds.Height));
             _hudOverlay!.Update(
                 vm.HudState,
                 true,
