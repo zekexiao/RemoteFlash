@@ -20,32 +20,12 @@ import time
 import urllib.request
 
 from relay_test_identity import HostIdentity
+from relay_test_support import frame, read_record, stop_process, wait_port
 
 MAGIC = b"TFR3"
 REGISTER, REGISTER_ACK, LOOKUP, REPLY, PAIROFFER, BIND = 1, 2, 3, 4, 9, 10
 ID = b"123456789"
 UNRELATED = b"987654321"
-
-
-def frame(record: bytes) -> bytes:
-    return struct.pack("<H", len(record)) + record
-
-
-def read_record(sock: socket.socket) -> bytes:
-    header = b""
-    while len(header) < 2:
-        chunk = sock.recv(2 - len(header))
-        if not chunk:
-            raise EOFError("eof in header")
-        header += chunk
-    (size,) = struct.unpack("<H", header)
-    data = b""
-    while len(data) < size:
-        chunk = sock.recv(size - len(data))
-        if not chunk:
-            raise EOFError("eof in body")
-        data += chunk
-    return data
 
 
 def account_auth(payload: bytes) -> bytes:
@@ -78,17 +58,6 @@ def delete(url: str, token: str = "") -> dict:
         request.add_header("Authorization", "Bearer " + token)
     with urllib.request.urlopen(request, timeout=10) as response:
         return json.load(response)
-
-
-def wait_port(port: int, timeout: float = 10.0) -> None:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-                return
-        except OSError:
-            time.sleep(0.1)
-    raise SystemExit(f"port {port} did not open")
 
 
 def main() -> int:
@@ -124,6 +93,8 @@ def main() -> int:
             stderr=subprocess.DEVNULL,
         )
         procs.append(master)
+        wait_port(master_port, master)
+        wait_port(account_port, master)
         forwarder = subprocess.Popen(
             [
                 os.path.join(bin_dir, "remoteflash_forwarder" + exe),
@@ -140,9 +111,6 @@ def main() -> int:
             stderr=subprocess.DEVNULL,
         )
         procs.append(forwarder)
-        wait_port(master_port)
-        wait_port(account_port)
-        time.sleep(1.0)
 
         base = f"http://127.0.0.1:{account_port}"
         meta = get(base + "/v1/meta")
@@ -253,7 +221,7 @@ def main() -> int:
         ticket = base64.b64decode(post(base + "/v1/devices/" + ID.decode() + "/ticket", {}, token)["ticket"])
         assert len(ticket) == 144, len(ticket)
 
-        deadline = time.time() + 8
+        deadline = time.monotonic() + 8
         while True:
             client = socket.create_connection(("127.0.0.1", master_port), timeout=5)
             client.sendall(frame(MAGIC + bytes([LOOKUP]) + ID + account_auth(ticket)))
@@ -261,7 +229,7 @@ def main() -> int:
             if reply[:5] == MAGIC + bytes([REPLY]) and reply[5] == 0:
                 break
             client.close()
-            if time.time() >= deadline:
+            if time.monotonic() >= deadline:
                 raise AssertionError(reply.hex())
             time.sleep(0.2)
         assert len(reply) == 92, len(reply)
@@ -303,12 +271,7 @@ def main() -> int:
         return 0
     finally:
         for process in reversed(procs):
-            process.terminate()
-        for process in reversed(procs):
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
+            stop_process(process)
         shutil.rmtree(temp, ignore_errors=True)
 
 
