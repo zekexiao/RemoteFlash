@@ -28,7 +28,7 @@
         <Border Classes="card pad" IsVisible="{Binding AddPanelOpen}">
           <StackPanel Spacing="12">
             <TextBlock Text="{x:Static loc:Strings.AddDevice}" Classes="subtitle" />
-            <TextBlock Text="{Binding AddDeviceHelp}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{x:Static loc:Strings.DeviceConnectionHelp}" Classes="muted" TextWrapping="Wrap" />
             <StackPanel Orientation="Horizontal" Spacing="16">
               <RadioButton GroupName="NewDeviceTarget" Content="{x:Static loc:Strings.CrossNetworkDeviceId}"
                            IsChecked="{Binding NewDeviceByDeviceId}" IsVisible="{Binding Main.Preferences.RelayEnabled}" />
@@ -87,7 +87,7 @@
                   Data="M3 4h12v9H3z M9 13v3 M6 16h6 M17 8h4v10h-4z" />
           </Border>
           <TextBlock Text="{x:Static loc:Strings.NoDevicesYet}" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,6,0,0" />
-          <TextBlock Text="{Binding DevicesEmptyHelp}"
+          <TextBlock Text="{x:Static loc:Strings.AddDeviceHelp}"
                      Classes="muted" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="380"
                      HorizontalAlignment="Center" />
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,10,0,0">

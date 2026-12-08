@@ -14,35 +14,32 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromHours(6) };
     private readonly bool _windowsX64 = OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
     private CancellationTokenSource? _check;
-    private AvailableRelease? _release;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasUpdate), nameof(Notice), nameof(ActionText))]
+    internal partial AvailableRelease? Release { get; set; }
     private bool _started;
 
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private string _status = "";
 
-    public bool AutomaticChecks
+    [ObservableProperty] private bool _automaticChecks;
+
+    partial void OnAutomaticChecksChanged(bool value)
     {
-        get => _settings.AutomaticUpdateChecks;
-        set
-        {
-            if (_settings.AutomaticUpdateChecks == value)
-                return;
-            _settings.AutomaticUpdateChecks = value;
-            _settings.Save();
-            OnPropertyChanged();
-            if (_started)
-                ConfigureChecks();
-        }
+        _settings.AutomaticUpdateChecks = value;
+        _settings.Save();
+        if (_started)
+            ConfigureChecks();
     }
 
-    public bool HasUpdate => _release is not null;
-    public string Notice => _release is { } update ? Strings.Format(Strings.UpdateAvailable, update.Version) : "";
-    public string ActionText => _release?.Installer is not null ? Strings.DownloadAndInstall : Strings.ViewReleasePage;
+    public bool HasUpdate => Release is not null;
+    public string Notice => Release is { } update ? Strings.Format(Strings.UpdateAvailable, update.Version) : "";
+    public string ActionText => Release?.Installer is not null ? Strings.DownloadAndInstall : Strings.ViewReleasePage;
 
     internal UpdatesViewModel(ControlSettings settings, string currentVersion)
     {
         _settings = settings;
         _currentVersion = currentVersion;
+        _automaticChecks = settings.AutomaticUpdateChecks;
         _timer.Tick += (_, _) => _ = CheckAsync();
     }
 
@@ -62,7 +59,7 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         else
         {
             StopChecks();
-            SetRelease(null);
+            Release = null;
         }
     }
 
@@ -93,7 +90,7 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         {
             var release = await ReleaseUpdates.CheckAsync(_currentVersion, _windowsX64, _settings.UpdateProxy, check.Token);
             if (!check.IsCancellationRequested)
-                SetRelease(release);
+                Release = release;
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or
                                          JsonException or InvalidOperationException or KeyNotFoundException)
@@ -106,18 +103,11 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void SetRelease(AvailableRelease? release)
-    {
-        if (!SetProperty(ref _release, release, nameof(HasUpdate)))
-            return;
-        Status = "";
-        OnPropertyChanged(nameof(Notice));
-        OnPropertyChanged(nameof(ActionText));
-    }
+    partial void OnReleaseChanged(AvailableRelease? value) => Status = "";
 
     internal async Task ApplyAsync(Func<Uri, Task<bool>> openPage, Action installerStarted)
     {
-        if (Busy || _release is not { } release)
+        if (Busy || Release is not { } release)
             return;
 
         Busy = true;

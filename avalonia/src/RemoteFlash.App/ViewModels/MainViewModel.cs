@@ -17,23 +17,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     internal ControlSettings Settings { get; }
     public bool IsAndroid => OperatingSystem.IsAndroid();
 
-    // The desktop sidebar is a 216px menu; phones collapse it to an icon rail
-    // so the shared Android layout still leaves a usable page width.
     public double SidebarWidth => IsAndroid ? 72 : 216;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsDevicesTab), nameof(IsShareTab), nameof(IsSettingsTab))]
     private int _selectedTabIndex;
 
-    // Navigation switches pages by index; one bool per page keeps the XAML free
-    // of an int converter. Devices is the landing page: connecting to a
-    // computer the user already knows is what the app is opened for.
     public bool IsDevicesTab => SelectedTabIndex == 0;
     public bool IsShareTab => SelectedTabIndex == 1;
     public bool IsSettingsTab => SelectedTabIndex == 2;
 
-    // In-app modal sheet. Avalonia's Android lifetime has no separate dialog
-    // windows, so every prompt (access password, quick connect, share device,
-    // confirm disconnect) is an overlay on the shared view instead of a Window.
+    // Sheets are in-app overlays so they also work on Android.
     [ObservableProperty] private bool _sheetVisible;
     [ObservableProperty] private bool _sheetIsConnect;
     [ObservableProperty] private bool _sheetIsQuick;
@@ -51,9 +44,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public string AppVersion { get; } =
         typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-
-    public string QuickConnectMessage =>
-        Strings.QuickConnectHelp;
 
     internal MainViewModel(ControlSettings settings)
     {
@@ -120,16 +110,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return true;
     }
 
-    // ------------------------------------------------------------------
-    // In-app sheet
-    // ------------------------------------------------------------------
+    private enum SheetKind { Connect, Quick, Share, Confirm }
 
-    private void ShowSheet(bool connect, bool quick, bool share, bool confirm)
+    private void ShowSheet(SheetKind kind, Func<Task> primary)
     {
-        SheetIsConnect = connect;
-        SheetIsQuick = quick;
-        SheetIsShare = share;
-        SheetIsConfirm = confirm;
+        _sheetPrimary = primary;
+        SheetIsConnect = kind == SheetKind.Connect;
+        SheetIsQuick = kind == SheetKind.Quick;
+        SheetIsShare = kind == SheetKind.Share;
+        SheetIsConfirm = kind == SheetKind.Confirm;
         SheetError = "";
         SheetVisible = true;
     }
@@ -170,8 +159,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RemoteSession.ConnectByDeviceId = entry.IsDeviceId;
         RemoteSession.Password = DeviceList.CachedPassword(entry.Key) ?? "";
         RemoteSession.ForceRelay = Preferences.RelayEnabled && Settings.ConnectForceRelay;
-        _sheetPrimary = ConnectFromSheetAsync;
-        ShowSheet(connect: true, quick: false, share: false, confirm: false);
+        ShowSheet(SheetKind.Connect, ConnectFromSheetAsync);
         // Fetch the account ticket while the user is typing the password, so
         // the first connect does not wait for an extra round trip.
         _ = Preferences.PrefetchTicketAsync(entry.DeviceId);
@@ -183,13 +171,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RemoteSession.SetConnectMode(DeviceConnectMode.Control);
         SheetIsDanger = false;
         SheetTitle = Strings.QuickConnect;
-        SheetMessage = QuickConnectMessage;
+        SheetMessage = Strings.QuickConnectHelp;
         SheetTarget = "";
         SheetPrimaryText = Strings.Connect;
         RemoteSession.Password = "";
         RemoteSession.ConnectByDeviceId = Preferences.RelayEnabled && ConnectionTarget.ValidDeviceId(RemoteSession.DeviceId.Trim());
-        _sheetPrimary = ConnectFromSheetAsync;
-        ShowSheet(connect: false, quick: true, share: false, confirm: false);
+        ShowSheet(SheetKind.Quick, ConnectFromSheetAsync);
     }
 
     [RelayCommand]
@@ -203,8 +190,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SheetMessage = Strings.AccountShareHelp;
         SheetInput = "";
         SheetPrimaryText = Strings.Share;
-        _sheetPrimary = ShareFromSheetAsync;
-        ShowSheet(connect: false, quick: false, share: true, confirm: false);
+        ShowSheet(SheetKind.Share, ShareFromSheetAsync);
     }
 
     public void ConfirmDisconnect()
@@ -215,16 +201,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SheetTitle = Strings.ConfirmDisconnect;
         SheetMessage = Strings.DisconnectHelp;
         SheetPrimaryText = Strings.Disconnect;
-        _sheetPrimary = () => RemoteSession.CloseSessionAsync(false);
-        ShowSheet(connect: false, quick: false, share: false, confirm: true);
+        ShowSheet(SheetKind.Confirm, () => RemoteSession.CloseSessionAsync(false));
     }
 
     [RelayCommand]
     private async Task SheetPrimaryAsync()
     {
-        if (_sheetPrimary is not { } action)
+        if (_sheetPrimary is not { } primary)
             return;
-        var primary = _sheetPrimary;
         _sheetPrimary = null;
         try
         {

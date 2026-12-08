@@ -35,13 +35,13 @@ public sealed partial class DevicesViewModel : ObservableObject
     public ObservableCollection<RecentConnection> Recents { get; } = [];
     public ObservableCollection<AccountDevice> AccountDevices { get; } = [];
 
-    // Device editor. The user picks the reachability explicitly: a 9-digit
-    // device ID goes through the relay, an address is dialled directly.
     [ObservableProperty] private string _newDeviceId = "";
     [ObservableProperty] private string _newDevicePort = "47800";
     [ObservableProperty] private string _newDeviceName = "";
     [ObservableProperty] private string _newDeviceGroup = "";
-    [ObservableProperty] private bool _newDeviceByDeviceId;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(NewDeviceByAddress), nameof(NewDevicePortVisible),
+        nameof(NewDeviceLabel), nameof(NewDevicePlaceholder))]
+    private bool _newDeviceByDeviceId;
 
     public bool NewDeviceByAddress
     {
@@ -59,16 +59,10 @@ public sealed partial class DevicesViewModel : ObservableObject
 
     partial void OnNewDeviceByDeviceIdChanged(bool value)
     {
-        OnPropertyChanged(nameof(NewDeviceByAddress));
-        OnPropertyChanged(nameof(NewDevicePortVisible));
-        OnPropertyChanged(nameof(NewDeviceLabel));
-        OnPropertyChanged(nameof(NewDevicePlaceholder));
-        if (value)
-            NewDevicePort = NewDevicePort.Length == 0 ? "47800" : NewDevicePort;
+        if (value && NewDevicePort.Length == 0)
+            NewDevicePort = "47800";
     }
 
-    // Unified device list (account devices, saved devices and recents) with a
-    // text filter. DeviceEntries is the filtered view the page binds to.
     [ObservableProperty] private string _deviceFilter = "";
     [ObservableProperty] private string _deviceError = "";
     [ObservableProperty] private bool _addPanelOpen;
@@ -77,8 +71,6 @@ public sealed partial class DevicesViewModel : ObservableObject
     [ObservableProperty] private bool _deviceDetailOpen;
     private int _deviceCount;
 
-    // The detail pane is a fixed second column on desktop and nearly the whole
-    // page on phones, where the list has no room to stay visible beside it.
     public double DeviceDetailWidth => Main.IsAndroid ? 340 : 400;
 
     public ObservableCollection<DeviceEntry> DeviceEntries { get; } = [];
@@ -88,19 +80,9 @@ public sealed partial class DevicesViewModel : ObservableObject
     public bool NoMatches => _deviceCount > 0 && DeviceEntries.Count == 0;
     public string DeviceCountText => _deviceCount == 0 ? "" : _deviceCount.ToString(CultureInfo.InvariantCulture);
 
-    public string AddDeviceHelp =>
-        Strings.DeviceConnectionHelp;
-
-    public string DevicesEmptyHelp =>
-        Strings.AddDeviceHelp;
-
     public string DeviceFilterPlaceholder => Main.Preferences.RelayEnabled
         ? Strings.SearchByNameDeviceIDAddressOr
         : Strings.SearchByNameAddressOrGroup;
-
-    // ------------------------------------------------------------------
-    // Credentials and account control plane
-    // ------------------------------------------------------------------
 
     internal static string TargetKey(ConnectionProfile profile) =>
         !string.IsNullOrEmpty(profile.DeviceId) ? profile.DeviceId : $"{profile.Host}:{profile.Port}";
@@ -126,13 +108,6 @@ public sealed partial class DevicesViewModel : ObservableObject
         RefreshDeviceEntries();
     }
 
-    // ------------------------------------------------------------------
-    // Unified device list
-    // ------------------------------------------------------------------
-
-    // Account devices, saved devices and recent connections all describe "a
-    // computer I connect to". One list keeps the connect action in one place,
-    // most recently used first, and hides which storage a row came from.
     internal void RefreshDeviceEntries()
     {
         var lastSeen = new Dictionary<string, DateTime>(StringComparer.Ordinal);
@@ -150,17 +125,9 @@ public sealed partial class DevicesViewModel : ObservableObject
             {
                 if (account.DeviceId.Length == 0 || !seen.Add(account.DeviceId))
                     continue;
-                ordered.Add((lastSeen.GetValueOrDefault(account.DeviceId), new DeviceEntry
-                {
-                    Key = account.DeviceId,
-                    Title = account.Name.Length > 0 ? account.Name : Strings.Format(Strings.DeviceLabel, account.DeviceId),
-                    Subtitle = account.DeviceId,
-                    Source = account.Owner ? Strings.AccountDevice : Strings.SharedWithYou,
-                    LastSeenText = DescribeLastSeen(lastSeen.GetValueOrDefault(account.DeviceId)),
-                    HasSavedPassword = Main.Settings.PasswordBlobs.ContainsKey(account.DeviceId),
-                    DeviceId = account.DeviceId,
-                    Account = account,
-                }));
+                AddEntry(account.DeviceId, DisplayTitle(account.Name, account.DeviceId, ""),
+                    account.DeviceId, account.Owner ? Strings.AccountDevice : Strings.SharedWithYou,
+                    account.DeviceId, account: account);
             }
         }
 
@@ -172,21 +139,10 @@ public sealed partial class DevicesViewModel : ObservableObject
             var byId = device.Id.Length > 0;
             if (byId && !Main.Preferences.RelayEnabled)
                 continue;
-            ordered.Add((lastSeen.GetValueOrDefault(key), new DeviceEntry
-            {
-                Key = key,
-                Title = device.Name.Length > 0
-                    ? device.Name
-                    : byId ? Strings.Format(Strings.DeviceLabel, device.Id) : device.Host,
-                Subtitle = byId ? device.Id : $"{device.Host}:{device.Port}",
-                Source = device.Group.Length > 0 ? device.Group : Strings.Saved,
-                LastSeenText = DescribeLastSeen(lastSeen.GetValueOrDefault(key)),
-                HasSavedPassword = Main.Settings.PasswordBlobs.ContainsKey(key),
-                DeviceId = device.Id,
-                Host = device.Host,
-                PortText = device.Port.ToString(CultureInfo.InvariantCulture),
-                Saved = device,
-            }));
+            AddEntry(key, DisplayTitle(device.Name, device.Id, device.Host),
+                byId ? device.Id : $"{device.Host}:{device.Port}",
+                device.Group.Length > 0 ? device.Group : Strings.Saved,
+                device.Id, device.Host, device.Port, saved: device);
         }
 
         foreach (var recent in Recents)
@@ -196,17 +152,23 @@ public sealed partial class DevicesViewModel : ObservableObject
             var byId = recent.DeviceId.Length > 0;
             if (byId && !Main.Preferences.RelayEnabled)
                 continue;
-            ordered.Add((recent.LastSeen, new DeviceEntry
+            AddEntry(recent.Target, DisplayTitle("", recent.DeviceId, recent.Host),
+                byId ? recent.DeviceId : Strings.Format(Strings.DirectIpPort, recent.Port),
+                Strings.RecentConnections, recent.DeviceId, recent.Host, recent.Port, recent: recent);
+        }
+
+        void AddEntry(string key, string title, string subtitle, string source, string deviceId,
+            string host = "", int port = 47800, ManagedDevice? saved = null, AccountDevice? account = null,
+            RecentConnection? recent = null)
+        {
+            var seenAt = recent?.LastSeen ?? lastSeen.GetValueOrDefault(key);
+            ordered.Add((seenAt, new DeviceEntry
             {
-                Key = recent.Target,
-                Title = byId ? Strings.Format(Strings.DeviceLabel, recent.DeviceId) : recent.Host,
-                Subtitle = byId ? recent.DeviceId : Strings.Format(Strings.DirectIpPort, recent.Port),
-                Source = Strings.RecentConnections,
-                LastSeenText = DescribeLastSeen(recent.LastSeen),
-                HasSavedPassword = Main.Settings.PasswordBlobs.ContainsKey(recent.Target),
-                DeviceId = recent.DeviceId,
-                Host = recent.Host,
-                PortText = recent.Port.ToString(CultureInfo.InvariantCulture),
+                Key = key, Title = title, Subtitle = subtitle, Source = source,
+                LastSeenText = DescribeLastSeen(seenAt),
+                HasSavedPassword = Main.Settings.PasswordBlobs.ContainsKey(key),
+                DeviceId = deviceId, Host = host, PortText = port.ToString(CultureInfo.InvariantCulture),
+                Saved = saved, Account = account,
                 Recent = recent,
             }));
         }
@@ -230,6 +192,9 @@ public sealed partial class DevicesViewModel : ObservableObject
         OnPropertyChanged(nameof(NoMatches));
         OnPropertyChanged(nameof(DeviceCountText));
     }
+
+    private static string DisplayTitle(string name, string deviceId, string host) =>
+        name.Length > 0 ? name : deviceId.Length > 0 ? Strings.Format(Strings.DeviceLabel, deviceId) : host;
 
     private static string DescribeLastSeen(DateTime when)
     {
@@ -271,22 +236,19 @@ public sealed partial class DevicesViewModel : ObservableObject
             DeviceDetailOpen = false;
         if (entry.Saved is { } device)
         {
-            DeleteDevice(device);
+            Devices.Remove(device);
         }
         else if (entry.Recent is { } recent)
         {
-            // A recent-only row is just a remembered connection: dropping it also
-            // drops the cached password so the row does not come back with a
-            // password attached.
             Recents.Remove(recent);
-            Main.Settings.PasswordBlobs.Remove(recent.Target);
-            Main.Preferences.SaveSettings();
-            RefreshDeviceEntries();
         }
         else
         {
             return;
         }
+        Main.Settings.PasswordBlobs.Remove(entry.Key);
+        Main.Preferences.SaveSettings();
+        RefreshDeviceEntries();
         Notice = Strings.Format(Strings.RemovedDevice, entry.Title);
     }
 
@@ -302,10 +264,6 @@ public sealed partial class DevicesViewModel : ObservableObject
         Notice = Strings.Format(Strings.ClearedDevicePassword, entry.Title);
         RefreshDeviceEntries();
     }
-
-    // ------------------------------------------------------------------
-    // Devices and recent connections
-    // ------------------------------------------------------------------
 
     [RelayCommand]
     private void AddDevice()
@@ -403,17 +361,6 @@ public sealed partial class DevicesViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void DeleteDevice(ManagedDevice? device)
-    {
-        if (device is null)
-            return;
-        Devices.Remove(device);
-        Main.Settings.PasswordBlobs.Remove(device.Key);
-        Main.Preferences.SaveSettings();
-        RefreshDeviceEntries();
-    }
-
-    [RelayCommand]
     private void ClearRecents()
     {
         Recents.Clear();
@@ -424,7 +371,7 @@ public sealed partial class DevicesViewModel : ObservableObject
 
     internal void RecordRecent(ConnectionProfile profile)
     {
-        var target = !string.IsNullOrEmpty(profile.DeviceId) ? profile.DeviceId : $"{profile.Host}:{profile.Port}";
+        var target = TargetKey(profile);
         var existing = Recents.FirstOrDefault(r => string.Equals(r.Target, target, StringComparison.Ordinal));
         if (existing is not null)
             Recents.Remove(existing);

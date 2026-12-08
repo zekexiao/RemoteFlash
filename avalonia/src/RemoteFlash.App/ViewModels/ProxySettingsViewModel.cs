@@ -1,10 +1,9 @@
-using System.Runtime.CompilerServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using RemoteFlash.App.Services;
 
 namespace RemoteFlash.App.ViewModels;
 
-public sealed class ProxySettingsViewModel : ObservableObject
+public sealed partial class ProxySettingsViewModel : ObservableObject
 {
     private readonly ControlSettings _settings;
     private readonly Action _refreshUpdates;
@@ -16,22 +15,21 @@ public sealed class ProxySettingsViewModel : ObservableObject
         _settings = settings;
         _refreshUpdates = refreshUpdates;
         _refreshApp = refreshApp;
+        _useAppProxy = settings.UseAppProxy;
+        _useUpdateProxy = settings.UseUpdateProxy;
         _proxyAddress = settings.ProxyAddress ?? "";
     }
 
     public bool ProxyEnabled => UseAppProxy || UseUpdateProxy;
 
-    public bool UseAppProxy
-    {
-        get => _settings.UseAppProxy;
-        set => SetToggle(UseAppProxy, value, () => _settings.UseAppProxy = value);
-    }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ProxyEnabled))]
+    private bool _useAppProxy;
 
-    public bool UseUpdateProxy
-    {
-        get => _settings.UseUpdateProxy;
-        set => SetToggle(UseUpdateProxy, value, () => _settings.UseUpdateProxy = value);
-    }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ProxyEnabled))]
+    private bool _useUpdateProxy;
+
+    partial void OnUseAppProxyChanged(bool value) => Apply(() => _settings.UseAppProxy = value);
+    partial void OnUseUpdateProxyChanged(bool value) => Apply(() => _settings.UseUpdateProxy = value);
 
     public string ProxyAddress
     {
@@ -52,15 +50,6 @@ public sealed class ProxySettingsViewModel : ObservableObject
     }
 
     public bool InvalidProxyAddress => !HttpProxyOptions.TryParseAddress(ProxyAddress, out _);
-
-    private void SetToggle(bool current, bool value, Action change, [CallerMemberName] string? name = null)
-    {
-        if (current == value)
-            return;
-        Apply(change);
-        OnPropertyChanged(name);
-        OnPropertyChanged(nameof(ProxyEnabled));
-    }
 
     private void Apply(Action change, bool save = true)
     {

@@ -12,26 +12,26 @@ public sealed partial class SessionViewModel : ObservableObject
     internal SessionViewModel(MainViewModel main)
     {
         Main = main;
-        _stateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-        _stateTimer.Tick += (_, _) => PollState();
-        _statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _statsTimer.Tick += (_, _) => PollStats();
-        _cursorTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
-        _cursorTimer.Tick += (_, _) => PollCursor();
+        _stateTimer = PollTimer(200, PollState);
+        _statsTimer = PollTimer(1000, PollStats);
+        _cursorTimer = PollTimer(50, PollCursor);
+    }
+
+    private static DispatcherTimer PollTimer(int intervalMs, Action poll)
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(intervalMs) };
+        timer.Tick += (_, _) => poll();
+        return timer;
     }
 
     public MainViewModel Main { get; }
-
 
     private readonly DispatcherTimer _stateTimer;
     private readonly DispatcherTimer _statsTimer;
     private readonly DispatcherTimer _cursorTimer;
     private DateTime _deadline = DateTime.MaxValue;
     private DateTime _connectStartedUtc;
-    // Reconnect state. A live session that loses its path keeps running in the
-    // native layer and re-rendezvouses on its own; only when that does not
-    // recover do we restart the session (which also re-resolves DNS and
-    // reloads the account ticket).
+    // Give native recovery time before restarting with fresh DNS and tickets.
     private static readonly TimeSpan NativeRecoveryWindow = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan RestartWindow = TimeSpan.FromSeconds(10);
     private const int InitialRetryLimit = 3;
@@ -75,7 +75,6 @@ public sealed partial class SessionViewModel : ObservableObject
     public event Action? SendFileRequested;
 
     public IReadOnlyList<string> QualityOptions { get; } = [Strings.DataSaver, Strings.Balanced, Strings.Original, Strings.HighQuality, Strings.Fastest];
-    public bool CanSendFile => true;
 
     // Test-only: accept the first-contact fingerprint without a human.
     public bool AutoAcceptFingerprint { get; internal set; }
@@ -132,15 +131,13 @@ public sealed partial class SessionViewModel : ObservableObject
     [ObservableProperty] private bool _cursorVisible;
     [ObservableProperty] private int _cursorShape;
 
-    // Watch mode keeps the media session but drops every input path, so the
-    // user can observe a machine without taking its mouse or keyboard.
-    [ObservableProperty] private bool _watchMode;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowMobileToolbar))]
+    private bool _watchMode;
 
     public bool ShowMobileToolbar => Main.IsAndroid && !WatchMode;
 
     partial void OnWatchModeChanged(bool value)
     {
-        OnPropertyChanged(nameof(ShowMobileToolbar));
         if (!value)
             return;
         Session.ReleaseAll();
@@ -176,14 +173,15 @@ public sealed partial class SessionViewModel : ObservableObject
         Main.Settings.DefaultQuality = Math.Clamp(value, 0, QualityPresets.Length - 1);
         if (InSession)
         {
-            var preset = QualityPresets[Main.Settings.DefaultQuality];
-            Session.SetConfig(preset.BitrateMbps, preset.Fps, preset.Codec, preset.Chroma);
+            ApplyQuality(Main.Settings.DefaultQuality);
         }
     }
 
-    // ------------------------------------------------------------------
-    // Client session
-    // ------------------------------------------------------------------
+    private void ApplyQuality(int quality)
+    {
+        var preset = QualityPresets[Math.Clamp(quality, 0, QualityPresets.Length - 1)];
+        Session.SetConfig(preset.BitrateMbps, preset.Fps, preset.Codec, preset.Chroma);
+    }
 
     [RelayCommand]
     internal async Task ConnectAsync()
@@ -283,11 +281,7 @@ public sealed partial class SessionViewModel : ObservableObject
             AccountTicket = accountTicket,
         };
         _activeProfile = profile;
-        _reconnectAttempts = 0;
-        _nextRestartUtc = DateTime.MaxValue;
-        _dropDetectedUtc = DateTime.MinValue;
-        _restartInFlight = false;
-        _everConnected = false;
+        ResetReconnectState();
         Main.Preferences.SaveSettings();
 
         var started = await Session.StartAsync(profile);
@@ -313,17 +307,13 @@ public sealed partial class SessionViewModel : ObservableObject
         _deadline = _connectStartedUtc.AddSeconds(25);
         Main.DeviceList.CachePassword(DevicesViewModel.TargetKey(profile), Password);
         Main.Preferences.SaveSettings();
-        var preset = QualityPresets[Math.Clamp(SelectedQuality, 0, QualityPresets.Length - 1)];
-        Session.SetConfig(preset.BitrateMbps, preset.Fps, preset.Codec, preset.Chroma);
+        ApplyQuality(SelectedQuality);
         _stateTimer.Start();
         _statsTimer.Start();
         _cursorTimer.Start();
         if (_accountTicketInUse)
             Main.Preferences.StartAccountRefresh();
     }
-
-    [RelayCommand]
-    private Task DisconnectAsync() => CloseSessionAsync(false);
 
     [RelayCommand]
     private void AcceptFingerprint()
@@ -340,12 +330,6 @@ public sealed partial class SessionViewModel : ObservableObject
         Session.RespondHostKey(false);
         PromptVisible = false;
     }
-
-    [RelayCommand]
-    private void ReleaseKeys() => Session.ReleaseAll();
-
-    [RelayCommand]
-    private void RequestKeyFrame() => Session.RequestKeyFrame();
 
     public void NotifyNetworkChanged()
     {
@@ -367,8 +351,7 @@ public sealed partial class SessionViewModel : ObservableObject
         }
         else
         {
-            var preset = QualityPresets[Math.Clamp(SelectedQuality, 0, QualityPresets.Length - 1)];
-            Session.SetConfig(preset.BitrateMbps, preset.Fps, preset.Codec, preset.Chroma);
+            ApplyQuality(SelectedQuality);
             Session.RequestKeyFrame();
         }
     }
@@ -461,24 +444,14 @@ public sealed partial class SessionViewModel : ObservableObject
 
         if (_dropDetectedUtc == DateTime.MinValue)
         {
-            if (reason == (int)SessionFail.Socket)
+            var socketFailed = reason == (int)SessionFail.Socket;
+            if (socketFailed || DateTime.UtcNow > _deadline)
             {
                 _dropDetectedUtc = DateTime.UtcNow;
                 if (!ScheduleRestart(DateTime.UtcNow, backoffFirst: true))
                 {
-                    Error = SessionMessages.DescribeFailure(reason);
-                    _ = CloseSessionAsync(true);
-                    return;
-                }
-            }
-            else if (DateTime.UtcNow > _deadline)
-            {
-                // Never connected: a bounded number of retries happens before
-                // the stage-specific timeout is shown.
-                _dropDetectedUtc = DateTime.UtcNow;
-                if (!ScheduleRestart(DateTime.UtcNow, backoffFirst: true))
-                {
-                    Error = SessionMessages.DescribeTimeout(Session.ReadConnectStage());
+                    Error = socketFailed ? SessionMessages.DescribeFailure(reason)
+                        : SessionMessages.DescribeTimeout(Session.ReadConnectStage());
                     _ = CloseSessionAsync(true);
                     return;
                 }
@@ -700,8 +673,7 @@ public sealed partial class SessionViewModel : ObservableObject
         CursorVisible = false;
         StatsText = "";
         WatchMode = false;
-        _pendingFileTransfer = false;
-        _pendingConnectMode = DeviceConnectMode.Control;
+        ResetConnectMode();
         Session.SetKeyboardCapture(false);
         Session.ReleaseAll();
         // Leaving the session releases the video surface on the UI thread.
@@ -711,12 +683,17 @@ public sealed partial class SessionViewModel : ObservableObject
         Status = keepError ? Strings.Disconnected : Strings.NotConnected;
         if (!keepError)
             Error = "";
+        ResetReconnectState();
+        _closing = false;
+    }
+
+    private void ResetReconnectState()
+    {
         _reconnectAttempts = 0;
         _dropDetectedUtc = DateTime.MinValue;
         _nextRestartUtc = DateTime.MaxValue;
         _restartInFlight = false;
         _everConnected = false;
-        _closing = false;
     }
 
     public string? TakeRemoteClipboard() => Session.FetchClipboard();
