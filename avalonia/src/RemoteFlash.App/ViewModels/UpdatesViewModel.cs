@@ -16,7 +16,6 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _check;
     private AvailableRelease? _release;
     private bool _started;
-    private string _proxyAddress;
 
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private string _status = "";
@@ -40,46 +39,9 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
     public string Notice => _release is { } update ? $"发现新版本 {update.Version}" : "";
     public string ActionText => _release?.Installer is not null ? "下载并安装" : "查看发布页";
 
-    public bool UseUpdateProxy
-    {
-        get => _settings.UseUpdateProxy;
-        set
-        {
-            if (_settings.UseUpdateProxy == value)
-                return;
-            _settings.UseUpdateProxy = value;
-            _settings.Save();
-            OnPropertyChanged();
-            RefreshProxyRoute();
-        }
-    }
-
-    public string ProxyAddress
-    {
-        get => _proxyAddress;
-        set
-        {
-            if (!SetProperty(ref _proxyAddress, value?.Trim() ?? ""))
-                return;
-            if (HttpProxyOptions.TryParseAddress(_proxyAddress, out _))
-            {
-                _settings.ProxyAddress = _proxyAddress;
-                _settings.Save();
-            }
-            OnPropertyChanged(nameof(InvalidProxyAddress));
-            if (UseUpdateProxy)
-                RefreshProxyRoute();
-        }
-    }
-
-    public bool InvalidProxyAddress => !HttpProxyOptions.TryParseAddress(ProxyAddress, out _);
-
-    private HttpProxyOptions UpdateProxy => new(UseUpdateProxy, ProxyAddress);
-
     internal UpdatesViewModel(ControlSettings settings, string currentVersion)
     {
         _settings = settings;
-        _proxyAddress = settings.ProxyAddress ?? "";
         _currentVersion = currentVersion;
         _timer.Tick += (_, _) => _ = CheckAsync();
     }
@@ -112,7 +74,7 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         check?.Cancel();
     }
 
-    private void RefreshProxyRoute()
+    internal void RefreshProxyRoute()
     {
         if (!_started || !AutomaticChecks)
             return;
@@ -129,7 +91,7 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         _check = check;
         try
         {
-            var release = await ReleaseUpdates.CheckAsync(_currentVersion, _windowsX64, UpdateProxy, check.Token);
+            var release = await ReleaseUpdates.CheckAsync(_currentVersion, _windowsX64, _settings.UpdateProxy, check.Token);
             if (!check.IsCancellationRequested)
                 SetRelease(release);
         }
@@ -164,7 +126,7 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
             if (release.Installer is not null)
             {
                 Status = "正在下载并启动安装程序…";
-                await ReleaseUpdates.LaunchInstallerAsync(release, UpdateProxy);
+                await ReleaseUpdates.LaunchInstallerAsync(release, _settings.UpdateProxy);
                 Status = "";
                 installerStarted();
             }
