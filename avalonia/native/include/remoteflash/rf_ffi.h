@@ -117,6 +117,7 @@ RF_API int rf_fill_stats(void* h, int64_t* out);
 // rate without draining the per-second rate counters. Returns 0 for a null
 // handle and 1 when out was filled.
 RF_API int rf_cursor(void* h, int64_t* out);
+RF_API void rf_set_remote_cursor_visible(void* h, int visible);
 
 // Low bit = activated, high byte = SessionFail reason.
 RF_API int rf_state(void* h);

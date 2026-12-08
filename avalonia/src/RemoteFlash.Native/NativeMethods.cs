@@ -125,6 +125,9 @@ internal static class NativeMethods
     internal static extern int rf_cursor(IntPtr handle, [Out] long[] counters);
 
     [DllImport(Library)]
+    internal static extern void rf_set_remote_cursor_visible(IntPtr handle, int visible);
+
+    [DllImport(Library)]
     internal static extern int rf_state(IntPtr handle);
 
     [DllImport(Library)]

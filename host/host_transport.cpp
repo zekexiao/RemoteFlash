@@ -450,16 +450,7 @@ void HostNetwork::pollCursor() {
     CursorSample pt;
     if (!sampleCursor(pt))
         return;
-    const int w = std::max(1, monRect.right - monRect.left - 1);
-    const int h = std::max(1, monRect.bottom - monRect.top - 1);
-    const bool inside = pt.x >= monRect.left && pt.x < monRect.right && pt.y >= monRect.top && pt.y < monRect.bottom;
-    const int lx = std::clamp(pt.x - monRect.left, 0, w);
-    const int ly = std::clamp(pt.y - monRect.top, 0, h);
-    CursorPos pos;
-    pos.x = static_cast<uint16_t>(static_cast<int64_t>(lx) * 65535 / w);
-    pos.y = static_cast<uint16_t>(static_cast<int64_t>(ly) * 65535 / h);
-    pos.visible = inside && pt.showing ? 1 : 0;
-    pos.shape = pt.shape;
+    const CursorPos pos = cursorPosition(pt, monRect);
     const bool changed = pos.x != lastCursorX || pos.y != lastCursorY || pos.visible != lastCursorVisible ||
                          pos.shape != lastCursorShape;
     const bool periodic = now - lastCursorSendUs >= 500'000;

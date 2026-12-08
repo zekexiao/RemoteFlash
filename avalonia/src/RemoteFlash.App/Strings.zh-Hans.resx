@@ -1415,6 +1415,9 @@
   <data name="FloatingHud" xml:space="preserve">
     <value>悬浮状态监控</value>
   </data>
+  <data name="ShowRemoteCursor" xml:space="preserve">
+    <value>显示远端鼠标</value>
+  </data>
   <data name="FloatingHudHelp" xml:space="preserve">
     <value>在远程画面最上层显示半透明帧率与连接状态监控</value>
   </data>

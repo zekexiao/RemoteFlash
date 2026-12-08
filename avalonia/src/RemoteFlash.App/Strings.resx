@@ -1415,6 +1415,9 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   <data name="FloatingHud" xml:space="preserve">
     <value>Floating status HUD</value>
   </data>
+  <data name="ShowRemoteCursor" xml:space="preserve">
+    <value>Show remote cursor</value>
+  </data>
   <data name="FloatingHudHelp" xml:space="preserve">
     <value>Show a translucent FPS and connection monitor over the remote display</value>
   </data>

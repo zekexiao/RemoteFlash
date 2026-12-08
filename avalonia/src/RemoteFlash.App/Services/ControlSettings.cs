@@ -61,6 +61,7 @@ public sealed class ControlSettings : IJsonOnDeserialized
     public int CustomCodec { get; set; } = -1;
     public int CustomChroma { get; set; } = -1;
     public bool ShowSessionHud { get; set; } = true;
+    public bool ShowRemoteCursor { get; set; }
     public bool RememberPasswords { get; set; } = true;
     public bool AutomaticUpdateChecks { get; set; } = true;
     public string ProxyAddress { get; set; } = "";

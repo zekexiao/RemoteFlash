@@ -216,6 +216,7 @@ public partial class SessionView : UserControl
             return;
         RequestVideoHost();
         UpdateVideoHostVisibility();
+        UpdateCursor();
         UpdateHud();
     }
 
@@ -226,6 +227,7 @@ public partial class SessionView : UserControl
             RequestVideoHost();
             UpdateVideoHostVisibility();
             UpdateKeyboardCapture();
+            UpdateCursor();
             UpdateHud();
             return;
         }
@@ -269,7 +271,8 @@ public partial class SessionView : UserControl
             UpdateHud();
             return;
         }
-        if (e.PropertyName is nameof(SessionViewModel.CursorX) or nameof(SessionViewModel.CursorY) or
+        if (e.PropertyName is nameof(SessionViewModel.ShowRemoteCursor) or
+            nameof(SessionViewModel.CursorX) or nameof(SessionViewModel.CursorY) or
             nameof(SessionViewModel.CursorVisible) or nameof(SessionViewModel.CursorShape) or
             nameof(SessionViewModel.VideoWidth) or nameof(SessionViewModel.VideoHeight))
             UpdateCursor();
@@ -315,9 +318,17 @@ public partial class SessionView : UserControl
     }
 
     private void OnCursorSizeChanged(object? sender, SizeChangedEventArgs e) => UpdateCursor();
-    private void OnVideoAreaSizeChanged(object? sender, SizeChangedEventArgs e) => UpdateHud();
+    private void OnVideoAreaSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        UpdateCursor();
+        UpdateHud();
+    }
     private void OnVideoAreaLayoutUpdated(object? sender, EventArgs e) => UpdateHud();
-    private void OnWindowPositionChanged(object? sender, PixelPointEventArgs e) => UpdateHud();
+    private void OnWindowPositionChanged(object? sender, PixelPointEventArgs e)
+    {
+        UpdateCursor();
+        UpdateHud();
+    }
 
     private void UpdateHud()
     {
@@ -365,9 +376,11 @@ public partial class SessionView : UserControl
     {
         if (Vm is not { } vm)
             return;
+        var visible = vm.ShowRemoteCursor && vm.CursorVisible;
         if (_cursorOverlay is not null)
         {
-            if (!_windowActive || _window is not { IsVisible: true } || _window.WindowState == WindowState.Minimized ||
+            if (!visible || !_windowActive || _window is not { IsVisible: true } ||
+                _window.WindowState == WindowState.Minimized ||
                 !VideoArea.IsAttachedToVisualTree() || VideoArea.Bounds.Width < 1 || VideoArea.Bounds.Height < 1 ||
                 !vm.IsActiveTab || vm.Main.SheetVisible || vm.PromptVisible)
             {
@@ -378,12 +391,12 @@ public partial class SessionView : UserControl
             var topLevel = TopLevel.GetTopLevel(this);
             var scaling = topLevel?.RenderScaling ?? 1;
             var bounds = VideoArea.Bounds;
-            var topLeft = VideoArea.PointToScreen(bounds.TopLeft);
-            var bottomRight = VideoArea.PointToScreen(bounds.BottomRight);
+            var topLeft = VideoArea.PointToScreen(default);
+            var bottomRight = VideoArea.PointToScreen(new Point(bounds.Width, bounds.Height));
             _cursorOverlay.Update(
                 vm.CursorX,
                 vm.CursorY,
-                vm.CursorVisible,
+                visible,
                 vm.CursorShape,
                 vm.VideoWidth > 0 ? vm.VideoWidth : vm.Session.Stats.VideoWidth,
                 vm.VideoHeight > 0 ? vm.VideoHeight : vm.Session.Stats.VideoHeight,
@@ -392,7 +405,7 @@ public partial class SessionView : UserControl
             return;
         }
 
-        RemoteCursor.Update(vm.CursorX, vm.CursorY, vm.CursorVisible, vm.CursorShape,
+        RemoteCursor.Update(vm.CursorX, vm.CursorY, visible, vm.CursorShape,
             vm.VideoWidth, vm.VideoHeight);
     }
 
@@ -854,6 +867,8 @@ public partial class SessionView : UserControl
         hudItem.Click += (_, _) => vm.ShowHud = !vm.ShowHud;
         items.Add(hudItem);
 
+        items.Add(CreateRemoteCursorMenuItem(vm.ShowRemoteCursor, visible => vm.ShowRemoteCursor = visible));
+
         if (vm.Main.IsAndroid)
         {
             var qualitySubmenu = new MenuItem { Header = $"{Strings.Quality} · {vm.QualityButtonText}" };
@@ -890,6 +905,18 @@ public partial class SessionView : UserControl
         var hideBar = new MenuItem { Header = Strings.HideToolbar };
         hideBar.Click += HideChrome_Click;
         items.Add(hideBar);
+    }
+
+    internal static MenuItem CreateRemoteCursorMenuItem(bool visible, Action<bool> setVisibility)
+    {
+        var item = new MenuItem
+        {
+            Header = Strings.ShowRemoteCursor,
+            ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = visible,
+        };
+        item.Click += (_, _) => setVisibility(!visible);
+        return item;
     }
 
     private void CloseMenus()

@@ -338,6 +338,7 @@ public sealed partial class SessionViewModel : ObservableObject
     [ObservableProperty] private double _cursorY = 0.5;
     [ObservableProperty] private bool _cursorVisible;
     [ObservableProperty] private int _cursorShape;
+    [ObservableProperty] private bool _showRemoteCursor;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowMobileToolbar))]
     private bool _watchMode;
@@ -371,8 +372,8 @@ public sealed partial class SessionViewModel : ObservableObject
      NotifyPropertyChangedFor(nameof(HudState))]
     private bool _sessionConnected;
 
-    internal void LoadQualityAndHud(int quality, int customBitrateMbps, int customFps, int customCodec,
-                                    int customChroma, bool showHud)
+    internal void LoadDisplaySettings(int quality, int customBitrateMbps, int customFps, int customCodec,
+                                      int customChroma, bool showHud, bool showRemoteCursor)
     {
         _suppressQualitySync = true;
         try
@@ -383,6 +384,7 @@ public sealed partial class SessionViewModel : ObservableObject
             CustomCodecIndex = SessionQuality.CodecIndexFor(customCodec);
             CustomChromaIndex = SessionQuality.ChromaIndexFor(customChroma);
             ShowHud = showHud;
+            ShowRemoteCursor = showRemoteCursor;
         }
         finally
         {
@@ -432,6 +434,19 @@ public sealed partial class SessionViewModel : ObservableObject
         Main.Settings.ShowSessionHud = value;
         Main.Settings.Save();
         Main.SyncSessionDefaults(this);
+    }
+
+    partial void OnShowRemoteCursorChanged(bool value)
+    {
+        if (OperatingSystem.IsLinux())
+            Session.SetRemoteCursorVisible(value);
+        if (!value)
+            CursorVisible = false;
+        if (!_suppressQualitySync)
+        {
+            Main.Settings.ShowRemoteCursor = value;
+            Main.Settings.Save();
+        }
     }
 
     partial void OnSelectedQualityChanged(int value)
@@ -895,7 +910,7 @@ public sealed partial class SessionViewModel : ObservableObject
 
     private void PollCursor()
     {
-        if (!InSession)
+        if (!InSession || !ShowRemoteCursor)
             return;
         if (Session.RefreshCursor() is not { } cursor)
             return;
