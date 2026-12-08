@@ -709,7 +709,9 @@ void StreamClient::netLoop() {
         uint16_t relayPort = remoteflash::relay::kDefaultPort;
         const auto colon = relayHost.rfind(':');
         const auto bracket = relayHost.find(']');
-        if (colon != std::string::npos && (bracket == std::string::npos || colon > bracket)) {
+        const bool portSpecified = colon != std::string::npos &&
+                                   (bracket != std::string::npos ? colon > bracket : relayHost.find(':') == colon);
+        if (portSpecified) {
             relayPort = static_cast<uint16_t>(std::atoi(relayHost.c_str() + colon + 1));
             relayHost.resize(colon);
         }
