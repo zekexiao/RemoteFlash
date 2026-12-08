@@ -995,10 +995,10 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     // The host state directory (portable user dir or the SYSTEM service state)
     // is the source of truth for enrollment; this only mirrors it into the UI.
-    private async Task RefreshHostEnrollmentAsync()
+    private async Task<bool> RefreshHostEnrollmentAsync()
     {
         if (!Main.Sharing.CanShareHost)
-            return;
+            return false;
         var status = await Main.Sharing.Hosting.ReadAccountStatusAsync();
         var error = Main.Sharing.Hosting.LastError;
         await Dispatcher.UIThread.InvokeAsync(() =>
@@ -1008,6 +1008,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (!status.Enrolled && !string.IsNullOrEmpty(error))
                 AccountHostRegistrationText = Strings.Format(Strings.ReadEnrollmentStatusFailed, error);
         });
+        return string.IsNullOrEmpty(error);
     }
 
     [RelayCommand]
@@ -1061,10 +1062,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         RestartSharingAfterEnrollment(Strings.CertificateUpdatedRestarting, Strings.CertificateWrittenPending);
     });
 
-    internal static bool EnrollmentMatchesServer(ServerMode mode, string enrolled, string current,
-        bool allowMigrated = false) => mode switch
+    internal static bool EnrollmentMatchesServer(ServerMode mode, string enrolled, string current) => mode switch
     {
-        ServerMode.Enterprise => current.Length > 0 && (enrolled == current || allowMigrated && enrolled.Length == 0),
+        ServerMode.Enterprise => current.Length > 0 && enrolled == current,
         ServerMode.Legacy => enrolled.Length == 0,
         _ => false,
     };
@@ -1082,10 +1082,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         var origin = AccountServer;
         var deployment = DeploymentId;
         var mode = ConnectionMode;
-        if (!enrollment.Enrolled || enrollment.RefreshToken.Length == 0 ||
-            !EnrollmentMatchesServer(mode, Main.Settings.HostEnrollmentDeploymentId, deployment, allowMigrated: true))
+        if (!enrollment.Enrolled || enrollment.RefreshToken.Length == 0)
         {
             AccountStatus = Strings.MissingEnrollmentOrRefreshCredential;
+            return;
+        }
+        if (!EnrollmentMatchesServer(mode, Main.Settings.HostEnrollmentDeploymentId, deployment))
+        {
+            AccountStatus = Strings.HostEnrollmentServerMismatch;
             return;
         }
         var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync();
@@ -1113,10 +1117,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private Task ClearHostRegistrationAsync() => RunHostEnrollmentAsync(async () =>
     {
-        await RefreshHostEnrollmentAsync();
-        if (_hostEnrollment.Enrolled &&
-            EnrollmentMatchesServer(ConnectionMode, Main.Settings.HostEnrollmentDeploymentId, DeploymentId))
+        if (!await RefreshHostEnrollmentAsync())
         {
+            AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotUnlinkTheAccount;
+            return;
+        }
+        if (_hostEnrollment.Enrolled)
+        {
+            if (!EnrollmentMatchesServer(ConnectionMode, Main.Settings.HostEnrollmentDeploymentId, DeploymentId))
+            {
+                AccountStatus = Strings.HostEnrollmentServerMismatch;
+                return;
+            }
             if (!AccountSignedIn || _accountToken.Length == 0)
             {
                 AccountStatus = Strings.SignInBeforeUnlinking;

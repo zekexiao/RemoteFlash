@@ -8,17 +8,16 @@ namespace RemoteFlash.App.Tests;
 public sealed class ForwardProfileTests
 {
     [Theory]
-    [InlineData(ServerMode.Enterprise, "", "deployment", true, true)]
-    [InlineData(ServerMode.Enterprise, "", "deployment", false, false)]
-    [InlineData(ServerMode.Enterprise, "", "", true, false)]
-    [InlineData(ServerMode.Enterprise, "deployment", "deployment", false, true)]
-    [InlineData(ServerMode.Enterprise, "deployment", "other", true, false)]
-    [InlineData(ServerMode.Legacy, "", "", false, true)]
-    [InlineData(ServerMode.Legacy, "deployment", "", false, false)]
-    public void OnlyCertificateRefreshCanAdoptAnUnboundEnrollment(
-        ServerMode mode, string enrolled, string current, bool allowMigrated, bool matches)
+    [InlineData(ServerMode.Enterprise, "", "deployment", false)]
+    [InlineData(ServerMode.Enterprise, "", "", false)]
+    [InlineData(ServerMode.Enterprise, "deployment", "deployment", true)]
+    [InlineData(ServerMode.Enterprise, "deployment", "other", false)]
+    [InlineData(ServerMode.Legacy, "", "", true)]
+    [InlineData(ServerMode.Legacy, "deployment", "", false)]
+    public void RefreshAndUnlinkRequireTheEnrollmentToMatchTheSelectedServer(
+        ServerMode mode, string enrolled, string current, bool matches)
     {
-        Assert.Equal(matches, SettingsViewModel.EnrollmentMatchesServer(mode, enrolled, current, allowMigrated));
+        Assert.Equal(matches, SettingsViewModel.EnrollmentMatchesServer(mode, enrolled, current));
     }
 
     [Theory]
