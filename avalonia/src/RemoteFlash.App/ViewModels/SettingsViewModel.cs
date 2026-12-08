@@ -587,6 +587,13 @@ public sealed partial class SettingsViewModel : ObservableObject
             SaveSettings();
             return ticket.Bytes;
         }
+        catch (AccountException error) when (error.Status is 403 or 404)
+        {
+            // This device is gone or not shared with the account; the account
+            // itself and sessions to other devices are fine.
+            AccountStatus = error.Message;
+            return null;
+        }
         catch (AccountException error) when (error.IsAuthorizationFailure)
         {
             ClearAccountCredentials();
