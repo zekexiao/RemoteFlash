@@ -1,4 +1,4 @@
-import subprocess
+import socket
 import time
 
 from relay_test_support import (
