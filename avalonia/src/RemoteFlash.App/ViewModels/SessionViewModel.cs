@@ -375,6 +375,7 @@ public sealed partial class SessionViewModel : ObservableObject
         Main.Settings.CustomFps = CustomFpsValue;
         Main.Settings.CustomChroma = CustomChromaValue;
         Main.Settings.CustomCodec = CustomCodecValue;
+        Main.Settings.DefaultQuality = SessionQuality.CustomIndex;
         if (SelectedQuality != SessionQuality.CustomIndex)
         {
             _suppressQualitySync = true;
@@ -386,7 +387,6 @@ public sealed partial class SessionViewModel : ObservableObject
             {
                 _suppressQualitySync = false;
             }
-            Main.Settings.DefaultQuality = SessionQuality.CustomIndex;
         }
         Main.Settings.Save();
         if (InSession)
