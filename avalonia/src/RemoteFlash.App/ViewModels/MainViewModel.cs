@@ -187,16 +187,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Dispatcher.UIThread.Post(session.DisposeSession, DispatcherPriority.Background);
     }
 
-    // A session tab changed the saved display defaults; mirror them into
-    // the connect form the settings page edits.
-    internal void SyncSessionDefaults(SessionViewModel source)
-    {
-        if (ReferenceEquals(source, RemoteSession))
-            return;
-        RemoteSession.LoadDisplaySettings(Settings.DefaultQuality, Settings.CustomBitrateMbps, Settings.CustomFps,
-            Settings.CustomCodec, Settings.CustomChroma, Settings.ShowSessionHud, Settings.ShowRemoteCursor);
-    }
-
     public bool ApplyShareLink(string link)
     {
         const string prefix = "remoteflash://connect?";
