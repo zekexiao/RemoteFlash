@@ -6,6 +6,34 @@ namespace RemoteFlash.App.Tests;
 
 public sealed class HostManagerTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DiagnosticLogUsesMostRecentlyWrittenFileAcrossHostModes(bool portableIsNewer)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var portable = root.CreateSubdirectory("portable").FullName;
+            var service = root.CreateSubdirectory("service").FullName;
+            var portableLog = Path.Combine(portable, "host_2026-12-08.log");
+            var serviceLog = Path.Combine(service, "host_2026-12-08.log");
+            File.WriteAllText(portableLog, "");
+            File.WriteAllText(serviceLog, "");
+            var older = new DateTime(2026, 12, 8, 10, 0, 0, DateTimeKind.Utc);
+            var newer = older.AddMinutes(5);
+            File.SetLastWriteTimeUtc(portableLog, portableIsNewer ? newer : older);
+            File.SetLastWriteTimeUtc(serviceLog, portableIsNewer ? older : newer);
+
+            Assert.Equal(portableIsNewer ? portableLog : serviceLog,
+                HostManager.FindLatestHostLog(portable, service)?.FullName);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void DiagnosticLogUsesLatestDatedHostFileInPortableState()
     {

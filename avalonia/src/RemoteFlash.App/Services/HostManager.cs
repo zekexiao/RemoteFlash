@@ -221,14 +221,40 @@ public sealed class HostManager : IDisposable
 
     internal FileInfo? FindDiagnosticLog()
     {
-        bool useService;
+        bool serviceActive;
+        bool portableActive;
         lock (_gate)
-            useService = _service is not null || (_process is null && ServiceInstalled);
-        var stateDirectory = useService ? @"C:\ProgramData\remoteflash" : PortableStateDirectory;
-        return FindLatestHostLog(Path.Combine(stateDirectory, "logs"));
+        {
+            serviceActive = _service is not null;
+            portableActive = _process is not null;
+        }
+
+        const string serviceLogs = @"C:\ProgramData\remoteflash\logs";
+        if (serviceActive)
+            return FindLatestHostLog(serviceLogs);
+
+        var portableLogs = Path.Combine(PortableStateDirectory, "logs");
+        return FindLatestHostLog(portableLogs, !portableActive && ServiceInstalled ? serviceLogs : null);
     }
 
-    internal static FileInfo? FindLatestHostLog(string directory)
+    internal static FileInfo? FindLatestHostLog(string directory, string? alternativeDirectory = null)
+    {
+        var log = FindLatestHostLogInDirectory(directory);
+        if (alternativeDirectory is null)
+            return log;
+
+        try
+        {
+            var alternative = FindLatestHostLogInDirectory(alternativeDirectory);
+            return log is null || alternative?.LastWriteTimeUtc > log.LastWriteTimeUtc ? alternative : log;
+        }
+        catch (UnauthorizedAccessException) when (log is not null)
+        {
+            return log;
+        }
+    }
+
+    private static FileInfo? FindLatestHostLogInDirectory(string directory)
     {
         try
         {
