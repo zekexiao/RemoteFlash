@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -145,21 +144,18 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void BuildShareLink()
     {
-        var query = new List<string>();
-        if (Main.Preferences.RelayEnabled && !string.IsNullOrWhiteSpace(HostDeviceId))
-            query.Add("device_id=" + Uri.EscapeDataString(HostDeviceId.Trim()));
-        if (Main.Preferences.RelayEnabled)
-            query.Add("relay=" + Uri.EscapeDataString(Main.Preferences.Relay));
+        var relay = Main.Preferences.Relay;
+        var mode = relay.Length > 0 ? Main.Preferences.ConnectionMode : ServerMode.DirectIp;
+        var host = "";
         if (!int.TryParse(HostPortText, out var port) || port is < 1 or > 65535)
             port = 47800;
-        query.Add("port=" + port.ToString(CultureInfo.InvariantCulture));
 
-        if (query.Count == 1)
+        if (mode == ServerMode.DirectIp)
         {
             // No device ID or relay: share the LAN address so the other side
             // can connect by IP. The first address is the same one the host
             // card shows.
-            var host = LocalAddresses.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+            host = LocalAddresses.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
             if (host.Length == 0)
             {
                 ShareLink = "";
@@ -168,10 +164,10 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                 HostStatus = Strings.NoLocalAddressForLink;
                 return;
             }
-            query.Insert(0, "host=" + Uri.EscapeDataString(host));
         }
 
-        ShareLink = "remoteflash://connect?" + string.Join("&", query);
+        var id = relay.Length > 0 && ConnectionTarget.ValidDeviceId(HostDeviceId.Trim()) ? HostDeviceId.Trim() : "";
+        ShareLink = new ShareLink(mode, host, port, id, relay).Format();
         ShareQr?.Dispose();
         ShareQr = CreateQr(ShareLink);
         HostStatus = Strings.ShareLinkGenerated;

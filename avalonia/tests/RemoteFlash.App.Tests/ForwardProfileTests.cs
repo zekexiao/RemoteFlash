@@ -94,4 +94,51 @@ public sealed class ForwardProfileTests
         Assert.Empty(DevicesViewModel.LegacyDeviceScope(new(ServerMode.Forward, "example.com")));
         Assert.Empty(DevicesViewModel.LegacyDeviceScope(new(ServerMode.Enterprise, "example.com")));
     }
+
+    [Theory]
+    [InlineData("forward", "example.com:49000", ServerMode.Forward)]
+    [InlineData("legacy", "example.com:47811", ServerMode.Legacy)]
+    [InlineData("enterprise", "example.com:47810", ServerMode.Enterprise)]
+    public void NewShareLinksCarryTheModeEvenOnAnUnexpectedPort(string mode, string relay, ServerMode expected)
+    {
+        var share = new ShareLink(expected, "", 47800, "123456789", relay);
+        var encoded = share.Format();
+        Assert.Contains("mode=" + mode, encoded);
+        Assert.Equal(share, ShareLink.Parse(encoded, new(ServerMode.DirectIp, ""), _ => false));
+    }
+
+    [Theory]
+    [InlineData("relay.example:47811", false, ServerMode.Forward)]
+    [InlineData("relay.example:47810", false, ServerMode.Legacy)]
+    [InlineData("relay.example:49000", true, ServerMode.Forward)]
+    public void UntypedRelayShareLinksAreNotImportedAsDirectIp(string relay, bool knownForward, ServerMode expected)
+    {
+        var share = ShareLink.Parse("remoteflash://connect?device_id=123456789&relay=" + relay,
+            new(ServerMode.DirectIp, ""), scope => knownForward && scope == "forward:" + relay);
+        Assert.NotNull(share);
+        Assert.Equal(expected, share.Mode);
+        Assert.Equal("123456789", share.DeviceId);
+    }
+
+    [Theory]
+    [InlineData("mode=forward&relay=relay.example:47810&device_id=123456789")]
+    [InlineData("mode=legacy&relay=relay.example:47810&device_id=123456789")]
+    [InlineData("mode=direct-ip&host=192.0.2.1")]
+    [InlineData("relay=other.example:47810&device_id=123456789")]
+    public void ShareLinksCannotDowngradeOrSilentlyReplaceAnEnterpriseProfile(string query)
+    {
+        var profile = new ServerProfile(ServerMode.Enterprise, "relay.example");
+        Assert.Null(ShareLink.Parse("remoteflash://connect?" + query, profile, _ => false));
+        var own = ShareLink.Parse("remoteflash://connect?relay=relay.example:47810&device_id=123456789",
+            profile, _ => false);
+        Assert.Equal(ServerMode.Enterprise, own!.Mode);
+    }
+
+    [Fact]
+    public void OldDirectShareLinkStillPrefillsItsAddress()
+    {
+        var profile = new ServerProfile(ServerMode.DirectIp, "");
+        var share = ShareLink.Parse("remoteflash://connect?host=192.0.2.5&port=47900", profile, _ => false);
+        Assert.Equal(new ShareLink(ServerMode.DirectIp, "192.0.2.5", 47900, "", ""), share);
+    }
 }

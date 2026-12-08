@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using RemoteFlash.App.Services;
+using RemoteFlash.Native;
 
 namespace RemoteFlash.App.ViewModels;
 
@@ -198,37 +200,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public bool ApplyShareLink(string link)
     {
-        const string prefix = "remoteflash://connect?";
-        link = link.Trim();
-        if (!link.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        var parsed = ShareLink.Parse(link, Preferences.Server, Settings.ServerKeyBlobs.ContainsKey);
+        if (parsed is null)
             return false;
 
-        foreach (var part in link[prefix.Length..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+        if (parsed.Relay.Length > 0)
         {
-            var pair = part.Split('=', 2);
-            if (pair.Length != 2)
-                continue;
-            var value = Uri.UnescapeDataString(pair[1]);
-            switch (pair[0])
+            Preferences.ProfileModeSelection = parsed.Mode switch
             {
-            case "host":
-                RemoteSession.Host = value;
-                break;
-            case "port":
-                RemoteSession.PortText = value;
-                break;
-            case "device_id":
-                RemoteSession.DeviceId = value;
-                break;
-            case "relay":
-                Preferences.RelayAddress = ControlSettings.NormalizeRelayAddress(value);
-                break;
-            }
+                ServerMode.Forward => 1,
+                ServerMode.Enterprise => 2,
+                _ => -1,
+            };
+            Preferences.RelayAddress = parsed.Relay;
         }
 
+        RemoteSession.Host = parsed.Host;
+        RemoteSession.PortText = parsed.Port.ToString(CultureInfo.InvariantCulture);
+        RemoteSession.DeviceId = parsed.DeviceId;
         ActiveSession = null;
         SelectedTabIndex = 0;
         OpenQuickConnect();
+        RemoteSession.ConnectByDeviceId = parsed.Relay.Length > 0;
         SheetMessage = Strings.ShareLinkPrefilledHelp;
         DeviceList.Notice = Strings.ShareLinkPrefilled;
         return true;
