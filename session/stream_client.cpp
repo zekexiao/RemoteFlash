@@ -12,6 +12,7 @@
 #include "remoteflash/crypto.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/relay_protocol.h"
+#include "remoteflash/session_grant.h"
 
 namespace remoteflash {
 
@@ -50,6 +51,16 @@ std::string canonicalForward(std::string_view spec) {
 
 }  // namespace
 
+bool StreamClient::prepareManagedController(std::span<uint8_t> publicKey) {
+    if (publicKey.size() != kIdentityPublicKeySize)
+        return false;
+    stop();
+    managedController_.valid = generateIdentityKeyPair(managedController_.pk, managedController_.sk);
+    if (managedController_.valid)
+        std::copy_n(managedController_.pk, publicKey.size(), publicKey.begin());
+    return managedController_.valid;
+}
+
 bool StreamClient::start(const std::string& host, uint16_t port, std::string password, const std::string& relay,
                          const std::string& id, bool forceRelay, bool relayTcpOnly, TcpProxy proxy,
                          RelayProxyResolver relayProxyResolver, Deployment deployment, std::string deploymentId) {
@@ -60,7 +71,7 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     relayProxy_ = relayTcpOnly_ ? std::move(proxy) : TcpProxy{};
     relayProxyResolver_ = relayTcpOnly_ ? relayProxyResolver : nullptr;
     deviceId_ = id;
-    if (password.empty() || (!idMode_ && port == 0) || !cryptoInit()) {
+    if ((deployment != Deployment::Enterprise && password.empty()) || (!idMode_ && port == 0) || !cryptoInit()) {
         remoteflash::log::error("client: missing password/port or crypto initialization failed\n");
         return false;
     }
@@ -91,6 +102,15 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
          (!idMode_ || relaySpec_.empty() || relayKey_.empty() || !accountTicketSnapshot().empty())) ||
         (deployment_ == Deployment::Enterprise && (!idMode_ || !deploymentLabel(deploymentId) || !relayKey_.empty())))
         return false;
+    if (deployment_ == Deployment::Enterprise) {
+        SessionGrant grant;
+        const auto bytes = accountTicketSnapshot();
+        if (!managedController_.valid || !parseSessionGrant(bytes, grant) ||
+            !std::equal(grant.device.begin(), grant.device.end(), deviceId_.begin()) ||
+            !std::equal(grant.controller.begin(), grant.controller.end(), managedController_.pk) ||
+            grant.deployment != grantHash({reinterpret_cast<const uint8_t*>(deploymentId.data()), deploymentId.size()}))
+            return false;
+    }
     password_ = std::move(password);
     if (deployment_ == Deployment::Forward)
         pinKey_ = "forward:" + relaySpec_ + "#" + deviceId_;

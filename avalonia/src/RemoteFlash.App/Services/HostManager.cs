@@ -21,7 +21,8 @@ public sealed record HostConfig(
     bool ForceRelay,
     int TempPasswordMode,
     ServerMode ServerMode = ServerMode.Legacy,
-    string IssuerKey = "")
+    string IssuerKey = "",
+    string DeploymentId = "")
 {
     internal string ModeArgument => ServerMode switch
     {
@@ -859,6 +860,8 @@ public sealed class HostManager : IDisposable
             Add("--server-mode", _config.ModeArgument);
         if (_config.IssuerKey.Length > 0)
             Add("--issuer-key", _config.IssuerKey);
+        if (_config.DeploymentId.Length > 0)
+            Add("--deployment-id", _config.DeploymentId);
         Add("--temp-password-mode", _config.TempPasswordMode == 1 ? "daily" : "after-use");
 
         var psi = new ProcessStartInfo

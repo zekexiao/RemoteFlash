@@ -15,6 +15,7 @@
 #include "remoteflash/hid_keyboard.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/reassembler.h"
+#include "remoteflash/handshake.h"
 #include "remoteflash/uv_socket.h"
 #include "remoteflash/uv_tcp.h"
 
@@ -172,6 +173,7 @@ public:
         std::lock_guard lk(ticketMutex_);
         accountTicket_ = std::move(ticket);
     }
+    bool prepareManagedController(std::span<uint8_t> publicKey);
     std::vector<uint8_t> accountTicketSnapshot() const {
         std::lock_guard lk(ticketMutex_);
         return accountTicket_;
@@ -331,6 +333,7 @@ private:
     std::string relaySpec_;
     Deployment deployment_ = Deployment::Legacy;
     std::string password_;
+    IdentityKey managedController_;
     std::string relayKey_;
     mutable std::mutex ticketMutex_;
     std::vector<uint8_t> accountTicket_;

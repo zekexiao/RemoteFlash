@@ -23,8 +23,10 @@ constexpr uint64_t kTcpRetryUs = 2'000'000;
 
 size_t writeLookup(uint8_t* out, const std::string& id, std::span<const uint8_t> ticket, const std::string& key) {
     const size_t n = relay::writeLookupId(out, id.c_str());
-    if (!ticket.empty())
+    if (ticket.size() == relay::kSessionTicketSize || ticket.size() == kGrantSize)
         return relay::appendAccountAuth(out, n, ticket.data(), ticket.size());
+    if (!ticket.empty())
+        return 0;
     return key.empty() ? n : relay::appendAccessKeyAuth(out, n, key);
 }
 }  // namespace
@@ -45,10 +47,11 @@ void StreamClient::NetSession::pumpRendezvous(uint64_t now) {
         const bool expired = udpLookupSentUs == 0 || now - udpLookupSentUs >= 2'000'000;
         const bool stalePair = udpPairedAtUs != 0 && now - udpPairedAtUs >= 5'000'000 && !anyUdpProofed();
         if ((expired || stalePair) && (!forwardTofu() || !latestUdpCandidate(&Candidate::relay))) {
-            uint8_t msg[256];
+            uint8_t msg[relay::kLookupIdSize + relay::kAuthHeaderSize + kGrantSize];
             const auto ticket = forwardTofu() ? std::vector<uint8_t>{} : client.accountTicketSnapshot();
             const size_t sz = writeLookup(msg, client.deviceId_, ticket, client.relayKey_);
-            client.sock_.send(masterUdp, {msg, sz});
+            if (sz)
+                client.sock_.send(masterUdp, {msg, sz});
             udpLookupSentUs = now;
             if (firstLookupUs == 0)
                 firstLookupUs = now;
@@ -344,9 +347,10 @@ void StreamClient::NetSession::startTcpLookup() {
             auto conn = connWeak.lock();
             if (!conn || !conn->connected())
                 return;
-            uint8_t rec[256];
+            uint8_t rec[relay::kLookupIdSize + relay::kAuthHeaderSize + kGrantSize];
             const size_t n = writeLookup(rec, id, accountTicket, relayKey);
-            conn->sendRecord({rec, n});
+            if (n)
+                conn->sendRecord({rec, n});
         },
         [this, finish](const uint8_t* rec, size_t n) {
             runOnLoop([this, finish, copy = std::vector<uint8_t>(rec, rec + n)] {

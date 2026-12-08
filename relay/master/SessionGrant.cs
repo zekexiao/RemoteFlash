@@ -22,6 +22,28 @@ public static class SessionGrant
     private const GrantPermission Defined = GrantPermission.View | GrantPermission.Input |
         GrantPermission.Clipboard | GrantPermission.File;
 
+    internal sealed record Claims(string Id, string Actor, string Organization, byte[] HostHash,
+        byte[] Controller, GrantPermission Permissions, ulong Expires);
+
+    internal static Claims? DecodeVerified(ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> issuer, string deployment,
+        string device, ulong now)
+    {
+        if (bytes.Length != Size || !bytes[..4].SequenceEqual("RFSG"u8) || bytes[4] != Version ||
+            !Protocol.ValidId(device) || !bytes.Slice(85, Wire.IdSize).SequenceEqual(Encoding.ASCII.GetBytes(device)) ||
+            !bytes.Slice(5, 32).SequenceEqual(SHA256.HashData(issuer)) ||
+            !bytes.Slice(37, 32).SequenceEqual(SHA256.HashData(Encoding.UTF8.GetBytes(deployment))))
+            return null;
+        var permissions = (GrantPermission)bytes[142];
+        ulong issued = BinaryPrimitives.ReadUInt64LittleEndian(bytes[143..]);
+        ulong expires = BinaryPrimitives.ReadUInt64LittleEndian(bytes[151..]);
+        if ((permissions & GrantPermission.View) == 0 || (permissions & ~Defined) != 0 ||
+            issued > now || expires <= now || expires - issued > MaxLeaseSeconds)
+            return null;
+        return new(Convert.ToHexStringLower(bytes.Slice(159, 16)), Convert.ToHexStringLower(bytes.Slice(126, 16)),
+            Convert.ToHexStringLower(bytes.Slice(69, 16)), bytes.Slice(94, 32).ToArray(),
+            bytes.Slice(175, 32).ToArray(), permissions, expires);
+    }
+
     public static byte[] EncodeUnsigned(ReadOnlySpan<byte> issuer, string deployment, string organization, string device,
         ReadOnlySpan<byte> host, string actor, GrantPermission permissions, ulong issued, ulong expires,
         ReadOnlySpan<byte> jti, ReadOnlySpan<byte> controller)

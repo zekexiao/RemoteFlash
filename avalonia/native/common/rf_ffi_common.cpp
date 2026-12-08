@@ -158,6 +158,18 @@ RF_API void rf_set_state_dir(void* h, const char* dir) {
         s->client.setStateDir(dir);
 }
 
+RF_API int rf_prepare_managed_controller(void* h, void* public_key, int public_key_len) {
+    auto s = acquireSession(h);
+    if (!s || !public_key || public_key_len != remoteflash::kIdentityPublicKeySize)
+        return 0;
+#ifndef __ANDROID__
+    std::lock_guard lock(s->lifecycleMutex);
+    if (s->started)
+        return 0;
+#endif
+    return s->client.prepareManagedController({static_cast<uint8_t*>(public_key), static_cast<size_t>(public_key_len)});
+}
+
 RF_API void rf_set_account_ticket(void* h, const void* account_ticket, int account_ticket_len) {
     auto s = acquireSession(h);
     if (!s || !account_ticket || account_ticket_len <= 0)

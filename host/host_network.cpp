@@ -17,7 +17,7 @@ HostNetwork::HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, 
                          remoteflash::media::DisplayBounds monRect, Passwords& passwords,
                          std::optional<Endpoint> relayEp, std::string deviceId, bool forceRelay, ClipboardState& clip,
                          const HostIdentity& identity, std::string relayKey, std::vector<uint8_t> accountCert,
-                         MediaInfoMsg mediaInfo)
+                         MediaInfoMsg mediaInfo, std::optional<GrantBinding> managedBinding)
     : sock(sock),
       hostPort(hostPort),
       state(state),
@@ -27,12 +27,13 @@ HostNetwork::HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, 
       passwords(passwords),
       clip(clip),
       identity(identity),
+      managed(std::move(managedBinding)),
       mediaInfo(mediaInfo),
       relay(sock, *this, identity, std::move(deviceId), std::move(relayEp), forceRelay, std::move(relayKey),
             std::move(accountCert), passwords) {}
 
 uint32_t HostNetwork::effective(const HostSession& s) const {
-    if (!s.activePath)
+    if (!s.activePath || (s.grant && nowUs() >= s.leaseDeadlineUs))
         return 0;
     const AuthzSnapshot local{kHostCaps, s.hostAllow, s.hostAllowRev};
     return remoteflash::effectiveAllow(local, s.clientAuthz.snapshot());
@@ -208,7 +209,7 @@ bool HostNetwork::activatePath(HostSession& s, HostPath& p, const SessionOpenMsg
         s.clientAuthz.applyUpdate(p.stagedAllow->revision, p.stagedAllow->allow, reset);
         p.stagedAllow.reset();
     }
-    s.hostAllow = kHostAllow;
+    s.hostAllow = s.grant ? kHostAllow & grantAllow(s.grant->permissions) : kHostAllow;
     s.hostAllowRev = 1;
     s.media.codecCaps = p.hello.codecCaps;
     s.inputPipe.reset();
@@ -230,6 +231,7 @@ bool HostNetwork::activatePath(HostSession& s, HostPath& p, const SessionOpenMsg
 
 void HostNetwork::housekeeping() {
     const uint64_t now = nowUs();
+    std::erase_if(grantReplay, [now](const auto& entry) { return entry.second <= now; });
     relay.pump(now);
     // Input injection and cursor polling are desktop-scoped: on the
     // lock/UAC desktop this thread has to be attached to it or every
@@ -241,6 +243,10 @@ void HostNetwork::housekeeping() {
         if (p->drop)
             continue;
         if (p->isActive()) {
+            if (const auto* s = sessionForPath(*p); s && s->grant && now >= s->leaseDeadlineUs) {
+                terminatePath(*p, "managed session lease expired");
+                continue;
+            }
             if (now - p->lastValidUs > kClientTimeoutUs) {
                 dropPath(*p, "client timed out");
                 continue;
@@ -352,8 +358,10 @@ void HostNetwork::run() {
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
                    remoteflash::media::DisplayBounds monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
                    std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity,
-                   std::string relayKey, std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo) {
+                   std::string relayKey, std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo,
+                   std::optional<GrantBinding> managed) {
     HostNetwork net(sock, hostPort, state, store, session, monRect, passwords, std::move(relayEp), std::move(deviceId),
-                    forceRelay, clip, identity, std::move(relayKey), std::move(accountCert), mediaInfo);
+                    forceRelay, clip, identity, std::move(relayKey), std::move(accountCert), mediaInfo,
+                    std::move(managed));
     net.run();
 }

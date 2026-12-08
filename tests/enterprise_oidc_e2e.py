@@ -1,6 +1,7 @@
 """Drive actual OIDC discovery, PKCE exchange, token verification and organization RBAC."""
 
 import base64
+import ctypes
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -8,15 +9,140 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 from threading import Thread
-from time import time
+from time import monotonic, sleep, time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from relay_test_identity import HostIdentity
-from relay_test_support import EXE, http_json, loopback, relay_fixture, relay_ports, start_process, wait_port
+from relay_test_support import EXE, http_json, loopback, relay_fixture, relay_ports, start_forwarder, start_process, wait_port
+
+
+def wait_for(check, label, seconds=8):
+    deadline = monotonic() + seconds
+    while monotonic() < deadline:
+        if check():
+            return
+        sleep(0.04)
+    raise AssertionError(f"timed out waiting for {label}")
+
+
+def managed_session(api, root, stack, bin_dir, relay, host, claim, org, admin, viewer, device_policy, group):
+    _, worker_port, host_port = relay_ports()
+    worker_log, host_log = root / "worker.log", root / "host.log"
+    worker = start_forwarder(stack, bin_dir, port=worker_port, master_port=relay, secret="test-worker", log=worker_log)
+    wait_port(worker_port, worker)
+    state = root / "state"
+    state.mkdir()
+    host.write_host_key(state / "identity.key")
+    (state / "account.cert").write_bytes(base64.b64decode(claim["cert"]))
+    issuer = api("/v1/meta", admin=False)[1]["issuer_key"]
+    device = claim["device_id"]
+    process = start_process(stack, [
+        str(Path(bin_dir) / ("remoteflash_host" + EXE)), "--server-mode", "enterprise",
+        "--port", str(host_port), "--relay", loopback(relay), "--state-dir", str(state), "--id", device,
+        "--issuer-key", issuer, "--deployment-id", "enterprise-oidc-test",
+    ], log=host_log)
+    ffi = ctypes.CDLL(sys.argv[2])
+    ptr, integer, string = ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p
+    ffi.rf_create.restype = ptr
+    ffi.rf_start_v2.argtypes = [ptr, string, integer, string, string, string, string, ptr, integer,
+                               integer, integer, integer, string, integer, integer, ptr, integer, string]
+    for function in (ffi.rf_destroy, ffi.rf_stop, ffi.rf_state):
+        function.argtypes = [ptr]
+    for function in (ffi.rf_prepare_managed_controller, ffi.rf_set_account_ticket):
+        function.argtypes = [ptr, ptr, integer]
+    ffi.rf_set_state_dir.argtypes = [ptr, string]
+    handle = ffi.rf_create()
+    stack.callback(ffi.rf_destroy, handle)
+    client_dir = state / "client"
+    client_dir.mkdir()
+    ffi.rf_set_state_dir(handle, os.fsencode(client_dir))
+    controller = ctypes.create_string_buffer(32)
+    target = f"/v2/devices/{device}/session-grants"
+
+    def issue(token, session=""):
+        return api(target, "POST", {"controller_key": base64.b64encode(controller.raw).decode(),
+                                    "session_id": session}, token=token, admin=False)
+
+    def grant(token, session=""):
+        status, body = issue(token, session)
+        assert status == 201, body
+        return base64.b64decode(body["grant"])
+
+    def start(ticket, tcp_only):
+        assert ffi.rf_start_v2(handle, b"", 0, b"", loopback(relay).encode(), b"", device.encode(),
+                               ticket, len(ticket), 1, 0, tcp_only, None, 0, 0, None, 3, b"enterprise-oidc-test")
+
+    def lookup(ticket, wanted=device):
+        packet = b"TFR3\x03" + wanted.encode() + struct.pack("<BQH", 2, int(time()), len(ticket)) + ticket
+        with socket.socket(type=socket.SOCK_DGRAM) as udp:
+            udp.settimeout(3)
+            udp.sendto(packet, ("127.0.0.1", relay))
+            return udp.recv(512)[5]
+
+    def host_log_has(snippet):
+        assert process.poll() is None, f"host exited: {host_log.read_text()}"
+        return snippet in host_log.read_text()
+
+    try:
+        wait_for(lambda: host_log_has("@event relay registered"), "Enterprise host registration")
+        # The old TCP/UDP discovery ticket and v5 direct connection must not bypass v6.
+        status, old = api(f"/v1/devices/{device}/ticket", "POST", {}, token=admin, admin=False)
+        assert status == 200 and lookup(base64.b64decode(old["ticket"])) == 4
+        assert ffi.rf_start_v2(handle, b"127.0.0.1", host_port, b"test42", b"", b"", b"",
+                               None, 0, 0, 0, 0, None, 0, 0, None, 1, None)
+        wait_for(lambda: ffi.rf_state(handle) >> 8, "v5 direct rejection")
+        assert not ffi.rf_state(handle) & 1
+        ffi.rf_stop(handle)
+
+        assert api(device_policy, "PUT", {"group": group, "permission": "view"}, token=admin)[0] == 200
+        assert ffi.rf_prepare_managed_controller(handle, controller, 32)
+        view = grant(viewer)
+        assert lookup(view) == 0
+        other_id = "123456789" if device != "123456789" else "987654321"
+        assert lookup(view, other_id) == 4 and lookup(view[:-1] + bytes([view[-1] ^ 1])) == 4
+        start(view, 0)
+        wait_for(lambda: ffi.rf_state(handle) & 1, "passwordless view-only activation")
+        assert host_log_has("effective allow 0x0")
+        assert not host_log_has("@event password")
+        ffi.rf_stop(handle)
+        start(view, 1)
+        wait_for(lambda: host_log_has("managed session replay rejected"), "same grant on a different handshake")
+        assert not ffi.rf_state(handle) & 1
+        ffi.rf_stop(handle)
+
+        assert ffi.rf_prepare_managed_controller(handle, controller, 32)
+        control = grant(admin)
+        start(control, 1)
+        wait_for(lambda: ffi.rf_state(handle) & 1, "passwordless TCP control activation")
+        assert host_log_has("effective allow 0x47")
+        sid = control[159:175].hex()
+        old_expiry = int.from_bytes(control[151:159], "little")
+        wait_for(lambda: time() >= old_expiry - 24, "renewal interval")
+        renewed = grant(admin, sid)
+        assert renewed[159:175] == control[159:175]
+        new_expiry = int.from_bytes(renewed[151:159], "little")
+        assert new_expiry > old_expiry
+        ffi.rf_set_account_ticket(handle, renewed, len(renewed))
+        wait_for(lambda: time() >= old_expiry + 1, "original lease deadline", 32)
+        assert ffi.rf_state(handle) & 1
+        assert lookup(control) == 4
+        status, body = api(org + "/sessions/" + sid + "/revoke", "POST", {}, token=admin)
+        assert status == 200, (status, body)
+        assert issue(admin, sid)[0] == 403 and lookup(renewed) == 4
+        wait_for(lambda: host_log_has("managed session lease expired"), "host revoked session teardown", 32)
+        wait_for(lambda: not ffi.rf_state(handle) & 1, "client deactivation")
+    except BaseException:
+        print(host_log.read_text(), worker_log.read_text(), file=sys.stderr)
+        raise
+    finally:
+        ffi.rf_stop(handle)
+    print("Enterprise v6 passwordless UDP/TCP, view/control, replay rejection, renewal and live revocation passed")
 
 
 def encoded(data):
@@ -205,6 +331,9 @@ def main():
                 assert grant[142] == (1 if permission == "view" else 15)
                 assert 0 < int.from_bytes(grant[151:159], "little") - int.from_bytes(grant[143:151], "little") <= 30
                 assert grant[175:207] == host.public
+            if len(sys.argv) > 2:
+                managed_session(api, Path(temp), stack, bin_dir, relay, host, claim, mine, token, member_token,
+                                device_path + "/policy", group["id"])
             assert api(group_path, "PUT", {"state": "remove"}, token=token)[0] == 200
             assert api(ticket, "POST", {}, token=member_token, admin=False)[0] == 403
             assert api(grant_path, "POST", grant_request, token=member_token, admin=False)[0] == 403

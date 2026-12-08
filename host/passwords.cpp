@@ -152,7 +152,7 @@ std::string Passwords::rotateTemp() {
 
 std::string Passwords::rotateTempIfStale() {
     std::lock_guard lk(m_);
-    if (createdDate_ == todayString())
+    if (temp_.empty() || createdDate_ == todayString())
         return {};
     return rotateTempLocked();
 }

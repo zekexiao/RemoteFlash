@@ -81,7 +81,7 @@ void StreamClient::NetSession::reportVersionMismatch(Candidate& c, uint8_t hostV
     if (now - lastVersionErrorUs >= 5'000'000) {
         lastVersionErrorUs = now;
         remoteflash::log::error("protocol version mismatch: host v%u, client v%u - upgrade both endpoints\n",
-                                hostVersion, kProtocolVersion);
+                                hostVersion, protocolVersion());
     }
     killCandidate(c);
 }
@@ -242,7 +242,7 @@ void StreamClient::NetSession::pumpCandidates(uint64_t now) {
             }
             h.codecCaps = client.codecCaps_.load();
             h.natType = natProbe.done() ? static_cast<uint8_t>(natProbe.type()) : 0;
-            h.version = kProtocolVersion;
+            h.version = protocolVersion();
             if (needKey && (&c == active || (&c == pending && c.ch.encrypted))) {
                 h.flags |= kHelloRequestKeyFrame;
                 lastKeyReqSentUs = now;
@@ -404,7 +404,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
         if (!parsedReply)
             return;
         const KeyReply& reply = *parsedReply;
-        if (reply.version != kProtocolVersion) {
+        if (reply.version != protocolVersion()) {
             reportVersionMismatch(c, reply.version);
             return;
         }
@@ -461,7 +461,13 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
         CryptoKey shared;
         if (!handshakeDecapsulate(shared, c.kp, reply.ciphertext))
             return;
-        if (!deriveClientSessionKeys(c.ch.keys, shared, client.password_))
+        if (managed()) {
+            SessionGrant grant;
+            if (!parseSessionGrant(client.accountTicketSnapshot(), grant) ||
+                grant.host != grantHash(reply.identityKey) || !deriveManagedSessionKeys(c.ch.keys, shared, false))
+                return;
+            c.grantHandshake = grantHandshakeHash(c.kp.publicKey, reply);
+        } else if (!deriveClientSessionKeys(c.ch.keys, shared, client.password_))
             return;
         c.ch.encrypted = true;
         c.validSinceKeys = false;
@@ -521,6 +527,8 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
             remoteflash::log::info("client: host closed the session\n");
             resetCandidateKeys(c);
             deactivateSession("host bye");
+            if (managed())
+                client.run_ = false;
         }
         break;
     }

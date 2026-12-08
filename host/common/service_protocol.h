@@ -80,6 +80,7 @@ struct HostConfig {
     std::string relayKey;
     std::string serverMode = "legacy";
     std::string issuerKey;
+    std::string deploymentId;
     bool forceRelay = false;
     int tempPasswordMode = 0;  // 0 after-use, 1 daily
 
@@ -87,7 +88,7 @@ struct HostConfig {
         return port == o.port && fps == o.fps && bitrateMbps == o.bitrateMbps && codec == o.codec &&
                chroma == o.chroma && monitor == o.monitor && adaptive == o.adaptive && relay == o.relay &&
                relayKey == o.relayKey && serverMode == o.serverMode && issuerKey == o.issuerKey &&
-               forceRelay == o.forceRelay && tempPasswordMode == o.tempPasswordMode;
+               deploymentId == o.deploymentId && forceRelay == o.forceRelay && tempPasswordMode == o.tempPasswordMode;
     }
 };
 
@@ -104,6 +105,8 @@ inline bool validChroma(std::string_view value) {
 }
 
 inline bool validServerMode(const HostConfig& c, bool checkCredential = true) {
+    if (c.serverMode != "enterprise" && !c.deploymentId.empty())
+        return false;
     if (c.serverMode == "legacy")
         return c.issuerKey.empty();
     if (c.serverMode == "direct-ip")
@@ -111,6 +114,11 @@ inline bool validServerMode(const HostConfig& c, bool checkCredential = true) {
     if (c.serverMode == "forward")
         return !c.relay.empty() && (!checkCredential || !c.relayKey.empty()) && c.issuerKey.empty();
     if (c.serverMode != "enterprise" || c.relay.empty() || !c.relayKey.empty() || c.issuerKey.size() != 64)
+        return false;
+    if (c.deploymentId.empty() || c.deploymentId.size() > 128 || !std::ranges::all_of(c.deploymentId, [](char ch) {
+            return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '.' ||
+                   ch == '-';
+        }))
         return false;
     return std::ranges::all_of(c.issuerKey, [](char ch) {
         return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
@@ -137,6 +145,7 @@ void visitConfigFields(Config& c, ConfigFormat format, Visit visit) {
     visit("relay", c.relay);
     visit("serverMode", c.serverMode);
     visit("issuerKey", c.issuerKey);
+    visit("deploymentId", c.deploymentId);
     if (format == ConfigFormat::Start)
         visit("relayKey", c.relayKey);
     visit("forceRelay", c.forceRelay);
@@ -198,6 +207,7 @@ void visitHostArgs(Config& c, Visit visit) {
     visit("--relay-key", c.relayKey, !c.relayKey.empty());
     visit("--server-mode", c.serverMode, c.serverMode != "legacy");
     visit("--issuer-key", c.issuerKey, !c.issuerKey.empty());
+    visit("--deployment-id", c.deploymentId, !c.deploymentId.empty());
     visit("--force-relay", c.forceRelay, c.forceRelay);
 }
 

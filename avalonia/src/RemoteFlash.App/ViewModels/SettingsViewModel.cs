@@ -703,6 +703,25 @@ public sealed partial class SettingsViewModel : ObservableObject
         _tickets.TryGetValue(deviceId, out var cached) && cached.Bytes.Length > 0 &&
         cached.ExpiresAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + marginSeconds;
 
+    internal async Task<AccountTicket?> GetManagedGrantAsync(string deviceId, byte[] controller, string sessionId)
+    {
+        var server = AccountServer;
+        var deployment = DeploymentId;
+        var principal = _accountToken;
+        if (!IsEnterprise || !AccountSignedIn || principal.Length == 0 || deployment.Length == 0 ||
+            Main.Settings.AccountDeploymentId != deployment)
+            return null;
+        try
+        {
+            var grant = await _account.SessionGrantAsync(server, principal, deviceId, controller, sessionId);
+            return server == AccountServer && deployment == DeploymentId && principal == _accountToken ? grant : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     internal async Task<byte[]?> GetAccountTicketAsync(string deviceId, bool force)
     {
         if (!AccountSignedIn || _accountToken.Length == 0 || AccountServer.Trim().Length == 0 ||
@@ -768,15 +787,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     // Warm the ticket cache from the connect sheet, before the user commits.
     internal async Task PrefetchTicketAsync(string deviceId)
     {
-        if (!AccountSignedIn || deviceId.Length != 9 || CachedTicketValid(deviceId))
+        if (IsEnterprise || !AccountSignedIn || deviceId.Length != 9 || CachedTicketValid(deviceId))
             return;
         await GetAccountTicketAsync(deviceId, false);
     }
 
     private async Task RefreshAccountTicketAsync()
     {
+        foreach (var session in Main.Sessions.ToArray())
+            await session.RenewManagedLeaseAsync();
         var devices = Main.Sessions
-            .Where(session => session.UsesAccountTicket && session.ActiveProfile is { DeviceId.Length: > 0 })
+            .Where(session => session.UsesAccountTicket &&
+                session.ActiveProfile is { DeviceId.Length: > 0, ServerMode: ServerMode.Legacy })
             .Select(session => session.ActiveProfile!.DeviceId)
             .Distinct(StringComparer.Ordinal)
             .ToList();

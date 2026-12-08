@@ -110,6 +110,10 @@ form('revoke', async ({ device }) => {
   if (window.confirm('Revoke device ' + device + '?'))
     await request(root + '/devices/' + device + '/revoke', 'POST', {});
 });
+form('revoke-session', async ({ session }) => {
+  if (confirm('Revoke this session?'))
+    await request(root + '/sessions/' + encodeURIComponent(session) + '/revoke', 'POST', {});
+});
 byId('newer').onclick = () => run(async () => {
   auditOffset = Math.max(0, auditOffset - pageSize);
   await refreshAudit();

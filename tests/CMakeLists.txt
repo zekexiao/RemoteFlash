@@ -80,6 +80,13 @@ if(Python3_Interpreter_FOUND AND TARGET remoteflash_master AND TARGET remoteflas
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/enterprise_oidc_e2e.py
             $<TARGET_FILE_DIR:remoteflash_forwarder>)
   set_tests_properties(enterprise_oidc_e2e PROPERTIES RESOURCE_LOCK enterprise_test_database SKIP_RETURN_CODE 77 TIMEOUT 45)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND XVFB_RUN AND XAUTH AND TARGET remoteflash_host AND TARGET remoteflash_avalonia_ffi)
+    add_test(NAME enterprise_session_grant_e2e
+      COMMAND ${XVFB_RUN} -a ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/enterprise_oidc_e2e.py
+              $<TARGET_FILE_DIR:remoteflash_forwarder> $<TARGET_FILE:remoteflash_avalonia_ffi>)
+    set_tests_properties(enterprise_session_grant_e2e PROPERTIES RESOURCE_LOCK enterprise_test_database
+      SKIP_RETURN_CODE 77 TIMEOUT 80)
+  endif()
   add_test(NAME relay_access_key_e2e
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/relay_access_key_e2e.py
             $<TARGET_FILE_DIR:remoteflash_forwarder>)
@@ -106,7 +113,7 @@ if(DOTNET_EXECUTABLE)
                   ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
   if(REMOTEFLASH_DOTNET_RUNTIMES MATCHES "\\[([^]]+)[/\\\\]shared[/\\\\]")
     set(REMOTEFLASH_DOTNET_ROOT "${CMAKE_MATCH_1}")
-    foreach(_test relay_tcp_e2e account_e2e enterprise_admission_e2e enterprise_oidc_e2e relay_access_key_e2e admin_e2e relay_host_unavailable)
+    foreach(_test relay_tcp_e2e account_e2e enterprise_admission_e2e enterprise_oidc_e2e enterprise_session_grant_e2e relay_access_key_e2e admin_e2e relay_host_unavailable)
       if(TEST ${_test})
         set_tests_properties(${_test} PROPERTIES
           ENVIRONMENT "DOTNET_ROOT=${REMOTEFLASH_DOTNET_ROOT}")

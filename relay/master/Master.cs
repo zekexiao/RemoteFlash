@@ -18,7 +18,7 @@ internal sealed class IpWindow
     public long StartMs;
 }
 
-internal readonly record struct RegisterAuth(bool Account, byte[]? TenantId, ushort MaxBitrate);
+internal readonly record struct RegisterAuth(bool Account, byte[]? TenantId, ushort MaxBitrate, byte[]? HostHash = null);
 
 public sealed class HostStatus
 {
@@ -397,8 +397,15 @@ public sealed class Master
             {
                 return (default, ReplyStatus.Unauthorized, false);
             }
-            SessionTicket? ticket = Protocol.DecodeSessionTicket(info.Payload);
             ulong now = Protocol.NowSeconds();
+            if (_config.Enterprise)
+            {
+                var grant = SessionGrant.DecodeVerified(info.Payload, _config.AccountPublicKey, _config.DeploymentId, id, now);
+                if (grant is null || Organizations?.MayUseGrant(grant, id) != true)
+                    return (default, ReplyStatus.Unauthorized, false);
+                return (new RegisterAuth(true, Convert.FromHexString(grant.Organization), 0, grant.HostHash), ReplyStatus.Ok, true);
+            }
+            SessionTicket? ticket = Protocol.DecodeSessionTicket(info.Payload);
             if (ticket is null || ticket.DeviceId != id ||
                 ticket.IssuedAt > now + Wire.AuthTimestampSkewSeconds ||
                 ticket.NotAfter <= ticket.IssuedAt || ticket.NotAfter < now)
@@ -407,10 +414,6 @@ public sealed class Master
             }
             if (Account is not null &&
                 Account.RevokedTicket(ticket.DeviceId, ticket.UserId, ticket.TenantId, ticket.IssuedAt))
-            {
-                return (default, ReplyStatus.Unauthorized, false);
-            }
-            if (_config.Enterprise && Organizations?.MayUseTicket(ticket.UserId, ticket.DeviceId) != true)
             {
                 return (default, ReplyStatus.Unauthorized, false);
             }
@@ -654,7 +657,7 @@ public sealed class Master
         }
         string id = Encoding.ASCII.GetString(data, 5, Wire.IdSize);
         bool tcp = from.Tcp is not null;
-        (_, ReplyStatus status, bool ok) = AuthorizeLookup(data, id);
+        (RegisterAuth auth, ReplyStatus status, bool ok) = AuthorizeLookup(data, id);
         if (!ok)
         {
             if (status != ReplyStatus.Discard)
@@ -676,6 +679,10 @@ public sealed class Master
             if (!hosts.TryGetValue(id, out host) || Environment.TickCount64 - host.LastSeenMs > RegistrationTtlMs)
             {
                 status = ReplyStatus.NotFound;
+            }
+            else if (auth.HostHash is not null && !SHA256.HashData(host.HostKey).AsSpan().SequenceEqual(auth.HostHash))
+            {
+                status = ReplyStatus.Unauthorized;
             }
             else
             {
@@ -956,6 +963,7 @@ public sealed class Master
                 {
                     lastPruneMs = Environment.TickCount64;
                     Account.Prune();
+                    Organizations?.PruneSessionLeases();
                 }
             }
         }

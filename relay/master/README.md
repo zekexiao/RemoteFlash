@@ -17,9 +17,10 @@ master 负责 UDP/TCP 发现与配对、设备 ID 绑定、审计、管理控制
 - 停止旧 master，备份 SQLite（使用一致的快照）及原账号签名密钥目录，再以 Enterprise 参数加 `--import-sqlite /path/to/snapshot.sqlite` 运行一次。只读读取源数据库，目标必须为空。导入账号、设备、绑定、撤销记录和全局审计；旧登录会话、登记码和共享权限不导入。不要把旧 tenant ID 当作已验证的组织成员关系。
 - OIDC 配置：`--oidc-issuer`（发行者 URL）、`--oidc-client`（client ID）、`--oidc-redirect`（客户 HTTPS 入口的 `/v1/oidc/callback`）和 `--oidc-admin-origin`（私网控制台 HTTPS origin）；机密客户端可通过 `REMOTEFLASH_OIDC_SECRET` 配置密钥。回调采用授权码 + PKCE；反向代理不得记录回调查询参数。启用 OIDC 后禁用密码登录；数据库绑定 issuer 和 client ID。仅本机测试允许使用 HTTP 回环 URI。
 - 使用 `X-Admin-Key` 向私网 `POST /admin/v1/orgs` 提交 `name`、OIDC `subject`，及已有导入账号的 `member` ID 或新账号的 `email` 来初始化组织。使用 IdP 提供的 subject，不使用邮箱匹配 IdP 身份。组织管理员通过私网 API 添加成员、管理组与设备策略并查看审计；每个账号属于一个组织。
-- 当前发现票不能实施主机会话权限；仅为 control 权限签发旧票，view 权限不允许使用旧票。
+- Enterprise 发现和受管主机仅接受 v6 会话授权。已登录的客户端使用本次连接的 Ed25519 公钥调用 `POST /v2/devices/{id}/session-grants`，在加密握手中提交授权及私钥持有证明。主机配置 `--server-mode enterprise --deployment-id <id> --issuer-key <key>`，并使用该组织的设备证书；不接受 v5 密码连接。旧票即使已签发，也不能用于 Enterprise 发现。
+- 受管会话最长租约为 30 秒。客户端用相同公钥和 `session_id` 续租；主机只在原加密路径上接受续租。管理员可调用 `POST /admin/v1/orgs/{orgId}/sessions/{sessionId}/revoke`，拒绝后续续租及发现。在线主机最迟于最后收到的租约到期时关闭会话；不依赖客户端主动断开。
 - 导入账号并不会自动加入组织。部署管理员可用 `X-Admin-Key` 向 `POST /admin/v1/orgs/{orgId}/members/import` 提交现有账号的 `member` ID 与经过核验的 OIDC `subject`；旧密码会话在首次启用 OIDC 时失效。
-- 在专用测试数据库上设置 `REMOTEFLASH_TEST_POSTGRES`，运行 CTest 的 `enterprise_admission_e2e` 与 `relay_master_unit`。另用不同数据库或 schema 设置 `REMOTEFLASH_TEST_POSTGRES_OIDC`，运行 `enterprise_oidc_e2e`（需要 OpenSSL 及本地端口 47826）。
+- 在专用测试数据库上设置 `REMOTEFLASH_TEST_POSTGRES`，运行 CTest 的 `enterprise_admission_e2e` 与 `relay_master_unit`。另用不同数据库或 schema 设置 `REMOTEFLASH_TEST_POSTGRES_OIDC`，运行 `enterprise_oidc_e2e`（需要 OpenSSL 及本地端口 47826）和 Linux 的 `enterprise_session_grant_e2e`（另需 Xvfb 和 xauth）。
 
 ## 数据
 

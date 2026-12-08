@@ -9,12 +9,31 @@
 #include "file_receiver.h"
 #include "host_network_impl.h"
 #include "remoteflash/log.h"
+#include "remoteflash/relay_auth.h"
 #include "remoteflash/session_state.h"
 #include "shared_state.h"
 
 void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
     SessionOpenMsg request;
-    if (!parseSessionOpen(msg, request)) {
+    std::optional<SessionGrant> grant;
+    uint64_t deadline = 0;
+    if (managed) {
+        SessionGrantBytes bytes{};
+        GrantProof proof{};
+        grant.emplace();
+        KeyReply reply;
+        reply.ciphertext = p.ciphertext;
+        std::copy_n(identity.pk, kIdentityPublicKeySize, reply.identityKey.begin());
+        reply.version = kManagedProtocolVersion;
+        const auto now = relay::authNowSec();
+        if (!parseManagedOpen(msg, request, bytes, proof) || !validateSessionGrant(bytes, *managed, now, *grant) ||
+            !verifyGrantProof(proof, bytes, request, grantHandshakeHash(p.clientPublic, reply),
+                              grant->controller.data())) {
+            terminatePath(p, "invalid managed session grant");
+            return;
+        }
+        deadline = nowUs() + (grant->expires - now) * 1'000'000;
+    } else if (!parseSessionOpen(msg, request)) {
         dropPath(p, "malformed SessionOpen");
         return;
     }
@@ -23,6 +42,23 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
         return;
     }
     if (HostSession* existing = sessionForPath(p)) {
+        if (grant && existing->grant) {
+            const auto& current = *existing->grant;
+            if (existing->nonce != request.nonce || current.jti != grant->jti || current.actor != grant->actor ||
+                current.controller != grant->controller || current.permissions != grant->permissions ||
+                nowUs() >= existing->leaseDeadlineUs) {
+                terminatePath(p, "managed session renewal rejected");
+                return;
+            }
+            if (grant->expires > current.expires) {
+                existing->grant = grant;
+                existing->leaseDeadlineUs = deadline;
+                grantReplay[grant->jti] = deadline;
+            }
+            if (!existing->slot.reply().empty())
+                p.ch.rtx.queue(existing->slot.reply());
+            return;
+        }
         const auto verdict = existing->slot.tryActivate(p.id, msg);
         if (verdict == ActivationVerdict::Error) {
             dropPath(p, "conflicting SessionOpen on the claiming candidate");
@@ -48,8 +84,14 @@ void HostNetwork::handleSessionOpen(HostPath& p, std::vector<uint8_t>& msg) {
                                static_cast<unsigned long long>(p.id));
         return;
     }
+    if (grant && (grantReplay.size() >= 4096 || !grantReplay.emplace(grant->jti, deadline).second)) {
+        terminatePath(p, "managed session replay rejected");
+        return;
+    }
 
     auto created = std::make_unique<HostSession>();
+    created->grant = grant;
+    created->leaseDeadlineUs = deadline;
     created->id = nextSessionId++;
     HostSession* s = created.get();
     if (s->slot.tryActivate(p.id, msg) != ActivationVerdict::Claimed)
@@ -154,7 +196,7 @@ void HostNetwork::dispatchApp(HostPath& p, std::vector<uint8_t>& msg) {
     if (msg.empty())
         return;
     const auto tag = static_cast<ReliableApp>(msg[0]);
-    if (tag == ReliableApp::SessionOpen) {
+    if (tag == ReliableApp::SessionOpen || (managed && tag == ReliableApp::ManagedOpen)) {
         handleSessionOpen(p, msg);
         return;
     }

@@ -25,6 +25,9 @@ internal static class NativeMethods
     internal delegate int RelayProxyResolver(IntPtr destination, IntPtr proxyHost, int hostSize, out int proxyPort);
 
     [DllImport(Library)]
+    internal static extern int rf_prepare_managed_controller(IntPtr handle, [Out] byte[] publicKey, int length);
+
+    [DllImport(Library)]
     internal static extern int rf_start_v2(
         IntPtr handle,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? host,

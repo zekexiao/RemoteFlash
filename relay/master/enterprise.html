@@ -38,6 +38,9 @@
       <form id="revoke"><label>Device <select name="device" required></select></label>
         <button class="btn">Revoke device</button></form></section>
     <section class="panel"><h3>Organization audit</h3><ul id="audit"></ul>
+      <form id="revoke-session"><label>Session ID from the grant audit entry
+        <input name="session" pattern="[0-9a-f]{32}" required></label>
+        <button class="btn">Revoke session</button></form>
       <button id="newer" class="btn">Newer</button><button id="older" class="btn">Older</button>
       <button id="export" class="btn">Export this page</button></section>
   </section>

@@ -120,7 +120,7 @@
                   <TextBlock Text="{Binding SheetTarget}" Classes="code" />
                 </StackPanel>
               </Border>
-              <StackPanel Spacing="6">
+              <StackPanel Spacing="6" IsVisible="{Binding SheetNeedsPassword}">
                 <TextBlock Text="{x:Static loc:Strings.AccessPassword}" Classes="section" />
                 <TextBox Name="SheetPassword" Text="{Binding RemoteSession.Password}" PasswordChar="●"
                          PlaceholderText="{x:Static loc:Strings.RemotePasswordPlaceholder}" KeyDown="SheetInput_KeyDown" />
@@ -150,7 +150,7 @@
                   <TextBox Text="{Binding RemoteSession.PortText}" PlaceholderText="47800" />
                 </StackPanel>
               </Grid>
-              <StackPanel Spacing="6">
+              <StackPanel Spacing="6" IsVisible="{Binding SheetNeedsPassword}">
                 <TextBlock Text="{x:Static loc:Strings.AccessPassword}" Classes="section" />
                 <TextBox Name="SheetQuickPassword" Text="{Binding RemoteSession.Password}" PasswordChar="●"
                          PlaceholderText="{x:Static loc:Strings.RemotePasswordPlaceholder}" KeyDown="SheetInput_KeyDown" />

@@ -265,6 +265,19 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
             .ToList() ?? [];
     }
 
+    internal async Task<AccountTicket> SessionGrantAsync(string server, string token, string deviceId,
+        byte[] controller, string sessionId)
+    {
+        var body = JsonSerializer.Serialize(new GrantRequest(Convert.ToBase64String(controller), sessionId),
+            AccountJson.Default.GrantRequest);
+        var response = await RequestAsync(AccountJson.Default.GrantResponse, server, HttpMethod.Post,
+            $"/v2/devices/{Uri.EscapeDataString(deviceId)}/session-grants", body, token).ConfigureAwait(false);
+        byte[] bytes = Convert.FromBase64String(response.Grant ?? "");
+        if (bytes.Length != 271 || !bytes.AsSpan(0, 5).SequenceEqual("RFSG\u0006"u8))
+            throw new AccountException(Strings.MissingSessionTicket);
+        return new AccountTicket(bytes, BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(151)));
+    }
+
     internal async Task<AccountTicket> TicketAsync(
         string server,
         string token,
@@ -412,6 +425,8 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
     private sealed record DevicesResponse(
         [property: JsonConverter(typeof(ContainerOrNull<DeviceEntry[]>))] DeviceEntry[]? Devices);
     private sealed record TicketResponse(string? Ticket, long ExpiresAt);
+    private sealed record GrantRequest(string ControllerKey, string SessionId);
+    private sealed record GrantResponse(string? Grant);
     private sealed record EnrollmentResponse(string? Code, int ExpiresIn);
     private sealed record CertificateResponse(string? DeviceId, string? Cert, string? RefreshToken, string? Plan);
 
@@ -493,6 +508,8 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
     [JsonSerializable(typeof(DevicesResponse))]
     [JsonSerializable(typeof(DeviceResponse))]
     [JsonSerializable(typeof(TicketResponse))]
+    [JsonSerializable(typeof(GrantRequest))]
+    [JsonSerializable(typeof(GrantResponse))]
     [JsonSerializable(typeof(EnrollmentResponse))]
     [JsonSerializable(typeof(CertificateResponse))]
     private sealed partial class AccountJson : JsonSerializerContext;

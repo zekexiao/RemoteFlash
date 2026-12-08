@@ -73,6 +73,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Sharing = new SharingViewModel(this);
         DeviceList = new DevicesViewModel(this);
         Preferences = new SettingsViewModel(this);
+        RemoteSession.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(SessionViewModel.ConnectByDeviceId))
+                OnPropertyChanged(nameof(SheetNeedsPassword));
+        };
         Current = this;
         Settings = settings;
         Updates = new UpdatesViewModel(Settings, AppVersion);
@@ -227,6 +232,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private enum SheetKind { Connect, Quick, Share, Confirm }
 
+    public bool SheetNeedsPassword => !Preferences.IsEnterprise || !RemoteSession.ConnectByDeviceId;
+
     private void ShowSheet(SheetKind kind, Func<Task> primary)
     {
         _sheetPrimary = primary;
@@ -236,6 +243,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SheetIsShare = kind == SheetKind.Share;
         SheetIsConfirm = kind == SheetKind.Confirm;
         SheetError = "";
+        OnPropertyChanged(nameof(SheetNeedsPassword));
         SheetVisible = true;
     }
 
@@ -393,7 +401,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SheetError = Strings.InvalidPort;
             return Task.CompletedTask;
         }
-        if (RemoteSession.Password.Length is < 4 or > 32)
+        if (SheetNeedsPassword && (RemoteSession.Password.Length is < 4 or > 32))
         {
             SheetError = Strings.AccessPasswordLength;
             return Task.CompletedTask;

@@ -54,6 +54,34 @@ public sealed partial class SessionViewModel : ObservableObject
     private bool _cancelPending;
 
     internal bool UsesAccountTicket => InSession && _accountTicketInUse;
+    private byte[]? _managedController;
+    private AccountTicket? _managedGrant;
+    private bool _renewingManagedGrant;
+
+    internal async Task RenewManagedLeaseAsync()
+    {
+        if (_renewingManagedGrant || !SessionConnected || _closing || _managedController is not { } controller ||
+            _managedGrant is not { } grant || _activeProfile is not { ServerMode: ServerMode.Enterprise } profile ||
+            profile.DeploymentId != Main.Preferences.DeploymentId ||
+            grant.ExpiresAt - DateTimeOffset.UtcNow.ToUnixTimeSeconds() > 23)
+            return;
+        _renewingManagedGrant = true;
+        try
+        {
+            var id = Convert.ToHexStringLower(grant.Bytes.AsSpan(159, 16));
+            var renewed = await Main.Preferences.GetManagedGrantAsync(profile.DeviceId, controller, id);
+            if (renewed is not null && renewed.ExpiresAt > grant.ExpiresAt &&
+                !_closing && ReferenceEquals(_managedGrant, grant))
+            {
+                _managedGrant = renewed;
+                Session.SetAccountTicket(renewed.Bytes);
+            }
+        }
+        finally
+        {
+            _renewingManagedGrant = false;
+        }
+    }
     internal bool CanCaptureKeyboard => InSession && SessionConnected && !WatchMode && !_closing && IsActiveTab;
     internal ConnectionProfile? ActiveProfile => _activeProfile;
 
@@ -504,7 +532,7 @@ public sealed partial class SessionViewModel : ObservableObject
             Error = deploymentId.Length == 0 ? Strings.ServerProfileMismatch : Strings.EnterpriseSignInRequired;
             return;
         }
-        if (Password.Length is < 4 or > 32)
+        if (serverMode != ServerMode.Enterprise && (Password.Length is < 4 or > 32))
         {
             Error = Strings.PasswordLength;
             return;
@@ -515,11 +543,23 @@ public sealed partial class SessionViewModel : ObservableObject
         IsBusy = true;
         Status = Strings.Starting;
         byte[]? accountTicket = null;
+        byte[]? managedController = null;
+        AccountTicket? managedGrant = null;
         if (serverMode == ServerMode.Enterprise ||
             serverMode == ServerMode.Legacy && Main.Preferences.AccountSignedIn && target.IsDeviceId)
         {
             Status = Strings.RequestingASessionTicket;
-            accountTicket = await Main.Preferences.GetAccountTicketAsync(target.DeviceId, false);
+            if (serverMode == ServerMode.Enterprise)
+            {
+                managedController = await Session.PrepareManagedControllerAsync();
+                if (managedController is not null)
+                    managedGrant = await Main.Preferences.GetManagedGrantAsync(target.DeviceId, managedController, "");
+                accountTicket = managedGrant?.Bytes;
+            }
+            else
+            {
+                accountTicket = await Main.Preferences.GetAccountTicketAsync(target.DeviceId, false);
+            }
             if (_cancelPending)
             {
                 IsBusy = false;
@@ -566,7 +606,7 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             Host = target.Host,
             Port = target.Port,
-            Password = Password,
+            Password = serverMode == ServerMode.Enterprise ? "" : Password,
             Relay = target.IsDeviceId ? server.Endpoint : "",
             RelayKey = serverMode is ServerMode.Forward or ServerMode.Legacy ? Main.Preferences.RelayKey.Trim() : "",
             ServerMode = serverMode,
@@ -612,10 +652,13 @@ public sealed partial class SessionViewModel : ObservableObject
         _closing = false;
         _autoAcceptedFingerprint = null;
         _accountTicketInUse = accountTicket is not null;
+        _managedController = managedController;
+        _managedGrant = managedGrant;
         Status = Strings.Connecting;
         _connectStartedUtc = DateTime.UtcNow;
         _deadline = _connectStartedUtc.AddSeconds(25);
-        Main.DeviceList.CachePassword(profile, Password);
+        if (serverMode != ServerMode.Enterprise)
+            Main.DeviceList.CachePassword(profile, Password);
         Main.Preferences.SaveSettings();
         _stateTimer.Start();
         _statsTimer.Start();
@@ -819,6 +862,12 @@ public sealed partial class SessionViewModel : ObservableObject
             return;
         }
         var profile = _activeProfile;
+        if (profile.ServerMode == ServerMode.Enterprise)
+        {
+            Error = Strings.Disconnected;
+            await CloseSessionAsync(true);
+            return;
+        }
         _restartInFlight = true;
         try
         {
@@ -1023,6 +1072,8 @@ public sealed partial class SessionViewModel : ObservableObject
         _connected = false;
         SessionConnected = false;
         _accountTicketInUse = false;
+        _managedController = null;
+        _managedGrant = null;
         CursorVisible = false;
         StatsText = "";
         ResetHudMetrics();

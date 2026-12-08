@@ -304,17 +304,35 @@ public sealed class EnterpriseDirectory(Store store)
             r => new OrganizationDevice(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)),
             actor, device).Where(d => d.Permission.Length > 0).ToList());
 
-    internal byte[] IssueGrant(AccountService account, string deployment, string actor, string device, byte[] controller)
+    internal byte[] IssueGrant(AccountService account, string deployment, string actor, string device, byte[] controller,
+        string renewal = "")
     {
         if (!Protocol.ValidId(device) || controller.Length != Wire.IdentityKeySize)
             throw new AccountException(400, "bad_grant_request", "Invalid device or controller public key");
         return store.EnterpriseTransaction(tx =>
         {
             ManagedTarget target = GrantTarget(tx, actor, device) ?? throw Forbidden();
-            byte[] jti = RandomNumberGenerator.GetBytes(16);
             ulong issued = Protocol.NowSeconds();
+            long now = (long)issued, expires = now + SessionGrant.MaxLeaseSeconds;
+            string id = renewal.Length == 0 ? Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)) : renewal;
+            if (!AccountService.ValidUserId(id))
+                throw new AccountException(400, "bad_session", "Invalid session identifier");
+            if (renewal.Length == 0)
+            {
+                Execute(tx, """
+                    INSERT INTO enterprise_session_leases(id, org, actor, device, host_key, controller, permissions, expires)
+                    VALUES (@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)
+                    """, id, target.Organization, actor, device, target.HostKey, controller, (int)target.Permissions, expires);
+                Record(tx, target.Organization, actor, "session_grant_issue", $"{device}/{id}");
+            }
+            else if (Execute(tx, """
+                UPDATE enterprise_session_leases SET expires = @p7
+                WHERE id = @p0 AND org = @p1 AND actor = @p2 AND device = @p3 AND host_key = @p4
+                  AND controller = @p5 AND permissions = @p6 AND NOT revoked AND expires > @p8
+                """, id, target.Organization, actor, device, target.HostKey, controller, (int)target.Permissions, expires, now) != 1)
+                throw Forbidden();
+            byte[] jti = Convert.FromHexString(id);
             byte[] grant = account.MakeSessionGrant(deployment, target, device, actor, issued, jti, controller);
-            Record(tx, target.Organization, actor, "session_grant_issue", $"{device}/{Convert.ToHexStringLower(jti)}");
             return grant;
         });
     }
@@ -330,6 +348,33 @@ public sealed class EnterpriseDirectory(Store store)
             };
             return permissions == 0 ? null : new ManagedTarget(r.GetString(4), r.GetFieldValue<byte[]>(5), permissions);
         }, actor, device).SingleOrDefault();
+
+    internal bool MayUseGrant(SessionGrant.Claims grant, string device) => store.EnterpriseTransaction(tx =>
+    {
+        ManagedTarget? target = GrantTarget(tx, grant.Actor, device);
+        if (target is null || target.Organization != grant.Organization || target.Permissions != grant.Permissions ||
+            !SHA256.HashData(target.HostKey).AsSpan().SequenceEqual(grant.HostHash))
+            return false;
+        using var command = Command(tx, """
+            SELECT EXISTS(SELECT 1 FROM enterprise_session_leases WHERE id = @p0 AND org = @p1 AND actor = @p2
+                AND device = @p3 AND host_key = @p4 AND controller = @p5 AND permissions = @p6
+                AND NOT revoked AND expires >= @p7)
+            """, grant.Id, grant.Organization, grant.Actor, device, target.HostKey, grant.Controller,
+            (int)grant.Permissions, (long)grant.Expires);
+        return command.ExecuteScalar() is true;
+    });
+
+    public void RevokeSession(string org, string actor, string id) => store.EnterpriseTransaction(tx =>
+    {
+        RequireAdmin(tx, org, actor);
+        if (Execute(tx, "UPDATE enterprise_session_leases SET revoked = TRUE WHERE org = @p0 AND id = @p1", org, id) != 1)
+            throw Missing();
+        Record(tx, org, actor, "session_revoke", id);
+        return true;
+    });
+
+    internal void PruneSessionLeases() => store.EnterpriseTransaction(tx =>
+        Execute(tx, "DELETE FROM enterprise_session_leases WHERE expires <= @p0", (long)Protocol.NowSeconds()));
 
     public void RequireEnrollmentRole(string actor) => store.EnterpriseTransaction(tx =>
     {
@@ -366,14 +411,6 @@ public sealed class EnterpriseDirectory(Store store)
             """, device, hostKey ?? []);
         return command.ExecuteScalar() is true;
     });
-
-    public bool MayUseTicket(byte[] actorHash, string device)
-    {
-        string? actor = store.EnterpriseTransaction(tx => Query(tx, """
-            SELECT member FROM enterprise_members WHERE substring(sha256(convert_to(member, 'UTF8')) FOR 16) = @p0
-            """, r => r.GetString(0), actorHash).SingleOrDefault());
-        return actor is not null && VisibleDevices(actor, device).SingleOrDefault()?.Permission == "control";
-    }
 
     public void RecordActor(string actor, string action, string target, bool admin = false) =>
         store.EnterpriseTransaction(tx =>

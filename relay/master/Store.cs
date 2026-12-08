@@ -17,7 +17,7 @@ namespace Remoteflash.Master;
 public sealed class Store : IDisposable
 {
     public const int SchemaVersion = 1;
-    private const int PostgresSchemaVersion = 5;
+    private const int PostgresSchemaVersion = 6;
 
     private readonly DbConnection _connection;
     private readonly object _gate = new();
@@ -174,6 +174,26 @@ public sealed class Store : IDisposable
                     """;
                 command.ExecuteNonQuery();
                 version = 5;
+            }
+            if (version == 5)
+            {
+                command.CommandText = """
+                    CREATE TABLE enterprise_session_leases (
+                        id TEXT PRIMARY KEY,
+                        org TEXT NOT NULL REFERENCES enterprise_organizations(id),
+                        actor TEXT NOT NULL,
+                        device TEXT NOT NULL,
+                        host_key BYTEA NOT NULL,
+                        controller BYTEA NOT NULL,
+                        permissions INTEGER NOT NULL,
+                        expires BIGINT NOT NULL,
+                        revoked BOOLEAN NOT NULL DEFAULT FALSE
+                    );
+                    CREATE INDEX enterprise_session_leases_expiry ON enterprise_session_leases(expires);
+                    UPDATE remoteflash_schema SET version = 6 WHERE singleton;
+                    """;
+                command.ExecuteNonQuery();
+                version = 6;
             }
             if (version != PostgresSchemaVersion)
             {

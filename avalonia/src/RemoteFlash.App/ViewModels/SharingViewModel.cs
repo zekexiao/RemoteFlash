@@ -275,7 +275,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         // its encoder, while each client sends its own media requirement.
         config = new HostConfig(port, 0, 0, "auto", "auto", monitor, HostAdaptive, relay,
                                 relayKey, relayEnabled && HostForceRelay, TempPasswordDaily ? 1 : 0,
-                                preferences.ConnectionMode, preferences.EnterpriseIssuerKey);
+                                preferences.ConnectionMode, preferences.EnterpriseIssuerKey,
+                                preferences.IsEnterprise ? preferences.DeploymentId : "");
         return true;
     }
 

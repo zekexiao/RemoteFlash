@@ -26,6 +26,10 @@ class HostIdentity:
             raise RuntimeError("could not generate test host identity")
         self.public = public.raw
 
+    def write_host_key(self, path):
+        path.write_bytes(self.public + self._secret.raw)
+        path.chmod(0o600)
+
     def registration(self, base, cert):
         credential = struct.pack("<BQH", 2, int(time.time()), len(cert)) + cert
         message = base + credential + os.urandom(16)

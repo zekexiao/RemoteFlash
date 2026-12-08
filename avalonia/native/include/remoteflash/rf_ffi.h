@@ -57,7 +57,10 @@ RF_API int rf_start_v2(void* h, const char* host, int port, const char* password
                        int proxy_socks5, rf_relay_proxy_resolver relay_proxy_resolver, int deployment_mode,
                        const char* deployment_id);
 
-// Replaces the signed control-plane ticket used by later rendezvous lookups.
+// Stops the current run and generates a new Enterprise controller key; the private key stays native.
+RF_API int rf_prepare_managed_controller(void* h, void* public_key, int public_key_len);
+
+// Replaces the signed rendezvous ticket or renews the current Enterprise lease.
 RF_API void rf_set_account_ticket(void* h, const void* account_ticket, int account_ticket_len);
 
 // Stops the session but keeps the handle reusable.

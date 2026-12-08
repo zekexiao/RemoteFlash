@@ -43,6 +43,7 @@
 #include "remoteflash/session_state.h"
 #include "remoteflash/uv_tcp.h"
 #include "stream_client.h"
+#include "remoteflash/session_grant.h"
 
 namespace remoteflash {
 
@@ -86,6 +87,7 @@ private:
         bool tcpBound = false;  // Bind has been queued on the TCP stream
         HandshakeKeyPair kp;
         HandshakeAssembly replyAsm;
+        CryptoKey grantHandshake{};
         std::optional<std::array<uint8_t, 32>> verifiedHostKey;
         std::optional<std::array<uint8_t, 32>> lookupHostKey;
         bool proofed = false;  // authenticated Pong answered our Ping
@@ -168,6 +170,11 @@ private:
     // The client picks a nonce once; it is the session's identity across
     // re-activations, so a standby path can prove it belongs to this client.
     uint64_t sessionNonce = 0;
+    SessionGrantBytes managedGrant{};
+    bool managed() const { return client.deployment_ == Deployment::Enterprise; }
+    uint8_t protocolVersion() const { return managed() ? kManagedProtocolVersion : kProtocolVersion; }
+    size_t managedOpen(Candidate& c, std::span<uint8_t> out, const SessionGrantBytes& grant);
+    void pumpManagedLease();
     uint64_t netChangeSeen = 0;
     uint64_t netSuspectUntilUs = 0;  // short loss windows right after a change
     // A live session dropped: the next attempt goes back through rendezvous

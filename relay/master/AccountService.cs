@@ -579,7 +579,7 @@ public sealed partial class AccountService
         throw new AccountException(503, "id_space_exhausted", "设备 ID 空间已满");
     }
 
-    public AccountClaim Claim(string code, byte[] hostKey, string wantedId)
+    public AccountClaim Claim(string code, byte[] hostKey, string wantedId, EnterpriseDirectory? organizations = null)
     {
         if (hostKey.Length != Wire.IdentityKeySize)
         {
@@ -616,6 +616,7 @@ public sealed partial class AccountService
             {
                 throw new AccountException(402, "device_limit", "当前套餐的设备数已用完");
             }
+            byte[] tenantId = DeviceTenant(user, organizations);
             deviceId = "";
             if (Protocol.ValidId(wantedId) && !_data.Devices.ContainsKey(wantedId))
             {
@@ -647,10 +648,10 @@ public sealed partial class AccountService
                 enrollment.Used = false;
                 throw;
             }
-            tenant = Convert.ToBase64String(user.TenantId);
+            tenant = Convert.ToBase64String(tenantId);
             plan = user.Plan;
             userId = user.Id;
-            byte[] cert = MakeDeviceCert(deviceId, hostKey, user.TenantId, MaxBitrateForPlan(plan));
+            byte[] cert = MakeDeviceCert(deviceId, hostKey, tenantId, MaxBitrateForPlan(plan));
             return new AccountClaim
             {
                 DeviceId = deviceId,
@@ -663,7 +664,12 @@ public sealed partial class AccountService
         }
     }
 
-    public AccountRefreshResult RefreshCert(string deviceId, string refresh, byte[] hostKey)
+    private static byte[] DeviceTenant(AccountUser user, EnterpriseDirectory? organizations) =>
+        organizations is null ? user.TenantId : Convert.FromHexString(organizations.OrganizationFor(user.Id)?.Id ??
+            throw new AccountException(403, "forbidden", "Device owner has no organization membership"));
+
+    public AccountRefreshResult RefreshCert(string deviceId, string refresh, byte[] hostKey,
+        EnterpriseDirectory? organizations = null)
     {
         lock (_gate)
         {
@@ -682,8 +688,8 @@ public sealed partial class AccountService
             {
                 throw new AccountException(403, "disabled", "账号已停用");
             }
+            byte[] tenant = DeviceTenant(user, organizations);
             device.LastSeen = Now();
-            byte[] tenant = (byte[])user.TenantId.Clone();
             string plan = user.Plan;
             SaveLocked();
             byte[] cert = MakeDeviceCert(deviceId, hostKey, tenant, MaxBitrateForPlan(plan));

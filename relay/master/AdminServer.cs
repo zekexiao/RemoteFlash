@@ -263,7 +263,8 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
             using JsonDocument body = await ReadBodyAsync(c).ConfigureAwait(false);
             byte[] hostKey = HostKey(body);
             var request = new ClaimRequest(Field(body, "code"), Field(body, "device_id"), hostKey);
-            await Json(c, account.Claim(request.Code, request.HostKey, request.DeviceId), 201).ConfigureAwait(false);
+            await Json(c, account.Claim(request.Code, request.HostKey, request.DeviceId, master.Organizations), 201)
+                .ConfigureAwait(false);
         });
         Map("/v1/devices/refresh", post, async c =>
         {
@@ -272,7 +273,7 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
             var request = new RefreshRequest(Field(body, "device_id"), Field(body, "refresh_token"), hostKey);
             if (master.Organizations is { } orgs && !orgs.RegisteredDevice(request.DeviceId))
                 throw new AccountException(403, "forbidden", "Device is not enrolled in an organization");
-            await Json(c, account.RefreshCert(request.DeviceId, request.RefreshToken, request.HostKey))
+            await Json(c, account.RefreshCert(request.DeviceId, request.RefreshToken, request.HostKey, master.Organizations))
                 .ConfigureAwait(false);
         });
         Task Devices(HttpContext c)
@@ -328,7 +329,7 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
                     throw new AccountException(400, "bad_controller_key", "Invalid controller public key");
                 }
                 byte[] grant = grantDirectory.IssueGrant(account, _config.DeploymentId, actor.Id,
-                    Route(c, "deviceId"), controller);
+                    Route(c, "deviceId"), controller, Field(body, "session_id"));
                 await Json(c, new { grant = Convert.ToBase64String(grant) }, 201).ConfigureAwait(false);
             });
         if (!_config.Enterprise) Map("/v1/devices/{deviceId}/share", post, async c =>
@@ -430,6 +431,11 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
                     Field(body, "permission"));
                 await Ok(c).ConfigureAwait(false);
             });
+            Map(root + "/sessions/{sessionId}/revoke", post, c =>
+            {
+                orgs.RevokeSession(Org(c), Actor(c), Route(c, "sessionId"));
+                return Ok(c);
+            });
             Map(root + "/devices/{deviceId}/revoke", post, c =>
             {
                 string actor = Actor(c);
@@ -488,7 +494,7 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
             bool match = template[i] switch
             {
                 "{deviceId}" => Protocol.ValidId(actual[i]),
-                "{userId}" => AccountService.ValidUserId(actual[i]),
+                "{userId}" or "{sessionId}" => AccountService.ValidUserId(actual[i]),
                 "{orgId}" or "{groupId}" => Guid.TryParseExact(actual[i], "N", out _),
                 "{action?}" => true,
                 _ => actual[i] == template[i],

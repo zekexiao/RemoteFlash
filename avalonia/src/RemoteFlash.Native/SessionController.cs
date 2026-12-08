@@ -64,6 +64,22 @@ public sealed class SessionController : IDisposable
         }
     }
 
+    public async Task<byte[]?> PrepareManagedControllerAsync()
+    {
+        await _lifecycle.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var key = new byte[32];
+            return await Task.Run(() => _handle != IntPtr.Zero && !_disposed &&
+                NativeMethods.rf_prepare_managed_controller(_handle, key, key.Length) != 0 ? key : null)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
     public async Task<bool> StartAsync(ConnectionProfile profile)
     {
         await _lifecycle.WaitAsync().ConfigureAwait(false);

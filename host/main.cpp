@@ -703,7 +703,7 @@ int main(int argc, char** argv) {
             "usage: remoteflash_host [--port N] [--fps N] [--bitrate Mbps] [--codec hevc|h264] [--monitor N] "
             "[--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] "
             "[--relay host[:port]] [--relay-key key] [--account-cert file] [--state-dir dir] [--force-relay] "
-            "[--server-mode legacy|direct-ip|forward|enterprise] [--issuer-key hex] "
+            "[--server-mode legacy|direct-ip|forward|enterprise] [--issuer-key hex] [--deployment-id id] "
             "[--no-adaptive] [--no-harden-state]\n");
         return 2;
     }
@@ -730,30 +730,34 @@ int main(int argc, char** argv) {
         return 1;
     }
     Passwords passwords;
-    passwords.init(opt.password);
-    if (opt.tempPasswordOverride == "after-use")
-        passwords.setTempPasswordMode(Passwords::TempPasswordMode::AfterUse);
-    else if (opt.tempPasswordOverride == "daily")
-        passwords.setTempPasswordMode(Passwords::TempPasswordMode::Daily);
-    passwords.setPermanent(opt.permanentPassword);
-    const auto initialPasswords = passwords.validPasswords();
-    for (const auto& p : initialPasswords) {
-        if (p.isTemp) {
-            remoteflash::log::consoleOnly("access password: %s", p.value.c_str());
-            remoteflash::log::event("password", p.value.c_str());
+    const bool passwordless = opt.serverMode == "enterprise";
+    if (!passwordless) {
+        passwords.init(opt.password);
+        if (opt.tempPasswordOverride == "after-use")
+            passwords.setTempPasswordMode(Passwords::TempPasswordMode::AfterUse);
+        else if (opt.tempPasswordOverride == "daily")
+            passwords.setTempPasswordMode(Passwords::TempPasswordMode::Daily);
+        passwords.setPermanent(opt.permanentPassword);
+        for (const auto& p : passwords.validPasswords()) {
+            if (p.isTemp) {
+                remoteflash::log::consoleOnly("access password: %s", p.value.c_str());
+                remoteflash::log::event("password", p.value.c_str());
+            }
         }
     }
     // The control center talks to us over stdin: "rotate" hands out a fresh
     // temporary password, "permanent <password>" sets or clears the permanent
     // one live, and "tempmode after-use|daily" switches the expiration policy.
-    std::jthread stdinThread([&passwords](std::stop_token stop) {
+    std::jthread stdinThread([&passwords, passwordless](std::stop_token stop) {
         if (!remoteflash::host_platform::stdinIsPipe())
             return;
-        auto handleLine = [&passwords](std::string line) {
+        auto handleLine = [&passwords, passwordless](std::string line) {
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
             if (line == "quit") {
                 g_shared.run = false;
+            } else if (passwordless) {
+                return;
             } else if (line == "rotate") {
                 if (const std::string rotated = passwords.rotateTemp(); !rotated.empty()) {
                     remoteflash::log::consoleOnly("access password: %s", rotated.c_str());
@@ -817,6 +821,7 @@ int main(int argc, char** argv) {
                             remoteflash::hexKey(identity.pk, remoteflash::kIdentityPublicKeySize).c_str());
 
     std::vector<uint8_t> accountCert;
+    std::optional<GrantBinding> managed;
     std::string certPath = opt.accountCert.empty() ? remoteflash::state::file("account.cert") : opt.accountCert;
     if (!certPath.empty() && (opt.serverMode == "legacy" || opt.serverMode == "enterprise")) {
         std::ifstream in(certPath, std::ios::binary);
@@ -851,6 +856,13 @@ int main(int argc, char** argv) {
                     remoteflash::log::error("enterprise certificate is expired or has an unrecognized issuer\n");
                     return 1;
                 }
+                managed.emplace();
+                managed->issuerKey = issuer;
+                managed->deployment =
+                    grantHash({reinterpret_cast<const uint8_t*>(opt.deploymentId.data()), opt.deploymentId.size()});
+                std::copy_n(cert.tenantId, managed->organization.size(), managed->organization.begin());
+                std::copy_n(cert.deviceId, managed->device.size(), managed->device.begin());
+                managed->host = grantHash(identity.pk);
             }
         }
     }
@@ -916,7 +928,7 @@ int main(int argc, char** argv) {
     const DisplayBounds monitorRect = media.capture->format().bounds;
     std::thread net(networkThread, std::ref(sock), static_cast<uint16_t>(opt.port), std::ref(state), std::ref(store),
                     session, monitorRect, std::ref(passwords), relayEp, deviceId, opt.forceRelay, std::ref(clipState),
-                    std::cref(identity), opt.relayKey, std::move(accountCert), mediaInfo);
+                    std::cref(identity), opt.relayKey, std::move(accountCert), mediaInfo, managed);
 
     HostPipeline pipeline(opt, std::move(media.capture), std::move(media.converter), std::move(media.encoder), sock,
                           state, store, session, encoderCaps, hostMaxFps);

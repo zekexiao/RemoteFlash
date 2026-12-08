@@ -229,6 +229,30 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
     // tick: cfgSeenGeneration was reset, so it cannot be stale.
 }
 
+size_t StreamClient::NetSession::managedOpen(Candidate& c, std::span<uint8_t> out, const SessionGrantBytes& grant) {
+    const SessionOpenMsg request{myCaps, localAllow, sessionNonce};
+    GrantProof proof{};
+    return signGrantProof(proof, grant, request, c.grantHandshake, client.managedController_.sk)
+               ? buildManagedOpen(out, request, grant, proof)
+               : 0;
+}
+
+void StreamClient::NetSession::pumpManagedLease() {
+    if (!managed() || !active)
+        return;
+    const auto ticket = client.accountTicketSnapshot();
+    SessionGrant previous, next;
+    if (!parseSessionGrant(ticket, next) || !parseSessionGrant(managedGrant, previous) || previous.jti != next.jti ||
+        next.expires <= previous.expires)
+        return;
+    SessionGrantBytes bytes{};
+    std::copy(ticket.begin(), ticket.end(), bytes.begin());
+    std::array<uint8_t, kManagedOpenSize> message{};
+    const size_t n = managedOpen(*active, message, bytes);
+    if (n && active->ch.rtx.queue(std::span(message).first(n)))
+        managedGrant = bytes;
+}
+
 void StreamClient::NetSession::openOnPending() {
     if (!pending || !pending->ch.encrypted)
         return;
@@ -243,8 +267,17 @@ void StreamClient::NetSession::openOnPending() {
     if (sessionOpenRequest.empty()) {
         localAllow = computeAllow();
         localAllowRev = 1;
-        uint8_t m[24];
-        const size_t mn = buildSessionOpen(m, myCaps, localAllow, sessionNonce);
+        uint8_t m[kManagedOpenSize];
+        size_t mn = 0;
+        if (managed()) {
+            const auto ticket = client.accountTicketSnapshot();
+            if (ticket.size() != managedGrant.size())
+                return;
+            std::copy(ticket.begin(), ticket.end(), managedGrant.begin());
+            mn = managedOpen(*pending, m, managedGrant);
+        } else {
+            mn = buildSessionOpen(m, myCaps, localAllow, sessionNonce);
+        }
         if (!mn)
             return;
         sessionOpenRequest.assign(m, m + mn);
@@ -347,6 +380,8 @@ StreamClient::NetSession::Candidate* StreamClient::NetSession::bestStandby(uint6
 }
 
 void StreamClient::NetSession::beginSwitch(Candidate& target, const char* why) {
+    if (managed() && active)
+        return;
     if (switchPhase != SwitchPhase::None || target.drop || !target.proofed || !target.ch.encrypted)
         return;
     if (&target == active)
@@ -577,6 +612,7 @@ void StreamClient::NetSession::housekeeping() {
     pumpCandidates(now);
     pumpSwitchTimers(now);
     pumpPendingOpen(now);
+    pumpManagedLease();
     pumpActiveSession(now);
 }
 
