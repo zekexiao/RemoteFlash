@@ -284,8 +284,9 @@ public sealed class HostManager : IDisposable
     }
 
     // Returns the host ed25519 public key (32 bytes), or null with LastError.
-    public Task<byte[]?> ReadHostPublicKeyAsync() => RunAccountCommandAsync<byte[]?>(
-        () => "account-pubkey", value => value.StartsWith("account-pubkey ", StringComparison.Ordinal),
+    public Task<byte[]?> ReadHostPublicKeyAsync(bool initialize = false) => RunAccountCommandAsync<byte[]?>(
+        () => initialize ? "account-init-identity" : "account-pubkey",
+        value => value.StartsWith("account-pubkey ", StringComparison.Ordinal),
         value =>
         {
             try
@@ -299,7 +300,7 @@ public sealed class HostManager : IDisposable
             LastError = Strings.InvalidHostPublicKey;
             return null;
         },
-        ReadPortablePublicKey, null, Strings.CannotReadServiceState);
+        () => ReadPortablePublicKey(initialize), null, Strings.CannotReadServiceState);
 
     public async Task<bool> WriteAccountCertificateAsync(byte[] cert, string deviceId, string refreshToken)
     {
@@ -418,17 +419,60 @@ public sealed class HostManager : IDisposable
         }
     }
 
-    private byte[]? ReadPortablePublicKey()
+    private byte[]? ReadPortablePublicKey(bool initialize)
     {
         var path = Path.Combine(PortableStateDirectory, "identity.key");
         return WithPortableState<byte[]?>(() =>
         {
+            if (initialize && !File.Exists(path) && !InitializePortableIdentity())
+                return null;
             var bytes = File.ReadAllBytes(path);
             if (bytes.Length == 96)
                 return bytes.AsSpan(0, 32).ToArray();
             LastError = Strings.InvalidHostIdentityFileFormat;
             return null;
         }, null, missing: Strings.MissingHostIdentity);
+    }
+
+    private bool InitializePortableIdentity()
+    {
+        lock (_gate)
+        {
+            if (File.Exists(Path.Combine(PortableStateDirectory, "identity.key")))
+                return true;
+            var exe = ResolveExecutable();
+            if (exe is null || _process is not null || _disposed)
+            {
+                LastError = Strings.MissingHostIdentity;
+                return false;
+            }
+            var start = new ProcessStartInfo { FileName = exe, UseShellExecute = false, CreateNoWindow = true };
+            start.ArgumentList.Add("--init-identity");
+            start.ArgumentList.Add("--state-dir");
+            start.ArgumentList.Add(PortableStateDirectory);
+            start.ArgumentList.Add("--no-harden-state");
+            try
+            {
+                using var process = Process.Start(start);
+                if (process is not null)
+                {
+                    if (process.WaitForExit(5000))
+                    {
+                        if (process.ExitCode == 0)
+                            return true;
+                    }
+                    else
+                        process.Kill();
+                }
+            }
+            catch (Exception error) when (error is Win32Exception or InvalidOperationException)
+            {
+                LastError = error.Message;
+                return false;
+            }
+            LastError = Strings.MissingHostIdentity;
+            return false;
+        }
     }
 
     private bool WritePortableAccountCertificate(byte[] cert, string deviceId, string refreshToken) =>

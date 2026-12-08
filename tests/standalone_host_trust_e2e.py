@@ -68,6 +68,14 @@ def deployment(root, key_file, label):
     port, host_port = relay_ports(with_forwarder=False)
     state = root / label
     state.mkdir()
+    identity_init = [sys.argv[2], "--init-identity", "--state-dir", str(state)]
+    headless = {key: value for key, value in os.environ.items() if key != "DISPLAY"}
+    subprocess.run(identity_init, env=headless, check=True, timeout=5)
+    identity = state / "identity.key"
+    keypair = identity.read_bytes()
+    assert len(keypair) == 96 and not (state / "device.id").exists()
+    subprocess.run(identity_init, env=headless, check=True, timeout=5)
+    assert identity.read_bytes() == keypair
     forward_log, host_log = state / "forwarder.log", state / "host.log"
     args = [sys.argv[1], "--standalone", "--port", str(port), "--state-file", str(state / "bindings"),
             "--access-key-file", str(key_file), "--advertise-ip", "127.0.0.1", "--relay-only"]
@@ -82,6 +90,7 @@ def deployment(root, key_file, label):
             return "@event relay registered" in host_log.read_text()
         try:
             wait_for(host_is_ready, "host registration")
+            assert identity.read_bytes() == keypair
             yield port
         except BaseException:
             print(forward_log.read_text(), host_log.read_text(), file=sys.stderr)

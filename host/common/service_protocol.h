@@ -30,6 +30,7 @@
 //   permanent <password>          (bare "permanent" clears it)
 //   tempmode after-use|daily
 //   account-pubkey                 (replies with the host ed25519 public key)
+//   account-init-identity          (creates the identity if absent, then replies with the public key)
 //   account-status                 (replies with account.id/account.cert/account.refresh)
 //   account-cert <base64> <id> <refresh>
 //                                   (writes account.cert/account.id/account.refresh;

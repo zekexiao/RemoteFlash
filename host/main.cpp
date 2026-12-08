@@ -58,6 +58,7 @@ struct Options : service::HostConfig {
     std::string accountCert;
     std::string id;
     std::string stateDir;
+    bool initIdentity = false;
     // Developer console mode launches a non-SYSTEM host inside an already
     // restricted state directory; the host must not harden it again or the
     // invoking user loses write access to identity.key.
@@ -94,11 +95,15 @@ bool parseArgs(int argc, char** argv, Options& o) {
             o.id = argv[++i];
         else if (a == service::kStateDirArg && v)
             o.stateDir = argv[++i];
+        else if (a == "--init-identity")
+            o.initIdentity = true;
         else if (a == "--no-harden-state")
             o.noHardenState = true;
         else
             return false;
     }
+    if (o.initIdentity)
+        return true;
     o.port = static_cast<uint16_t>(o.port);
     // The portable control center passes the deployment access key through the
     // environment so it never appears in a process command line (WMI, Task
@@ -704,7 +709,8 @@ int main(int argc, char** argv) {
             "[--password xxxxxx] [--permanent-password pw] [--temp-password-mode after-use|daily] [--id 9digits] "
             "[--relay host[:port]] [--relay-key key] [--account-cert file] [--state-dir dir] [--force-relay] "
             "[--server-mode legacy|direct-ip|forward|enterprise] [--issuer-key hex] [--deployment-id id] "
-            "[--no-adaptive] [--no-harden-state]\n");
+            "[--no-adaptive] [--no-harden-state]\n"
+            "       remoteflash_host --init-identity [--state-dir dir] [--no-harden-state]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -717,6 +723,14 @@ int main(int argc, char** argv) {
         if (!opt.noHardenState)
             remoteflash::state::hardenAcl(remoteflash::state::dir());
         logDir = std::filesystem::path(opt.stateDir) / "logs";
+    }
+    if (opt.initIdentity) {
+        const auto directory = remoteflash::state::dir();
+        remoteflash::state::restrictToOwner(directory);
+        HostIdentity identity;
+        const bool ok = cryptoInit() && loadOrCreateIdentityKey(identity.pk, identity.sk);
+        remoteflash::state::restrictToOwner(directory);
+        return ok ? 0 : 1;
     }
     remoteflash::log::init("host", logDir);
 #ifndef _WIN32

@@ -13,7 +13,9 @@
 #include <iterator>
 #include <utility>
 
+#include "../device_id.h"
 #include "remoteflash/clock.h"
+#include "remoteflash/crypto.h"
 #include "remoteflash/log.h"
 #include "remoteflash/relay_protocol.h"
 #include "state_dir.h"
@@ -634,7 +636,7 @@ void ServiceRuntime::closeAllClients() {
 void ServiceRuntime::handleCommand(const std::string& line, bool elevated) {
     if (line.empty())
         return;
-    if (line == "account-pubkey") {
+    if (line == "account-pubkey" || line == "account-init-identity") {
         // The control center needs the host's ed25519 public key to claim an
         // account enrollment. The service owns the state directory, so it can
         // read identity.key even when the client cannot.
@@ -642,8 +644,12 @@ void ServiceRuntime::handleCommand(const std::string& line, bool elevated) {
         std::ifstream in(path, std::ios::binary);
         uint8_t key[remoteflash::relay::kIdentityKeySize]{};
         if (!in.read(reinterpret_cast<char*>(key), sizeof(key))) {
-            broadcast("@event service error account-identity-missing");
-            return;
+            uint8_t secret[64]{};
+            if (line != "account-init-identity" || hostRunning_ || !cryptoInit() ||
+                !loadOrCreateIdentityKey(key, secret)) {
+                broadcast("@event service error account-identity-missing");
+                return;
+            }
         }
         const std::string encoded = base64Encode(key, sizeof(key));
         if (encoded.empty()) {

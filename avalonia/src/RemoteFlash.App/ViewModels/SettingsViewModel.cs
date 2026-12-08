@@ -1022,7 +1022,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         }
         AccountStatus = Strings.ReadingHostIdentity;
-        var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync();
+        var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync(initialize: IsEnterprise);
         if (hostKey is null)
         {
             AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.ReadHostIdentityStartSharing;
