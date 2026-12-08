@@ -2,27 +2,14 @@
 
 #include <d3d11.h>
 
-#include <cstdio>
-#include <cstring>
-
 extern "C" {
-#include <libavcodec/avcodec.h>
-#include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_d3d11va.h>
 #include <libavutil/pixdesc.h>
 }
 
-#include "remoteflash/log.h"
-
 namespace remoteflash {
 
 namespace {
-
-void logAvError(const char* what, int err) {
-    char buf[AV_ERROR_MAX_STRING_SIZE] = {};
-    av_strerror(err, buf, sizeof(buf));
-    remoteflash::log::error("decoder: %s: %s\n", what, buf);
-}
 
 // Number of pictures the renderer may hold on to beyond the decoder's needs.
 constexpr int kExtraFrames = 4;
@@ -75,17 +62,11 @@ VideoDecoder::~VideoDecoder() {
     close();
 }
 
-void VideoDecoder::close() {
-    avcodec_free_context(&ctx_);
-    av_packet_free(&pkt_);
-    av_buffer_unref(&hwDevice_);
-}
-
 bool VideoDecoder::init(Codec codec, void* d3d11Device, bool allowHardware) {
     close();
     codec_ = codec;
     allowHardware_ = allowHardware;
-    const AVCodec* dec = avcodec_find_decoder(codec == Codec::Hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264);
+    const AVCodec* dec = findDecoder(codec);
     if (!dec)
         return false;
 
@@ -114,56 +95,27 @@ bool VideoDecoder::init(Codec codec, void* d3d11Device, bool allowHardware) {
     ctx_->flags |= AV_CODEC_FLAG_LOW_DELAY;
     // Hardware decoding keeps one thread; software 4:4:4 needs the cores.
     ctx_->thread_count = allowHardware_ ? 1 : 0;
-    if (int err = avcodec_open2(ctx_, dec, nullptr); err < 0) {
-        logAvError("open", err);
+    if (!open(dec)) {
         close();
         return false;
     }
-    pkt_ = av_packet_alloc();
     return true;
 }
 
 bool VideoDecoder::decode(const CompleteFrame& in, std::shared_ptr<DecodedFrame>& out) {
-    out.reset();
-    if (av_new_packet(pkt_, static_cast<int>(in.data.size())) < 0)
-        return false;
-    std::memcpy(pkt_->data, in.data.data(), in.data.size());
-    pkt_->pts = in.frameId;
-    if (in.type == FrameType::Key)
-        pkt_->flags |= AV_PKT_FLAG_KEY;
-    captureTs_[in.frameId % captureTs_.size()] = in.captureTsUs;
-
-    int err = avcodec_send_packet(ctx_, pkt_);
-    av_packet_unref(pkt_);
-    if (err < 0) {
-        logAvError("send_packet", err);
-        return false;
-    }
-
-    AVFrame* f = av_frame_alloc();
-    err = avcodec_receive_frame(ctx_, f);
-    if (err == AVERROR(EAGAIN)) {
-        av_frame_free(&f);
-        return true;
-    }
-    if (err < 0) {
-        logAvError("receive_frame", err);
-        av_frame_free(&f);
-        return false;
-    }
-    // Hardware frames stay as D3D11 textures; software frames are planar YUV
-    // that the renderer uploads.
-    const auto format = static_cast<AVPixelFormat>(f->format);
-    if (format != AV_PIX_FMT_D3D11 && format != AV_PIX_FMT_YUV444P && format != AV_PIX_FMT_YUV420P) {
-        remoteflash::log::error("decoder: unsupported pixel format %s\n", av_get_pix_fmt_name(format));
-        av_frame_free(&f);
-        return false;
-    }
-    out = std::make_shared<DecodedFrame>();
-    out->frame = f;
-    out->frameId = static_cast<uint32_t>(f->pts);
-    out->captureTsUs = captureTs_[out->frameId % captureTs_.size()];
-    return true;
+    return decodePacket<Output::Single>(in, out, [](AvFramePtr frame) -> std::shared_ptr<DecodedFrame> {
+        // Hardware frames stay as D3D11 textures; software frames are planar YUV
+        // that the renderer uploads.
+        const auto format = static_cast<AVPixelFormat>(frame->format);
+        if (format != AV_PIX_FMT_D3D11 && format != AV_PIX_FMT_YUV444P && format != AV_PIX_FMT_YUV420P) {
+            log::error("decoder: unsupported pixel format %s\n", av_get_pix_fmt_name(format));
+            return {};
+        }
+        auto decoded = std::make_shared<DecodedFrame>();
+        decoded->frameId = static_cast<uint32_t>(frame->pts);
+        decoded->frame = frame.release();
+        return decoded;
+    });
 }
 
 }  // namespace remoteflash

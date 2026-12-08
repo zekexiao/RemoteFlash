@@ -1,21 +1,10 @@
 #include "linux_decoder.h"
 
-#include <algorithm>
-#include <array>
-#include <cstdlib>
-
-extern "C" {
-#include <libavcodec/avcodec.h>
-#include <libavutil/frame.h>
-#include <libavutil/hwcontext.h>
-}
-
-#include "remoteflash/clock.h"
-#include "remoteflash/log.h"
+#include "decode_loop.h"
+#include "ffmpeg_decoder.h"
 
 namespace remoteflash {
 
-CpuFrame::CpuFrame() : frame(av_frame_alloc()) {}
 CpuFrame::~CpuFrame() {
     av_frame_free(&frame);
 }
@@ -29,13 +18,15 @@ AVPixelFormat pickVaapi(AVCodecContext*, const AVPixelFormat* formats) {
     return formats[0];
 }
 
-class Decoder {
+class Decoder : private FfmpegDecoder {
 public:
+    using FfmpegDecoder::close;
+
     ~Decoder() { close(); }
 
     bool init(Codec codec, bool allowHardware) {
         close();
-        const AVCodec* dec = avcodec_find_decoder(codec == Codec::Hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264);
+        const AVCodec* dec = findDecoder(codec);
         if (!dec)
             return false;
         ctx_ = avcodec_alloc_context3(dec);
@@ -49,61 +40,36 @@ public:
             ctx_->hw_device_ctx = av_buffer_ref(hwDevice_);
             ctx_->get_format = pickVaapi;
         }
-        if (avcodec_open2(ctx_, dec, nullptr) < 0) {
+        if (!open(dec)) {
             close();
             return false;
         }
-        pkt_ = av_packet_alloc();
         codec_ = codec;
-        hardware_ = hwDevice_ != nullptr;
         log::info("client: %s decoder (%s)\n", codec == Codec::Hevc ? "HEVC" : "H.264",
-                  hardware_ ? "VAAPI" : "software");
+                  hwDevice_ ? "VAAPI" : "software");
         return true;
-    }
-
-    void close() {
-        avcodec_free_context(&ctx_);
-        av_packet_free(&pkt_);
-        av_buffer_unref(&hwDevice_);
-        hardware_ = false;
     }
 
     bool ready() const { return ctx_ != nullptr; }
     Codec codec() const { return codec_; }
 
     bool decode(const CompleteFrame& in, std::shared_ptr<CpuFrame>& out) {
-        pkt_->data = const_cast<uint8_t*>(in.data.data());
-        pkt_->size = static_cast<int>(in.data.size());
-        pkt_->pts = in.frameId;
-        captureTs_[in.frameId % captureTs_.size()] = in.captureTsUs;
-        if (avcodec_send_packet(ctx_, pkt_) < 0)
-            return false;
-        for (;;) {
-            auto frame = std::make_shared<CpuFrame>();
-            const int err = avcodec_receive_frame(ctx_, frame->frame);
-            if (err == AVERROR(EAGAIN) || err == AVERROR_EOF)
-                return true;
-            if (err < 0)
-                return false;
-            if (frame->frame->format == AV_PIX_FMT_VAAPI) {
-                auto sw = std::make_shared<CpuFrame>();
-                if (av_hwframe_transfer_data(sw->frame, frame->frame, 0) < 0)
-                    return false;
-                av_frame_copy_props(sw->frame, frame->frame);
+        return decodePacket<Output::Drain>(in, out, [](AvFramePtr frame) -> std::shared_ptr<CpuFrame> {
+            if (frame->format == AV_PIX_FMT_VAAPI) {
+                AvFramePtr sw(av_frame_alloc());
+                if (!sw || av_hwframe_transfer_data(sw.get(), frame.get(), 0) < 0)
+                    return {};
+                av_frame_copy_props(sw.get(), frame.get());
                 frame = std::move(sw);
             }
-            frame->captureTsUs = captureTs_[static_cast<uint64_t>(frame->frame->pts) % captureTs_.size()];
-            out = std::move(frame);
-        }
+            auto decoded = std::make_shared<CpuFrame>(frame.get());
+            frame.release();
+            return decoded;
+        });
     }
 
 private:
-    AVBufferRef* hwDevice_ = nullptr;
-    AVCodecContext* ctx_ = nullptr;
-    AVPacket* pkt_ = nullptr;
     Codec codec_ = Codec::Hevc;
-    bool hardware_ = false;
-    std::array<uint64_t, 64> captureTs_{};
 };
 
 }  // namespace
@@ -129,57 +95,36 @@ void LinuxDecoder::loop() {
     Decoder decoder;
     // VAAPI is tried first; one failure (no device, no profile, 4:4:4) falls
     // back to software for the rest of this pipeline.
-    bool softwareOnly = false;
-    if (const char* force = std::getenv("REMOTEFLASH_FORCE_SOFTWARE_DECODE"))
-        softwareOnly = force[0] != '\0' && force[0] != '0';
-    auto& stats = client_.stats;
-
-    while (run_) {
-        CompleteFrame in;
-        if (!client_.popCompressedFrame(in, 16)) {
-            if (onIdle_)
-                onIdle_();
-            continue;
-        }
+    bool softwareOnly = forceSoftwareDecode();
+    const auto prepare = [&](const CompleteFrame& in) {
         if (!decoder.ready() || decoder.codec() != in.codec) {
             if (in.type != FrameType::Key) {
                 client_.requestKeyFrame();
-                continue;
+                return false;
             }
             if (!decoder.init(in.codec, !softwareOnly)) {
                 softwareOnly = true;
                 if (!decoder.init(in.codec, false)) {
                     client_.requestKeyFrame();
-                    continue;
+                    return false;
                 }
             }
         }
 
-        const uint64_t t0 = nowUs();
-        std::shared_ptr<CpuFrame> out;
-        if (!decoder.decode(in, out)) {
+        return true;
+    };
+    decodeLoop(
+        client_, run_, frames, onFrame_, 16, prepare,
+        [&](const CompleteFrame& in) {
+            std::shared_ptr<CpuFrame> out;
+            if (decoder.decode(in, out))
+                return out;
             decoder.close();
             softwareOnly = true;
             client_.requestKeyFrame();
-            continue;
-        }
-        if (!out)
-            continue;
-        const uint64_t t1 = nowUs();
-        ++stats.framesDecoded;
-        stats.videoWidth = out->frame->width;
-        stats.videoHeight = out->frame->height;
-        stats.decodeTimeUs += t1 - t0;
-        const int64_t latency = static_cast<int64_t>(t1) - static_cast<int64_t>(client_.toLocalUs(out->captureTsUs));
-        const uint64_t latencyUs = static_cast<uint64_t>(std::max<int64_t>(latency, 0));
-        stats.decodedLatencyUs += latencyUs;
-        const uint64_t smooth = stats.currentDecodedLatencyUs.load();
-        stats.currentDecodedLatencyUs = smooth ? (smooth * 7 + latencyUs) / 8 : latencyUs;
-        frames.put(std::move(out));
-        if (onFrame_)
-            onFrame_();
-    }
-    decoder.close();
+            return std::shared_ptr<CpuFrame>{};
+        },
+        onIdle_);
 }
 
 }  // namespace remoteflash

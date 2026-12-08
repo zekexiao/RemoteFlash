@@ -48,6 +48,7 @@ target_link_libraries(remoteflash_session PUBLIC remoteflash_core)
 # Android C ABI + MediaCodec video pipeline. The Avalonia Android head loads
 # libremoteflash_ffi.so through the shared DllImport resolver.
 add_library(remoteflash_ffi SHARED
+  ../common/decode_loop.h
   ../common/rf_ffi_common.cpp
   ../common/rf_ffi_session.h
   android_log.cpp
