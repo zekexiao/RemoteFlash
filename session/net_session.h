@@ -463,6 +463,7 @@ private:
     bool handleRelayDatagram(const Endpoint& from, const uint8_t* buf, size_t n);
     void handleUdpLookupReply(const LookupAnswer& answer);
     void handleMasterTcpRecord(const uint8_t* rec, size_t n);
+    std::optional<TcpProxy> resolveRelayProxy(const std::string& destination);
     void startTcpCandidate(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd);
     void startTcpLookup();
     void pumpNatProbe(uint64_t now);

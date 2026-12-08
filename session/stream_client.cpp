@@ -24,13 +24,13 @@ uint16_t normCoord(float v) {
 
 bool StreamClient::start(const std::string& host, uint16_t port, std::string password, const std::string& relay,
                          const std::string& id, bool forceRelay, bool relayTcpOnly, TcpProxy proxy,
-                         RelayProxyResolver forwarderProxyResolver) {
+                         RelayProxyResolver relayProxyResolver) {
     stop();
     idMode_ = !id.empty();
     forceRelay_ = forceRelay;
     relayTcpOnly_ = idMode_ && relayTcpOnly;
     relayProxy_ = relayTcpOnly_ ? std::move(proxy) : TcpProxy{};
-    forwarderProxyResolver_ = relayTcpOnly_ ? forwarderProxyResolver : nullptr;
+    relayProxyResolver_ = relayTcpOnly_ ? relayProxyResolver : nullptr;
     deviceId_ = id;
     if (password.empty() || port == 0 || !cryptoInit()) {
         remoteflash::log::error("client: missing password/port or crypto initialization failed\n");

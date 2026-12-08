@@ -61,7 +61,7 @@ __attribute__((visibility("default"))) int rf_start(void* h, const char* host, i
                                                     const void* account_ticket, int account_ticket_len, int forceRelay,
                                                     int codecCaps, int relayTcpOnly, const char* proxyHost,
                                                     int proxyPort, int proxySocks5,
-                                                    remoteflash::RelayProxyResolver forwarderProxyResolver) {
+                                                    remoteflash::RelayProxyResolver relayProxyResolver) {
     auto s = acquireSession(h);
     if (!s)
         return 0;
@@ -75,7 +75,7 @@ __attribute__((visibility("default"))) int rf_start(void* h, const char* host, i
     const bool ok = s->client.start(host ? host : "", static_cast<uint16_t>(port), password ? password : "",
                                     relay ? relay : "", id ? id : "", forceRelay != 0, relayTcpOnly != 0,
                                     {proxyHost ? proxyHost : "", static_cast<uint16_t>(proxyPort), proxySocks5 != 0},
-                                    forwarderProxyResolver);
+                                    relayProxyResolver);
     if (ok)
         s->startDecode();
     return ok ? 1 : 0;

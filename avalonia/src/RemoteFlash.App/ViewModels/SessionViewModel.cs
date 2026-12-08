@@ -247,6 +247,7 @@ public sealed partial class SessionViewModel : ObservableObject
         }
 
         var appProxy = target.IsDeviceId ? Main.Settings.AppProxy : default;
+        var useSystemProxy = appProxy.Enabled && string.IsNullOrWhiteSpace(appProxy.Address);
         Uri? relayProxy;
         try
         {
@@ -274,8 +275,8 @@ public sealed partial class SessionViewModel : ObservableObject
             DeviceId = target.DeviceId,
             ForceRelay = target.IsDeviceId && ForceRelay,
             RelayTcpOnly = appProxy.Enabled,
-            RelayProxy = relayProxy,
-            ResolveForwarderProxy = appProxy.Enabled && string.IsNullOrWhiteSpace(appProxy.Address)
+            RelayProxy = useSystemProxy ? null : relayProxy,
+            ResolveRelayProxy = useSystemProxy
                 ? destination => appProxy.RelayProxy(new Uri($"https://{destination}"))
                 : null,
             CodecCaps = CodecCaps,
@@ -556,7 +557,7 @@ public sealed partial class SessionViewModel : ObservableObject
                     ForceRelay = profile.ForceRelay,
                     RelayTcpOnly = profile.RelayTcpOnly,
                     RelayProxy = profile.RelayProxy,
-                    ResolveForwarderProxy = profile.ResolveForwarderProxy,
+                    ResolveRelayProxy = profile.ResolveRelayProxy,
                     CodecCaps = profile.CodecCaps,
                     AccountTicket = ticket,
                 };

@@ -15,7 +15,7 @@ public sealed class SessionController : IDisposable
     private readonly long[] _mediaInfo = new long[4];
     private IntPtr _handle;
     private bool _disposed;
-    private NativeMethods.RelayProxyResolver? _forwarderProxyResolver;
+    private NativeMethods.RelayProxyResolver? _relayProxyResolver;
 
     public SessionStats Stats { get; } = new();
 
@@ -85,7 +85,7 @@ public sealed class SessionController : IDisposable
 
         // A stopped session keeps its handle; stop any previous run first.
         NativeMethods.rf_stop(handle);
-        _forwarderProxyResolver = profile.ResolveForwarderProxy is { } resolve
+        _relayProxyResolver = profile.ResolveRelayProxy is { } resolve
             ? (IntPtr destination, IntPtr host, int size, out int port) =>
                 ResolveProxy(resolve, destination, host, size, out port)
             : null;
@@ -108,7 +108,7 @@ public sealed class SessionController : IDisposable
             profile.RelayProxy?.IdnHost,
             profile.RelayProxy?.Port ?? 0,
             profile.RelayProxy?.Scheme == "socks5" ? 1 : 0,
-            _forwarderProxyResolver) != 0;
+            _relayProxyResolver) != 0;
     }
 
     private static int ResolveProxy(Func<string, Uri?> resolve, IntPtr destination, IntPtr host, int size, out int port)
@@ -152,7 +152,7 @@ public sealed class SessionController : IDisposable
         if (_handle != IntPtr.Zero && !_disposed)
         {
             NativeMethods.rf_stop(_handle);
-            _forwarderProxyResolver = null;
+            _relayProxyResolver = null;
         }
         Stats.Reset();
     }

@@ -719,7 +719,7 @@ void StreamClient::netLoop() {
             relayHost = relayHost.substr(1, bracket - 1);
         master.port = relayPort;
         std::string lastResolveError;
-        while (!relayProxy_) {
+        while (!relayProxy_ && !relayProxyResolver_) {
             if (!run_)
                 return;
             if (const auto ep = Endpoint::resolve(relayHost, relayPort)) {

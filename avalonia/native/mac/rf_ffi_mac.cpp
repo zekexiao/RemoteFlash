@@ -132,7 +132,7 @@ RF_API void rf_set_state_dir(void* h, const char* dir) {
 RF_API int rf_start(void* h, const char* host, int port, const char* password, const char* relay, const char* relay_key,
                     const char* id, const void* account_ticket, int account_ticket_len, int force_relay, int codec_caps,
                     int relay_tcp_only, const char* proxy_host, int proxy_port, int proxy_socks5,
-                    rf_relay_proxy_resolver forwarder_proxy_resolver) {
+                    rf_relay_proxy_resolver relay_proxy_resolver) {
     auto* s = acquireSession(h);
     if (!s)
         return 0;
@@ -147,7 +147,7 @@ RF_API int rf_start(void* h, const char* host, int port, const char* password, c
     const bool ok = s->client.start(
         host ? host : "", static_cast<uint16_t>(port), password ? password : "", relay ? relay : "", id ? id : "",
         force_relay != 0, relay_tcp_only != 0,
-        {proxy_host ? proxy_host : "", static_cast<uint16_t>(proxy_port), proxy_socks5 != 0}, forwarder_proxy_resolver);
+        {proxy_host ? proxy_host : "", static_cast<uint16_t>(proxy_port), proxy_socks5 != 0}, relay_proxy_resolver);
     if (ok) {
         s->started = true;
         s->startDecoder();

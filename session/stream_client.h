@@ -152,7 +152,7 @@ public:
     // master/forwarder ports; IP mode stays UDP-direct only.
     bool start(const std::string& host, uint16_t port, std::string password, const std::string& relay = "",
                const std::string& id = "", bool forceRelay = false, bool relayTcpOnly = false, TcpProxy proxy = {},
-               RelayProxyResolver forwarderProxyResolver = nullptr);
+               RelayProxyResolver relayProxyResolver = nullptr);
     // Optional relay credential. `relayKey` is the deployment access key used
     // when the master has --access-key; `accountTicket` is a control-plane
     // signed session ticket used when the master has --account-pubkey. Call
@@ -306,7 +306,7 @@ private:
     bool forceRelay_ = false;
     bool relayTcpOnly_ = false;
     TcpProxy relayProxy_;
-    RelayProxyResolver forwarderProxyResolver_ = nullptr;
+    RelayProxyResolver relayProxyResolver_ = nullptr;
     bool relayEnabled_ = false;
     std::string deviceId_;
     std::string hostName_;

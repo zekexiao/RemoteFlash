@@ -41,7 +41,7 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? proxyHost,
         int proxyPort,
         int proxySocks5,
-        RelayProxyResolver? forwarderProxyResolver);
+        RelayProxyResolver? relayProxyResolver);
 
     [DllImport(Library)]
     internal static extern void rf_set_account_ticket(IntPtr handle, [In] byte[] accountTicket, int length);

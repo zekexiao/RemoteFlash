@@ -220,23 +220,26 @@ void StreamClient::NetSession::handleMasterTcpRecord(const uint8_t* rec, size_t 
     startTcpCandidate(answer.token, answer.mac, answer.forwarder);
 }
 
+std::optional<TcpProxy> StreamClient::NetSession::resolveRelayProxy(const std::string& destination) {
+    if (!client.relayProxyResolver_)
+        return client.relayProxy_;
+    char host[256]{};
+    int port = 0;
+    const auto route = client.relayProxyResolver_(destination.c_str(), host, sizeof(host), &port);
+    if (route == 0)
+        return TcpProxy{};
+    if ((route == 1 || route == 2) && port > 0 && port <= 65535 && host[0] && !host[255])
+        return TcpProxy{host, static_cast<uint16_t>(port), route == 2};
+    remoteflash::log::warn("client: cannot resolve proxy for %s\n", destination.c_str());
+    return std::nullopt;
+}
+
 void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd) {
     if (tcpCandidateLive())
         return;  // one TCP standby is enough to compare against UDP
-    TcpProxy proxy = client.relayProxy_;
-    if (client.forwarderProxyResolver_) {
-        char host[256]{};
-        int port = 0;
-        const auto route = client.forwarderProxyResolver_(fwd.toString().c_str(), host, sizeof(host), &port);
-        if (route == 0) {
-            proxy = {};
-        } else if ((route == 1 || route == 2) && port > 0 && port <= 65535 && host[0] && !host[255]) {
-            proxy = {host, static_cast<uint16_t>(port), route == 2};
-        } else {
-            remoteflash::log::warn("client: cannot resolve proxy for forwarder %s\n", fwd.toString().c_str());
-            return;
-        }
-    }
+    const auto proxy = resolveRelayProxy(fwd.toString());
+    if (!proxy)
+        return;
     auto sp = makeCandidate(Xport::Tcp);
     Candidate* raw = sp.get();
     std::memcpy(raw->bindToken, token, remoteflash::relay::kTokenSize);
@@ -287,7 +290,7 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uin
                 killCandidate(*s);
             });
         },
-        TcpConn::kDefaultConnectTimeoutMs, proxy);
+        TcpConn::kDefaultConnectTimeoutMs, *proxy);
     if (!ok) {
         remoteflash::log::warn("client: cannot start tcp connection to %s\n", fwd.toString().c_str());
         killCandidate(*raw);
@@ -297,6 +300,20 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uin
 void StreamClient::NetSession::startTcpLookup() {
     if (!masterTcp.port)
         return;
+    const auto authority = (masterHost.find(':') == std::string::npos ? masterHost : "[" + masterHost + "]") + ":" +
+                           std::to_string(masterTcp.port);
+    const auto proxy = resolveRelayProxy(authority);
+    if (!proxy)
+        return;
+    auto destination = masterTcp;
+    if (client.relayProxyResolver_ && !*proxy) {
+        const auto direct = Endpoint::resolve(masterHost, masterTcp.port);
+        if (!direct) {
+            remoteflash::log::warn("client: cannot resolve master %s\n", authority.c_str());
+            return;
+        }
+        destination = *direct;
+    }
     auto job = std::make_shared<MasterJob>();
     job->startedUs = nowUs();
     job->conn = std::make_shared<TcpConn>();
@@ -307,7 +324,7 @@ void StreamClient::NetSession::startTcpLookup() {
     const std::string relayKey = client.relayKey_;
     const std::vector<uint8_t> accountTicket = client.accountTicketSnapshot();
     const bool ok = job->conn->start(
-        masterTcp,
+        destination,
         [connWeak, id, relayKey, accountTicket] {
             auto conn = connWeak.lock();
             if (!conn || !conn->connected())
@@ -342,7 +359,7 @@ void StreamClient::NetSession::startTcpLookup() {
                 conn->close();
             });
         },
-        TcpConn::kDefaultConnectTimeoutMs, client.relayProxy_, masterHost);
+        TcpConn::kDefaultConnectTimeoutMs, *proxy, masterHost);
     if (!ok) {
         std::erase(masterJobs, job);
         remoteflash::log::warn("client: cannot dial master over tcp\n");
