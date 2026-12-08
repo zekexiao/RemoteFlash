@@ -205,10 +205,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_settingsLoaded && RelayEnabled && _accountToken.Length > 0 &&
             !string.Equals(Main.Settings.AccountServerAddress, AccountServer, StringComparison.OrdinalIgnoreCase))
         {
-            _accountToken = "";
-            _cachedTicket = null;
-            _cachedTicketDevice = "";
-            _cachedTicketExpiresAt = 0;
+            ClearAccountCredentials();
             AccountSignedIn = false;
             AccountPlan = "";
             Main.DeviceList.AccountDevices.Clear();
@@ -305,10 +302,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         NotifyCapabilityChanged();
         if (capabilities is { Account: false } && AccountSignedIn)
         {
-            _accountToken = "";
-            _cachedTicket = null;
-            _cachedTicketDevice = "";
-            _cachedTicketExpiresAt = 0;
+            ClearAccountCredentials();
             AccountSignedIn = false;
             AccountPlan = "";
             Main.DeviceList.AccountDevices.Clear();
@@ -331,7 +325,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         var complete = text.StartsWith(RelayLinkFormat.UriPrefix, StringComparison.OrdinalIgnoreCase) ||
                        text.Contains('#') ||
                        text.Contains(':');
-        if (complete && RelayLinkFormat.TryParse(text, out _, out _))
+        if (complete)
             ApplyRelayLink(text, report: false);
     }
 
@@ -368,40 +362,38 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     internal void LoadSettingsIntoFields()
     {
-        Main.Sharing.HostPortText = Main.Settings.HostPort.ToString(CultureInfo.InvariantCulture);
-        Main.Sharing.HostMonitorText = Main.Settings.Monitor.ToString(CultureInfo.InvariantCulture);
-        Main.Sharing.HostAdaptive = Main.Settings.Adaptive;
-        RelayAddress = Main.Settings.RelayAddress;
-        RelayKey = SecretStore.Unprotect(Main.Settings.RelayKeyBlob) ?? "";
-        Main.Sharing.HostForceRelay = Main.Settings.ForceRelay;
-        Main.Sharing.TempPasswordDaily = Main.Settings.TempPasswordMode == 1;
-        Main.RemoteSession.Host = Main.Settings.ConnectHost;
-        Main.RemoteSession.PortText = Main.Settings.ConnectPort;
-        Main.RemoteSession.DeviceId = Main.Settings.ConnectDeviceId;
-        Main.RemoteSession.ConnectByDeviceId = Main.Settings.ConnectByDeviceId && RelayEnabled &&
-                            ConnectionTarget.ValidDeviceId(Main.Settings.ConnectDeviceId.Trim());
-        Main.RemoteSession.ForceRelay = Main.Settings.ConnectForceRelay;
-        RememberPasswords = Main.Settings.RememberPasswords;
-        Main.RemoteSession.SelectedQuality = Math.Clamp(Main.Settings.DefaultQuality, 0, Main.RemoteSession.QualityOptions.Count - 1);
-        SelectedAppearance = Math.Clamp(Main.Settings.Appearance, 0, AppearanceOptions.Count - 1);
-        _startupLanguage = AppLocalization.Normalize(Main.Settings.Language);
+        var (settings, sharing, session) = (Main.Settings, Main.Sharing, Main.RemoteSession);
+        sharing.HostPortText = settings.HostPort.ToString(CultureInfo.InvariantCulture);
+        sharing.HostMonitorText = settings.Monitor.ToString(CultureInfo.InvariantCulture);
+        sharing.HostAdaptive = settings.Adaptive;
+        RelayAddress = settings.RelayAddress;
+        RelayKey = SecretStore.Unprotect(settings.RelayKeyBlob) ?? "";
+        sharing.HostForceRelay = settings.ForceRelay;
+        sharing.TempPasswordDaily = settings.TempPasswordMode == 1;
+        session.Host = settings.ConnectHost;
+        session.PortText = settings.ConnectPort;
+        session.DeviceId = settings.ConnectDeviceId;
+        session.ConnectByDeviceId = settings.ConnectByDeviceId && RelayEnabled &&
+                            ConnectionTarget.ValidDeviceId(settings.ConnectDeviceId.Trim());
+        session.ForceRelay = settings.ConnectForceRelay;
+        RememberPasswords = settings.RememberPasswords;
+        session.SelectedQuality = Math.Clamp(settings.DefaultQuality, 0, session.QualityOptions.Count - 1);
+        SelectedAppearance = Math.Clamp(settings.Appearance, 0, AppearanceOptions.Count - 1);
+        _startupLanguage = AppLocalization.Normalize(settings.Language);
         SelectedLanguage = (int)_startupLanguage;
 
-        AccountEmail = Main.Settings.AccountEmail;
-        AccountPlan = Main.Settings.AccountPlan;
-        _accountToken = SecretStore.Unprotect(Main.Settings.AccountTokenBlob) ?? "";
+        AccountEmail = settings.AccountEmail;
+        AccountPlan = settings.AccountPlan;
+        _accountToken = SecretStore.Unprotect(settings.AccountTokenBlob) ?? "";
         if (_accountToken.Length > 0 &&
-            !string.Equals(Main.Settings.AccountServerAddress, AccountServer, StringComparison.OrdinalIgnoreCase))
+            !string.Equals(settings.AccountServerAddress, AccountServer, StringComparison.OrdinalIgnoreCase))
         {
-            _accountToken = "";
-            _cachedTicket = null;
-            _cachedTicketDevice = "";
-            _cachedTicketExpiresAt = 0;
-            Main.Settings.AccountServerAddress = "";
+            ClearAccountCredentials();
+            settings.AccountServerAddress = "";
             AccountStatus = Strings.TheServerChangedSignInAgain;
         }
         AccountSignedIn = _accountToken.Length > 0;
-        var ticketText = SecretStore.Unprotect(Main.Settings.AccountTicketBlob);
+        var ticketText = SecretStore.Unprotect(settings.AccountTicketBlob);
         if (!string.IsNullOrEmpty(ticketText))
         {
             try
@@ -413,11 +405,11 @@ public sealed partial class SettingsViewModel : ObservableObject
                 _cachedTicket = null;
             }
         }
-        _cachedTicketDevice = Main.Settings.AccountTicketDevice;
-        _cachedTicketExpiresAt = Main.Settings.AccountTicketExpiresAt;
-        AccountHostName = string.IsNullOrWhiteSpace(Main.Settings.AccountHostName)
+        _cachedTicketDevice = settings.AccountTicketDevice;
+        _cachedTicketExpiresAt = settings.AccountTicketExpiresAt;
+        AccountHostName = string.IsNullOrWhiteSpace(settings.AccountHostName)
             ? Environment.MachineName
-            : Main.Settings.AccountHostName;
+            : settings.AccountHostName;
         UpdateAccountHostRegistrationText();
         if (AccountSignedIn)
             AccountStatus = AccountPlan.Length > 0
@@ -435,32 +427,33 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     internal void SaveSettings()
     {
-        if (int.TryParse(Main.Sharing.HostPortText, out var port))
-            Main.Settings.HostPort = port;
-        if (int.TryParse(Main.Sharing.HostMonitorText, out var monitor))
-            Main.Settings.Monitor = monitor;
-        Main.Settings.Adaptive = Main.Sharing.HostAdaptive;
-        Main.Settings.RelayAddress = RelayAddress.Trim();
+        var (settings, sharing, session) = (Main.Settings, Main.Sharing, Main.RemoteSession);
+        if (int.TryParse(sharing.HostPortText, out var port))
+            settings.HostPort = port;
+        if (int.TryParse(sharing.HostMonitorText, out var monitor))
+            settings.Monitor = monitor;
+        settings.Adaptive = sharing.HostAdaptive;
+        settings.RelayAddress = RelayAddress.Trim();
         if (SecretStore.Available)
-            Main.Settings.RelayKeyBlob = ProtectSetting(RelayKey.Trim(), Main.Settings.RelayKeyBlob);
-        Main.Settings.ForceRelay = Main.Sharing.HostForceRelay;
-        Main.Settings.TempPasswordMode = Main.Sharing.TempPasswordDaily ? 1 : 0;
-        Main.Settings.ConnectHost = Main.RemoteSession.Host;
-        Main.Settings.ConnectPort = Main.RemoteSession.PortText;
-        Main.Settings.ConnectDeviceId = Main.RemoteSession.DeviceId;
-        Main.Settings.ConnectByDeviceId = Main.RemoteSession.ConnectByDeviceId;
-        Main.Settings.ConnectForceRelay = Main.RemoteSession.ForceRelay;
-        Main.Settings.RememberPasswords = RememberPasswords;
-        Main.Settings.DefaultQuality = Main.RemoteSession.SelectedQuality;
+            settings.RelayKeyBlob = ProtectSetting(RelayKey.Trim(), settings.RelayKeyBlob);
+        settings.ForceRelay = sharing.HostForceRelay;
+        settings.TempPasswordMode = sharing.TempPasswordDaily ? 1 : 0;
+        settings.ConnectHost = session.Host;
+        settings.ConnectPort = session.PortText;
+        settings.ConnectDeviceId = session.DeviceId;
+        settings.ConnectByDeviceId = session.ConnectByDeviceId;
+        settings.ConnectForceRelay = session.ForceRelay;
+        settings.RememberPasswords = RememberPasswords;
+        settings.DefaultQuality = session.SelectedQuality;
 
-        Main.Settings.AccountEmail = AccountEmail.Trim();
-        Main.Settings.AccountPlan = AccountPlan;
+        settings.AccountEmail = AccountEmail.Trim();
+        settings.AccountPlan = AccountPlan;
         // Without a protector the in-memory secrets cannot be re-encrypted, and
         // writing "" would destroy the still-valid ciphertext on disk. An empty
         // plaintext still clears its blob (logout, revoked account).
         if (SecretStore.Available)
         {
-            Main.Settings.AccountTokenBlob = ProtectSetting(_accountToken, Main.Settings.AccountTokenBlob);
+            settings.AccountTokenBlob = ProtectSetting(_accountToken, settings.AccountTokenBlob);
             if (_cachedTicket is { Length: > 0 })
             {
                 // Keep the ticket blob and its metadata as one consistent
@@ -470,21 +463,21 @@ public sealed partial class SettingsViewModel : ObservableObject
                 var ticketBlob = SecretStore.Protect(Convert.ToBase64String(_cachedTicket));
                 if (ticketBlob is not null)
                 {
-                    Main.Settings.AccountTicketBlob = ticketBlob;
-                    Main.Settings.AccountTicketDevice = _cachedTicketDevice;
-                    Main.Settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
+                    settings.AccountTicketBlob = ticketBlob;
+                    settings.AccountTicketDevice = _cachedTicketDevice;
+                    settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
                 }
             }
             else
             {
-                Main.Settings.AccountTicketBlob = "";
-                Main.Settings.AccountTicketDevice = "";
-                Main.Settings.AccountTicketExpiresAt = 0;
+                settings.AccountTicketBlob = "";
+                settings.AccountTicketDevice = "";
+                settings.AccountTicketExpiresAt = 0;
             }
         }
-        Main.Settings.AccountHostName = AccountHostName.Trim();
+        settings.AccountHostName = AccountHostName.Trim();
 
-        Main.Settings.Devices = Main.DeviceList.Devices.ToList();
+        settings.Devices = Main.DeviceList.Devices.ToList();
         Main.Settings.Recents = Main.DeviceList.Recents.ToList();
         Main.Settings.Save();
     }
@@ -611,20 +604,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (AccountException error) when (error.IsAuthorizationFailure)
         {
-            _accountToken = "";
-            _cachedTicket = null;
-            _cachedTicketDevice = "";
-            _cachedTicketExpiresAt = 0;
+            ClearAccountCredentials();
             AccountSignedIn = false;
             AccountPlan = "";
             AccountStatus = Strings.AccountExpired;
             Main.Settings.AccountServerAddress = "";
             SaveSettings();
-            if (Main.RemoteSession.UsesAccountTicket)
-            {
-                Main.RemoteSession.Error = Strings.AccountExpiredSessionEnded;
-                await Main.RemoteSession.CloseSessionAsync(true);
-            }
+            await EndAccountSessionAsync(Strings.AccountExpiredSessionEnded);
             return null;
         }
         catch (Exception)
@@ -677,58 +663,50 @@ public sealed partial class SettingsViewModel : ObservableObject
         _accountToken = "";
         Main.Settings.AccountServerAddress = "";
         SaveSettings();
-        if (Main.RemoteSession.UsesAccountTicket)
-        {
-            Main.RemoteSession.Error = Strings.AccountExpiredSessionEnded;
-            await Main.RemoteSession.CloseSessionAsync(true);
-        }
+        await EndAccountSessionAsync(Strings.AccountExpiredSessionEnded);
+    }
+
+    private void ClearAccountCredentials()
+    {
+        _accountToken = "";
+        _cachedTicket = null;
+        _cachedTicketDevice = "";
+        _cachedTicketExpiresAt = 0;
+    }
+
+    private Task EndAccountSessionAsync(string error)
+    {
+        var session = Main.RemoteSession;
+        if (!session.UsesAccountTicket)
+            return Task.CompletedTask;
+        session.Error = error;
+        return session.CloseSessionAsync(true);
     }
 
     [RelayCommand]
-    private async Task LoginAccountAsync()
+    private Task LoginAccountAsync() => AuthenticateAccountAsync(
+        () => _account.LoginAsync(AccountServer, AccountEmail, AccountPassword),
+        Strings.SigningIn, Strings.SignedInWithPlan);
+
+    [RelayCommand]
+    private Task SignupAccountAsync() => AuthenticateAccountAsync(
+        () => _account.SignupAsync(AccountServer, AccountEmail, AccountPassword),
+        Strings.CreatingAccount, Strings.AccountCreated);
+
+    private async Task AuthenticateAccountAsync(Func<Task<AccountLogin>> authenticate, string pending, string success)
     {
         if (AccountBusy)
             return;
         AccountBusy = true;
-        AccountStatus = Strings.SigningIn;
+        AccountStatus = pending;
         try
         {
-            var login = await _account.LoginAsync(AccountServer, AccountEmail, AccountPassword);
+            var login = await authenticate();
             _accountToken = login.Token;
             AccountEmail = login.Email;
             AccountPlan = login.Plan;
             AccountSignedIn = true;
-            AccountStatus = Strings.Format(Strings.SignedInWithPlan, login.Email, AccountPlanLabel);
-            Main.Settings.AccountServerAddress = AccountServer;
-            SaveSettings();
-            await RefreshAccountDevicesAsync();
-        }
-        catch (AccountException error)
-        {
-            AccountStatus = error.Message;
-        }
-        finally
-        {
-            AccountPassword = "";
-            AccountBusy = false;
-        }
-    }
-
-    [RelayCommand]
-    private async Task SignupAccountAsync()
-    {
-        if (AccountBusy)
-            return;
-        AccountBusy = true;
-        AccountStatus = Strings.CreatingAccount;
-        try
-        {
-            var login = await _account.SignupAsync(AccountServer, AccountEmail, AccountPassword);
-            _accountToken = login.Token;
-            AccountEmail = login.Email;
-            AccountPlan = login.Plan;
-            AccountSignedIn = true;
-            AccountStatus = Strings.Format(Strings.AccountCreated, login.Email, AccountPlanLabel);
+            AccountStatus = Strings.Format(success, login.Email, AccountPlanLabel);
             Main.Settings.AccountServerAddress = AccountServer;
             SaveSettings();
             await RefreshAccountDevicesAsync();
@@ -760,21 +738,14 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 // Local state is cleared even when the server is unreachable.
             }
-            _accountToken = "";
-            _cachedTicket = null;
-            _cachedTicketDevice = "";
-            _cachedTicketExpiresAt = 0;
+            ClearAccountCredentials();
             AccountSignedIn = false;
             AccountPlan = "";
             Main.DeviceList.AccountDevices.Clear();
             AccountStatus = Strings.SignedOut;
             Main.Settings.AccountServerAddress = "";
             SaveSettings();
-            if (Main.RemoteSession.UsesAccountTicket)
-            {
-                Main.RemoteSession.Error = Strings.SignedOutSessionEnded;
-                await Main.RemoteSession.CloseSessionAsync(true);
-            }
+            await EndAccountSessionAsync(Strings.SignedOutSessionEnded);
         }
         finally
         {
@@ -832,186 +803,162 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task RegisterHostAsync()
+    private Task RegisterHostAsync() => RunHostEnrollmentAsync(async () =>
     {
-        if (AccountHostBusy)
+        if (!AccountSignedIn || _accountToken.Length == 0)
+        {
+            AccountStatus = Strings.SignInToYourAccountFirst;
             return;
-        AccountHostBusy = true;
-        try
+        }
+        await RefreshHostEnrollmentAsync();
+        if (_hostEnrollment.Enrolled)
+        {
+            AccountStatus = Strings.AlreadyEnrolled;
+            return;
+        }
+        var name = AccountHostName.Trim();
+        if (name.Length is 0 or > 64)
+        {
+            AccountStatus = Strings.DeviceNameLength;
+            return;
+        }
+        AccountStatus = Strings.ReadingHostIdentity;
+        var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync();
+        if (hostKey is null)
+        {
+            AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.ReadHostIdentityStartSharing;
+            return;
+        }
+
+        AccountStatus = Strings.CreatingDeviceEnrollmentCode;
+        var enrollment = await _account.CreateEnrollmentAsync(AccountServer, _accountToken, name);
+        AccountStatus = Strings.RequestingDeviceCertificate;
+        var claim = await _account.ClaimAsync(AccountServer, enrollment.Code, hostKey, "");
+        if (!await WriteHostCertificateAsync(claim.Cert, claim.DeviceId, claim.RefreshToken))
+            return;
+
+        SaveHostEnrollment(new(claim.DeviceId, claim.CertExpiresAt, claim.RefreshToken));
+        await RefreshAccountDevicesAsync();
+        AccountStatus = Strings.Format(Strings.ComputerEnrolled, claim.DeviceId);
+        RestartSharingAfterEnrollment(Strings.CertificateUpdatedRestarting, Strings.CertificateWrittenPending);
+    });
+
+    [RelayCommand]
+    private Task RefreshHostCertificateAsync() => RunHostEnrollmentAsync(async () =>
+    {
+        if (!AccountSignedIn)
+        {
+            AccountStatus = Strings.SignInToYourAccountFirst;
+            return;
+        }
+        await RefreshHostEnrollmentAsync();
+        if (!_hostEnrollment.Enrolled || _hostEnrollment.RefreshToken.Length == 0)
+        {
+            AccountStatus = Strings.MissingEnrollmentOrRefreshCredential;
+            return;
+        }
+        var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync();
+        if (hostKey is null)
+        {
+            AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotReadTheHostIdentity;
+            return;
+        }
+
+        AccountStatus = Strings.RefreshingDeviceCertificate;
+        var refreshed = await _account.RefreshCertAsync(
+            AccountServer, _hostEnrollment.DeviceId, _hostEnrollment.RefreshToken, hostKey);
+        if (!await WriteHostCertificateAsync(refreshed.Cert, refreshed.DeviceId, _hostEnrollment.RefreshToken))
+            return;
+
+        SaveHostEnrollment(new(refreshed.DeviceId, refreshed.CertExpiresAt, _hostEnrollment.RefreshToken));
+        AccountStatus = Strings.DeviceCertificateRefreshed;
+        RestartSharingAfterEnrollment(Strings.CertificateRefreshedRestarting, Strings.CertificateRefreshedPending);
+    });
+
+    [RelayCommand]
+    private Task ClearHostRegistrationAsync() => RunHostEnrollmentAsync(async () =>
+    {
+        await RefreshHostEnrollmentAsync();
+        if (_hostEnrollment.Enrolled)
         {
             if (!AccountSignedIn || _accountToken.Length == 0)
             {
-                AccountStatus = Strings.SignInToYourAccountFirst;
+                AccountStatus = Strings.SignInBeforeUnlinking;
                 return;
             }
-            await RefreshHostEnrollmentAsync();
-            if (_hostEnrollment.Enrolled)
+            try
             {
-                AccountStatus = Strings.AlreadyEnrolled;
-                return;
+                AccountStatus = Strings.RemovingDeviceFromTheServer;
+                await _account.DeleteDeviceAsync(
+                    AccountServer, _accountToken, _hostEnrollment.DeviceId);
             }
-            var name = AccountHostName.Trim();
-            if (name.Length is 0 or > 64)
+            catch (AccountException error)
             {
-                AccountStatus = Strings.DeviceNameLength;
-                return;
-            }
-            AccountStatus = Strings.ReadingHostIdentity;
-            var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync();
-            if (hostKey is null)
-            {
-                AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.ReadHostIdentityStartSharing;
-                return;
-            }
-
-            AccountStatus = Strings.CreatingDeviceEnrollmentCode;
-            var enrollment = await _account.CreateEnrollmentAsync(AccountServer, _accountToken, name);
-            AccountStatus = Strings.RequestingDeviceCertificate;
-            var claim = await _account.ClaimAsync(AccountServer, enrollment.Code, hostKey, "");
-            if (!await Main.Sharing.Hosting.WriteAccountCertificateAsync(claim.Cert, claim.DeviceId, claim.RefreshToken))
-            {
-                AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotWriteTheDeviceCertificate;
-                return;
-            }
-
-            _hostEnrollment = new HostEnrollmentStatus(claim.DeviceId, claim.CertExpiresAt, claim.RefreshToken);
-            SaveSettings();
-            UpdateAccountHostRegistrationText();
-            await RefreshAccountDevicesAsync();
-            AccountStatus = Strings.Format(Strings.ComputerEnrolled, claim.DeviceId);
-            if (Main.Sharing.ShareRunning)
-            {
-                Main.Sharing.HostStatus = Main.Sharing.Hosting.Restart()
-                    ? Strings.CertificateUpdatedRestarting
-                    : Strings.CertificateWrittenPending;
-            }
-        }
-        catch (AccountException error)
-        {
-            AccountStatus = error.Message;
-        }
-        finally
-        {
-            AccountHostBusy = false;
-        }
-    }
-
-    [RelayCommand]
-    private async Task RefreshHostCertificateAsync()
-    {
-        if (AccountHostBusy)
-            return;
-        AccountHostBusy = true;
-        try
-        {
-            if (!AccountSignedIn)
-            {
-                AccountStatus = Strings.SignInToYourAccountFirst;
-                return;
-            }
-            await RefreshHostEnrollmentAsync();
-            if (!_hostEnrollment.Enrolled || _hostEnrollment.RefreshToken.Length == 0)
-            {
-                AccountStatus = Strings.MissingEnrollmentOrRefreshCredential;
-                return;
-            }
-            var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync();
-            if (hostKey is null)
-            {
-                AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotReadTheHostIdentity;
-                return;
-            }
-
-            AccountStatus = Strings.RefreshingDeviceCertificate;
-            var refreshed = await _account.RefreshCertAsync(
-                AccountServer, _hostEnrollment.DeviceId, _hostEnrollment.RefreshToken, hostKey);
-            if (!await Main.Sharing.Hosting.WriteAccountCertificateAsync(
-                    refreshed.Cert, refreshed.DeviceId, _hostEnrollment.RefreshToken))
-            {
-                AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotWriteTheDeviceCertificate;
-                return;
-            }
-
-            _hostEnrollment = new HostEnrollmentStatus(
-                refreshed.DeviceId, refreshed.CertExpiresAt, _hostEnrollment.RefreshToken);
-            SaveSettings();
-            UpdateAccountHostRegistrationText();
-            AccountStatus = Strings.DeviceCertificateRefreshed;
-            if (Main.Sharing.ShareRunning)
-            {
-                Main.Sharing.HostStatus = Main.Sharing.Hosting.Restart()
-                    ? Strings.CertificateRefreshedRestarting
-                    : Strings.CertificateRefreshedPending;
-            }
-        }
-        catch (AccountException error)
-        {
-            AccountStatus = error.Message;
-        }
-        finally
-        {
-            AccountHostBusy = false;
-        }
-    }
-
-    [RelayCommand]
-    private async Task ClearHostRegistrationAsync()
-    {
-        if (AccountHostBusy)
-            return;
-        AccountHostBusy = true;
-        try
-        {
-            await RefreshHostEnrollmentAsync();
-            if (_hostEnrollment.Enrolled)
-            {
-                if (!AccountSignedIn || _accountToken.Length == 0)
+                // 404 means the server record is already gone, so local
+                // cleanup can still complete. Anything else (auth or
+                // network) would leave an orphan, so stop instead.
+                if (error.Status != 404)
                 {
-                    AccountStatus = Strings.SignInBeforeUnlinking;
+                    AccountStatus = error.Message;
                     return;
                 }
-                try
-                {
-                    AccountStatus = Strings.RemovingDeviceFromTheServer;
-                    await _account.DeleteDeviceAsync(
-                        AccountServer, _accountToken, _hostEnrollment.DeviceId);
-                }
-                catch (AccountException error)
-                {
-                    // 404 means the server record is already gone, so local
-                    // cleanup can still complete. Anything else (auth or
-                    // network) would leave an orphan, so stop instead.
-                    if (error.Status != 404)
-                    {
-                        AccountStatus = error.Message;
-                        return;
-                    }
-                }
             }
+        }
 
-            if (!await Main.Sharing.Hosting.ClearAccountCertificateAsync())
-            {
-                AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotUnlinkTheAccount;
-                return;
-            }
+        if (!await Main.Sharing.Hosting.ClearAccountCertificateAsync())
+        {
+            AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotUnlinkTheAccount;
+            return;
+        }
 
-            _hostEnrollment = HostEnrollmentStatus.None;
-            SaveSettings();
-            UpdateAccountHostRegistrationText();
-            await RefreshAccountDevicesAsync();
-            AccountStatus = Strings.ThisComputerHasBeenUnlinked;
-            if (Main.Sharing.ShareRunning)
-            {
-                Main.Sharing.HostStatus = Main.Sharing.Hosting.Restart()
-                    ? Strings.AccountUnlinkedRestarting
-                    : Strings.AccountUnlinkedPending;
-            }
+        SaveHostEnrollment(HostEnrollmentStatus.None);
+        await RefreshAccountDevicesAsync();
+        AccountStatus = Strings.ThisComputerHasBeenUnlinked;
+        RestartSharingAfterEnrollment(Strings.AccountUnlinkedRestarting, Strings.AccountUnlinkedPending);
+    }, reportAccountErrors: false);
+
+    private async Task<bool> WriteHostCertificateAsync(byte[] cert, string deviceId, string refreshToken)
+    {
+        var hosting = Main.Sharing.Hosting;
+        if (await hosting.WriteAccountCertificateAsync(cert, deviceId, refreshToken))
+            return true;
+        AccountStatus = hosting.LastError ?? Strings.CouldNotWriteTheDeviceCertificate;
+        return false;
+    }
+
+    private void SaveHostEnrollment(HostEnrollmentStatus status)
+    {
+        _hostEnrollment = status;
+        SaveSettings();
+        UpdateAccountHostRegistrationText();
+    }
+
+    private void RestartSharingAfterEnrollment(string restarting, string pending)
+    {
+        var sharing = Main.Sharing;
+        if (sharing.ShareRunning)
+            sharing.HostStatus = sharing.Hosting.Restart() ? restarting : pending;
+    }
+
+    private async Task RunHostEnrollmentAsync(Func<Task> operation, bool reportAccountErrors = true)
+    {
+        if (AccountHostBusy)
+            return;
+        AccountHostBusy = true;
+        try
+        {
+            await operation();
+        }
+        catch (AccountException error) when (reportAccountErrors)
+        {
+            AccountStatus = error.Message;
         }
         finally
         {
             AccountHostBusy = false;
         }
     }
+
 
     public async Task ShareAccountDeviceAsync(AccountDevice device, string email, string permission)
     {

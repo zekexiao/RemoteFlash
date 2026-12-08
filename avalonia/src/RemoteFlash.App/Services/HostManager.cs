@@ -19,11 +19,7 @@ public sealed record HostConfig(
     bool ForceRelay,
     int TempPasswordMode)
 {
-    public bool SameHostArgs(HostConfig other) =>
-        Port == other.Port && Fps == other.Fps && BitrateMbps == other.BitrateMbps && Codec == other.Codec &&
-        Chroma == other.Chroma && Monitor == other.Monitor && Adaptive == other.Adaptive && Relay == other.Relay &&
-        RelayKey == other.RelayKey && ForceRelay == other.ForceRelay &&
-        TempPasswordMode == other.TempPasswordMode;
+    public bool SameHostArgs(HostConfig other) => this == other;
 }
 
 public enum HostMode
@@ -185,17 +181,7 @@ public sealed class HostManager : IDisposable
     {
         ServicePipe? service;
         lock (_gate)
-        {
-            _wanted = false;
-            ++_generation;
-            ++_reconnectToken;
-            _serviceReconnectPending = false;
-            _expectStop = true;
-            service = _service;
-            _service = null;
-            ++_serviceConnectionId;
-            StopProcessLocked();
-        }
+            service = ReleaseHostLocked();
         if (service is not null)
         {
             service.TryWriteLine("stop");
@@ -203,6 +189,19 @@ public sealed class HostManager : IDisposable
         }
         SetRunning(false);
         LastError = null;
+    }
+
+    private ServicePipe? ReleaseHostLocked()
+    {
+        _wanted = false;
+        ++_generation;
+        ++_reconnectToken;
+        _serviceReconnectPending = false;
+        var service = _service;
+        _service = null;
+        ++_serviceConnectionId;
+        StopProcessLocked();
+        return service;
     }
 
     public void RotatePassword()
@@ -228,14 +227,15 @@ public sealed class HostManager : IDisposable
 
     public void SetTempPasswordMode(int mode)
     {
-        if (TryServiceCommand(mode == 1 ? "tempmode daily" : "tempmode after-use"))
+        var command = mode == 1 ? "tempmode daily" : "tempmode after-use";
+        if (TryServiceCommand(command))
             return;
 
         lock (_gate)
         {
             if (_config is not null)
                 _config = _config with { TempPasswordMode = mode };
-            WriteLineLocked(mode == 1 ? "tempmode daily" : "tempmode after-use");
+            WriteLineLocked(command);
         }
     }
 
@@ -267,43 +267,22 @@ public sealed class HostManager : IDisposable
     }
 
     // Returns the host ed25519 public key (32 bytes), or null with LastError.
-    public async Task<byte[]?> ReadHostPublicKeyAsync()
-    {
-        if (UseServiceForAccount())
+    public Task<byte[]?> ReadHostPublicKeyAsync() => RunAccountCommandAsync<byte[]?>(
+        () => "account-pubkey", value => value.StartsWith("account-pubkey ", StringComparison.Ordinal),
+        value =>
         {
-            var result = await RunServiceAccountCommandAsync(
-                "account-pubkey",
-                value => value.StartsWith("account-pubkey ", StringComparison.Ordinal) ||
-                         value.StartsWith("error ", StringComparison.Ordinal),
-                TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            if (result is not null)
+            try
             {
-                if (!result.StartsWith("account-pubkey ", StringComparison.Ordinal))
-                {
-                    LastError = result[6..];
-                    return null;
-                }
-                try
-                {
-                    var key = Convert.FromBase64String(result["account-pubkey ".Length..]);
-                    if (key.Length == 32)
-                        return key;
-                }
-                catch (FormatException)
-                {
-                }
-                LastError = Strings.InvalidHostPublicKey;
-                return null;
+                if (Convert.FromBase64String(value["account-pubkey ".Length..]) is { Length: 32 } key)
+                    return key;
             }
-            if (!PortableAccountFallbackAllowed())
+            catch (FormatException)
             {
-                LastError = Strings.CannotReadServiceState;
-                return null;
             }
-        }
-
-        return ReadPortablePublicKey();
-    }
+            LastError = Strings.InvalidHostPublicKey;
+            return null;
+        },
+        ReadPortablePublicKey, null, Strings.CannotReadServiceState);
 
     public async Task<bool> WriteAccountCertificateAsync(byte[] cert, string deviceId, string refreshToken)
     {
@@ -314,96 +293,56 @@ public sealed class HostManager : IDisposable
             return false;
         }
 
-        if (UseServiceForAccount())
-        {
-            var result = await RunServiceAccountCommandAsync(
-                $"account-cert {Convert.ToBase64String(cert)} {deviceId} {refreshToken}",
-                value => value == "account-cert ok" || value.StartsWith("error ", StringComparison.Ordinal),
-                TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            if (result is not null)
-            {
-                if (result == "account-cert ok")
-                    return true;
-                LastError = result[6..];
-                return false;
-            }
-            if (!PortableAccountFallbackAllowed())
-            {
-                LastError = Strings.CannotWriteServiceState;
-                return false;
-            }
-        }
-
-        return WritePortableAccountCertificate(cert, deviceId, refreshToken);
+        return await WriteAccountStateAsync(
+            () => $"account-cert {Convert.ToBase64String(cert)} {deviceId} {refreshToken}", "account-cert ok",
+            () => WritePortableAccountCertificate(cert, deviceId, refreshToken)).ConfigureAwait(false);
     }
 
-    // Reads account.id/account.cert/account.refresh from whichever state
-    // directory owns the host. LastError is set only when the state could not
-    // be read; an absent enrollment is a valid None snapshot.
-    public async Task<HostEnrollmentStatus> ReadAccountStatusAsync()
-    {
-        if (UseServiceForAccount())
+    // An absent enrollment is a valid None snapshot, not a read error.
+    public Task<HostEnrollmentStatus> ReadAccountStatusAsync() => RunAccountCommandAsync(
+        () => "account-status", value => value.StartsWith("account-status ", StringComparison.Ordinal),
+        value =>
         {
-            var result = await RunServiceAccountCommandAsync(
-                "account-status",
-                value => value.StartsWith("account-status ", StringComparison.Ordinal) ||
-                         value.StartsWith("error ", StringComparison.Ordinal),
-                TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            if (result is not null)
+            var parts = value["account-status ".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 3)
             {
-                if (!result.StartsWith("account-status ", StringComparison.Ordinal))
-                {
-                    LastError = result[6..];
-                    return HostEnrollmentStatus.None;
-                }
-                var parts = result["account-status ".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length != 3)
-                {
-                    LastError = Strings.InvalidEnrollmentStatus;
-                    return HostEnrollmentStatus.None;
-                }
-                var deviceId = parts[0] == "-" ? "" : parts[0];
-                var refresh = parts[2] == "-" ? "" : parts[2];
-                _ = long.TryParse(parts[1], out var expires);
-                LastError = null;
-                return new HostEnrollmentStatus(deviceId, expires, refresh);
-            }
-            if (!PortableAccountFallbackAllowed())
-            {
-                LastError = Strings.CannotReadServiceState;
+                LastError = Strings.InvalidEnrollmentStatus;
                 return HostEnrollmentStatus.None;
             }
-        }
+            _ = long.TryParse(parts[1], out var expires);
+            LastError = null;
+            return new HostEnrollmentStatus(parts[0] == "-" ? "" : parts[0], expires, parts[2] == "-" ? "" : parts[2]);
+        },
+        ReadPortableAccountStatus, HostEnrollmentStatus.None, Strings.CannotReadServiceState);
 
-        return ReadPortableAccountStatus();
-    }
+    public Task<bool> ClearAccountCertificateAsync() =>
+        WriteAccountStateAsync(() => "account-clear", "account-clear ok", ClearPortableAccountCertificate);
 
-    public async Task<bool> ClearAccountCertificateAsync()
+    private Task<bool> WriteAccountStateAsync(Func<string> command, string success, Func<bool> portable) =>
+        RunAccountCommandAsync(command, value => value == success, _ => true, portable, false, Strings.CannotWriteServiceState);
+
+    private async Task<T> RunAccountCommandAsync<T>(Func<string> command, Func<string, bool> success,
+        Func<string, T> parse, Func<T> portable, T failure, string unavailable)
     {
-        if (UseServiceForAccount())
+        if (!UseServiceForAccount())
+            return portable();
+
+        var result = await RunServiceAccountCommandAsync(command(), success).ConfigureAwait(false);
+        if (result is not null)
         {
-            var result = await RunServiceAccountCommandAsync(
-                "account-clear",
-                value => value == "account-clear ok" || value.StartsWith("error ", StringComparison.Ordinal),
-                TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            if (result is not null)
-            {
-                if (result == "account-clear ok")
-                    return true;
-                LastError = result[6..];
-                return false;
-            }
-            if (!PortableAccountFallbackAllowed())
-            {
-                LastError = Strings.CannotWriteServiceState;
-                return false;
-            }
+            if (!result.StartsWith("error ", StringComparison.Ordinal))
+                return parse(result);
+            LastError = result[6..];
+            return failure;
         }
 
-        return ClearPortableAccountCertificate();
-    }
+        // An installed service may own a different identity than the user directory.
+        if (!UseServiceForAccount())
+            return portable();
 
-    // Restarts the host so it reloads account.cert. Service mode asks the
+        LastError = unavailable;
+        return failure;
+    }
     // service to stop/relaunch; portable mode stops and starts the child.
     public bool Restart()
     {
@@ -431,29 +370,10 @@ public sealed class HostManager : IDisposable
             if (_process is not null)
                 return false;
         }
-        return OperatingSystem.IsWindows() && ServiceInstalled;
+        return ServiceInstalled;
     }
 
-    // A portable host is the only safe target when no service owns the state
-    // directory. If the service is installed but unreachable, writing
-    // %APPDATA%\remoteflash would register a different host than the next
-    // service start will use, so report the failure instead.
-    private bool PortableAccountFallbackAllowed()
-    {
-        lock (_gate)
-        {
-            if (_service is not null)
-                return false;
-            if (_process is not null)
-                return true;
-        }
-        return !(OperatingSystem.IsWindows() && ServiceInstalled);
-    }
-
-    private static async Task<string?> RunServiceAccountCommandAsync(
-        string command,
-        Func<string, bool> done,
-        TimeSpan timeout)
+    private static async Task<string?> RunServiceAccountCommandAsync(string command, Func<string, bool> success)
     {
         if (!OperatingSystem.IsWindows())
             return null;
@@ -470,13 +390,13 @@ public sealed class HostManager : IDisposable
                 if (!line.StartsWith("@event service ", StringComparison.Ordinal))
                     return;
                 var value = line["@event service ".Length..];
-                if (done(value))
+                if (success(value) || value.StartsWith("error ", StringComparison.Ordinal))
                     completion.TrySetResult(value);
             };
             pipe.StartReading();
             if (!pipe.TryWriteLine(command))
                 return null;
-            var completed = await Task.WhenAny(completion.Task, Task.Delay(timeout)).ConfigureAwait(false);
+            var completed = await Task.WhenAny(completion.Task, Task.Delay(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
             return completed == completion.Task ? await completion.Task.ConfigureAwait(false) : null;
         }
     }
@@ -663,7 +583,7 @@ public sealed class HostManager : IDisposable
         return null;
     }
 
-    private long AdoptServiceLocked(ServicePipe pipe)
+    private void AdoptServiceLocked(ServicePipe pipe)
     {
         var connectionId = ++_serviceConnectionId;
         _service = pipe;
@@ -671,7 +591,6 @@ public sealed class HostManager : IDisposable
         pipe.LineReceived += OnServiceLine;
         pipe.Closed += error => OnServiceClosed(connectionId, error);
         pipe.StartReading();
-        return connectionId;
     }
 
     private void DetachServiceLocked(ServicePipe pipe)
@@ -727,8 +646,7 @@ public sealed class HostManager : IDisposable
             {
                 if (!ShouldReconnect(token))
                     return;
-                delay = Backoffs[Math.Min(_backoffIndex, Backoffs.Length - 1)];
-                _backoffIndex = Math.Min(_backoffIndex + 1, Backoffs.Length - 1);
+                delay = NextBackoff();
             }
 
             await Task.Delay(TimeSpan.FromSeconds(delay)).ConfigureAwait(false);
@@ -777,9 +695,15 @@ public sealed class HostManager : IDisposable
     private bool ShouldReconnect(int token) =>
         !_disposed && _wanted && token == _reconnectToken && _serviceReconnectPending;
 
-    private void OnServiceLine(string line)
+    private void OnServiceLine(string line) => OnLine(line, HandleServiceEvent);
+
+    private void OnProcessLine(string? line) => OnLine(line, PublishHostEvent);
+
+    private void PublishHostEvent(string name, string value) => HostEvent?.Invoke(name, value);
+
+    private void OnLine(string? line, Action<string, string> onEvent)
     {
-        if (line.Length == 0)
+        if (string.IsNullOrEmpty(line))
             return;
 
         if (line.StartsWith("@event ", StringComparison.Ordinal))
@@ -788,7 +712,7 @@ public sealed class HostManager : IDisposable
             var split = body.IndexOf(' ');
             var name = split < 0 ? body : body[..split];
             var value = split < 0 ? "" : body[(split + 1)..];
-            HandleServiceEvent(name, value);
+            onEvent(name, value);
             return;
         }
 
@@ -1037,8 +961,8 @@ public sealed class HostManager : IDisposable
         try
         {
             var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            process.OutputDataReceived += (_, e) => OnLine(e.Data);
-            process.ErrorDataReceived += (_, e) => OnLine(e.Data);
+            process.OutputDataReceived += (_, e) => OnProcessLine(e.Data);
+            process.ErrorDataReceived += (_, e) => OnProcessLine(e.Data);
             process.Exited += (_, _) => OnProcessExited(process);
             process.Start();
             HostEvent?.Invoke("service", "starting");
@@ -1133,9 +1057,7 @@ public sealed class HostManager : IDisposable
 
     private async Task RestartAfterBackoffAsync(int generation)
     {
-        var delay = Backoffs[Math.Min(_backoffIndex, Backoffs.Length - 1)];
-        _backoffIndex = Math.Min(_backoffIndex + 1, Backoffs.Length - 1);
-        await Task.Delay(TimeSpan.FromSeconds(delay)).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(NextBackoff())).ConfigureAwait(false);
         lock (_gate)
         {
             if (_disposed || !_wanted || _process is not null || generation != _generation)
@@ -1144,22 +1066,12 @@ public sealed class HostManager : IDisposable
         }
     }
 
-    private void OnLine(string? line)
+    private int NextBackoff()
     {
-        if (string.IsNullOrEmpty(line))
-            return;
-        if (line.StartsWith("@event ", StringComparison.Ordinal))
-        {
-            var body = line[7..];
-            var split = body.IndexOf(' ');
-            var name = split < 0 ? body : body[..split];
-            var value = split < 0 ? "" : body[(split + 1)..];
-            HostEvent?.Invoke(name, value);
-            return;
-        }
-        if (line.StartsWith("access password:", StringComparison.Ordinal))
-            return;
-        LogReceived?.Invoke(line);
+        var last = Backoffs.Length - 1;
+        var delay = Backoffs[Math.Min(_backoffIndex, last)];
+        _backoffIndex = Math.Min(_backoffIndex + 1, last);
+        return delay;
     }
 
     private void WriteLineLocked(string line)
@@ -1236,14 +1148,7 @@ public sealed class HostManager : IDisposable
             if (_disposed)
                 return;
             _disposed = true;
-            _wanted = false;
-            ++_generation;
-            ++_reconnectToken;
-            _serviceReconnectPending = false;
-            service = _service;
-            _service = null;
-            ++_serviceConnectionId;
-            StopProcessLocked();
+            service = ReleaseHostLocked();
         }
         service?.Dispose();
         if (_job != IntPtr.Zero)

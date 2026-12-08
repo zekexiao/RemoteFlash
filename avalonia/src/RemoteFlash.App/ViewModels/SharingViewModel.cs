@@ -332,11 +332,7 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                         HostStatus = Strings.WaitingForClients;
                     }
                     else
-                    {
-                        HostStatus = _streaming
-                            ? count > 1 ? Strings.Format(Strings.StreamingClientCount, count) : Strings.Streaming
-                            : count > 1 ? Strings.Format(Strings.ConnectedClientCount, count) : Strings.ClientConnected;
-                    }
+                        HostStatus = ClientStatus(_streaming, count);
                 }
                 break;
             case "state":
@@ -363,8 +359,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                 {
                     "capturing" => Strings.InitializingScreenCapture,
                     "listening" => Strings.WaitingForClients,
-                    "connected" => ConnectedClients > 1 ? Strings.Format(Strings.ConnectedClientCount, ConnectedClients) : Strings.ClientConnected,
-                    "streaming" => ConnectedClients > 1 ? Strings.Format(Strings.StreamingClientCount, ConnectedClients) : Strings.Streaming,
+                    "connected" => ClientStatus(false, ConnectedClients),
+                    "streaming" => ClientStatus(true, ConnectedClients),
                     _ => HostStatus,
                 };
                 break;
@@ -375,16 +371,20 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         });
     }
 
+    private static string ClientStatus(bool streaming, int clients) => streaming
+        ? clients > 1 ? Strings.Format(Strings.StreamingClientCount, clients) : Strings.Streaming
+        : clients > 1 ? Strings.Format(Strings.ConnectedClientCount, clients) : Strings.ClientConnected;
+
     private void HandleServiceEvent(string value)
     {
-        if (value == "starting")
+        if (value is "starting" or "waiting-session")
         {
             ShareRunning = true;
             ClientConnected = false;
             ConnectedClients = 0;
             _streaming = false;
             ShareError = "";
-            HostStatus = Strings.StartingBackgroundHost;
+            HostStatus = value == "starting" ? Strings.StartingBackgroundHost : Strings.WaitingForConsoleLogin;
         }
         else if (value == "running")
         {
@@ -398,29 +398,18 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
             if (!ShareRunning)
                 HostStatus = Strings.StartingHostWithElevation;
         }
-        else if (value == "waiting-session")
-        {
-            ShareRunning = true;
-            ClientConnected = false;
-            ConnectedClients = 0;
-            _streaming = false;
-            ShareError = "";
-            HostStatus = Strings.WaitingForConsoleLogin;
-        }
-        else if (value == "stopped")
+        else if (value == "stopped" || value.StartsWith("exited ", StringComparison.Ordinal))
         {
             ShareRunning = false;
             SharePassword = "";
             RelayState = 0;
-            HostStatus = Strings.BackgroundHostIsNotRunning;
-        }
-        else if (value.StartsWith("exited ", StringComparison.Ordinal))
-        {
-            ShareRunning = false;
-            SharePassword = "";
-            RelayState = 0;
-            ShareError = Strings.BackgroundHostRestarting;
-            HostStatus = Strings.BackgroundHostRestarting;
+            if (value == "stopped")
+                HostStatus = Strings.BackgroundHostIsNotRunning;
+            else
+            {
+                ShareError = Strings.BackgroundHostRestarting;
+                HostStatus = Strings.BackgroundHostRestarting;
+            }
         }
         else if (value.StartsWith("failed ", StringComparison.Ordinal))
         {
