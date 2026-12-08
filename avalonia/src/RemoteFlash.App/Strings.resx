@@ -1488,6 +1488,7 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   <data name="ConnectionModeForward" xml:space="preserve"><value>Standalone Forward</value></data>
   <data name="ConnectionModeEnterprise" xml:space="preserve"><value>Enterprise</value></data>
   <data name="ForwardAccessKeyRequired" xml:space="preserve"><value>Standalone Forward requires a server access key.</value></data>
+  <data name="ForwardAccessKeyRejected" xml:space="preserve"><value>The Forward server rejected the access key. Check the server access key and try again.</value></data>
   <data name="EnterpriseSignInRequired" xml:space="preserve"><value>Sign in to this enterprise server before connecting.</value></data>
   <data name="EnterpriseEnrollmentRequired" xml:space="preserve"><value>Enroll this host with the current enterprise deployment before sharing.</value></data>
   <data name="VerifyForwardHostFingerprint" xml:space="preserve"><value>Verify this fingerprint with the host through a trusted channel. The server access key does not prove the host’s identity.</value></data>

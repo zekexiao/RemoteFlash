@@ -13,6 +13,7 @@ from relay_standalone_e2e import ID, KEY, server
 from relay_test_support import loopback, relay_ports, start_process
 
 HOST_PASSWORD = b"test42"
+FORWARD_ACCESS_KEY_REJECTED = 7
 ffi = ctypes.CDLL(sys.argv[3])
 ffi.rf_create.restype = ctypes.c_void_p
 ffi.rf_start_v2.argtypes = [
@@ -31,12 +32,12 @@ ffi.rf_free_string.argtypes = [ctypes.c_void_p]
 
 
 @contextmanager
-def session(port, client_dir, tcp_only):
+def session(port, client_dir, tcp_only, key=KEY):
     handle = ffi.rf_create()
     assert handle
     try:
         ffi.rf_set_state_dir(handle, os.fsencode(client_dir))
-        assert ffi.rf_start_v2(handle, b"", 0, HOST_PASSWORD, loopback(port).encode(), KEY, ID,
+        assert ffi.rf_start_v2(handle, b"", 0, HOST_PASSWORD, loopback(port).encode(), key, ID,
                                None, 0, 1, 0, tcp_only, None, 0, 0, None, 2, None)
         yield handle
     finally:
@@ -97,6 +98,11 @@ def main():
         client_dir.mkdir()
         pins = client_dir / "known_hosts"
         with deployment(root, key_file, "first") as first:
+            for tcp_only in (False, True):
+                with session(first, client_dir, tcp_only, key=b"wrong-test-key") as handle:
+                    failure = wait_for(lambda: ffi.rf_state(handle) >> 8, "Forward access-key rejection")
+                    assert failure == FORWARD_ACCESS_KEY_REJECTED
+                    assert not ffi.rf_state(handle) & 1 and read_prompt(handle) is None and not pins.exists()
             with session(first, client_dir, False) as handle:
                 prompt = wait_for(lambda: read_prompt(handle), "untrusted host fingerprint")
                 assert prompt.splitlines()[0] == f"{loopback(first)} #{ID.decode()}"
@@ -117,7 +123,7 @@ def main():
             with session(first, client_dir, True) as handle:
                 wait_for(lambda: ffi.rf_state(handle) >> 8, "changed pinned key rejection")
                 assert read_prompt(handle) is None and not (ffi.rf_state(handle) & 1)
-    print("Forward TOFU is required before activation and pins are scoped by deployment")
+    print("Forward rejects wrong access keys over UDP and TCP, requires TOFU, and scopes pins by deployment")
 
 
 if __name__ == "__main__":
