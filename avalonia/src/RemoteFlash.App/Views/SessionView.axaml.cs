@@ -675,7 +675,7 @@ public partial class SessionView : UserControl
     private void PopulateQualityMenu(IList items, SessionViewModel vm)
     {
         items.Clear();
-        for (var i = 0; i < SessionQuality.PresetCount; ++i)
+        for (var i = 0; i < SessionQuality.OptionCount; ++i)
         {
             var presetIndex = i;
             var presetItem = new MenuItem
