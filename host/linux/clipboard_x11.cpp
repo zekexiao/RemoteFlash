@@ -211,7 +211,7 @@ void clipboardThread(ClipboardState& clip) {
                 clip.appliedOrigin = remoteflash::ClipOrigin::Client;
                 clip.appliedLocalGen = clip.localGen;
             }
-            clip.results.push_back({item.sessionId, item.clock, status});
+            clip.results.push_back({item.sessionId, item.clock, status, item.mode, std::move(item.utf8)});
             while (clip.results.size() > 32)
                 clip.results.pop_front();
         }
