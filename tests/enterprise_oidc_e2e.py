@@ -196,7 +196,7 @@ def serve_issuer(stack, folder):
             signature = subprocess.check_output(["openssl", "dgst", "-sha256", "-sign", str(key)], input=message)
             self.reply({"id_token": message.decode() + "." + encoded(signature)})
 
-    server = ThreadingHTTPServer(("127.0.0.1", 47826), Issuer)
+    server = ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("REMOTEFLASH_TEST_OIDC_PORT", "47826"))), Issuer)
     origin = "http://" + loopback(server.server_port)
     issuer = origin + "/"
     stack.callback(server.server_close)
@@ -348,8 +348,12 @@ def main():
                                       accept_error=True)
                 assert status == 401
             assert api("/admin/v1/session/start", "POST", {}, extra={"Origin": customer})[0] == 403
+            for _ in range(256):
+                assert api("/v1/oidc/start", "POST", {}, admin=False)[0] == 200
+            assert api("/v1/oidc/start", "POST", {}, admin=False)[0] == 429
             start, params, code = begin(alice, browser=True)
             approve(start, params, code)
+            assert api("/v1/oidc/poll", "POST", {"poll": start["poll"]}, admin=False)[0] == 401
             body = json.dumps({"poll": start["poll"]}).encode()
             headers = {"Content-Type": "application/json", "Origin": private}
             with urlopen(Request(private + "/admin/v1/session/poll", data=body, headers=headers), timeout=5) as response:

@@ -14,12 +14,13 @@ public sealed record OidcStart(string Url, string Poll, string Confirmation);
 
 public sealed class OidcLogin(Config config) : IDisposable
 {
-    private sealed class Flow(string nonce, string verifier, string pollKey, string confirmation)
+    private sealed class Flow(string nonce, string verifier, string pollKey, string confirmation, bool admin)
     {
         public string Nonce { get; } = nonce;
         public string Verifier { get; } = verifier;
         public string PollKey { get; } = pollKey;
         public string Confirmation { get; } = confirmation;
+        public bool Admin { get; } = admin;
         public DateTimeOffset Expires { get; } = DateTimeOffset.UtcNow.AddMinutes(4);
         public string? Subject { get; set; }
         public bool Approved { get; set; }
@@ -33,7 +34,8 @@ public sealed class OidcLogin(Config config) : IDisposable
     private readonly ConcurrentDictionary<string, Flow> _states = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Flow> _poll = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Flow> _approvals = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim _startGate = new(1);
+    private readonly SemaphoreSlim _publicStartGate = new(1);
+    private readonly SemaphoreSlim _adminStartGate = new(1);
     private ConfigurationManager<OpenIdConnectConfiguration>? _metadata;
 
     public static bool SafeUri(string value) =>
@@ -63,9 +65,10 @@ public sealed class OidcLogin(Config config) : IDisposable
         }
     }
 
-    public async Task<OidcStart> Start(CancellationToken ct)
+    public async Task<OidcStart> Start(CancellationToken ct, bool admin = false)
     {
-        await _startGate.WaitAsync(ct).ConfigureAwait(false);
+        var gate = admin ? _adminStartGate : _publicStartGate;
+        await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             foreach (var (key, flow) in _poll)
@@ -77,11 +80,11 @@ public sealed class OidcLogin(Config config) : IDisposable
             foreach (var (key, flow) in _approvals)
                 if (flow.Expires <= DateTimeOffset.UtcNow)
                     _approvals.TryRemove(key, out _);
-            if (_poll.Count >= 256)
+            if (_poll.Count(entry => entry.Value.Admin == admin) >= 256)
                 throw new AccountException(429, "rate_limited", "Too many pending sign-ins");
             var metadata = await Metadata(ct).ConfigureAwait(false);
             string state = Random(), poll = Random();
-            var request = new Flow(Random(), Random(), poll, Convert.ToHexString(RandomNumberGenerator.GetBytes(6)));
+            var request = new Flow(Random(), Random(), poll, Convert.ToHexString(RandomNumberGenerator.GetBytes(6)), admin);
             _states[state] = request;
             _poll[poll] = request;
             string challenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(request.Verifier)));
@@ -95,7 +98,7 @@ public sealed class OidcLogin(Config config) : IDisposable
         }
         finally
         {
-            _startGate.Release();
+            gate.Release();
         }
     }
 
@@ -167,9 +170,10 @@ public sealed class OidcLogin(Config config) : IDisposable
             flow.Approved = true;
     }
 
-    public string? Consume(string poll)
+    public string? Consume(string poll, bool admin)
     {
-        if (poll.Length != 43 || !_poll.TryGetValue(poll, out var flow) || flow.Expires <= DateTimeOffset.UtcNow)
+        if (poll.Length != 43 || !_poll.TryGetValue(poll, out var flow) || flow.Admin != admin ||
+            flow.Expires <= DateTimeOffset.UtcNow)
             throw Invalid();
         lock (flow)
         {
@@ -184,6 +188,7 @@ public sealed class OidcLogin(Config config) : IDisposable
     public void Dispose()
     {
         _http.Dispose();
-        _startGate.Dispose();
+        _publicStartGate.Dispose();
+        _adminStartGate.Dispose();
     }
 }

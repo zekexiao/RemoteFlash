@@ -142,13 +142,13 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
                     Map("/admin/v1/session/start", post, async c =>
                     {
                         RequireAdminOrigin(c);
-                        await Json(c, await oidc.Start(c.RequestAborted)).ConfigureAwait(false);
+                        await Json(c, await oidc.Start(c.RequestAborted, admin: true)).ConfigureAwait(false);
                     });
                     Map("/admin/v1/session/poll", post, async c =>
                     {
                         RequireAdminOrigin(c);
                         using var body = await ReadBodyAsync(c).ConfigureAwait(false);
-                        var session = CompleteOidc(privateAccount, Field(body, "poll"));
+                        var session = CompleteOidc(privateAccount, Field(body, "poll"), admin: true);
                         if (session is null)
                         {
                             c.Response.StatusCode = 204;
@@ -469,9 +469,9 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
         }
     }
 
-    private SessionResponse? CompleteOidc(AccountService account, string poll)
+    private SessionResponse? CompleteOidc(AccountService account, string poll, bool admin = false)
     {
-        string? subject = oidc!.Consume(poll);
+        string? subject = oidc!.Consume(poll, admin);
         if (subject is null)
             return null;
         string id = master.Organizations!.AccountForSubject(subject) ??
