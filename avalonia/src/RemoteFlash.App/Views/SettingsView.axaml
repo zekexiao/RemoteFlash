@@ -100,6 +100,14 @@
                               IsChecked="{Binding Main.RemoteSession.ShowHud, Mode=TwoWay}" />
               </Grid>
             </Border>
+            <Border Classes="listrow">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                <TextBlock Text="{x:Static loc:Strings.ShowRemoteCursor}" Classes="subtitle" VerticalAlignment="Center" />
+                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0"
+                              AutomationProperties.Name="{x:Static loc:Strings.ShowRemoteCursor}"
+                              IsChecked="{Binding Main.RemoteSession.ShowRemoteCursor, Mode=TwoWay}" />
+              </Grid>
+            </Border>
           </StackPanel>
         </Border>
       </StackPanel>

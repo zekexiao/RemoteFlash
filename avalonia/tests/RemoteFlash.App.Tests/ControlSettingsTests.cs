@@ -32,6 +32,7 @@ public sealed class ControlSettingsTests
             Assert.Equal(AppLanguage.SimplifiedChinese, settings.Language);
             Assert.False(settings.UseUpdateProxy);
             Assert.True(settings.AutomaticUpdateChecks);
+            Assert.False(settings.ShowRemoteCursor);
             Assert.Equal("47801", settings.ConnectPort);
             Assert.Equal("Office", Assert.Single(settings.Devices).Name);
             Assert.Empty(settings.PasswordBlobs);
@@ -54,6 +55,31 @@ public sealed class ControlSettingsTests
 
             File.WriteAllText(path, """{"Fps":"wrong type"}""");
             Assert.Equal(144, ControlSettings.Load(path).Fps);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RemoteCursorDefaultsOffAndPersistsBothChoices()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "control.json");
+            var settings = ControlSettings.Load(path);
+            Assert.False(settings.ShowRemoteCursor);
+
+            settings.ShowRemoteCursor = true;
+            settings.Save(path);
+            settings = ControlSettings.Load(path);
+            Assert.True(settings.ShowRemoteCursor);
+
+            settings.ShowRemoteCursor = false;
+            settings.Save(path);
+            Assert.False(ControlSettings.Load(path).ShowRemoteCursor);
         }
         finally
         {

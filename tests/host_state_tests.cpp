@@ -5,6 +5,7 @@
 
 #include "clipboard_worker.h"
 #include "common/service_protocol.h"
+#include "cursor_shape.h"
 #include "input_backend.h"
 
 using namespace remoteflash;
@@ -168,6 +169,20 @@ void testClipboard() {
     CHECK(clip.outgoing.size() == 2 && clip.outgoing.back().mode == clear && clip.lastKnown.empty());
 }
 
+void testCursorPosition() {
+    // A 1280x720 logical desktop at 150% has a 1920x1080 capture.
+    // Sample its center in physical pixels, on a monitor left of primary.
+    const media::DisplayBounds bounds{-1920, 0, 0, 1080};
+    const uint8_t shape = static_cast<uint8_t>(CursorShape::IBeam);
+    const auto center = cursorPosition({-960, 540, true, shape}, bounds);
+    CHECK(center.x == 32784 && center.y == 32797);
+    CHECK(center.visible && center.shape == shape);
+    const auto edge = cursorPosition({-1, 1079, true, shape}, bounds);
+    CHECK(edge.x == 65535 && edge.y == 65535 && edge.visible);
+    CHECK(!cursorPosition({0, 1080, true, shape}, bounds).visible);
+    CHECK(!cursorPosition({-960, 540, false, shape}, bounds).visible);
+}
+
 void testServiceSettings() {
     using namespace service;
     HostConfig config;
@@ -213,6 +228,7 @@ void testServiceSettings() {
 int main() {
     testInputSessions();
     testClipboard();
+    testCursorPosition();
     testServiceSettings();
     return failures ? 1 : 0;
 }

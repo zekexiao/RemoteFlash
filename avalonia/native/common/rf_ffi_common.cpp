@@ -129,6 +129,11 @@ RF_API void rf_set_keyboard_capture(void* h, int enabled) {
         s->setKeyboardCapture(enabled != 0);
 }
 
+RF_API void rf_set_remote_cursor_visible(void* h, int visible) {
+    if (auto s = acquireSession(h))
+        s->setRemoteCursorVisible(visible != 0);
+}
+
 RF_API void rf_set_state_dir(void* h, const char* dir) {
     if (auto s = acquireSession(h); s && dir)
         s->client.setStateDir(dir);

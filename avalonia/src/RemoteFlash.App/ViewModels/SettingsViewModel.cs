@@ -430,13 +430,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         Map(settings.RememberPasswords, v => RememberPasswords = v, RememberPasswords, v => settings.RememberPasswords = v);
         if (load)
         {
-            session.LoadQualityAndHud(
+            session.LoadDisplaySettings(
                 settings.DefaultQuality,
                 settings.CustomBitrateMbps,
                 settings.CustomFps,
                 settings.CustomCodec,
                 settings.CustomChroma,
-                settings.ShowSessionHud);
+                settings.ShowSessionHud,
+                settings.ShowRemoteCursor);
         }
         else
         {
@@ -446,6 +447,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             settings.CustomCodec = session.CustomCodecValue;
             settings.CustomChroma = session.CustomChromaValue;
             settings.ShowSessionHud = session.ShowHud;
+            settings.ShowRemoteCursor = session.ShowRemoteCursor;
         }
 
         void Map<T>(T stored, Action<T> loadField, T field, Action<T> saveField) =>
