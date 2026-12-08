@@ -32,7 +32,7 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     relayProxy_ = relayTcpOnly_ ? std::move(proxy) : TcpProxy{};
     relayProxyResolver_ = relayTcpOnly_ ? relayProxyResolver : nullptr;
     deviceId_ = id;
-    if (password.empty() || port == 0 || !cryptoInit()) {
+    if (password.empty() || (!idMode_ && port == 0) || !cryptoInit()) {
         remoteflash::log::error("client: missing password/port or crypto initialization failed\n");
         return false;
     }

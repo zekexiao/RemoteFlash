@@ -199,6 +199,8 @@ private:
     uint64_t lastTicketCheckUs = 0;  // account ticket file poll
     uint64_t udpLookupSentUs = 0;    // 0: first lookup goes out immediately
     uint64_t udpPairedAtUs = 0;
+    bool udpLookupMiss = false;
+    bool tcpLookupMiss = false;
     bool tcpRaceTriggered = false;
     uint64_t tcpLookupNextUs = 0;
     bool udpPathDead = false;
@@ -456,7 +458,7 @@ private:
     void pumpPointerMove(Candidate& c);
 
     // --- Relay discovery, pairing, punching, TCP plane (net_relay.cpp) -----
-    bool decodeLookup(const uint8_t* buf, size_t n, LookupAnswer& out);
+    bool decodeLookup(const uint8_t* buf, size_t n, LookupAnswer& out, bool& lookupMiss);
     bool handleRelayDatagram(const Endpoint& from, const uint8_t* buf, size_t n);
     void handleUdpLookupReply(const LookupAnswer& answer);
     Candidate* latestUdpCandidate(bool Candidate::* role);

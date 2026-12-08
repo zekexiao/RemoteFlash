@@ -124,7 +124,7 @@ RF_API int rf_state(void* h);
 
 // Phase of the current connection attempt (ConnectStage in session/stream_client.h):
 // 0 idle, 1 resolving, 2 rendezvous, 3 probing, 4 handshaking, 5 activating,
-// 6 active, 7 failed. Lets the UI name the leg that is slow instead of
+// 6 active, 7 failed, 8 host unavailable. Lets the UI name the leg that is slow instead of
 // showing one generic "connecting" state. 0 for a null handle.
 RF_API int rf_connect_stage(void* h);
 

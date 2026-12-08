@@ -11,4 +11,5 @@ public enum ConnectStage
     Activating = 5,
     Active = 6,
     Failed = 7,
+    HostUnavailable = 8,
 }

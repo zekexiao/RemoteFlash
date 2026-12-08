@@ -31,6 +31,7 @@ public sealed partial class SessionViewModel : ObservableObject
     private readonly DispatcherTimer _cursorTimer;
     private DateTime _deadline = DateTime.MaxValue;
     private DateTime _connectStartedUtc;
+    private InitialConnectionProbe _initialProbe;
     // Give native recovery time before restarting with fresh DNS and tickets.
     private static readonly TimeSpan NativeRecoveryWindow = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan RestartWindow = TimeSpan.FromSeconds(10);
@@ -642,6 +643,7 @@ public sealed partial class SessionViewModel : ObservableObject
         var prompt = Session.ReadHostKeyPrompt();
         if (prompt is not null)
         {
+            _initialProbe.NoteHostAnswer();
             if (AutoAcceptFingerprint)
             {
                 if (_autoAcceptedFingerprint != prompt.Fingerprint)
@@ -717,6 +719,14 @@ public sealed partial class SessionViewModel : ObservableObject
         if (reason != 0 && reason != (int)SessionFail.Socket)
         {
             Error = SessionMessages.DescribeFailure(reason);
+            _ = CloseSessionAsync(true);
+            return;
+        }
+
+        if (!_everConnected && !_restartInFlight && reason == 0 &&
+            _initialProbe.Poll((ConnectStage)Session.ReadConnectStage(), DateTime.UtcNow) is { } failedStage)
+        {
+            Error = SessionMessages.DescribeTimeout((int)failedStage);
             _ = CloseSessionAsync(true);
             return;
         }
@@ -829,6 +839,7 @@ public sealed partial class SessionViewModel : ObservableObject
             }
             _deadline = DateTime.UtcNow + RestartWindow;
             _connectStartedUtc = DateTime.UtcNow;
+            _initialProbe = default;
             _nextRestartUtc = _deadline + ReconnectDelay(_reconnectAttempts);
             Error = started ? "" : Strings.SessionSocketRetry;
         }
@@ -1011,6 +1022,7 @@ public sealed partial class SessionViewModel : ObservableObject
         _nextRestartUtc = DateTime.MaxValue;
         _restartInFlight = false;
         _everConnected = false;
+        _initialProbe = default;
     }
 
     public string? TakeRemoteClipboard() => Session.FetchClipboard();
