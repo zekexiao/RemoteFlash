@@ -2,19 +2,14 @@
 """Admin console API test: status, forget-id and the built-in account panel."""
 
 import base64
-import json
 import os
-import shutil
 import socket
-import subprocess
-import sys
-import tempfile
 import time
-import urllib.error
 import urllib.request
+from functools import partial
 
 from relay_test_identity import HostIdentity
-from relay_test_support import frame, read_record, stop_process, wait_port
+from relay_test_support import frame, http_json, loopback, read_record, relay_fixture, relay_ports, start_master
 
 MAGIC = b"TFR3"
 REGISTER, REGISTER_ACK = 1, 2
@@ -23,57 +18,17 @@ ID = b"123456789"
 
 
 def request(url: str, method: str = "GET", body=None, header=None):
-    data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(url, data=data, method=method)
-    req.add_header("Content-Type", "application/json")
-    for key, value in (header or {}).items():
-        req.add_header(key, value)
-    try:
-        with urllib.request.urlopen(req, timeout=10) as response:
-            return response.status, json.load(response)
-    except urllib.error.HTTPError as error:
-        raw = error.read()
-        try:
-            return error.code, json.loads(raw or b"{}")
-        except json.JSONDecodeError:
-            return error.code, {}
+    return http_json(url, method, body, header, accept_error=True)
 
 
 def main() -> int:
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    bin_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "build", "win-release", "bin")
-    exe = ".exe" if os.name == "nt" else ""
-    temp = tempfile.mkdtemp(prefix="rf-admin-")
-    master_port = 47950
-    admin_port = 18086
-    procs = []
-    master_exe = os.path.join(bin_dir, "master", "remoteflash_master" + exe)
-    if not os.path.exists(master_exe):
-        master_exe = os.path.join(bin_dir, "remoteflash_master" + exe)
-    master_args = [
-        master_exe,
-        "--port",
-        str(master_port),
-        "--account-dir",
-        os.path.join(temp, "account"),
-        "--state-file",
-        os.path.join(temp, "master.state"),
-        "--admin-addr",
-        f"127.0.0.1:{admin_port}",
-        "--admin-key",
-        "admin-test",
-    ]
-    try:
-        master = subprocess.Popen(
-            master_args,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        procs.append(master)
-        wait_port(master_port, master)
-        wait_port(admin_port, master)
+    with relay_fixture("admin") as (bin_dir, temp, stack):
+        master_port, admin_port = relay_ports(with_forwarder=False)
+        launch_master = partial(start_master, stack, bin_dir, temp, "--account-dir", os.path.join(temp, "account"),
+                                "--admin-key", "admin-test", port=master_port, admin_port=admin_port)
+        master = launch_master()
 
-        admin = f"http://127.0.0.1:{admin_port}"
+        admin = "http://" + loopback(admin_port)
         auth = {"Authorization": "Bearer admin-test"}
         with urllib.request.urlopen(admin + "/", timeout=10) as response:
             page = response.read().decode("utf-8")
@@ -218,11 +173,7 @@ def main() -> int:
         # Account rows and audit events live in SQLite and survive a restart.
         master.terminate()
         master.wait(timeout=10)
-        procs.remove(master)
-        master = subprocess.Popen(master_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        procs.append(master)
-        wait_port(master_port, master)
-        wait_port(admin_port, master)
+        launch_master()
         status, body = request(admin + "/v1/admin/users", header=auth)
         assert status == 200, status
         user = next(u for u in body["users"] if u["id"] == user_id)
@@ -233,10 +184,6 @@ def main() -> int:
         assert f"plan {user_id}=pro" in details, details
         print("ADMIN E2E PASS")
         return 0
-    finally:
-        for process in reversed(procs):
-            stop_process(process)
-        shutil.rmtree(temp, ignore_errors=True)
 
 
 if __name__ == "__main__":

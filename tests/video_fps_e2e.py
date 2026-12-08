@@ -20,43 +20,16 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 import time
+from contextlib import ExitStack
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_BIN = os.path.join(ROOT, "build", "win-release", "bin")
-EXE = ".exe" if os.name == "nt" else ""
-
-STEADY_RE = re.compile(
-    r"steady path=(?P<path>[\w-]+) frames=(?P<frames>\d+) "
-    r"lossEvents=(?P<loss_events>\d+) lostPackets=(?P<lost_packets>\d+) nacks=(?P<nacks>\d+) "
-    r"backlogDrops=(?P<backlog_drops>\d+) rttMs=(?P<rtt>[-\d.]+) quality=(?P<quality>\d+)"
+from relay_test_support import (
+    DEFAULT_BIN, EXE, STEADY_RE, capture_paths, read_lines, run_probe, start_capture_host, start_process,
 )
+
 HOST_FPS_RE = re.compile(r"^fps (?P<fps>[\d.]+)\s")
 SIM_RE = re.compile(r"^VIDEO_SIM frames=(?P<frames>\d+) active=(?P<seconds>[\d.]+)s fps=(?P<fps>[\d.]+)")
-
-
-def wait_for_line(path: str, needle: str, deadline: float) -> bool:
-    while time.monotonic() < deadline:
-        try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
-                if any(needle in line for line in f):
-                    return True
-        except OSError:
-            pass
-        time.sleep(0.1)
-    return False
-
-
-def read_lines(path: str) -> list[str]:
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            return f.read().splitlines()
-    except OSError:
-        return []
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -78,50 +51,19 @@ def main(argv: list[str] | None = None) -> int:
         if not os.path.exists(exe):
             raise SystemExit(f"missing {exe}; build the win-release preset first")
 
-    work = os.path.join(tempfile.gettempdir(), "rf-fps-e2e")
-    shutil.rmtree(work, ignore_errors=True)
-    host_data = os.path.join(work, "host")
-    probe_data = os.path.join(work, "probe")
-    os.makedirs(host_data, exist_ok=True)
-    os.makedirs(probe_data, exist_ok=True)
+    work, host_data, probe_data = capture_paths("rf-fps-e2e")
     host_log = os.path.join(work, "host.log")
     sim_log = os.path.join(work, "sim.log")
 
     # The simulator has to outlast activation plus the measurement window.
     sim_seconds = args.watch_ms // 1000 + 20
-    sim_env = os.environ.copy()
-    with open(sim_log, "w", encoding="utf-8") as out:
-        sim = subprocess.Popen([sim_exe, "--seconds", str(sim_seconds)], stdout=out, stderr=subprocess.STDOUT,
-                               env=sim_env)
-    time.sleep(3.0)
-
-    host_env = os.environ.copy()
-    host_env["APPDATA"] = host_data
-    host = subprocess.Popen([host_exe, "--port", str(args.host_port), "--password", args.password,
-                             "--fps", str(args.fps), "--bitrate", str(args.bitrate), "--codec", args.codec],
-                            stdout=open(host_log, "w", encoding="utf-8"), stderr=subprocess.STDOUT, env=host_env)
-    probe_out = ""
-    try:
-        if not wait_for_line(host_log, "listening on UDP", time.monotonic() + 20):
-            raise SystemExit("host did not start:\n" + "\n".join(read_lines(host_log)))
-        probe_env = os.environ.copy()
-        probe_env["APPDATA"] = probe_data
-        probe_env["PROBE_WATCH_MS"] = str(args.watch_ms)
-        probe_env["PROBE_NO_CHANGE"] = "1"
-        probe = subprocess.run([probe_exe, "127.0.0.1", str(args.host_port), args.password],
-                               capture_output=True, text=True, timeout=args.watch_ms / 1000.0 + 40, env=probe_env)
-        probe_out = (probe.stdout or "") + (probe.stderr or "")
+    with ExitStack() as stack:
+        start_process(stack, [sim_exe, "--seconds", str(sim_seconds)], log=sim_log,
+                      stop_timeout=sim_seconds + 10, terminate=False)
+        time.sleep(3.0)
+        start_capture_host(stack, args, host_exe, host_data, host_log)
+        probe_out = run_probe(probe_exe, args.host_port, args.password, args.watch_ms, probe_data, 40)
         print(probe_out.strip(), flush=True)
-    finally:
-        host.terminate()
-        try:
-            host.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            host.kill()
-        try:
-            sim.wait(timeout=sim_seconds + 10)
-        except subprocess.TimeoutExpired:
-            sim.kill()
 
     steady = STEADY_RE.search(probe_out)
     if not steady:

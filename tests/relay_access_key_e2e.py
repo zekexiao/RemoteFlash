@@ -3,18 +3,14 @@
 
 import hashlib
 import hmac
-import json
 import os
-import shutil
 import socket
 import struct
-import subprocess
-import sys
-import tempfile
 import time
-import urllib.request
 
-from relay_test_support import frame, read_record, stop_process, wait_port
+from relay_test_support import (
+    frame, http_json, loopback, read_record, relay_fixture, relay_ports, start_forwarder, start_master,
+)
 
 MAGIC = b"TFR3"
 REGISTER, REGISTER_ACK, LOOKUP, REPLY, PAIROFFER, BIND = 1, 2, 3, 4, 9, 10
@@ -31,58 +27,14 @@ def auth(base: bytes) -> bytes:
 
 
 def main() -> int:
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    bin_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "build", "win-release", "bin")
-    exe = ".exe" if os.name == "nt" else ""
-    temp = tempfile.mkdtemp(prefix="rf-access-")
-    master_port = 47940
-    forwarder_port = 47941
-    admin_port = 18083
-    procs = []
-    try:
-        master_exe = os.path.join(bin_dir, "master", "remoteflash_master" + exe)
-        if not os.path.exists(master_exe):
-            master_exe = os.path.join(bin_dir, "remoteflash_master" + exe)
-        master = subprocess.Popen(
-            [
-                master_exe,
-                "--port",
-                str(master_port),
-                "--access-key",
-                SECRET.decode(),
-                "--token-secret",
-                TOKEN_SECRET.decode(),
-                "--state-file",
-                os.path.join(temp, "master.state"),
-                "--admin-addr",
-                f"127.0.0.1:{admin_port}",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        procs.append(master)
-        wait_port(master_port, master)
-        wait_port(admin_port, master)
-        forwarder = subprocess.Popen(
-            [
-                os.path.join(bin_dir, "remoteflash_forwarder" + exe),
-                "--port",
-                str(forwarder_port),
-                "--master",
-                f"127.0.0.1:{master_port}",
-                "--master-secret",
-                TOKEN_SECRET.decode(),
-                "--advertise-ip",
-                "127.0.0.1",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        procs.append(forwarder)
+    with relay_fixture("access") as (bin_dir, temp, stack):
+        master_port, forwarder_port, admin_port = relay_ports()
+        start_master(stack, bin_dir, temp, "--access-key", SECRET.decode(), "--token-secret", TOKEN_SECRET.decode(),
+                     port=master_port, admin_port=admin_port)
+        start_forwarder(stack, bin_dir, port=forwarder_port, master_port=master_port, secret=TOKEN_SECRET.decode())
 
         # /v1/meta reports the deployment capability without authentication.
-        with urllib.request.urlopen(f"http://127.0.0.1:{admin_port}/v1/meta", timeout=10) as response:
-            meta = json.load(response)
+        _, meta = http_json("http://" + loopback(admin_port) + "/v1/meta")
         assert meta["account"] is False, meta
         assert meta["account_auth"] is False, meta
         assert meta["access_key"] is True, meta
@@ -160,10 +112,6 @@ def main() -> int:
         assert read_record(f1) == b"\x02back"
         print("ACCESS KEY RELAY E2E PASS")
         return 0
-    finally:
-        for process in reversed(procs):
-            stop_process(process)
-        shutil.rmtree(temp, ignore_errors=True)
 
 
 if __name__ == "__main__":

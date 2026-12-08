@@ -8,19 +8,16 @@ rejects anonymous registrations and that the forwarder enforces the token HMAC.
 """
 
 import base64
-import json
 import os
-import shutil
 import socket
 import struct
-import subprocess
-import sys
-import tempfile
 import time
-import urllib.request
+import urllib.error
 
 from relay_test_identity import HostIdentity
-from relay_test_support import frame, read_record, stop_process, wait_port
+from relay_test_support import (
+    frame, http_json, loopback, read_record, relay_fixture, relay_ports, start_forwarder, start_master,
+)
 
 MAGIC = b"TFR3"
 REGISTER, REGISTER_ACK, LOOKUP, REPLY, PAIROFFER, BIND = 1, 2, 3, 4, 9, 10
@@ -32,87 +29,36 @@ def account_auth(payload: bytes) -> bytes:
     return bytes([2]) + struct.pack("<Q", 0) + struct.pack("<H", len(payload)) + payload
 
 
-def post(url: str, body: dict, token: str = "", admin: str = "") -> dict:
-    request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+def request(url: str, method: str, token: str, admin: str = "", body=None) -> dict:
+    headers = {}
     if token:
-        request.add_header("Authorization", "Bearer " + token)
+        headers["Authorization"] = "Bearer " + token
     if admin:
-        request.add_header("X-Admin-Key", admin)
-    with urllib.request.urlopen(request, timeout=10) as response:
-        return json.load(response)
+        headers["X-Admin-Key"] = admin
+    return http_json(url, method, body, headers)[1]
+
+
+def post(url: str, body: dict, token: str = "", admin: str = "") -> dict:
+    return request(url, "POST", token, admin, body)
 
 
 def get(url: str, token: str = "", admin: str = "") -> dict:
-    request = urllib.request.Request(url)
-    if token:
-        request.add_header("Authorization", "Bearer " + token)
-    if admin:
-        request.add_header("X-Admin-Key", admin)
-    with urllib.request.urlopen(request, timeout=10) as response:
-        return json.load(response)
+    return request(url, "GET", token, admin)
 
 
 def delete(url: str, token: str = "") -> dict:
-    request = urllib.request.Request(url, method="DELETE")
-    if token:
-        request.add_header("Authorization", "Bearer " + token)
-    with urllib.request.urlopen(request, timeout=10) as response:
-        return json.load(response)
+    return request(url, "DELETE", token)
 
 
 def main() -> int:
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    bin_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "build", "win-release", "bin")
-    exe = ".exe" if os.name == "nt" else ""
-    temp = tempfile.mkdtemp(prefix="rf-account-")
-    master_port = 47930
-    forwarder_port = 47931
-    account_port = 18082
-    procs = []
-    try:
-        master_exe = os.path.join(bin_dir, "master", "remoteflash_master" + exe)
-        if not os.path.exists(master_exe):
-            master_exe = os.path.join(bin_dir, "remoteflash_master" + exe)
-        master = subprocess.Popen(
-            [
-                master_exe,
-                "--port",
-                str(master_port),
-                "--account-dir",
-                os.path.join(temp, "account"),
-                "--token-secret",
-                "relay-token-secret",
-                "--state-file",
-                os.path.join(temp, "master.state"),
-                "--admin-addr",
-                f"127.0.0.1:{account_port}",
-                "--admin-key",
-                "test-admin",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        procs.append(master)
-        wait_port(master_port, master)
-        wait_port(account_port, master)
-        forwarder = subprocess.Popen(
-            [
-                os.path.join(bin_dir, "remoteflash_forwarder" + exe),
-                "--port",
-                str(forwarder_port),
-                "--master",
-                f"127.0.0.1:{master_port}",
-                "--master-secret",
-                "relay-token-secret",
-                "--advertise-ip",
-                "127.0.0.1",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        procs.append(forwarder)
+    with relay_fixture("account") as (bin_dir, temp, stack):
+        master_port, forwarder_port, account_port = relay_ports()
+        start_master(stack, bin_dir, temp, "--account-dir", os.path.join(temp, "account"),
+                     "--token-secret", "relay-token-secret", "--admin-key", "test-admin",
+                     port=master_port, admin_port=account_port)
+        start_forwarder(stack, bin_dir, port=forwarder_port, master_port=master_port, secret="relay-token-secret")
 
-        base = f"http://127.0.0.1:{account_port}"
+        base = "http://" + loopback(account_port)
         meta = get(base + "/v1/meta")
         assert meta["account"] is True, meta
         assert meta["account_auth"] is True, meta
@@ -269,10 +215,6 @@ def main() -> int:
         assert read_record(f1) == b"\x02back"
         print("ACCOUNT RELAY E2E PASS")
         return 0
-    finally:
-        for process in reversed(procs):
-            stop_process(process)
-        shutil.rmtree(temp, ignore_errors=True)
 
 
 if __name__ == "__main__":

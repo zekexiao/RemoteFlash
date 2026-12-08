@@ -1,23 +1,15 @@
-import os
-import socket
 import subprocess
-import sys
-import tempfile
 import time
-from contextlib import ExitStack
 
-from relay_test_support import frame, read_record, stop_process, wait_port
+from relay_test_support import (
+    DEFAULT_FORWARDER_PORT as FORWARDER_PORT, DEFAULT_MASTER_PORT as MASTER_PORT,
+    connect, frame, read_record, relay_fixture, start_forwarder, start_master,
+)
 
 MAGIC = b'TFR3'
 REGISTER, REGISTER_ACK, LOOKUP, REPLY, PAIROFFER, BIND = 1, 2, 3, 4, 9, 10
 ID = b'123456789'
 KEY = bytes(range(32))
-MASTER_PORT = 47810
-FORWARDER_PORT = 47811
-
-
-def connect(port):
-    return socket.create_connection(('127.0.0.1', port), timeout=5)
 
 
 def bind(token):
@@ -25,28 +17,9 @@ def bind(token):
 
 
 def main():
-    # Optional argument: the directory holding the relay binaries (CTest passes
-    # it); defaults to the win-release preset output.
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    bin_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, 'build', 'win-release', 'bin')
-    exe = '.exe' if os.name == 'nt' else ''
-    master_exe = os.path.join(bin_dir, 'master', 'remoteflash_master' + exe)
-    if not os.path.exists(master_exe):
-        master_exe = os.path.join(bin_dir, 'remoteflash_master' + exe)
-
-    with tempfile.TemporaryDirectory(prefix='rf-relay-tcp-') as temp, ExitStack() as stack:
-        master = subprocess.Popen(
-            [master_exe, '--state-file', os.path.join(temp, 'master.state'), '--admin-addr', ''],
-            stdout=subprocess.DEVNULL,
-        )
-        stack.callback(stop_process, master)
-        wait_port(MASTER_PORT, master)
-        fwd = subprocess.Popen(
-            [os.path.join(bin_dir, 'remoteflash_forwarder' + exe), '--master', '127.0.0.1',
-             '--advertise-ip', '127.0.0.1'],
-            stdout=subprocess.DEVNULL,
-        )
-        stack.callback(stop_process, fwd)
+    with relay_fixture("relay-tcp") as (bin_dir, temp, stack):
+        start_master(stack, bin_dir, temp, stderr=None)
+        start_forwarder(stack, bin_dir, stderr=None)
 
         host = stack.enter_context(connect(MASTER_PORT))
         host.sendall(frame(MAGIC + bytes([REGISTER]) + ID + KEY))

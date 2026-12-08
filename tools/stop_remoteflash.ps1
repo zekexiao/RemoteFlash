@@ -36,22 +36,14 @@ function Get-RemoteflashProcesses {
     return @(Get-Process -Name $processNames -ErrorAction SilentlyContinue)
 }
 
-# Processes owned by another account (the LocalSystem service and the host it
-# starts) have no Path for a normal user, and Stop-Process cannot touch them
-# without elevation. The service stops its host itself when the last control
-# center disconnects, so they normally disappear on their own.
-function Get-SystemProcesses {
-    return @(Get-RemoteflashProcesses | Where-Object { -not $_.Path })
-}
-
-$services = if ($IncludeService) { Get-RemoteflashServices } else { @() }
-
-if ($services.Count -eq 0 -and (Get-RemoteflashProcesses).Count -eq 0) {
+$services = @(if ($IncludeService) { Get-RemoteflashServices })
+$processes = @(Get-RemoteflashProcesses)
+if ($services.Count -eq 0 -and $processes.Count -eq 0) {
     exit 0
 }
 
-if ($IncludeService -and -not (Test-Administrator) -and
-    ($services.Count -gt 0 -or (Get-SystemProcesses).Count -gt 0)) {
+if ($IncludeService -and ($services.Count -gt 0 -or ($processes | Where-Object { -not $_.Path })) -and
+    -not (Test-Administrator)) {
     Write-Host 'Elevating to stop the remoteflash service...'
     try {
         $child = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList @(
@@ -77,16 +69,11 @@ foreach ($service in $services) {
 }
 
 $deadline = [DateTime]::UtcNow.AddSeconds(5)
-while ($true) {
-    $remaining = Get-RemoteflashProcesses
-    if ($remaining.Count -eq 0) {
-        break
-    }
+$remaining = @(Get-RemoteflashProcesses)
+while ($remaining.Count -gt 0) {
     foreach ($process in $remaining) {
+        # Service-owned processes have no Path for a normal user.
         if (-not $process.Path -and -not (Test-Administrator)) {
-            # Owned by the service; -IncludeService already stopped the service,
-            # and without it the service reaps this host. An elevated run can
-            # terminate it directly.
             continue
         }
         Write-Host ('Closing {0} (pid {1})...' -f $process.ProcessName, $process.Id)
@@ -96,12 +83,13 @@ while ($true) {
         break
     }
     Start-Sleep -Milliseconds 200
+    $remaining = @(Get-RemoteflashProcesses)
 }
 
-$leftover = Get-RemoteflashProcesses
+$leftover = @(Get-RemoteflashProcesses)
 if ($leftover.Count -gt 0) {
     $names = ($leftover | ForEach-Object { $_.ProcessName }) -join ', '
-    if (-not $IncludeService -and (Get-SystemProcesses).Count -eq $leftover.Count) {
+    if (-not $IncludeService -and -not ($leftover | Where-Object { $_.Path })) {
         # Only the service-owned host is left. It exits once the last control
         # center disconnects; build.ps1 retries with -IncludeService if its
         # binary is still locked.
