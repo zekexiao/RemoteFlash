@@ -494,6 +494,7 @@ public sealed partial class SessionViewModel : ObservableObject
             return;
         }
 
+        LoadSessionOptions(Main.Settings.GetSessionOptions(target));
         TargetText = target.IsDeviceId ? Strings.Format(Strings.DeviceLabel, target.DeviceId) : $"{target.Host}:{target.Port}";
         IsBusy = true;
         Status = Strings.Starting;
@@ -556,7 +557,6 @@ public sealed partial class SessionViewModel : ObservableObject
         _activeProfile = profile;
         ResetReconnectState();
         Main.Preferences.SaveSettings();
-        LoadSessionOptions(Main.Settings.GetSessionOptions(target));
         ApplyQuality();
 
         var started = await Session.StartAsync(profile);
