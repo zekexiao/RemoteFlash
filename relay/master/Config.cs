@@ -16,6 +16,10 @@ public sealed class Config
     public const int DefaultTicketTtl = 3600;
 
     public int Port { get; set; } = DefaultPort;
+    public bool Enterprise { get; private set; }
+    public string DeploymentId { get; private set; } = "";
+    public string PublicAddr { get; private set; } = "";
+    public string Postgres { get; private set; } = "";
     public string ForwarderSecret { get; set; } = "";
     public string AccessKey { get; set; } = "";
     public string TokenSecret { get; set; } = "";
@@ -71,6 +75,20 @@ public sealed class Config
         {
             switch (name)
             {
+                case "mode":
+                    config.Enterprise = value switch
+                    {
+                        "legacy" => false,
+                        "enterprise" => true,
+                        _ => throw new ConfigException("--mode must be legacy or enterprise"),
+                    };
+                    break;
+                case "deployment-id":
+                    config.DeploymentId = value;
+                    break;
+                case "public-addr":
+                    config.PublicAddr = value;
+                    break;
                 case "port":
                     if (!int.TryParse(value, out int port) || port is <= 0 or > 65535)
                     {
@@ -140,6 +158,43 @@ public sealed class Config
             }
         }
 
+        if (config.Enterprise)
+        {
+            config.Postgres = Environment.GetEnvironmentVariable("REMOTEFLASH_POSTGRES") ?? "";
+            if (string.IsNullOrWhiteSpace(config.AccountDir) || string.IsNullOrWhiteSpace(config.Postgres) ||
+                string.IsNullOrWhiteSpace(config.ForwarderSecret) || string.IsNullOrWhiteSpace(config.AdminKey))
+            {
+                throw new ConfigException("enterprise mode requires --account-dir, REMOTEFLASH_POSTGRES, " +
+                                          "--forwarder-secret and --admin-key");
+            }
+            if (config.AccessKey.Length != 0 || config.AccountPublicKey.Length != 0 ||
+                values.ContainsKey("db") || values.ContainsKey("state-file"))
+            {
+                throw new ConfigException("enterprise mode does not accept access keys, external account keys or SQLite");
+            }
+            if (config.DeploymentId.Length is < 1 or > 128 ||
+                !config.DeploymentId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.'))
+            {
+                throw new ConfigException("enterprise mode requires a stable --deployment-id");
+            }
+            try
+            {
+                (_, int publicPort) = SplitHostPort(config.PublicAddr);
+                (_, int adminPort) = SplitHostPort(config.AdminAddr);
+                if (publicPort == 0 || adminPort == 0 || publicPort == adminPort)
+                {
+                    throw new FormatException();
+                }
+            }
+            catch (FormatException)
+            {
+                throw new ConfigException("enterprise mode requires separate --public-addr and --admin-addr ports");
+            }
+        }
+        else if (config.PublicAddr.Length != 0 || config.DeploymentId.Length != 0)
+        {
+            throw new ConfigException("--public-addr and --deployment-id require enterprise mode");
+        }
         if (config.TokenSecret.Length == 0)
         {
             config.TokenSecret = config.ForwarderSecret;
@@ -268,6 +323,10 @@ public static class Usage
 
         Usage: remoteflash_master [flags]
 
+          --mode <legacy|enterprise> select deployment mode (default legacy)
+          --deployment-id <id>       stable enterprise deployment identity
+          --public-addr <host:port> enterprise customer API listener, behind HTTPS
+                                    enterprise DB connection: REMOTEFLASH_POSTGRES
           --port <n>                  UDP and TCP listen port (default 47810)
           --forwarder-secret <s>      shared secret for forwarder Hello authentication
           --access-key <s>            deployment access key for Register/LookupId

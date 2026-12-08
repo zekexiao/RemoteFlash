@@ -37,7 +37,9 @@ internal static class Program
         Store? store = null;
         try
         {
-            store = Store.Open(config.DatabasePath);
+            store = config.Enterprise
+                ? Store.OpenPostgres(config.Postgres, config.DeploymentId)
+                : Store.Open(config.DatabasePath);
 
             AccountService? account = null;
             if (config.AccountDir.Length > 0)
@@ -92,17 +94,25 @@ internal static class Program
 
             using var shutdown = new CancellationTokenSource();
             var admin = new AdminServer(master);
-            await admin.StartAsync(shutdown.Token).ConfigureAwait(false);
-            await master.StartAsync(shutdown.Token).ConfigureAwait(false);
-            if (config.AdminAddr.Length > 0)
+            var customer = new AdminServer(master, publicListener: true);
+            try
             {
-                Console.WriteLine($"admin console: http://{config.AdminAddr}/");
+                await admin.StartAsync(shutdown.Token).ConfigureAwait(false);
+                await customer.StartAsync(shutdown.Token).ConfigureAwait(false);
+                await master.StartAsync(shutdown.Token).ConfigureAwait(false);
+                if (config.AdminAddr.Length > 0)
+                {
+                    Console.WriteLine($"admin console: http://{config.AdminAddr}/");
+                }
+                await WaitForShutdownAsync(shutdown).ConfigureAwait(false);
+                Log.Info("shutting down");
             }
-
-            await WaitForShutdownAsync(shutdown).ConfigureAwait(false);
-            Log.Info("shutting down");
-            await admin.StopAsync().ConfigureAwait(false);
-            await master.StopAsync().ConfigureAwait(false);
+            finally
+            {
+                await customer.StopAsync().ConfigureAwait(false);
+                await admin.StopAsync().ConfigureAwait(false);
+                await master.StopAsync().ConfigureAwait(false);
+            }
             return 0;
         }
         catch (Exception error)

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Npgsql;
 using Xunit;
 
 namespace Remoteflash.Master.Tests;
@@ -105,6 +106,47 @@ public sealed class StoreTests : IDisposable
     public void AccountTablesSurviveRestart()
     {
         string path = Path.Combine(TempDirectory(), "relay.db");
+        CheckAccountTablesRoundTrip(() => Store.Open(path)!);
+    }
+
+    [PostgresFact]
+    public void PostgresMigrationAndPersistence()
+    {
+        string connectionString = Environment.GetEnvironmentVariable("REMOTEFLASH_TEST_POSTGRES")!;
+        string schema = "rf_test_" + Guid.NewGuid().ToString("N");
+        using var connection = new NpgsqlConnection(connectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"CREATE SCHEMA {schema}";
+        command.ExecuteNonQuery();
+        try
+        {
+            var options = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = schema };
+            Store Open() => Store.OpenPostgres(options.ConnectionString, "test-deployment");
+            CheckAccountTablesRoundTrip(Open);
+            var key = Binding("123456789");
+            using (Store store = Open())
+            {
+                store.SaveBinding("123456789", key);
+                store.AddAudit(new AuditEvent { Time = 12, Kind = "test" });
+                Assert.Throws<InvalidOperationException>(() => Open());
+            }
+            using (Store store = Open())
+            {
+                Assert.Equal(key, store.LoadBindings()["123456789"]);
+                Assert.Equal("test", Assert.Single(store.RecentAudit(1)).Kind);
+            }
+            Assert.Throws<InvalidOperationException>(() => Store.OpenPostgres(options.ConnectionString, "other"));
+        }
+        finally
+        {
+            command.CommandText = $"DROP SCHEMA {schema} CASCADE";
+            command.ExecuteNonQuery();
+        }
+    }
+
+    private static void CheckAccountTablesRoundTrip(Func<Store> open)
+    {
         const string userId = "user-id";
         const string deviceId = "123456789";
         AccountData data = AccountData.Create();
@@ -128,13 +170,13 @@ public sealed class StoreTests : IDisposable
         data.RevokedTenants["tenant-id"] = 12;
         data.RevokedUsers[userId] = 13;
 
-        using (Store store = Store.Open(path)!)
+        using (Store store = open())
         {
             Assert.False(store.LoadAccount().Found);
             store.SaveAccount(data);
         }
 
-        using Store reopened = Store.Open(path)!;
+        using Store reopened = open();
         var (actual, found) = reopened.LoadAccount();
         Assert.True(found);
         Assert.Equal(JsonSerializer.Serialize(data), JsonSerializer.Serialize(actual));
@@ -150,5 +192,14 @@ public sealed class StoreTests : IDisposable
         File.WriteAllText(Path.Combine(dir, "account.json"), "{}");
         using Store store = Store.Open(Path.Combine(dir, "relay.db"))!;
         Assert.Throws<InvalidOperationException>(() => new AccountService(dir, 3600, store));
+    }
+
+    private sealed class PostgresFactAttribute : FactAttribute
+    {
+        public PostgresFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("REMOTEFLASH_TEST_POSTGRES")))
+                Skip = "REMOTEFLASH_TEST_POSTGRES is not configured";
+        }
     }
 }

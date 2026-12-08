@@ -1,4 +1,4 @@
-// The admin console and account APIs share one HTTP listener behind an HTTPS reverse proxy.
+// Legacy shares a listener; enterprise maps public and private routes on separate listeners.
 
 using System.Net;
 using System.Security.Cryptography;
@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Remoteflash.Master;
 
-public sealed class AdminServer(Master master)
+public sealed class AdminServer(Master master, bool publicListener = false)
 {
     private static readonly byte[] AdminPage = LoadResource("admin.html");
     private static readonly byte[] AdminCss = LoadResource("admin.css");
@@ -33,18 +33,19 @@ public sealed class AdminServer(Master master)
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (_config.AdminAddr.Length == 0)
+        string address = publicListener ? _config.PublicAddr : _config.AdminAddr;
+        if (address.Length == 0)
         {
             return;
         }
         IPEndPoint endpoint;
         try
         {
-            endpoint = Config.ResolveAdminEndpoint(_config.AdminAddr);
+            endpoint = Config.ResolveAdminEndpoint(address);
         }
         catch (Exception error)
         {
-            throw new InvalidOperationException($"invalid admin address \"{_config.AdminAddr}\": {error.Message}", error);
+            throw new InvalidOperationException($"invalid HTTP listen address \"{address}\": {error.Message}", error);
         }
 
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
@@ -64,7 +65,15 @@ public sealed class AdminServer(Master master)
         WebApplication app = builder.Build();
         app.Use(HandleErrorsAsync);
         MapEndpoints(app);
-        await app.StartAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await app.StartAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await app.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
         _app = app;
     }
 
@@ -107,21 +116,33 @@ public sealed class AdminServer(Master master)
             });
         }
 
-        Map("/", null, c => Asset(c, AdminPage, "text/html; charset=utf-8"));
-        Map("/admin.css", null, c => Asset(c, AdminCss, "text/css; charset=utf-8"));
-        Map("/admin.js", null, c => Asset(c, AdminJs, "text/javascript; charset=utf-8"));
+        if (!publicListener)
+        {
+            Map("/", null, c => Asset(c, AdminPage, "text/html; charset=utf-8"));
+            Map("/admin.css", null, c => Asset(c, AdminCss, "text/css; charset=utf-8"));
+            Map("/admin.js", null, c => Asset(c, AdminJs, "text/javascript; charset=utf-8"));
+            Map("/api/status", null, c => Json(c, master.Status()), legacyAdmin: true);
+            Map("/api/audit", get, c => Json(c, new AuditResponse(master.Audit.Recent(
+                int.TryParse(c.Request.Query["limit"], out int limit) ? Math.Clamp(limit, 1, 500) : 100))),
+                legacyAdmin: true);
+            Map("/api/forget-id", post, ForgetIdAsync, legacyAdmin: true);
+        }
+        if (_config.Enterprise && !publicListener)
+        {
+            if (master.Account is AccountService privateAccount)
+                MapLegacyAdmin(privateAccount);
+            return;
+        }
         Map("/v1/meta", get, c =>
         {
             bool accountAuth = _config.AccountPublicKey.Length > 0;
             bool accessKey = !accountAuth && _config.AccessKey.Length > 0;
             return Json(c, new MetaResponse(master.Account is not null, accountAuth, accessKey,
-                !accountAuth && !accessKey, _config.TicketTtl, AccountService.EnrollmentTtl));
+                !accountAuth && !accessKey, _config.TicketTtl, AccountService.EnrollmentTtl,
+                _config.Enterprise ? "enterprise" : null, _config.Enterprise ? _config.DeploymentId : null,
+                _config.Enterprise ? true : null,
+                _config.Enterprise ? Convert.ToHexString(_config.AccountPublicKey).ToLowerInvariant() : null));
         });
-        Map("/api/status", null, c => Json(c, master.Status()), legacyAdmin: true);
-        Map("/api/audit", get, c => Json(c, new AuditResponse(master.Audit.Recent(
-            int.TryParse(c.Request.Query["limit"], out int limit) ? Math.Clamp(limit, 1, 500) : 100))),
-            legacyAdmin: true);
-        Map("/api/forget-id", post, ForgetIdAsync, legacyAdmin: true);
 
         if (master.Account is not AccountService account)
         {
@@ -129,14 +150,17 @@ public sealed class AdminServer(Master master)
         }
 
         Map("/healthz", get, c => Json(c, new HealthResponse(true, DateTimeOffset.UtcNow.ToUnixTimeSeconds())));
-        Map("/v1/signup", post, async c =>
+        if (!_config.Enterprise)
         {
-            using JsonDocument body = await ReadBodyAsync(c).ConfigureAwait(false);
-            var request = new Credentials(Field(body, "email"), Field(body, "password"));
-            (AccountUser user, string token) = account.Signup(request.Email, request.Password);
-            Record(c, "signup", user.Email, "account created");
-            await Json(c, new SessionResponse(token, account.PublicUser(user)), 201).ConfigureAwait(false);
-        });
+            Map("/v1/signup", post, async c =>
+            {
+                using JsonDocument body = await ReadBodyAsync(c).ConfigureAwait(false);
+                var request = new Credentials(Field(body, "email"), Field(body, "password"));
+                (AccountUser user, string token) = account.Signup(request.Email, request.Password);
+                Record(c, "signup", user.Email, "account created");
+                await Json(c, new SessionResponse(token, account.PublicUser(user)), 201).ConfigureAwait(false);
+            });
+        }
         Map("/v1/login", post, c => LoginAsync(c, account));
         Map("/v1/logout", post, c =>
         {
@@ -190,22 +214,28 @@ public sealed class AdminServer(Master master)
             account.Share(user.Id, Route(c, "deviceId"), request.Email, request.Permission);
             await Ok(c).ConfigureAwait(false);
         });
-        Map("/v1/admin/users", get, Admin(c => Json(c, account.AdminSnapshot())));
-        Map("/v1/admin/stats", get, Admin(c => Json(c, account.Stats())));
-        Map("/v1/admin/users/{userId}/{action?}", post, Admin(c => SetUserAsync(c, account)), hideOtherMethods: true);
-        Map("/v1/admin/devices/{deviceId}", delete, Admin(c =>
+        if (!publicListener)
+            MapLegacyAdmin(account);
+
+        void MapLegacyAdmin(AccountService account)
         {
-            string id = Route(c, "deviceId");
-            account.DeleteDevice(id);
-            master.ForgetId(id);
-            return AdminOk(c, "delete-device " + id);
-        }), hideOtherMethods: true);
-        Map("/v1/admin/shares/{deviceId}/{userId}", delete, Admin(c =>
-        {
-            string deviceId = Route(c, "deviceId"), userId = Route(c, "userId");
-            account.RemoveShare(deviceId, userId);
-            return AdminOk(c, $"remove-share {deviceId}/{userId}");
-        }), hideOtherMethods: true);
+            Map("/v1/admin/users", get, Admin(c => Json(c, account.AdminSnapshot())));
+            Map("/v1/admin/stats", get, Admin(c => Json(c, account.Stats())));
+            Map("/v1/admin/users/{userId}/{action?}", post, Admin(c => SetUserAsync(c, account)), hideOtherMethods: true);
+            Map("/v1/admin/devices/{deviceId}", delete, Admin(c =>
+            {
+                string id = Route(c, "deviceId");
+                account.DeleteDevice(id);
+                master.ForgetId(id);
+                return AdminOk(c, "delete-device " + id);
+            }), hideOtherMethods: true);
+            Map("/v1/admin/shares/{deviceId}/{userId}", delete, Admin(c =>
+            {
+                string deviceId = Route(c, "deviceId"), userId = Route(c, "userId");
+                account.RemoveShare(deviceId, userId);
+                return AdminOk(c, $"remove-share {deviceId}/{userId}");
+            }), hideOtherMethods: true);
+        }
     }
 
     private static bool ExactPath(HttpContext context, string[] template)
@@ -487,7 +517,14 @@ public sealed class AdminServer(Master master)
         [property: JsonPropertyName("account_auth")] bool AccountAuth,
         [property: JsonPropertyName("access_key")] bool AccessKey, bool Open,
         [property: JsonPropertyName("ticket_ttl")] int TicketTtl,
-        [property: JsonPropertyName("enrollment_ttl")] int EnrollmentTtl);
+        [property: JsonPropertyName("enrollment_ttl")] int EnrollmentTtl,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mode,
+        [property: JsonPropertyName("deployment_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            string? DeploymentId,
+        [property: JsonPropertyName("account_required"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            bool? AccountRequired,
+        [property: JsonPropertyName("issuer_key"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            string? IssuerKey);
     private sealed record OkResponse(bool Ok);
     private sealed record HealthResponse(bool Ok, long Time);
     private sealed record ErrorResponse(string Error, string Message);
