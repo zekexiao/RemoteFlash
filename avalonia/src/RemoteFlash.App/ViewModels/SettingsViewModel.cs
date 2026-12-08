@@ -1052,6 +1052,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         RestartSharingAfterEnrollment(Strings.CertificateUpdatedRestarting, Strings.CertificateWrittenPending);
     });
 
+    internal static bool EnrollmentMatchesServer(ServerMode mode, string enrolled, string current,
+        bool allowMigrated = false) => mode switch
+    {
+        ServerMode.Enterprise => current.Length > 0 && (enrolled == current || allowMigrated && enrolled.Length == 0),
+        ServerMode.Legacy => enrolled.Length == 0,
+        _ => false,
+    };
+
     [RelayCommand]
     private Task RefreshHostCertificateAsync() => RunHostEnrollmentAsync(async () =>
     {
@@ -1061,8 +1069,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         }
         await RefreshHostEnrollmentAsync();
-        if (!_hostEnrollment.Enrolled || _hostEnrollment.RefreshToken.Length == 0 ||
-            IsEnterprise && (DeploymentId.Length == 0 || Main.Settings.HostEnrollmentDeploymentId != DeploymentId))
+        var enrollment = _hostEnrollment;
+        var origin = AccountServer;
+        var deployment = DeploymentId;
+        var mode = ConnectionMode;
+        if (!enrollment.Enrolled || enrollment.RefreshToken.Length == 0 ||
+            !EnrollmentMatchesServer(mode, Main.Settings.HostEnrollmentDeploymentId, deployment, allowMigrated: true))
         {
             AccountStatus = Strings.MissingEnrollmentOrRefreshCredential;
             return;
@@ -1073,14 +1085,18 @@ public sealed partial class SettingsViewModel : ObservableObject
             AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotReadTheHostIdentity;
             return;
         }
+        if (origin != AccountServer || deployment != DeploymentId || mode != ConnectionMode)
+            return;
 
         AccountStatus = Strings.RefreshingDeviceCertificate;
         var refreshed = await _account.RefreshCertAsync(
-            AccountServer, _hostEnrollment.DeviceId, _hostEnrollment.RefreshToken, hostKey);
-        if (!await WriteHostCertificateAsync(refreshed.Cert, refreshed.DeviceId, _hostEnrollment.RefreshToken))
+            origin, enrollment.DeviceId, enrollment.RefreshToken, hostKey);
+        if (origin != AccountServer || deployment != DeploymentId || mode != ConnectionMode ||
+            !await WriteHostCertificateAsync(refreshed.Cert, refreshed.DeviceId, enrollment.RefreshToken))
             return;
 
-        SaveHostEnrollment(new(refreshed.DeviceId, refreshed.CertExpiresAt, _hostEnrollment.RefreshToken));
+        Main.Settings.HostEnrollmentDeploymentId = deployment;
+        SaveHostEnrollment(new(refreshed.DeviceId, refreshed.CertExpiresAt, enrollment.RefreshToken));
         AccountStatus = Strings.DeviceCertificateRefreshed;
         RestartSharingAfterEnrollment(Strings.CertificateRefreshedRestarting, Strings.CertificateRefreshedPending);
     });
@@ -1089,7 +1105,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private Task ClearHostRegistrationAsync() => RunHostEnrollmentAsync(async () =>
     {
         await RefreshHostEnrollmentAsync();
-        if (_hostEnrollment.Enrolled)
+        if (_hostEnrollment.Enrolled &&
+            EnrollmentMatchesServer(ConnectionMode, Main.Settings.HostEnrollmentDeploymentId, DeploymentId))
         {
             if (!AccountSignedIn || _accountToken.Length == 0)
             {

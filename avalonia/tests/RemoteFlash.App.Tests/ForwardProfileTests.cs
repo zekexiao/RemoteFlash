@@ -8,6 +8,20 @@ namespace RemoteFlash.App.Tests;
 public sealed class ForwardProfileTests
 {
     [Theory]
+    [InlineData(ServerMode.Enterprise, "", "deployment", true, true)]
+    [InlineData(ServerMode.Enterprise, "", "deployment", false, false)]
+    [InlineData(ServerMode.Enterprise, "", "", true, false)]
+    [InlineData(ServerMode.Enterprise, "deployment", "deployment", false, true)]
+    [InlineData(ServerMode.Enterprise, "deployment", "other", true, false)]
+    [InlineData(ServerMode.Legacy, "", "", false, true)]
+    [InlineData(ServerMode.Legacy, "deployment", "", false, false)]
+    public void OnlyCertificateRefreshCanAdoptAnUnboundEnrollment(
+        ServerMode mode, string enrolled, string current, bool allowMigrated, bool matches)
+    {
+        Assert.Equal(matches, SettingsViewModel.EnrollmentMatchesServer(mode, enrolled, current, allowMigrated));
+    }
+
+    [Theory]
     [InlineData(ServerMode.Legacy, true)]
     [InlineData(ServerMode.Enterprise, false)]
     public void AccountDeviceEmailShareIsLegacyOnly(ServerMode mode, bool canShare)
