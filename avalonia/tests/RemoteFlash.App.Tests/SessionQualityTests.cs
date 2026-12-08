@@ -1,5 +1,7 @@
 using System.Text.Json;
+using RemoteFlash.App;
 using RemoteFlash.App.Services;
+using RemoteFlash.App.ViewModels;
 using Xunit;
 
 namespace RemoteFlash.App.Tests;
@@ -62,5 +64,20 @@ public sealed class SessionQualityTests
         Assert.Equal(0, loaded.CustomCodec);
         Assert.Equal(1, loaded.CustomChroma);
         Assert.False(loaded.ShowSessionHud);
+    }
+
+    [Fact]
+    public void HudShowsActionFeedbackWhileConnectedButHidesDefaultConnectedText()
+    {
+        var connected = SessionHudState.Empty with
+        {
+            StatusText = Strings.Connected,
+            Phase = ConnectionPhase.Connected,
+            Connected = true,
+        };
+        Assert.False(connected.ShowStatusText);
+
+        var feedback = connected with { StatusText = Strings.NoTextOnTheLocalClipboard };
+        Assert.True(feedback.ShowStatusText);
     }
 }

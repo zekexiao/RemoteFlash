@@ -29,6 +29,9 @@ public sealed record SessionHudState(
     public bool IsRttBad => RttLevel == MetricLevel.Bad;
     public bool IsLossWarn => LossLevel == MetricLevel.Warn;
     public bool IsLossBad => LossLevel == MetricLevel.Bad;
+    public bool ShowStatusText =>
+        !string.IsNullOrEmpty(StatusText) &&
+        (!Connected || IsError || !string.Equals(StatusText, Strings.Connected, StringComparison.Ordinal));
 
     public static SessionHudState Empty { get; } = new(
         "", "", ConnectionPhase.Idle, false, "", "", "", "0", "0.0M", "-", "0.0ms", "0.0%",
