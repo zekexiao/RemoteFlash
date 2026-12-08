@@ -1,4 +1,5 @@
 using RemoteFlash.App.Services;
+using RemoteFlash.Native;
 
 namespace RemoteFlash.App.ViewModels;
 
@@ -32,7 +33,8 @@ public sealed class DeviceEntry
     public AccountDevice? Account { get; init; }
     public RecentConnection? Recent { get; init; }
 
-    public bool CanShare => Account is not null;
+    internal ServerMode ServerMode { get; init; }
+    public bool CanShare => Account is not null && ServerMode == ServerMode.Legacy;
 
     public ConnectionTargetKind TargetKind =>
         DeviceId.Length > 0 ? ConnectionTargetKind.DeviceId : ConnectionTargetKind.Direct;

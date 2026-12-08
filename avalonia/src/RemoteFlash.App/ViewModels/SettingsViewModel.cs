@@ -1173,6 +1173,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public async Task ShareAccountDeviceAsync(AccountDevice device, string email, string permission)
     {
+        if (!IsLegacy)
+            return;
         if (!AccountSignedIn)
         {
             AccountStatus = Strings.SignInToYourAccountFirst;

@@ -308,7 +308,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenShareSheet(DeviceEntry? entry)
     {
-        if (entry?.Account is not { } device)
+        if (entry is not { CanShare: true, Account: { } device })
             return;
         _sheetShareDevice = device;
         SheetIsDanger = false;

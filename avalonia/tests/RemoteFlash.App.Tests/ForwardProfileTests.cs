@@ -1,4 +1,5 @@
 using RemoteFlash.App.Services;
+using RemoteFlash.App.ViewModels;
 using RemoteFlash.Native;
 using Xunit;
 
@@ -6,6 +7,19 @@ namespace RemoteFlash.App.Tests;
 
 public sealed class ForwardProfileTests
 {
+    [Theory]
+    [InlineData(ServerMode.Legacy, true)]
+    [InlineData(ServerMode.Enterprise, false)]
+    public void AccountDeviceEmailShareIsLegacyOnly(ServerMode mode, bool canShare)
+    {
+        var device = new DeviceEntry
+        {
+            Account = new AccountDevice("123456789", "Host", true, "control", null),
+            ServerMode = mode,
+        };
+        Assert.Equal(canShare, device.CanShare);
+    }
+
     [Fact]
     public void DefaultIsDirectAndConfiguredLegacyDoesNotBecomeForwardByPort()
     {

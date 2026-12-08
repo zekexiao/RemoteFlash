@@ -176,7 +176,7 @@ public sealed partial class DevicesViewModel : ObservableObject
                 LastSeenText = DescribeLastSeen(seenAt),
                 HasSavedPassword = Main.Settings.PasswordBlobs.ContainsKey(PasswordKey(key)),
                 DeviceId = deviceId, Host = host, PortText = port.ToString(CultureInfo.InvariantCulture),
-                Saved = saved, Account = account,
+                Saved = saved, Account = account, ServerMode = Main.Preferences.ConnectionMode,
                 Recent = recent,
             }));
         }
