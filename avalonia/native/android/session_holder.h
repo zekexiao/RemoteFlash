@@ -16,6 +16,7 @@
 #include <thread>
 #include <utility>
 
+#include "decode_loop.h"
 #include "mediacodec_decoder.h"
 #include "remoteflash/clock.h"
 #include "rf_ffi_session.h"
@@ -60,11 +61,7 @@ struct __attribute__((visibility("hidden"))) SessionHolder final : FfiSession {
                     break;
                 }
             }
-            const int64_t latency = static_cast<int64_t>(t1) - static_cast<int64_t>(client.toLocalUs(captureTsUs));
-            const uint64_t latencyUs = static_cast<uint64_t>(std::max<int64_t>(latency, 0));
-            stats.decodedLatencyUs += latencyUs;
-            const uint64_t smooth = stats.currentDecodedLatencyUs.load();
-            stats.currentDecodedLatencyUs = smooth ? (smooth * 7 + latencyUs) / 8 : latencyUs;
+            const uint64_t latencyUs = remoteflash::recordDecodedLatency(client, t1, captureTsUs);
             ++stats.framesRendered;  // released to the surface == rendered here
             stats.renderLatencyUs += latencyUs;
         };

@@ -7,6 +7,14 @@ target_include_directories(remoteflash_host_state_tests PRIVATE ../host)
 target_link_libraries(remoteflash_host_state_tests PRIVATE remoteflash_core)
 add_test(NAME remoteflash_host_state_tests COMMAND remoteflash_host_state_tests)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET remoteflash_avalonia_ffi)
+  add_executable(remoteflash_cursor_overlay_test cursor_overlay_test.cpp
+    ../avalonia/native/common/cursor_overlay.cpp)
+  target_include_directories(remoteflash_cursor_overlay_test PRIVATE ../avalonia/native/common)
+  target_link_libraries(remoteflash_cursor_overlay_test PRIVATE remoteflash_core)
+  add_test(NAME remoteflash_cursor_overlay_test COMMAND remoteflash_cursor_overlay_test)
+endif()
+
 # Manual loopback probe: connects to a running host, waits for activation,
 # then reports a network change. Needs a host process and a desktop, so it is
 # built but not registered with CTest.

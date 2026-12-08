@@ -18,7 +18,7 @@ struct CpuFrame {
     AVFrame* frame = nullptr;
     uint64_t captureTsUs = 0;  // host clock
 
-    CpuFrame();
+    explicit CpuFrame(AVFrame* decoded) : frame(decoded) {}
     ~CpuFrame();
     CpuFrame(const CpuFrame&) = delete;
     CpuFrame& operator=(const CpuFrame&) = delete;

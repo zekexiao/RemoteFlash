@@ -1,15 +1,9 @@
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <memory>
 
-#include "remoteflash/reassembler.h"
-
-struct AVBufferRef;
-struct AVCodecContext;
-struct AVFrame;
-struct AVPacket;
+#include "ffmpeg_decoder.h"
 
 namespace remoteflash {
 
@@ -28,9 +22,9 @@ struct DecodedFrame {
 
 // Hardware decoder (D3D11VA for now) that decodes on the renderer's device so
 // frames can be sampled without a copy.
-class VideoDecoder {
+class VideoDecoder : private FfmpegDecoder {
 public:
-    VideoDecoder() = default;
+    VideoDecoder() : FfmpegDecoder("decoder") {}
     ~VideoDecoder();
     VideoDecoder(const VideoDecoder&) = delete;
     VideoDecoder& operator=(const VideoDecoder&) = delete;
@@ -39,7 +33,7 @@ public:
     // `allowHardware` false forces software decoding, which is how a stream
     // without a usable D3D11VA path (4:4:4) still gets pictures.
     bool init(Codec codec, void* d3d11Device, bool allowHardware = true);
-    void close();
+    using FfmpegDecoder::close;
     bool ready() const { return ctx_ != nullptr; }
     Codec codec() const { return codec_; }
     bool allowHardware() const { return allowHardware_; }
@@ -49,12 +43,8 @@ public:
     bool decode(const CompleteFrame& in, std::shared_ptr<DecodedFrame>& out);
 
 private:
-    AVBufferRef* hwDevice_ = nullptr;
-    AVCodecContext* ctx_ = nullptr;
-    AVPacket* pkt_ = nullptr;
     Codec codec_ = Codec::Hevc;
     bool allowHardware_ = true;
-    std::array<uint64_t, 64> captureTs_{};
 };
 
 }  // namespace remoteflash

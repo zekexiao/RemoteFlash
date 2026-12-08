@@ -1,16 +1,8 @@
 #include "desktop_decoder.h"
 
-#include <algorithm>
-#include <chrono>
-#include <cstdlib>
-
 #include <unknwn.h>
 
-extern "C" {
-#include <libavutil/frame.h>
-}
-
-#include "remoteflash/clock.h"
+#include "decode_loop.h"
 
 namespace remoteflash {
 
@@ -47,20 +39,13 @@ void DesktopDecoder::loop() {
     // opens but cannot decode the stream does not spin on key frames.
     // REMOTEFLASH_FORCE_SOFTWARE_DECODE=1 exercises the planar upload path on
     // hardware that does have a decoder.
-    bool softwareOnly = false;
-    if (const char* force = std::getenv("REMOTEFLASH_FORCE_SOFTWARE_DECODE"))
-        softwareOnly = force[0] != '\0' && force[0] != '0';
+    bool softwareOnly = forceSoftwareDecode();
     int failures = 0;
-    auto& stats = client_.stats;
 
-    while (run_) {
-        CompleteFrame in;
-        if (!client_.popCompressedFrame(in, 50))
-            continue;  // timeout or shutdown; run_ is re-checked by the while
-
+    const auto prepare = [&](const CompleteFrame& in) {
         void* device = device_.load();
         if (!device)
-            continue;  // renderer not up yet; the stream restarts on a key frame
+            return false;  // renderer not up yet; the stream restarts on a key frame
         if (!decoder.ready() || decoder.codec() != in.codec || decoderDevice != device) {
             bool ok = in.type == FrameType::Key && decoder.init(in.codec, device, !softwareOnly);
             if (!ok && in.type == FrameType::Key && !softwareOnly) {
@@ -69,40 +54,26 @@ void DesktopDecoder::loop() {
             }
             if (!ok) {
                 client_.requestKeyFrame();
-                continue;
+                return false;
             }
             decoderDevice = device;
             failures = 0;
         }
 
-        const uint64_t t0 = nowUs();
+        return true;
+    };
+    decodeLoop(client_, run_, frames, onFrame_, 50, prepare, [&](const CompleteFrame& in) {
         std::shared_ptr<DecodedFrame> out;
         if (!decoder.decode(in, out)) {
             decoder.close();
             client_.requestKeyFrame();
             if (!softwareOnly && ++failures >= 3)
                 softwareOnly = true;
-            continue;
+            return std::shared_ptr<DecodedFrame>{};
         }
         failures = 0;
-        if (!out)
-            continue;
-        const uint64_t t1 = nowUs();
-        ++stats.framesDecoded;
-        stats.videoWidth = out->frame->width;
-        stats.videoHeight = out->frame->height;
-        stats.decodeTimeUs += t1 - t0;
-        const int64_t latency = static_cast<int64_t>(t1) - static_cast<int64_t>(client_.toLocalUs(out->captureTsUs));
-        const uint64_t latencyUs = static_cast<uint64_t>(std::max<int64_t>(latency, 0));
-        stats.decodedLatencyUs += latencyUs;
-        const uint64_t smooth = stats.currentDecodedLatencyUs.load();
-        stats.currentDecodedLatencyUs = smooth ? (smooth * 7 + latencyUs) / 8 : latencyUs;
-        frames.put(std::move(out));
-        if (onFrame_)
-            onFrame_();
-    }
-
-    decoder.close();
+        return out;
+    });
 }
 
 }  // namespace remoteflash

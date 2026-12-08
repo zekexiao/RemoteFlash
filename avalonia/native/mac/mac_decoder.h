@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -8,13 +7,10 @@
 #include <thread>
 #include <vector>
 
+#include "ffmpeg_decoder.h"
 #include "remoteflash/mailbox.h"
-#include "remoteflash/reassembler.h"
 #include "stream_client.h"
 
-struct AVBufferRef;
-struct AVCodecContext;
-struct AVPacket;
 struct SwsContext;
 
 namespace remoteflash {
@@ -32,9 +28,9 @@ struct MacFrame {
     uint64_t captureTsUs = 0;  // host clock
 };
 
-class MacVideoDecoder {
+class MacVideoDecoder : private FfmpegDecoder {
 public:
-    MacVideoDecoder() = default;
+    MacVideoDecoder() : FfmpegDecoder("mac decoder") {}
     ~MacVideoDecoder();
     MacVideoDecoder(const MacVideoDecoder&) = delete;
     MacVideoDecoder& operator=(const MacVideoDecoder&) = delete;
@@ -50,9 +46,6 @@ public:
     bool decode(const CompleteFrame& in, std::shared_ptr<MacFrame>& out);
 
 private:
-    AVBufferRef* hwDevice_ = nullptr;
-    AVCodecContext* ctx_ = nullptr;
-    AVPacket* pkt_ = nullptr;
     SwsContext* sws_ = nullptr;
     int swsWidth_ = 0;
     int swsHeight_ = 0;
@@ -60,7 +53,6 @@ private:
     Codec codec_ = Codec::Hevc;
     bool allowHardware_ = true;
     bool forceSoftware_ = false;
-    std::array<uint64_t, 64> captureTs_{};
 };
 
 // Decode worker: consumes compressed frames from StreamClient and publishes

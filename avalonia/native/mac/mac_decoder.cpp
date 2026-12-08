@@ -1,30 +1,15 @@
 #include "mac_decoder.h"
 
-#include <algorithm>
-#include <cstdlib>
-#include <cstring>
-
 extern "C" {
-#include <libavcodec/avcodec.h>
-#include <libavutil/error.h>
-#include <libavutil/frame.h>
-#include <libavutil/hwcontext.h>
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 }
 
-#include "remoteflash/clock.h"
-#include "remoteflash/log.h"
+#include "decode_loop.h"
 
 namespace remoteflash {
 
 namespace {
-
-void logAvError(const char* what, int err) {
-    char buf[AV_ERROR_MAX_STRING_SIZE] = {};
-    av_strerror(err, buf, sizeof(buf));
-    log::error("mac decoder: %s: %s\n", what, buf);
-}
 
 AVPixelFormat chooseFormat(AVCodecContext* context, const AVPixelFormat* formats) {
     const auto* self = static_cast<const MacVideoDecoder*>(context->opaque);
@@ -88,9 +73,7 @@ void MacVideoDecoder::close() {
     sws_ = nullptr;
     swsWidth_ = swsHeight_ = 0;
     swsFormat_ = -1;
-    avcodec_free_context(&ctx_);
-    av_packet_free(&pkt_);
-    av_buffer_unref(&hwDevice_);
+    FfmpegDecoder::close();
 }
 
 bool MacVideoDecoder::hardwareAllowed() const {
@@ -101,11 +84,9 @@ bool MacVideoDecoder::init(Codec codec, bool allowHardware) {
     close();
     codec_ = codec;
     allowHardware_ = allowHardware;
-    forceSoftware_ = false;
-    if (const char* force = std::getenv("REMOTEFLASH_FORCE_SOFTWARE_DECODE"))
-        forceSoftware_ = force[0] != '\0' && force[0] != '0';
+    forceSoftware_ = forceSoftwareDecode();
 
-    const AVCodec* decoder = avcodec_find_decoder(codec == Codec::Hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264);
+    const AVCodec* decoder = findDecoder(codec);
     if (!decoder)
         return false;
 
@@ -125,70 +106,30 @@ bool MacVideoDecoder::init(Codec codec, bool allowHardware) {
     ctx_->get_format = chooseFormat;
     ctx_->flags |= AV_CODEC_FLAG_LOW_DELAY;
     ctx_->thread_count = hwDevice_ ? 1 : 0;
-    if (int err = avcodec_open2(ctx_, decoder, nullptr); err < 0) {
-        logAvError("open", err);
+    if (!open(decoder)) {
         close();
         return false;
     }
-    pkt_ = av_packet_alloc();
     return pkt_ != nullptr;
 }
 
 bool MacVideoDecoder::decode(const CompleteFrame& in, std::shared_ptr<MacFrame>& out) {
-    out.reset();
-    if (av_new_packet(pkt_, static_cast<int>(in.data.size())) < 0)
-        return false;
-    std::memcpy(pkt_->data, in.data.data(), in.data.size());
-    pkt_->pts = in.frameId;
-    if (in.type == FrameType::Key)
-        pkt_->flags |= AV_PKT_FLAG_KEY;
-    captureTs_[in.frameId % captureTs_.size()] = in.captureTsUs;
-
-    int err = avcodec_send_packet(ctx_, pkt_);
-    av_packet_unref(pkt_);
-    if (err < 0) {
-        logAvError("send_packet", err);
-        return false;
-    }
-
-    AVFrame* frame = av_frame_alloc();
-    if (!frame)
-        return false;
-    err = avcodec_receive_frame(ctx_, frame);
-    if (err == AVERROR(EAGAIN)) {
-        av_frame_free(&frame);
-        return true;
-    }
-    if (err < 0) {
-        logAvError("receive_frame", err);
-        av_frame_free(&frame);
-        return false;
-    }
-
-    AVFrame* software = nullptr;
-    AVFrame* source = frame;
-    if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
-        software = av_frame_alloc();
-        if (!software || av_hwframe_transfer_data(software, frame, 0) < 0) {
-            log::error("mac decoder: videotoolbox transfer failed\n");
-            av_frame_free(&software);
-            av_frame_free(&frame);
-            return false;
+    return decodePacket<Output::Single>(in, out, [&](AvFramePtr frame) -> std::shared_ptr<MacFrame> {
+        if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
+            AvFramePtr software(av_frame_alloc());
+            if (!software || av_hwframe_transfer_data(software.get(), frame.get(), 0) < 0) {
+                log::error("mac decoder: videotoolbox transfer failed\n");
+                return {};
+            }
+            software->pts = frame->pts;
+            frame = std::move(software);
         }
-        software->pts = frame->pts;
-        av_frame_free(&frame);
-        source = software;
-    }
-
-    auto converted = std::make_shared<MacFrame>();
-    const bool ok = convertToBgra(source, sws_, swsWidth_, swsHeight_, swsFormat_, *converted);
-    if (ok) {
-        converted->frameId = static_cast<uint32_t>(source->pts);
-        converted->captureTsUs = captureTs_[converted->frameId % captureTs_.size()];
-        out = std::move(converted);
-    }
-    av_frame_free(&source);
-    return ok;
+        auto converted = std::make_shared<MacFrame>();
+        if (!convertToBgra(frame.get(), sws_, swsWidth_, swsHeight_, swsFormat_, *converted))
+            return {};
+        converted->frameId = static_cast<uint32_t>(frame->pts);
+        return converted;
+    });
 }
 
 void MacDecoder::start(std::function<void()> onFrame) {
@@ -212,13 +153,8 @@ void MacDecoder::loop() {
     bool ready = false;
     int failures = 0;
     bool hardware = true;
-    auto& stats = client_.stats;
 
-    while (run_) {
-        CompleteFrame in;
-        if (!client_.popCompressedFrame(in, 50))
-            continue;
-
+    const auto prepare = [&](const CompleteFrame& in) {
         if (!ready || codec != in.codec) {
             ready = in.type == FrameType::Key && decoder.init(in.codec, hardware);
             if (!ready && hardware) {
@@ -227,13 +163,15 @@ void MacDecoder::loop() {
             }
             if (!ready) {
                 client_.requestKeyFrame();
-                continue;
+                return false;
             }
             codec = in.codec;
             failures = 0;
         }
 
-        const uint64_t t0 = nowUs();
+        return true;
+    };
+    decodeLoop(client_, run_, frames, onFrame_, 50, prepare, [&](const CompleteFrame& in) {
         std::shared_ptr<MacFrame> out;
         if (!decoder.decode(in, out)) {
             decoder.close();
@@ -241,27 +179,11 @@ void MacDecoder::loop() {
             client_.requestKeyFrame();
             if (hardware && ++failures >= 3)
                 hardware = false;
-            continue;
+            return std::shared_ptr<MacFrame>{};
         }
         failures = 0;
-        if (!out)
-            continue;
-        const uint64_t t1 = nowUs();
-        ++stats.framesDecoded;
-        stats.videoWidth = out->width;
-        stats.videoHeight = out->height;
-        stats.decodeTimeUs += t1 - t0;
-        const int64_t latency = static_cast<int64_t>(t1) - static_cast<int64_t>(client_.toLocalUs(out->captureTsUs));
-        const uint64_t latencyUs = static_cast<uint64_t>(std::max<int64_t>(latency, 0));
-        stats.decodedLatencyUs += latencyUs;
-        const uint64_t smooth = stats.currentDecodedLatencyUs.load();
-        stats.currentDecodedLatencyUs = smooth ? (smooth * 7 + latencyUs) / 8 : latencyUs;
-        frames.put(std::move(out));
-        if (onFrame_)
-            onFrame_();
-    }
-
-    decoder.close();
+        return out;
+    });
 }
 
 }  // namespace remoteflash

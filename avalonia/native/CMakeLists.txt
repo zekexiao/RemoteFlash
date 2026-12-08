@@ -26,6 +26,7 @@ if(WIN32)
   )
 elseif(UNIX AND NOT APPLE AND NOT ANDROID)
   add_library(remoteflash_avalonia_ffi SHARED
+    common/cursor_overlay.h common/cursor_overlay.cpp
     linux/rf_ffi_linux.cpp
     linux/linux_decoder.h linux/linux_decoder.cpp
     linux/x11_video_renderer.h linux/x11_video_renderer.cpp
@@ -73,7 +74,10 @@ else()
   message(FATAL_ERROR "avalonia/native builds on Windows, macOS and Linux; Android uses avalonia/native/android")
 endif()
 
-target_sources(remoteflash_avalonia_ffi PRIVATE common/rf_ffi_common.cpp common/rf_ffi_session.h)
+target_sources(remoteflash_avalonia_ffi PRIVATE
+  common/decode_loop.h common/ffmpeg_decoder.h
+  common/rf_ffi_common.cpp common/rf_ffi_session.h
+)
 target_include_directories(remoteflash_avalonia_ffi PRIVATE include common)
 
 set_target_properties(remoteflash_avalonia_ffi PROPERTIES
