@@ -56,6 +56,11 @@ public sealed class ControlSettings : IJsonOnDeserialized
     public bool ConnectByDeviceId { get; set; }
     public bool ConnectForceRelay { get; set; }
     public int DefaultQuality { get; set; } = 1;
+    public int CustomBitrateMbps { get; set; } = 12;
+    public int CustomFps { get; set; } = 60;
+    public int CustomCodec { get; set; } = -1;
+    public int CustomChroma { get; set; } = -1;
+    public bool ShowSessionHud { get; set; } = true;
     public bool RememberPasswords { get; set; } = true;
     public bool AutomaticUpdateChecks { get; set; } = true;
     public string ProxyAddress { get; set; } = "";

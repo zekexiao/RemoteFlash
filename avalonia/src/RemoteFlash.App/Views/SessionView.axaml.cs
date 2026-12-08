@@ -34,6 +34,7 @@ public partial class SessionView : UserControl
     private bool _suppressIme;
     private Func<SessionController, Control>? _pendingVideo;
     private ICursorOverlay? _cursorOverlay;
+    private ISessionHudOverlay? _hudOverlay;
     private TopLevel? _topLevel;
     private Border? _transparencyFallback;
 
@@ -67,7 +68,8 @@ public partial class SessionView : UserControl
         // The view instance can outlive a session (Android recreates it), so
         // start every session with the chrome in its default state.
         ActionStrip.IsVisible = false;
-        StatsStrip.IsVisible = false;
+        QualityStrip.IsVisible = false;
+        QualityButton.Classes.Set("active", false);
         SetChromeHidden(false);
         _window = TopLevel.GetTopLevel(this) as Window;
         if (_window is not null)
@@ -75,12 +77,18 @@ public partial class SessionView : UserControl
             _window.Deactivated += OnWindowDeactivated;
             _window.Activated += OnWindowActivated;
             _window.PropertyChanged += OnWindowPropertyChanged;
+            _window.PositionChanged += OnWindowPositionChanged;
             _windowActive = _window.IsActive;
             if (PlatformFeatures.CursorOverlayFactory is { } createOverlay)
             {
                 _cursorOverlay = createOverlay(_window);
                 RemoteCursor.IsVisible = false;
                 Dispatcher.UIThread.Post(UpdateCursor, DispatcherPriority.Loaded);
+            }
+            if (PlatformFeatures.HudOverlayFactory is { } createHud)
+            {
+                _hudOverlay = createHud(_window);
+                Dispatcher.UIThread.Post(UpdateHud, DispatcherPriority.Loaded);
             }
         }
         if (Vm is { } model)
@@ -91,6 +99,10 @@ public partial class SessionView : UserControl
             RequestVideoHost();
         }
         RemoteCursor.SizeChanged += OnCursorSizeChanged;
+        VideoArea.SizeChanged += OnVideoAreaSizeChanged;
+        VideoArea.LayoutUpdated += OnVideoAreaLayoutUpdated;
+        VideoSlot.LayoutUpdated += OnVideoAreaLayoutUpdated;
+        UpdateHud();
         // Android reads and writes the clipboard only from the explicit
         // buttons; a background poll would upload the phone clipboard without
         // the user asking and raise the system privacy toast on every tick.
@@ -123,8 +135,8 @@ public partial class SessionView : UserControl
             Vm is not { InSession: true, SessionConnected: true, PromptVisible: false } vm)
             return;
         VideoSlot.Content = create(vm.Session);
-        UpdateConnectionStatusPlacement();
         UpdateVideoHostVisibility();
+        UpdateHud();
         // A fresh decoder has no reference frame yet; ask the host for one
         // instead of waiting for its periodic key frame.
         vm.Session.RequestKeyFrame();
@@ -151,7 +163,8 @@ public partial class SessionView : UserControl
             PlatformFeatures.SetFullscreen(false);
         }
         ActionStrip.IsVisible = false;
-        StatsStrip.IsVisible = false;
+        QualityStrip.IsVisible = false;
+        QualityButton.Classes.Set("active", false);
         SetChromeHidden(false);
         PlatformFeatures.HideSoftKeyboard?.Invoke();
         _clipboardTimer.Stop();
@@ -162,9 +175,12 @@ public partial class SessionView : UserControl
             _window.Deactivated -= OnWindowDeactivated;
             _window.Activated -= OnWindowActivated;
             _window.PropertyChanged -= OnWindowPropertyChanged;
+            _window.PositionChanged -= OnWindowPositionChanged;
         }
         _cursorOverlay?.Dispose();
         _cursorOverlay = null;
+        _hudOverlay?.Dispose();
+        _hudOverlay = null;
         RemoteCursor.IsVisible = true;
         if (Vm is { } model)
         {
@@ -173,6 +189,9 @@ public partial class SessionView : UserControl
             model.SendFileRequested -= OnSendFileRequested;
         }
         RemoteCursor.SizeChanged -= OnCursorSizeChanged;
+        VideoArea.SizeChanged -= OnVideoAreaSizeChanged;
+        VideoArea.LayoutUpdated -= OnVideoAreaLayoutUpdated;
+        VideoSlot.LayoutUpdated -= OnVideoAreaLayoutUpdated;
         _window = null;
         _topLevel = null;
         _transparencyFallback = null;
@@ -188,14 +207,7 @@ public partial class SessionView : UserControl
         if (VideoSlot.Content is IDisposable disposable)
             disposable.Dispose();
         VideoSlot.Content = null;
-        UpdateConnectionStatusPlacement();
-    }
-
-    private void UpdateConnectionStatusPlacement()
-    {
-        var docked = !OperatingSystem.IsAndroid() && VideoSlot.Content is NativeControlHost;
-        DockedConnectionStatus.IsVisible = docked;
-        FloatingConnectionStatus.IsVisible = !docked;
+        UpdateHud();
     }
 
     private void OnMainPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -204,6 +216,7 @@ public partial class SessionView : UserControl
             return;
         RequestVideoHost();
         UpdateVideoHostVisibility();
+        UpdateHud();
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -213,6 +226,7 @@ public partial class SessionView : UserControl
             RequestVideoHost();
             UpdateVideoHostVisibility();
             UpdateKeyboardCapture();
+            UpdateHud();
             return;
         }
         if (e.PropertyName == nameof(SessionViewModel.WatchMode))
@@ -224,6 +238,8 @@ public partial class SessionView : UserControl
                 _heldUsages.Clear();
                 CloseIme();
                 ActionStrip.IsVisible = false;
+                QualityStrip.IsVisible = false;
+                QualityButton.Classes.Set("active", false);
                 KeyboardPanel.IsVisible = false;
                 SetKeyboardCapture(false);
             }
@@ -238,7 +254,17 @@ public partial class SessionView : UserControl
             UpdateSessionTransparency();
             UpdateKeyboardCapture();
             if (Vm is { InSession: false })
+            {
+                QualityStrip.IsVisible = false;
+                QualityButton.Classes.Set("active", false);
                 ClearVideoHost();
+            }
+            UpdateHud();
+            return;
+        }
+        if (e.PropertyName is nameof(SessionViewModel.HudState) or nameof(SessionViewModel.ShowHud))
+        {
+            UpdateHud();
             return;
         }
         if (e.PropertyName is nameof(SessionViewModel.CursorX) or nameof(SessionViewModel.CursorY) or
@@ -248,6 +274,56 @@ public partial class SessionView : UserControl
     }
 
     private void OnCursorSizeChanged(object? sender, SizeChangedEventArgs e) => UpdateCursor();
+    private void OnVideoAreaSizeChanged(object? sender, SizeChangedEventArgs e) => UpdateHud();
+    private void OnVideoAreaLayoutUpdated(object? sender, EventArgs e) => UpdateHud();
+    private void OnWindowPositionChanged(object? sender, PixelPointEventArgs e) => UpdateHud();
+
+    private void UpdateHud()
+    {
+        if (Vm is not { } vm)
+        {
+            _hudOverlay?.Hide();
+            FloatingHud.IsVisible = false;
+            return;
+        }
+
+        var wantHud = vm.InSession && (vm.ShowHud || !vm.SessionConnected || vm.Error.Length > 0);
+        var blocked = vm.Main.SheetVisible || vm.PromptVisible;
+        var useNativeOverlay = _hudOverlay is not null && !OperatingSystem.IsAndroid() &&
+                               VideoSlot.Content is NativeControlHost;
+
+        if (useNativeOverlay)
+        {
+            FloatingHud.IsVisible = false;
+            if (!wantHud || blocked || _window is not { IsVisible: true } ||
+                _window.WindowState == WindowState.Minimized ||
+                !VideoArea.IsAttachedToVisualTree() || VideoArea.Bounds.Width < 1 || VideoArea.Bounds.Height < 1)
+            {
+                _hudOverlay!.Hide();
+                return;
+            }
+
+            var topLevel = TopLevel.GetTopLevel(this);
+            var scaling = topLevel?.RenderScaling ?? 1;
+            Control anchor = VideoSlot.IsAttachedToVisualTree() &&
+                             VideoSlot.Bounds.Width >= 1 &&
+                             VideoSlot.Bounds.Height >= 1
+                ? VideoSlot
+                : VideoArea;
+            var bounds = anchor.Bounds;
+            var topLeft = anchor.PointToScreen(new Point(0, 0));
+            var bottomRight = anchor.PointToScreen(new Point(bounds.Width, bounds.Height));
+            _hudOverlay!.Update(
+                vm.HudState,
+                true,
+                new Rect(topLeft.X, topLeft.Y, bottomRight.X - topLeft.X, bottomRight.Y - topLeft.Y),
+                scaling);
+            return;
+        }
+
+        _hudOverlay?.Hide();
+        FloatingHud.IsVisible = wantHud && !blocked;
+    }
 
     private void UpdateCursor()
     {
@@ -313,9 +389,15 @@ public partial class SessionView : UserControl
             return;
         UpdateKeyboardCapture();
         if (_window is not { IsVisible: true } || _window.WindowState == WindowState.Minimized)
+        {
             _cursorOverlay?.Hide();
+            _hudOverlay?.Hide();
+        }
         else
+        {
             UpdateCursor();
+            UpdateHud();
+        }
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
@@ -546,9 +628,26 @@ public partial class SessionView : UserControl
         VideoArea.Focus();
     }
 
+    private void Quality_Click(object? sender, RoutedEventArgs e)
+    {
+        var open = !QualityStrip.IsVisible;
+        QualityStrip.IsVisible = open;
+        QualityButton.Classes.Set("active", open);
+        if (open)
+            ActionStrip.IsVisible = false;
+        Dispatcher.UIThread.Post(UpdateHud, DispatcherPriority.Render);
+    }
+
     private void More_Click(object? sender, RoutedEventArgs e)
     {
-        ActionStrip.IsVisible = !ActionStrip.IsVisible;
+        var open = !ActionStrip.IsVisible;
+        ActionStrip.IsVisible = open;
+        if (open)
+        {
+            QualityStrip.IsVisible = false;
+            QualityButton.Classes.Set("active", false);
+        }
+        Dispatcher.UIThread.Post(UpdateHud, DispatcherPriority.Render);
         // The overflow panel is chrome, not a place to type: keep the keyboard
         // going to the host.
         VideoArea.Focus();
@@ -557,25 +656,31 @@ public partial class SessionView : UserControl
     private void CloseMore()
     {
         ActionStrip.IsVisible = false;
+        Dispatcher.UIThread.Post(UpdateHud, DispatcherPriority.Render);
         VideoArea.Focus();
     }
 
-    private void Stats_Click(object? sender, RoutedEventArgs e)
+    private void Hud_Click(object? sender, RoutedEventArgs e)
     {
-        StatsStrip.IsVisible = !StatsStrip.IsVisible;
+        if (Vm is { } vm)
+            vm.ShowHud = !vm.ShowHud;
         CloseMore();
     }
 
     private void HideChrome_Click(object? sender, RoutedEventArgs e)
     {
         ActionStrip.IsVisible = false;
+        QualityStrip.IsVisible = false;
+        QualityButton.Classes.Set("active", false);
         SetChromeHidden(true);
+        Dispatcher.UIThread.Post(UpdateHud, DispatcherPriority.Render);
         VideoArea.Focus();
     }
 
     private void ChromeHandle_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
         SetChromeHidden(false);
+        Dispatcher.UIThread.Post(UpdateHud, DispatcherPriority.Render);
         VideoArea.Focus();
         e.Handled = true;
     }
@@ -589,6 +694,8 @@ public partial class SessionView : UserControl
     private void FullScreen_Click(object? sender, RoutedEventArgs e)
     {
         ActionStrip.IsVisible = false;
+        QualityStrip.IsVisible = false;
+        QualityButton.Classes.Set("active", false);
         if (OperatingSystem.IsAndroid())
         {
             _fullScreen = !_fullScreen;
@@ -602,6 +709,7 @@ public partial class SessionView : UserControl
         _window.WindowState = enter ? WindowState.FullScreen : WindowState.Normal;
         // Full screen is for the picture; the bar comes back on exit.
         SetChromeHidden(enter);
+        Dispatcher.UIThread.Post(UpdateHud, DispatcherPriority.Render);
         VideoArea.Focus();
     }
 
@@ -760,6 +868,8 @@ public partial class SessionView : UserControl
     private void Disconnect_Click(object? sender, RoutedEventArgs e)
     {
         ActionStrip.IsVisible = false;
+        QualityStrip.IsVisible = false;
+        QualityButton.Classes.Set("active", false);
         // The confirmation is the shared in-app sheet, so phone and desktop
         // behave the same and no dialog window is needed.
         Vm?.Main.ConfirmDisconnect();
