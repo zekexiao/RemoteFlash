@@ -51,6 +51,15 @@
 // appears on a command line.
 namespace remoteflash::service {
 
+template <typename HandleLine>
+void consumeLines(std::string& pending, std::string_view bytes, HandleLine handleLine) {
+    pending.append(bytes);
+    size_t start = 0;
+    for (size_t end; (end = pending.find('\n', start)) != std::string::npos; start = end + 1)
+        handleLine(pending.substr(start, end - start));
+    pending.erase(0, start);
+}
+
 inline constexpr wchar_t kServiceName[] = L"remoteflash";
 inline constexpr wchar_t kServiceDisplayName[] = L"RemoteFlash Host Service";
 inline constexpr const char* kPipeName = "remoteflash-service";
@@ -82,11 +91,18 @@ inline bool validHostRates(int fps, int bitrateMbps) {
     return fps >= 0 && fps <= 1000 && bitrateMbps >= 0 && bitrateMbps <= 1000;
 }
 
+inline bool validCodec(std::string_view value) {
+    return value == "auto" || value == "hevc" || value == "h264";
+}
+
+inline bool validChroma(std::string_view value) {
+    return value == "auto" || value == "420" || value == "444" || value == "gray";
+}
+
 inline bool validHostConfig(const HostConfig& c) {
     return c.port > 0 && c.port <= 65535 && validHostRates(c.fps, c.bitrateMbps) && c.monitor >= 0 &&
-           (c.codec == "auto" || c.codec == "hevc" || c.codec == "h264") &&
-           (c.chroma == "auto" || c.chroma == "420" || c.chroma == "444" || c.chroma == "gray") &&
-           c.tempPasswordMode >= 0 && c.tempPasswordMode <= 1 && (!c.forceRelay || !c.relay.empty());
+           validCodec(c.codec) && validChroma(c.chroma) && c.tempPasswordMode >= 0 && c.tempPasswordMode <= 1 &&
+           (!c.forceRelay || !c.relay.empty());
 }
 
 enum class ConfigFormat { Start, Ini };
@@ -149,34 +165,67 @@ inline std::string serializeStart(const HostConfig& c) {
 // function - the service builds its CreateProcess command line from it and the
 // portable broker builds its QProcess argument list - so the two modes cannot
 // drift apart. stateDir is only set for the SYSTEM host (service mode).
+template <typename Config, typename Visit>
+void visitHostArgs(Config& c, Visit visit) {
+    visit("--port", c.port, true);
+    visit("--fps", c.fps, c.fps > 0);
+    visit("--bitrate", c.bitrateMbps, c.bitrateMbps > 0);
+    visit("--codec", c.codec, c.codec != "auto");
+    visit("--chroma", c.chroma, c.chroma != "auto");
+    visit("--monitor", c.monitor, true);
+    visit("--no-adaptive", c.adaptive, !c.adaptive);
+    visit("--relay", c.relay, !c.relay.empty());
+    visit("--relay-key", c.relayKey, !c.relayKey.empty());
+    visit("--force-relay", c.forceRelay, c.forceRelay);
+}
+
+inline constexpr char kTempPasswordArg[] = "--temp-password-mode";
+inline constexpr char kStateDirArg[] = "--state-dir";
+
 inline std::vector<std::string> hostArgs(const HostConfig& c, const std::string& stateDir = {}) {
     std::vector<std::string> args;
-    const auto add = [&args](const char* key, const std::string& value) {
+    visitHostArgs(c, [&](const char* key, const auto& field, bool emit) {
+        if (!emit)
+            return;
         args.emplace_back(key);
-        args.push_back(value);
-    };
-    add("--port", std::to_string(c.port));
-    if (c.fps > 0)
-        add("--fps", std::to_string(c.fps));
-    if (c.bitrateMbps > 0)
-        add("--bitrate", std::to_string(c.bitrateMbps));
-    if (c.codec != "auto")
-        add("--codec", c.codec);
-    if (c.chroma != "auto")
-        add("--chroma", c.chroma);
-    add("--monitor", std::to_string(c.monitor));
-    if (!c.adaptive)
-        args.emplace_back("--no-adaptive");
-    if (!c.relay.empty())
-        add("--relay", c.relay);
-    if (!c.relayKey.empty())
-        add("--relay-key", c.relayKey);
-    if (c.forceRelay)
-        args.emplace_back("--force-relay");
-    add("--temp-password-mode", c.tempPasswordMode ? "daily" : "after-use");
+        using T = std::decay_t<decltype(field)>;
+        if constexpr (std::is_same_v<T, int>)
+            args.push_back(std::to_string(field));
+        else if constexpr (std::is_same_v<T, std::string>)
+            args.push_back(field);
+    });
+    args.insert(args.end(), {kTempPasswordArg, c.tempPasswordMode ? "daily" : "after-use"});
     if (!stateDir.empty())
-        add("--state-dir", stateDir);
+        args.insert(args.end(), {kStateDirArg, stateDir});
     return args;
+}
+
+template <typename Validate>
+bool readHostArg(HostConfig& c, int argc, char** argv, int& index, Validate validate) {
+    const std::string_view arg = argv[index];
+    bool found = false;
+    visitHostArgs(c, [&](std::string_view key, auto& field, bool) {
+        if (key != arg)
+            return;
+        using T = std::remove_reference_t<decltype(field)>;
+        if constexpr (std::is_same_v<T, bool>) {
+            field = key == "--force-relay";
+        } else {
+            if (index + 1 >= argc)
+                return;
+            const char* value = argv[index + 1];
+            if constexpr (std::is_same_v<T, int>) {
+                field = std::atoi(value);
+            } else {
+                if (!validate(key, std::string_view{value}))
+                    return;
+                field = value;
+            }
+            ++index;
+        }
+        found = true;
+    });
+    return found;
 }
 
 inline std::vector<std::string> splitTokens(const std::string& line) {

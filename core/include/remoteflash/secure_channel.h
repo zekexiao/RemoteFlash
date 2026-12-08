@@ -102,13 +102,24 @@ struct SecureChannel {
     // duplicates of completed messages, so the sender can stop) goes out
     // through send(span); a completed message is returned.
     template <typename Send>
-    std::optional<std::vector<uint8_t>> receiveChunk(const ReliableChunk& chunk, uint64_t nowUs, Send&& send) {
+    std::optional<std::vector<uint8_t>> receiveChunk(ByteReader& reader, uint64_t nowUs, Send&& send) {
+        const ReliableChunk chunk = readReliableChunk(reader);
+        if (!reader.ok())
+            return std::nullopt;
         auto message = rrx.onChunk(chunk.messageId, chunk.fragIndex, chunk.fragCount, chunk.payload, nowUs);
         uint8_t ack[32];
         const size_t n = writeReliableAck(ack, chunk.messageId, rrx.ackMask(chunk.messageId));
         if (n)
             send(std::span<const uint8_t>(ack, n));
+        if (message && message->empty())
+            message.reset();
         return message;
+    }
+
+    std::optional<uint32_t> receiveAck(ByteReader& reader) {
+        const uint32_t id = reader.get<uint32_t>();
+        const uint64_t bitmap = reader.get<uint64_t>();
+        return reader.ok() ? rtx.onAck(id, bitmap) : std::nullopt;
     }
 };
 

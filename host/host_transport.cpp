@@ -11,6 +11,17 @@
 
 namespace {
 
+template <typename Update>
+void withTarget(ClientState& state, uint64_t sessionId, Update update) {
+    std::lock_guard lk(state.m);
+    for (auto& target : state.targets) {
+        if (target.sessionId == sessionId) {
+            update(target);
+            return;
+        }
+    }
+}
+
 // The reply that belongs to the Hello this path committed to. The ciphertext
 // and the key digest both come from the committed handshake, so resending it
 // after a lost datagram cannot hand the client a second, conflicting secret.
@@ -114,13 +125,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
             return;
         resetPathKeys(p);
         if (p.isActive()) {
-            std::lock_guard lk(state.m);
-            for (auto& t : state.targets) {
-                if (t.sessionId == p.sessionId) {
-                    t.encrypted = false;
-                    break;
-                }
-            }
+            withTarget(state, p.sessionId, [](VideoTarget& t) { t.encrypted = false; });
         }
     } else if (p.haveKeys && p.clientPublic != h.publicKey) {
         if (now - p.handshakeStartedUs < kPrincipalSwapSilenceUs)
@@ -168,7 +173,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
     updateHelloMeta(p, h);
 }
 
-void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8_t* data, size_t n, size_t plainLen) {
+void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, size_t plainLen) {
     const bool moved = from && p.udp != *from;
     if (moved) {
         ByteReader header({plain, plainLen});
@@ -182,13 +187,7 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         p.udp = *from;
         p.peerIp = from->ip;
         if (p.isActive()) {
-            std::lock_guard lk(state.m);
-            for (auto& t : state.targets) {
-                if (t.sessionId == p.sessionId) {
-                    t.sink.udp = *from;
-                    break;
-                }
-            }
+            withTarget(state, p.sessionId, [&](VideoTarget& t) { t.sink.udp = *from; });
         }
         remoteflash::log::info("path %llu moved to %s (nat rebinding)\n", static_cast<unsigned long long>(p.id),
                                from->toString().c_str());
@@ -196,16 +195,12 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
     ++p.rxRecords;
     p.lastValidUs = nowUs();
     if (p.isActive()) {
-        std::lock_guard lk(state.m);
-        for (auto& t : state.targets) {
-            if (t.sessionId == p.sessionId) {
-                if (!t.encrypted) {
-                    t.encrypted = true;
-                    t.txKey = p.ch.keys.tx;
-                }
-                break;
+        withTarget(state, p.sessionId, [&](VideoTarget& t) {
+            if (!t.encrypted) {
+                t.encrypted = true;
+                t.txKey = p.ch.keys.tx;
             }
-        }
+        });
     }
     switch (static_cast<ControlType>(r.get<uint8_t>())) {
     case ControlType::Hello: {
@@ -256,14 +251,10 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         if (!r.ok())
             break;
         if (p.isActive()) {
-            std::lock_guard lk(state.m);
-            for (auto& t : state.targets) {
-                if (t.sessionId == p.sessionId) {
-                    t.feedback = f;
-                    ++t.feedbackSeq;
-                    break;
-                }
-            }
+            withTarget(state, p.sessionId, [&](VideoTarget& t) {
+                t.feedback = f;
+                ++t.feedbackSeq;
+            });
         }
         break;
     }
@@ -280,21 +271,11 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
         break;
     }
     case ControlType::ReliableChunk: {
-        const ReliableChunk chunk = readReliableChunk(r);
-        if (!r.ok())
-            break;
-        auto complete = p.ch.receiveChunk(chunk, nowUs(), [&](std::span<const uint8_t> ack) { sendTo(p, ack, true); });
-        if (complete && !complete->empty())
+        if (auto complete = p.ch.receiveChunk(r, nowUs(), [&](std::span<const uint8_t> ack) { sendTo(p, ack, true); }))
             dispatchApp(p, *complete);
         break;
     }
-    case ControlType::ReliableAck: {
-        const uint32_t id = r.get<uint32_t>();
-        const uint64_t bitmap = r.get<uint64_t>();
-        if (r.ok())
-            p.ch.rtx.onAck(id, bitmap);
-        break;
-    }
+    case ControlType::ReliableAck: p.ch.receiveAck(r); break;
     case ControlType::PointerMove: {
         const PointerMoveMsg move = readPointerMove(r);
         if (r.ok())
@@ -307,20 +288,12 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, const uint8
             break;
         uint8_t payload[kMaxDatagram];
         const size_t full = writeProbeData({payload, sizeof(payload)}, req.id);
-        if (full && sendTo(p, {payload, full}, true)) {
-            uint8_t small[32];
-            ByteWriter w(small);
-            write(w, ProbeSentMsg{req.id});
-            if (w.ok())
-                sendTo(p, {small, w.size()}, true);
-        }
+        if (full && sendTo(p, {payload, full}, true))
+            sendMessage(p, ProbeSentMsg{req.id});
         break;
     }
-    case ControlType::ProbeAck: break;
     default: break;
     }
-    (void)data;
-    (void)n;
 }
 
 void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n, const Endpoint* from) {
@@ -401,7 +374,7 @@ void HostNetwork::handleSessionRecord(HostPath& p, const uint8_t* data, size_t n
         authLimiter.onSuccess(p.peerIp);
     }
     p.ch.encrypted = true;
-    handleEncrypted(p, from, data, n, plainLen);
+    handleEncrypted(p, from, plainLen);
 }
 
 void HostNetwork::handleUdp(const Endpoint& from, const uint8_t* data, size_t n) {

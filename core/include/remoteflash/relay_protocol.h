@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 
 // Control protocol v3 between remoteflash endpoints and the rendezvous/
 // forwarding infrastructure. All integers little-endian except endpoint bytes,
@@ -321,6 +322,33 @@ inline size_t writeBind(uint8_t* out, const uint8_t token[kTokenSize], const uin
     }
     return kBindSize;
 }
+
+class Binding {
+public:
+    explicit operator bool() const { return present_; }
+    bool matches(const uint8_t* token) const { return present_ && std::memcmp(token_, token, kTokenSize) == 0; }
+
+    void assign(const uint8_t* token, const uint8_t* mac) {
+        std::memcpy(token_, token, kTokenSize);
+        if (mac)
+            std::memcpy(mac_, mac, kRelayTokenMacSize);
+        hasMac_ = mac != nullptr;
+        present_ = true;
+    }
+
+    template <typename Send>
+    decltype(auto) send(Send sendRecord) const {
+        uint8_t record[kBindMacSize];
+        const size_t size = writeBind(record, token_, hasMac_ ? mac_ : nullptr);
+        return sendRecord(std::span<const uint8_t>{record, size});
+    }
+
+private:
+    uint8_t token_[kTokenSize] = {};
+    uint8_t mac_[kRelayTokenMacSize] = {};
+    bool hasMac_ = false;
+    bool present_ = false;
+};
 
 // ---------------------------------------------------------------------------
 // Readers for the messages an endpoint consumes. The wire form is the same on

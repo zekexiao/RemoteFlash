@@ -554,13 +554,9 @@ void StreamClient::NetSession::pumpActiveSession(uint64_t now) {
         client.stats.lossEvents = reassembler.lossEvents();
         std::vector<NackRequest> nacks;
         reassembler.collectNacks(now, rttHint, nacks);
-        for (const auto& req : nacks) {
-            uint8_t payload[16 + kMaxNackBitmapBytes];
-            ByteWriter w(payload);
-            write(w, Nack{req.frameId, req.fragCount, {req.bitmap.data(), req.bitmap.size()}});
-            if (w.ok() && sendRecord(c, {payload, w.size()}))
+        for (const auto& req : nacks)
+            if (sendMessage(c, Nack{req.frameId, req.fragCount, req.bitmap}))
                 ++client.stats.nacksSent;
-        }
     }
 
     // Feedback every 500 ms; TCP reports keep the loss counters at zero.

@@ -142,7 +142,7 @@ private:
     void updateHelloMeta(HostPath& p, const Hello& h);
     void processHello(HostPath& p, const Endpoint* from, const Hello& h);
     bool allowPrincipalSwap(HostPath& p, uint64_t now);
-    void handleEncrypted(HostPath& p, const Endpoint* from, const uint8_t* data, size_t n, size_t plainLen);
+    void handleEncrypted(HostPath& p, const Endpoint* from, size_t plainLen);
     void handleSessionRecord(HostPath& p, const uint8_t* data, size_t n, const Endpoint* from);
     void handleUdp(const Endpoint& from, const uint8_t* data, size_t n);
     HostPath* pathForSource(const Endpoint& from);
@@ -178,7 +178,6 @@ private:
     void forwarderPaired(const uint8_t* token, const uint8_t* mac, const Endpoint& forwarder, bool tcp) override;
     bool udpPathAlive(const Endpoint& forwarder) override;
     bool udpForwarderBusy(const Endpoint& forwarder) override;
-    bool sessionActive() override;
     bool shuttingDown() const override;
 
     // --- Scheduling (host_network.cpp) -------------------------------------

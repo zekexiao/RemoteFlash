@@ -48,25 +48,15 @@ namespace {
 
 using remoteflash::host_platform::sleepMs;
 
-struct Options {
-    uint16_t port = kDefaultPort;
-    int fps = 0;              // 0 = follow the display refresh rate
-    int bitrateMbps = 0;      // 0 = no fixed host ceiling; clients set their own
-    Codec codec = Codec::Hevc;
-    bool codecAuto = true;    // --codec not given: pick from client + encoder caps
-    ChromaMode chroma = ChromaMode::Yuv420;
-    bool chromaAuto = true;   // --chroma not given: pick from client + encoder caps
-    int monitor = 0;
-    bool adaptive = true;
+struct Options : service::HostConfig {
+    Codec selectedCodec = Codec::Hevc;
+    ChromaMode selectedChroma = ChromaMode::Yuv420;
     std::string password;
     std::string permanentPassword;
-    std::string tempPasswordMode;
-    std::string relay;
-    std::string relayKey;
+    std::string tempPasswordOverride;
     std::string accountCert;
     std::string id;
     std::string stateDir;
-    bool forceRelay = false;
     // Developer console mode launches a non-SYSTEM host inside an already
     // restricted state directory; the host must not harden it again or the
     // invoking user loses write access to identity.key.
@@ -74,64 +64,41 @@ struct Options {
 };
 
 bool parseArgs(int argc, char** argv, Options& o) {
+    const auto validate = [&](std::string_view key, std::string_view value) {
+        if (value == "auto")
+            return true;
+        if (key == "--chroma")
+            return parseChromaMode(value, o.selectedChroma);
+        if (key == "--codec") {
+            if (!service::validCodec(value))
+                return false;
+            o.selectedCodec = value == "h264" ? Codec::H264 : Codec::Hevc;
+        }
+        return true;
+    };
     for (int i = 1; i < argc; ++i) {
-        const std::string a = argv[i];
+        if (service::readHostArg(o, argc, argv, i, validate))
+            continue;
+        const std::string_view a = argv[i];
         const char* v = i + 1 < argc ? argv[i + 1] : nullptr;
-        if (a == "--port" && v)
-            o.port = static_cast<uint16_t>(std::atoi(argv[++i]));
-        else if (a == "--fps" && v)
-            o.fps = std::atoi(argv[++i]);
-        else if (a == "--bitrate" && v)
-            o.bitrateMbps = std::atoi(argv[++i]);
-        else if (a == "--monitor" && v)
-            o.monitor = std::atoi(argv[++i]);
-        else if (a == "--codec" && v) {
-            const std::string c = argv[++i];
-            if (c == "auto") {
-                o.codecAuto = true;
-            } else if (c == "h264") {
-                o.codec = Codec::H264;
-                o.codecAuto = false;
-            } else if (c == "hevc") {
-                o.codec = Codec::Hevc;
-                o.codecAuto = false;
-            } else {
-                return false;
-            }
-        } else if (a == "--chroma" && v) {
-            const std::string c = argv[++i];
-            if (c == "auto") {
-                o.chromaAuto = true;
-            } else if (!parseChromaMode(c, o.chroma)) {
-                return false;
-            } else {
-                o.chromaAuto = false;
-            }
-        } else if (a == "--password" && v)
+        if (a == "--password" && v)
             o.password = argv[++i];
         else if (a == "--permanent-password" && v)
             o.permanentPassword = argv[++i];
-        else if (a == "--temp-password-mode" && v)
-            o.tempPasswordMode = argv[++i];
-        else if (a == "--relay" && v)
-            o.relay = argv[++i];
-        else if (a == "--relay-key" && v)
-            o.relayKey = argv[++i];
+        else if (a == service::kTempPasswordArg && v)
+            o.tempPasswordOverride = argv[++i];
         else if (a == "--account-cert" && v)
             o.accountCert = argv[++i];
         else if (a == "--id" && v)
             o.id = argv[++i];
-        else if (a == "--state-dir" && v)
+        else if (a == service::kStateDirArg && v)
             o.stateDir = argv[++i];
-        else if (a == "--no-adaptive")
-            o.adaptive = false;
-        else if (a == "--force-relay")
-            o.forceRelay = true;
         else if (a == "--no-harden-state")
             o.noHardenState = true;
         else
             return false;
     }
+    o.port = static_cast<uint16_t>(o.port);
     // The portable control center passes the deployment access key through the
     // environment so it never appears in a process command line (WMI, Task
     // Manager). An explicit --relay-key still wins; the service and the tests
@@ -151,7 +118,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
         if (o.id.size() != remoteflash::relay::kIdSize || !remoteflash::relay::validId(o.id.c_str()))
             return false;
     }
-    if (!o.tempPasswordMode.empty() && o.tempPasswordMode != "after-use" && o.tempPasswordMode != "daily")
+    if (!o.tempPasswordOverride.empty() && o.tempPasswordOverride != "after-use" && o.tempPasswordOverride != "daily")
         return false;
     if (o.forceRelay && o.relay.empty())
         return false;
@@ -174,8 +141,8 @@ Codec resolveCodec(const Options& opt, const EncoderCaps& caps, uint8_t clientCa
     const auto clientOk = [&](Codec c) {
         return clientCaps == 0 || (clientCaps & (c == Codec::Hevc ? kCodecCapHevc : kCodecCapH264)) != 0;
     };
-    if (!opt.codecAuto && clientOk(opt.codec))
-        return opt.codec;
+    if (opt.codec != "auto" && clientOk(opt.selectedCodec))
+        return opt.selectedCodec;
     if (pref != kMediaCodecAuto) {
         const Codec want = static_cast<Codec>(pref);
         if (hostOk(want) && clientOk(want))
@@ -185,12 +152,12 @@ Codec resolveCodec(const Options& opt, const EncoderCaps& caps, uint8_t clientCa
         return Codec::Hevc;
     if (hostOk(Codec::H264) && clientOk(Codec::H264))
         return Codec::H264;
-    return opt.codec;  // probe failed; encoder init has the final word
+    return opt.selectedCodec;  // probe failed; encoder init has the final word
 }
 
 ChromaMode resolveChroma(const Options& opt, const EncoderCaps& caps, uint8_t clientCaps, uint8_t pref, bool allow444) {
-    if (!opt.chromaAuto)
-        return opt.chroma == ChromaMode::Yuv444 && !allow444 ? ChromaMode::Yuv420 : opt.chroma;
+    if (opt.chroma != "auto")
+        return opt.selectedChroma == ChromaMode::Yuv444 && !allow444 ? ChromaMode::Yuv420 : opt.selectedChroma;
     switch (pref) {
     case kMediaChromaGray: return ChromaMode::Gray;
     case kMediaChromaYuv444:
@@ -244,7 +211,6 @@ struct HostPipeline {
     UvSocket& sock;
     ClientState& state;
     SendStore& store;
-    SendStore* storePtr;
     const uint16_t session;
     std::unique_ptr<FrameSource> capture;
     std::unique_ptr<PixelConverter> converter;
@@ -299,7 +265,6 @@ struct HostPipeline {
           sock(sock_),
           state(state_),
           store(store_),
-          storePtr(&store_),
           session(session_),
           capture(std::move(capture_)),
           converter(std::move(converter_)),
@@ -449,32 +414,28 @@ struct HostPipeline {
         return true;
     }
 
-    bool reinitEncoder() {
-        // Reopening only the encoder/converter keeps the active capture stream
-        // alive; the first submitted frame is forced to IDR so the decoder
-        // resynchronizes. Codec/chroma follow the client requirement, so a
-        // requirement change is repaired through the same path.
-        Codec codec;
-        ChromaMode chroma;
-        mediaRequirement(codec, chroma);
+    void resetEncoder() {
         lastFrame.reset();
         encoder->close();
         converter->reset();
-        EncoderConfig cfg = encoderCfg;
+    }
+
+    bool openEncoder(EncoderConfig cfg) {
         cfg.bitrate = static_cast<int64_t>(targetBitrate);
         cfg.fps = targetFps;
-        cfg.codec = codec;
-        cfg.chroma = chroma;
-        bool ok = converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) &&
-                  encoder->initialize(*capture, cfg);
+        mediaRequirement(cfg.codec, cfg.chroma);
+        const auto initialize = [&] {
+            return converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) &&
+                   encoder->initialize(*capture, cfg);
+        };
+        bool ok = initialize();
         if (!ok && cfg.chroma == ChromaMode::Yuv444) {
             // Either the GPU cannot produce AYUV or the installed encoder has
             // no 4:4:4 profile. Keep sharing instead of failing.
             remoteflash::log::warn("4:4:4 is not available on this GPU, falling back to 4:2:0\n");
             chroma444Unavailable = true;
             cfg.chroma = ChromaMode::Yuv420;
-            ok = converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) &&
-                 encoder->initialize(*capture, cfg);
+            ok = initialize();
         }
         if (!ok)
             return false;
@@ -483,8 +444,15 @@ struct HostPipeline {
         encoderFps = targetFps;
         lastEncoderReinitUs = nowUs();
         pendingKey = true;
+        return true;
+    }
+
+    bool reinitEncoder() {
+        resetEncoder();
+        if (!openEncoder(encoderCfg))
+            return false;
         remoteflash::log::info("encoder updated: %.1f Mbps @ %d fps, %s %s\n", static_cast<double>(targetBitrate) / 1e6,
-                               targetFps, encoder->name().c_str(), chromaModeName(cfg.chroma));
+                               targetFps, encoder->name().c_str(), chromaModeName(encoderCfg.chroma));
         return true;
     }
 
@@ -541,9 +509,7 @@ struct HostPipeline {
 
     bool ensurePipeline() {
         if (!pipelineReady) {
-            lastFrame.reset();
-            encoder->close();
-            converter->reset();
+            resetEncoder();
             // A desktop switch (lock screen, UAC) invalidates the duplication
             // object; the thread must be attached to the new input desktop
             // before it can duplicate it. Failures keep the old desktop for a
@@ -553,48 +519,22 @@ struct HostPipeline {
                 sleepMs(200);
                 return false;
             }
-            // The client requirement was installed by SessionConfig; resolve
-            // it against what this encoder can produce. No client preference
-            // means the host picks its own best option (HEVC, 4:2:0).
-            Codec negotiated;
-            ChromaMode chroma;
-            mediaRequirement(negotiated, chroma);
             EncoderConfig cfg;
             const CaptureFormat& captureFormat = capture->format();
             cfg.width = captureFormat.width & ~1;
             cfg.height = captureFormat.height & ~1;
-            cfg.fps = targetFps;
-            cfg.bitrate = static_cast<int64_t>(targetBitrate);
-            cfg.codec = negotiated;
-            cfg.chroma = chroma;
             cfg.vendorId = captureFormat.vendorId;
-            bool ok = converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) &&
-                      encoder->initialize(*capture, cfg);
-            if (!ok && cfg.chroma == ChromaMode::Yuv444) {
-                // Either the GPU cannot produce AYUV or the installed encoder
-                // has no 4:4:4 profile. Keep sharing instead of failing.
-                remoteflash::log::warn("4:4:4 is not available on this GPU, falling back to 4:2:0\n");
-                chroma444Unavailable = true;
-                cfg.chroma = ChromaMode::Yuv420;
-                ok = converter->initialize(*capture, cfg.width, cfg.height, cfg.fps, cfg.chroma) &&
-                     encoder->initialize(*capture, cfg);
-            }
-            if (!ok) {
+            if (!openEncoder(cfg)) {
                 remoteflash::log::error("failed to set up the encode pipeline, retrying\n");
                 sleepMs(1000);
                 return false;
             }
-            encoderCfg = cfg;
-            encoderBitrate = targetBitrate;
-            encoderFps = targetFps;
-            lastEncoderReinitUs = nowUs();
             remoteflash::log::event("state", "streaming");
-            remoteflash::log::info("streaming %dx%d @ %d fps, %.1f Mbps (host ceiling %.1f Mbps), %s %s\n", cfg.width,
-                                   cfg.height, cfg.fps, static_cast<double>(targetBitrate) / 1e6,
-                                   static_cast<double>(maxBitrate) / 1e6, encoder->name().c_str(),
-                                   chromaModeName(cfg.chroma));
+            remoteflash::log::info("streaming %dx%d @ %d fps, %.1f Mbps (host ceiling %.1f Mbps), %s %s\n",
+                                   encoderCfg.width, encoderCfg.height, encoderCfg.fps,
+                                   static_cast<double>(targetBitrate) / 1e6, static_cast<double>(maxBitrate) / 1e6,
+                                   encoder->name().c_str(), chromaModeName(encoderCfg.chroma));
             pipelineReady = true;
-            pendingKey = true;
         }
 
         return true;
@@ -728,8 +668,8 @@ struct HostPipeline {
                     static_cast<double>(statConvertUs) / 1000.0 / static_cast<double>(statFrames),
                     static_cast<double>(statEncodeUs) / 1000.0 / static_cast<double>(statFrames),
                     static_cast<unsigned long long>(statSendFailures), static_cast<unsigned long long>(statDrops),
-                    static_cast<unsigned long long>(storePtr->retransmits.exchange(0)),
-                    static_cast<unsigned long long>(storePtr->nacksUnknownFrame.exchange(0)),
+                    static_cast<unsigned long long>(store.retransmits.exchange(0)),
+                    static_cast<unsigned long long>(store.nacksUnknownFrame.exchange(0)),
                     static_cast<unsigned long long>(g_inpMoves.exchange(0)),
                     static_cast<unsigned long long>(g_inpButtons.exchange(0)),
                     static_cast<unsigned long long>(g_inpKeys.exchange(0)));
@@ -776,9 +716,9 @@ int main(int argc, char** argv) {
     }
     Passwords passwords;
     passwords.init(opt.password);
-    if (opt.tempPasswordMode == "after-use")
+    if (opt.tempPasswordOverride == "after-use")
         passwords.setTempPasswordMode(Passwords::TempPasswordMode::AfterUse);
-    else if (opt.tempPasswordMode == "daily")
+    else if (opt.tempPasswordOverride == "daily")
         passwords.setTempPasswordMode(Passwords::TempPasswordMode::Daily);
     passwords.setPermanent(opt.permanentPassword);
     const auto initialPasswords = passwords.validPasswords();
@@ -824,14 +764,7 @@ int main(int argc, char** argv) {
                 break;
             if (count == 0)
                 continue;
-            pending.append(buffer, static_cast<size_t>(count));
-            for (;;) {
-                const size_t end = pending.find('\n');
-                if (end == std::string::npos)
-                    break;
-                handleLine(pending.substr(0, end));
-                pending.erase(0, end + 1);
-            }
+            service::consumeLines(pending, {buffer, static_cast<size_t>(count)}, handleLine);
         }
         g_shared.run = false;  // parent-owned stdin closed: the owner died
     });
@@ -939,9 +872,9 @@ int main(int argc, char** argv) {
     // A fresh session id per run tells the client that frame ids restarted.
     const uint16_t session = static_cast<uint16_t>(nowUs() | 1);
     const DisplayBounds monitorRect = media.capture->format().bounds;
-    std::thread net(networkThread, std::ref(sock), opt.port, std::ref(state), std::ref(store), session, monitorRect,
-                    std::ref(passwords), relayEp, deviceId, opt.forceRelay, std::ref(clipState), std::cref(identity),
-                    opt.relayKey, std::move(accountCert), mediaInfo);
+    std::thread net(networkThread, std::ref(sock), static_cast<uint16_t>(opt.port), std::ref(state), std::ref(store),
+                    session, monitorRect, std::ref(passwords), relayEp, deviceId, opt.forceRelay, std::ref(clipState),
+                    std::cref(identity), opt.relayKey, std::move(accountCert), mediaInfo);
 
     HostPipeline pipeline(opt, std::move(media.capture), std::move(media.converter), std::move(media.encoder), sock,
                           state, store, session, encoderCaps, hostMaxFps);

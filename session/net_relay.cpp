@@ -129,23 +129,15 @@ bool StreamClient::NetSession::decodeLookup(const uint8_t* buf, size_t n, Lookup
 void StreamClient::NetSession::handleUdpLookupReply(const LookupAnswer& answer) {
     if (active)
         return;  // a late offer must not disturb the live session
-    Candidate* udpCand = nullptr;
-    for (auto& cand : cands)
-        if (cand->kind == Xport::Udp && cand->relay && !cand->drop)
-            udpCand = cand.get();  // latest wins: old ones age out by TTL
+    Candidate* udpCand = latestUdpCandidate(&Candidate::relay);
     if (!udpCand) {
         udpCand = makeCandidate(Xport::Udp).get();
         udpCand->relay = true;
     }
     const uint64_t now = nowUs();
-    const bool tokenChanged =
-        !udpCand->hasToken || std::memcmp(udpCand->bindToken, answer.token, remoteflash::relay::kTokenSize) != 0;
+    const bool tokenChanged = !udpCand->binding.matches(answer.token);
     const bool moved = udpCand->udp != answer.forwarder;
-    std::memcpy(udpCand->bindToken, answer.token, remoteflash::relay::kTokenSize);
-    udpCand->hasBindMac = answer.mac != nullptr;
-    if (udpCand->hasBindMac)
-        std::memcpy(udpCand->bindMac, answer.mac, remoteflash::relay::kRelayTokenMacSize);
-    udpCand->hasToken = true;
+    udpCand->binding.assign(answer.token, answer.mac);
     udpCand->udp = answer.forwarder;
     udpCand->bindEp = answer.forwarder;
     udpPairedAtUs = now;
@@ -158,6 +150,15 @@ void StreamClient::NetSession::handleUdpLookupReply(const LookupAnswer& answer) 
     }
 }
 
+auto StreamClient::NetSession::latestUdpCandidate(bool Candidate::* role) -> Candidate* {
+    for (auto it = cands.rbegin(); it != cands.rend(); ++it) {
+        Candidate& c = **it;
+        if (c.kind == Xport::Udp && !c.drop && c.*role)
+            return &c;
+    }
+    return nullptr;
+}
+
 bool StreamClient::NetSession::handleRelayDatagram(const Endpoint& from, const uint8_t* buf, size_t n) {
     if (client.relayEnabled_ && from.ip == masterUdp.ip && natProbe.feed(from, buf, n))
         return true;
@@ -168,10 +169,7 @@ bool StreamClient::NetSession::handleRelayDatagram(const Endpoint& from, const u
     if (!client.forceRelay_ && client.idMode_ && n >= remoteflash::relay::kPunchSize &&
         remoteflash::relay::isControl(buf, n) &&
         static_cast<remoteflash::relay::Type>(buf[4]) == remoteflash::relay::Type::Punch) {
-        Candidate* direct = nullptr;
-        for (auto& cand : cands)
-            if (cand->kind == Xport::Udp && cand->direct && !cand->drop)
-                direct = cand.get();
+        Candidate* direct = latestUdpCandidate(&Candidate::direct);
         if (direct && from.ip == direct->udp.ip && from != direct->udp) {
             direct->udp = from;
             remoteflash::log::info("client: direct path follows punch source %s\n", from.toString().c_str());
@@ -191,10 +189,7 @@ bool StreamClient::NetSession::handleRelayDatagram(const Endpoint& from, const u
             if (!remoteflash::relay::readPeerInfo(buf, n, peer))
                 return true;
             const Endpoint ep = endpointFromWire(peer.ipNbo, peer.portNbo);
-            Candidate* direct = nullptr;
-            for (auto& cand : cands)
-                if (cand->kind == Xport::Udp && cand->direct && !cand->drop)
-                    direct = cand.get();
+            Candidate* direct = latestUdpCandidate(&Candidate::direct);
             if (!direct) {
                 direct = makeCandidate(Xport::Udp).get();
                 direct->direct = true;
@@ -239,11 +234,7 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uin
         return;
     auto sp = makeCandidate(Xport::Tcp);
     Candidate* raw = sp.get();
-    std::memcpy(raw->bindToken, token, remoteflash::relay::kTokenSize);
-    raw->hasToken = true;
-    raw->hasBindMac = mac != nullptr;
-    if (raw->hasBindMac)
-        std::memcpy(raw->bindMac, mac, remoteflash::relay::kRelayTokenMacSize);
+    raw->binding.assign(token, mac);
     raw->udp = fwd;
     auto tcp = std::make_shared<TcpConn>();
     raw->tcp = tcp;
@@ -253,11 +244,9 @@ void StreamClient::NetSession::startTcpCandidate(const uint8_t* token, const uin
         dest,
         [&, weak, dest] {
             auto s = weak.lock();
-            if (!s || s->drop || !s->tcp || !s->hasToken)
+            if (!s || s->drop || !s->tcp || !s->binding)
                 return;
-            uint8_t b[64];
-            const size_t bn = remoteflash::relay::writeBind(b, s->bindToken, s->hasBindMac ? s->bindMac : nullptr);
-            if (s->tcp->sendRecord({b, bn}, /*priority=*/true) == TcpConn::SendResult::Accepted) {
+            if (sendForwarderBind(*s)) {
                 s->tcpBound = true;  // Bind must be the stream's first record
                 remoteflash::log::info("client: bound tcp candidate %llu to forwarder %s\n",
                                        static_cast<unsigned long long>(s->id), dest.toString().c_str());
@@ -320,6 +309,15 @@ void StreamClient::NetSession::startTcpLookup() {
     const std::string id = client.deviceId_;
     const std::string relayKey = client.relayKey_;
     const std::vector<uint8_t> accountTicket = client.accountTicketSnapshot();
+    const auto finish = [this, jobWeak, connWeak] {
+        auto job = jobWeak.lock();
+        auto conn = connWeak.lock();
+        if (!job || !conn || job->conn != conn)
+            return false;
+        std::erase(masterJobs, job);
+        conn->close();
+        return true;
+    };
     const bool ok = job->conn->start(
         destination,
         [connWeak, id, relayKey, accountTicket] {
@@ -330,29 +328,13 @@ void StreamClient::NetSession::startTcpLookup() {
             const size_t n = writeLookup(rec, id, accountTicket, relayKey);
             conn->sendRecord({rec, n});
         },
-        [&, jobWeak, connWeak](const uint8_t* rec, size_t n) {
-            std::vector<uint8_t> copy(rec, rec + n);
-            runOnLoop([&, jobWeak, connWeak, copy] {
-                auto job = jobWeak.lock();
-                auto conn = connWeak.lock();
-                if (!job || !conn || job->conn != conn)
-                    return;
-                std::erase(masterJobs, job);
-                conn->close();
-                handleMasterTcpRecord(copy.data(), copy.size());
+        [this, finish](const uint8_t* rec, size_t n) {
+            runOnLoop([this, finish, copy = std::vector<uint8_t>(rec, rec + n)] {
+                if (finish())
+                    handleMasterTcpRecord(copy.data(), copy.size());
             });
         },
-        [&, jobWeak, connWeak] {
-            runOnLoop([&, jobWeak, connWeak] {
-                auto job = jobWeak.lock();
-                auto conn = connWeak.lock();
-                if (!job || !conn || job->conn != conn)
-                    return;
-                std::erase(masterJobs, job);
-                conn->close();
-            });
-        },
-        TcpConn::kDefaultConnectTimeoutMs, *proxy, masterHost);
+        [this, finish] { runOnLoop([finish] { finish(); }); }, TcpConn::kDefaultConnectTimeoutMs, *proxy, masterHost);
     if (!ok) {
         std::erase(masterJobs, job);
         remoteflash::log::warn("client: cannot dial master over tcp\n");

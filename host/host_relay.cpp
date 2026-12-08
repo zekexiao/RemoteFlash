@@ -123,10 +123,7 @@ void RelayLink::acceptPairOffer(const uint8_t* token, const uint8_t* mac, const 
                                    fwd.toString().c_str());
             return;
         }
-        std::memcpy(pairToken, token, remoteflash::relay::kTokenSize);
-        hasPairMac = mac != nullptr;
-        if (hasPairMac)
-            std::memcpy(pairMac, mac, remoteflash::relay::kRelayTokenMacSize);
+        binding.assign(token, mac);
         forwarderEp = fwd;
         if (std::find(allowedForwarders.begin(), allowedForwarders.end(), fwd) == allowedForwarders.end()) {
             if (allowedForwarders.size() >= 16)
@@ -152,9 +149,7 @@ void RelayLink::sendBind() {
     if (now - lastBindUs < 2'000'000)
         return;
     lastBindUs = now;
-    uint8_t msg[64];
-    const size_t n = remoteflash::relay::writeBind(msg, pairToken, hasPairMac ? pairMac : nullptr);
-    sock.send(*forwarderEp, {msg, n});
+    binding.send([&](std::span<const uint8_t> bytes) { sock.send(*forwarderEp, bytes); });
 }
 
 void RelayLink::sendPunch() {
@@ -329,10 +324,7 @@ void HostNetwork::forwarderPaired(const uint8_t* token, const uint8_t* mac, cons
     path->peerIp = fwd.ip;
     path->createdAtUs = nowUs();
     path->lastValidUs = path->createdAtUs;
-    std::memcpy(path->bindToken, token, remoteflash::relay::kTokenSize);
-    path->hasBindMac = mac != nullptr;
-    if (path->hasBindMac)
-        std::memcpy(path->bindMac, mac, remoteflash::relay::kRelayTokenMacSize);
+    path->binding.assign(token, mac);
     auto conn = std::make_shared<TcpConn>();
     path->tcp = conn;
     paths.push_back(path);
@@ -346,9 +338,7 @@ void HostNetwork::forwarderPaired(const uint8_t* token, const uint8_t* mac, cons
                 auto p = weak.lock();
                 if (!p || p->drop || p->tcp != conn)
                     return;
-                uint8_t b[64];
-                const size_t bn = remoteflash::relay::writeBind(b, p->bindToken, p->hasBindMac ? p->bindMac : nullptr);
-                conn->sendRecord({b, bn}, /*priority=*/true);
+                sendForwarderBind(*p);
                 remoteflash::log::info("tcp candidate %llu bound to forwarder %s\n",
                                        static_cast<unsigned long long>(p->id), fwd.toString().c_str());
             });
@@ -393,10 +383,6 @@ bool HostNetwork::udpForwarderBusy(const Endpoint& forwarder) {
         if (!p->drop && p->isActive() && p->kind == HostPath::Kind::Udp && p->udp == forwarder)
             return true;
     return false;
-}
-
-bool HostNetwork::sessionActive() {
-    return !sessions.empty();
 }
 
 bool HostNetwork::shuttingDown() const {

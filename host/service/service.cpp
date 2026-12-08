@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <utility>
 
 #include "remoteflash/clock.h"
 #include "remoteflash/log.h"
@@ -174,6 +175,23 @@ private:
     HANDLE event_ = nullptr;
     OVERLAPPED overlapped_{};
     DWORD lastError_ = ERROR_SUCCESS;
+};
+
+struct ChildLaunchResources {
+    HANDLE outRead = nullptr, outWrite = nullptr, inRead = nullptr, inWrite = nullptr;
+    HANDLE processToken = nullptr, primaryToken = nullptr, userToken = nullptr;
+    void* environment = nullptr;
+
+    ~ChildLaunchResources() { close(); }
+
+    void close() {
+        for (auto* handle : {&outRead, &outWrite, &inRead, &inWrite, &processToken, &primaryToken, &userToken}) {
+            if (*handle)
+                CloseHandle(std::exchange(*handle, nullptr));
+        }
+        if (environment)
+            DestroyEnvironmentBlock(std::exchange(environment, nullptr));
+    }
 };
 
 // The event protocol is "@event <name> [value]"; the service keeps the last
@@ -433,18 +451,13 @@ void ServiceRuntime::clientReader(PipeClient* client) {
         const BOOL ok = ReadFile(client->pipe, buffer, sizeof(buffer), &count, &op.overlapped());
         if (!op.run(client->pipe, ok, count) || count == 0)
             break;
-        pending.append(buffer, count);
-        for (;;) {
-            const size_t end = pending.find('\n');
-            if (end == std::string::npos)
-                break;
-            std::string line = trimLine(pending.substr(0, end));
-            pending.erase(0, end + 1);
+        consumeLines(pending, {buffer, count}, [&](std::string line) {
+            line = trimLine(std::move(line));
             if (!line.empty()) {
                 std::lock_guard lk(commandsMutex_);
                 commands_.push_back({std::move(line), client->elevated});
             }
-        }
+        });
         if (pending.size() > 64 * 1024)
             pending.clear();
         if (wake_)
@@ -878,15 +891,7 @@ void ServiceRuntime::readHostLoop() {
     char buffer[4096];
     DWORD count = 0;
     while (ReadFile(hostStdout_, buffer, sizeof(buffer), &count, nullptr) && count > 0) {
-        pending.append(buffer, count);
-        for (;;) {
-            const size_t end = pending.find('\n');
-            if (end == std::string::npos)
-                break;
-            std::string line = trimLine(pending.substr(0, end));
-            pending.erase(0, end + 1);
-            handleHostLine(line);
-        }
+        consumeLines(pending, {buffer, count}, [&](std::string line) { handleHostLine(trimLine(std::move(line))); });
         if (pending.size() > 64 * 1024)
             pending.clear();
     }
@@ -910,41 +915,18 @@ bool ServiceRuntime::launchHost(std::string& error) {
     }
 
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-    HANDLE outRead = nullptr, outWrite = nullptr, inRead = nullptr, inWrite = nullptr;
+    ChildLaunchResources resources;
+    auto& [outRead, outWrite, inRead, inWrite, processToken, primaryToken, userToken, environment] = resources;
     if (!CreatePipe(&outRead, &outWrite, &sa, 0)) {
         error = "CreatePipe(stdout) failed";
         return false;
     }
     if (!CreatePipe(&inRead, &inWrite, &sa, 0)) {
-        CloseHandle(outRead);
-        CloseHandle(outWrite);
         error = "CreatePipe(stdin) failed";
         return false;
     }
     SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0);
-
-    const auto closePipes = [&] {
-        CloseHandle(outRead);
-        CloseHandle(outWrite);
-        CloseHandle(inRead);
-        CloseHandle(inWrite);
-    };
-
-    HANDLE processToken = nullptr;
-    HANDLE primaryToken = nullptr;
-    HANDLE userToken = nullptr;
-    void* environment = nullptr;
-    const auto closeTokens = [&] {
-        if (processToken)
-            CloseHandle(processToken);
-        if (primaryToken)
-            CloseHandle(primaryToken);
-        if (userToken)
-            CloseHandle(userToken);
-        if (environment)
-            DestroyEnvironmentBlock(environment);
-    };
 
     if (!OpenProcessToken(
             GetCurrentProcess(),
@@ -952,8 +934,6 @@ bool ServiceRuntime::launchHost(std::string& error) {
             &processToken) ||
         !DuplicateTokenEx(processToken, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &primaryToken)) {
         error = "cannot duplicate the service token";
-        closePipes();
-        closeTokens();
         return false;
     }
 
@@ -963,8 +943,6 @@ bool ServiceRuntime::launchHost(std::string& error) {
     if (session != 0 && !SetTokenInformation(primaryToken, TokenSessionId, &session, sizeof(session))) {
         if (systemMode_) {
             error = "SetTokenInformation(TokenSessionId) failed";
-            closePipes();
-            closeTokens();
             return false;
         }
         remoteflash::log::warn("service: console mode, cannot set token session (error %lu)\n", GetLastError());
@@ -1017,26 +995,15 @@ bool ServiceRuntime::launchHost(std::string& error) {
 
     if (!ok) {
         error = "CreateProcessAsUser failed (" + std::to_string(GetLastError()) + ")";
-        closePipes();
-        closeTokens();
         return false;
     }
 
-    // Child ends belong to the host now.
-    CloseHandle(inRead);
-    CloseHandle(outWrite);
-    CloseHandle(primaryToken);
-    CloseHandle(processToken);
-    if (userToken)
-        CloseHandle(userToken);
-    if (environment)
-        DestroyEnvironmentBlock(environment);
-
     {
         std::lock_guard lk(stdinMutex_);
-        hostStdin_ = inWrite;
+        hostStdin_ = std::exchange(inWrite, nullptr);
     }
-    hostStdout_ = outRead;
+    hostStdout_ = std::exchange(outRead, nullptr);
+    resources.close();
     hostSession_ = session;
     hostRunning_ = true;
     startedUs_ = remoteflash::nowUs();

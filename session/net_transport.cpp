@@ -248,10 +248,8 @@ void StreamClient::NetSession::pumpCandidates(uint64_t now) {
                 lastKeyReqSentUs = now;
             }
             sendHello(c, h);
-            if (c.kind == Xport::Udp && c.relay && c.hasToken && c.bindEp && now - c.lastBindUs >= 2'000'000) {
-                uint8_t bind[64];
-                const size_t bn = remoteflash::relay::writeBind(bind, c.bindToken, c.hasBindMac ? c.bindMac : nullptr);
-                client.sock_.send(*c.bindEp, {bind, bn});  // keep the relay slot warm across path changes
+            if (c.kind == Xport::Udp && c.relay && c.binding && c.bindEp && now - c.lastBindUs >= 2'000'000) {
+                c.binding.send([&](std::span<const uint8_t> bytes) { client.sock_.send(*c.bindEp, bytes); });
                 c.lastBindUs = now;
             }
             c.lastHelloUs = now;
@@ -554,11 +552,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
         const uint64_t pid = readProbeData(r);
         if (pathProbe.running && pid == pathProbe.id) {
             pathProbe.sawData = true;
-            uint8_t ackbuf[32];
-            ByteWriter aw(ackbuf);
-            write(aw, ProbeAckMsg{pid});
-            if (aw.ok())
-                sendRecord(c, {ackbuf, aw.size()});
+            sendMessage(c, ProbeAckMsg{pid});
         }
         break;
     }
@@ -579,20 +573,14 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
     case ControlType::ReliableChunk: {
         if (&c != active && &c != pending)
             break;
-        const ReliableChunk chunk = readReliableChunk(r);
-        if (!r.ok())
-            break;
-        auto message = c.ch.receiveChunk(chunk, nowUs(), [&](std::span<const uint8_t> ack) { sendRecord(c, ack); });
-        if (message && !message->empty())
+        if (auto message = c.ch.receiveChunk(r, nowUs(), [&](std::span<const uint8_t> ack) { sendRecord(c, ack); }))
             dispatchReliable(c, *message);
         break;
     }
     case ControlType::ReliableAck: {
-        const uint32_t messageId = r.get<uint32_t>();
-        const uint64_t bitmap = r.get<uint64_t>();
-        if (!r.ok() || (&c != active && &c != pending))
+        if (&c != active && &c != pending)
             break;
-        if (const auto done = c.ch.rtx.onAck(messageId, bitmap); done && &c == active && fileSend)
+        if (const auto done = c.ch.receiveAck(r); done && &c == active && fileSend)
             fileSend->onChunkAcked(*done, nowUs());  // frees a file window slot, keeps write confirmation pending
         break;
     }

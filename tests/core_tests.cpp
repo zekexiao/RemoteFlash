@@ -453,17 +453,14 @@ static void testSecureChannel() {
     for (const auto& c : chunks) {
         ByteReader r(c);
         CHECK(static_cast<ControlType>(r.get<uint8_t>()) == ControlType::ReliableChunk);
-        const ReliableChunk chunk = readReliableChunk(r);
-        CHECK(r.ok());
-        auto done = host.receiveChunk(chunk, g_now, [&](std::span<const uint8_t> ack) {
+        auto done = host.receiveChunk(r, g_now, [&](std::span<const uint8_t> ack) {
             ByteReader ar(ack);
             CHECK(static_cast<ControlType>(ar.get<uint8_t>()) == ControlType::ReliableAck);
-            const uint32_t id = ar.get<uint32_t>();
-            const uint64_t bitmap = ar.get<uint64_t>();
+            client.receiveAck(ar);
             CHECK(ar.ok());
-            client.rtx.onAck(id, bitmap);
             ++acks;
         });
+        CHECK(r.ok());
         if (done)
             delivered = std::move(done);
     }
@@ -1402,6 +1399,18 @@ static void testTfr3Wire() {
     CHECK(reply[6 + 16 + 32 + 4] == 0xB8);
     CHECK(remoteflash::relay::writePairOffer(reply, token.data(), fwdIp, fwdPort, mac.data()) == 59);
     CHECK(remoteflash::relay::writeBind(reply, token.data(), mac.data()) == 53);
+    remoteflash::relay::Binding binding;
+    CHECK(!binding.matches(token.data()));
+    binding.assign(token.data(), mac.data());
+    CHECK(binding.matches(token.data()));
+    binding.send([&](std::span<const uint8_t> record) {
+        CHECK(record.size() == 53 && std::memcmp(record.data(), reply, record.size()) == 0);
+    });
+    binding.assign(token.data(), nullptr);
+    CHECK(remoteflash::relay::writeBind(reply, token.data()) == 21);
+    binding.send([&](std::span<const uint8_t> record) {
+        CHECK(record.size() == 21 && std::memcmp(record.data(), reply, record.size()) == 0);
+    });
 
     // The endpoint readers decode exactly those wire forms; the host and client
     // both use them instead of re-parsing by hand.

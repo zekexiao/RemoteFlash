@@ -13,6 +13,7 @@
 
 #include "remoteflash/endpoint.h"
 #include "remoteflash/protocol.h"
+#include "remoteflash/relay_protocol.h"
 #include "remoteflash/secure_channel.h"
 #include "remoteflash/uv_socket.h"
 #include "remoteflash/uv_tcp.h"
@@ -29,6 +30,7 @@ struct PathLink {
     PathKind kind = PathKind::Udp;
     Endpoint udp{};  // UDP destination; TCP: the forwarder endpoint (display only)
     std::shared_ptr<TcpConn> tcp;
+    relay::Binding binding;
     SecureChannel ch;  // keys, sequences, replay windows, reliable streams
     uint64_t createdAtUs = 0;
     uint64_t lastValidUs = 0;
@@ -38,6 +40,12 @@ struct PathLink {
     uint32_t txRecords = 0;
     uint32_t rxRecords = 0;
 };
+
+inline bool sendForwarderBind(const PathLink& link) {
+    return link.binding.send([&](std::span<const uint8_t> bytes) {
+        return link.tcp->sendRecord(bytes, /*priority=*/true) == TcpConn::SendResult::Accepted;
+    });
+}
 
 // Seals one control record and sends it on the path. `encrypt` is explicit
 // because the host answers plaintext Hellos; the client derives it from its
