@@ -1087,7 +1087,9 @@ public partial class SessionView : UserControl
                 // real filesystem path.
                 // One directory per copy: uploads of the same name to several
                 // sessions must not overwrite each other's queued file.
-                var cache = Path.Combine(Path.GetTempPath(), "remoteflash-upload", Guid.NewGuid().ToString("N"));
+                var root = Path.Combine(Path.GetTempPath(), "remoteflash-upload");
+                PruneUploadCache(root);
+                var cache = Path.Combine(root, Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(cache);
                 var name = string.IsNullOrWhiteSpace(files[0].Name) ? $"upload-{Guid.NewGuid():N}" : files[0].Name;
                 path = Path.Combine(cache, name);
@@ -1103,6 +1105,32 @@ public partial class SessionView : UserControl
             vm.ReportStatus(Strings.CouldNotOpenTheFilePicker);
         }
         VideoArea.Focus();
+    }
+
+    // Copies older than a day are long sent or abandoned.
+    private static void PruneUploadCache(string root)
+    {
+        try
+        {
+            if (!Directory.Exists(root))
+                return;
+            var cutoff = DateTime.UtcNow.AddDays(-1);
+            foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos())
+            {
+                if (entry.LastWriteTimeUtc >= cutoff)
+                    continue;
+                if (entry is DirectoryInfo directory)
+                    directory.Delete(true);
+                else
+                    entry.Delete();
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 
     private void ReleaseKeys_Click(object? sender, RoutedEventArgs e)
