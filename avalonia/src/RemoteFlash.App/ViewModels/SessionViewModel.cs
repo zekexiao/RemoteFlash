@@ -135,8 +135,8 @@ public sealed partial class SessionViewModel : ObservableObject
         CodecCaps = form.CodecCaps;
         _pendingConnectMode = form._pendingConnectMode;
         _appBackground = form._appBackground;
-        LoadQualityAndHud(form.SelectedQuality, form.CustomBitrateMbps, form.CustomFpsValue, form.CustomCodecValue,
-            form.CustomChromaValue, form.ShowHud);
+        LoadDisplaySettings(form.SelectedQuality, form.CustomBitrateMbps, form.CustomFpsValue, form.CustomCodecValue,
+            form.CustomChromaValue, form.ShowHud, form.ShowRemoteCursor);
     }
 
     // The control center shows why the last session ended once its tab is gone.
