@@ -1,9 +1,10 @@
 using System.Buffers.Binary;
-using System.Net;
 using System.Net.Http.Headers;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace RemoteFlash.App.Services;
 
@@ -43,7 +44,7 @@ public sealed record MasterCapabilities(bool Account, bool AccessKey, int Ticket
 // Minimal client for the master's account control plane. The same endpoints
 // are documented in relay/master/README.md; requests are intentionally plain
 // JSON so the Android client stays independent of any generated SDK.
-internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
+internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
 {
     private static HttpClient CreateClient(HttpProxyOptions proxy)
     {
@@ -74,11 +75,11 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         return new Uri(uri, path);
     }
 
-    private async Task<JsonDocument> RequestAsync(
+    private async Task<string> RequestAsync(
         string server,
         HttpMethod method,
         string path,
-        JsonObject? body = null,
+        string? body = null,
         string? token = null,
         CancellationToken cancellationToken = default)
     {
@@ -86,7 +87,7 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         if (token is { Length: > 0 })
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (body is not null)
-            request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
 
         using var http = CreateClient(getProxy());
         HttpResponseMessage response;
@@ -107,32 +108,43 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         using (response)
         {
             var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            JsonDocument document;
-            try
-            {
-                document = text.Length == 0
-                    ? JsonDocument.Parse("{}")
-                    : JsonDocument.Parse(text);
-            }
-            catch (JsonException)
-            {
-                document = JsonDocument.Parse("{}");
-            }
-
             if ((int)response.StatusCode is < 200 or >= 300)
             {
-                var root = document.RootElement;
-                var message = root.ValueKind == JsonValueKind.Object ? String(root, "message") : "";
-                var code = root.ValueKind == JsonValueKind.Object ? String(root, "error") : "";
-                document.Dispose();
+                var error = ReadResponse(text, AccountJson.Default.ErrorResponse, requireObject: false);
+                var code = error.Error ?? "";
                 throw new AccountException(
-                    ErrorMessage(code, message, (int)response.StatusCode),
+                    ErrorMessage(code, error.Message ?? "", (int)response.StatusCode),
                     (int)response.StatusCode,
                     code);
             }
 
-            return document;
+            return text;
         }
+    }
+
+    private async Task<T> RequestAsync<T>(
+        JsonTypeInfo<T> type, string server, HttpMethod method, string path,
+        string? body = null, string? token = null, CancellationToken cancellationToken = default) =>
+        ReadResponse(await RequestAsync(server, method, path, body, token, cancellationToken)
+            .ConfigureAwait(false), type);
+
+    private static T ReadResponse<T>(string text, JsonTypeInfo<T> type, bool requireObject = true)
+    {
+        JsonElement root = default;
+        try
+        {
+            if (text.Length > 0)
+                root = JsonSerializer.Deserialize(text, AccountJson.Default.JsonElement);
+        }
+        catch (JsonException)
+        {
+        }
+
+        if (root.ValueKind == JsonValueKind.Object)
+            return root.Deserialize(type)!;
+        if (requireObject && root.ValueKind != JsonValueKind.Undefined)
+            throw new InvalidOperationException($"Expected an account response object, got {root.ValueKind}.");
+        return JsonSerializer.Deserialize("{}", type)!;
     }
 
     internal static string ErrorMessage(string code, string message, int statusCode) => code switch
@@ -161,91 +173,42 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         _ => message.Length > 0 ? message : Strings.Format(Strings.AccountServerReturnedHTTP, statusCode),
     };
 
-    private static string String(JsonElement element, string name) =>
-        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString() ?? ""
-            : "";
-
-    private static long Number(JsonElement element, string name)
-    {
-        if (!element.TryGetProperty(name, out var value))
-            return 0;
-        return value.ValueKind switch
-        {
-            JsonValueKind.Number when value.TryGetInt64(out var number) => number,
-            JsonValueKind.String when long.TryParse(value.GetString(), out var number) => number,
-            _ => 0,
-        };
-    }
-
-    private static bool Flag(JsonElement element, string name) =>
-        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
-
     /// <summary>
     /// Reads the master's deployment capabilities. /v1/meta is deliberately
     /// unauthenticated and contains no user or device data.
     /// </summary>
-    internal async Task<MasterCapabilities> MetaAsync(
+    internal Task<MasterCapabilities> MetaAsync(
         string server,
-        CancellationToken cancellationToken = default)
-    {
-        using var document = await RequestAsync(
-            server,
-            HttpMethod.Get,
-            "/v1/meta",
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        var root = document.RootElement;
-        return new MasterCapabilities(
-            Flag(root, "account"),
-            Flag(root, "access_key"),
-            (int)Number(root, "ticket_ttl"),
-            (int)Number(root, "enrollment_ttl"));
-    }
+        CancellationToken cancellationToken = default) =>
+        RequestAsync(AccountJson.Default.MasterCapabilities, server, HttpMethod.Get, "/v1/meta",
+            cancellationToken: cancellationToken);
 
-    internal async Task<AccountLogin> LoginAsync(
+    internal Task<AccountLogin> LoginAsync(
         string server,
         string email,
         string password,
-        CancellationToken cancellationToken = default)
-    {
-        using var document = await RequestAsync(
-            server,
-            HttpMethod.Post,
-            "/v1/login",
-            new JsonObject { ["email"] = email.Trim(), ["password"] = password },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        var root = document.RootElement;
-        var token = String(root, "token");
-        if (token.Length == 0)
-            throw new AccountException(Strings.MissingLoginCredentials);
-        var user = root.TryGetProperty("user", out var value) ? value : default;
-        return new AccountLogin(
-            token,
-            user.ValueKind == JsonValueKind.Object ? String(user, "email") : email.Trim(),
-            user.ValueKind == JsonValueKind.Object ? String(user, "plan") : "free");
-    }
+        CancellationToken cancellationToken = default) =>
+        AuthenticateAsync(server, "/v1/login", email, password, cancellationToken);
 
-    internal async Task<AccountLogin> SignupAsync(
+    internal Task<AccountLogin> SignupAsync(
         string server,
         string email,
         string password,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        AuthenticateAsync(server, "/v1/signup", email, password, cancellationToken);
+
+    private async Task<AccountLogin> AuthenticateAsync(
+        string server, string path, string email, string password, CancellationToken cancellationToken)
     {
-        using var document = await RequestAsync(
-            server,
-            HttpMethod.Post,
-            "/v1/signup",
-            new JsonObject { ["email"] = email.Trim(), ["password"] = password },
+        email = email.Trim();
+        var response = await RequestAsync(AccountJson.Default.LoginResponse, server, HttpMethod.Post, path,
+            JsonSerializer.Serialize(new Credentials(email, password), AccountJson.Default.Credentials),
             cancellationToken: cancellationToken).ConfigureAwait(false);
-        var root = document.RootElement;
-        var token = String(root, "token");
-        if (token.Length == 0)
+        if (response.Token is not { Length: > 0 } token)
             throw new AccountException(Strings.MissingLoginCredentials);
-        var user = root.TryGetProperty("user", out var value) ? value : default;
-        return new AccountLogin(
-            token,
-            user.ValueKind == JsonValueKind.Object ? String(user, "email") : email.Trim(),
-            user.ValueKind == JsonValueKind.Object ? String(user, "plan") : "free");
+        return response.User is { } user
+            ? new AccountLogin(token, user.Email ?? "", user.Plan ?? "")
+            : new AccountLogin(token, email, "free");
     }
 
     internal async Task LogoutAsync(
@@ -255,13 +218,8 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
     {
         if (token.Length == 0)
             return;
-        using var _ = await RequestAsync(
-            server,
-            HttpMethod.Post,
-            "/v1/logout",
-            new JsonObject(),
-            token,
-            cancellationToken).ConfigureAwait(false);
+        await RequestAsync(server, HttpMethod.Post, "/v1/logout", "{}", token, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     internal async Task<IReadOnlyList<AccountDevice>> DevicesAsync(
@@ -269,32 +227,14 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         string token,
         CancellationToken cancellationToken = default)
     {
-        using var document = await RequestAsync(
-            server,
-            HttpMethod.Get,
-            "/v1/devices",
+        var response = await RequestAsync(AccountJson.Default.DevicesResponse, server, HttpMethod.Get, "/v1/devices",
             token: token,
             cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (!document.RootElement.TryGetProperty("devices", out var list) || list.ValueKind != JsonValueKind.Array)
-            return [];
-        var devices = new List<AccountDevice>();
-        foreach (var item in list.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-                continue;
-            var id = String(item, "device_id");
-            if (id.Length == 0)
-                continue;
-            devices.Add(new AccountDevice(
-                id,
-                String(item, "name"),
-                item.TryGetProperty("owner", out var owner) && owner.ValueKind == JsonValueKind.True,
-                String(item, "permission"),
-                item.TryGetProperty("plan", out var plan) && plan.ValueKind == JsonValueKind.String
-                    ? plan.GetString()
-                    : null));
-        }
-        return devices;
+        return response.Devices?.Select(entry => entry.Value)
+            .Where(device => device?.DeviceId is { Length: > 0 })
+            .Select(device => new AccountDevice(
+                device!.DeviceId!, device.Name ?? "", device.Owner, device.Permission ?? "", device.Plan))
+            .ToList() ?? [];
     }
 
     internal async Task<AccountTicket> TicketAsync(
@@ -303,20 +243,16 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         string deviceId,
         CancellationToken cancellationToken = default)
     {
-        using var document = await RequestAsync(
-            server,
-            HttpMethod.Post,
+        var response = await RequestAsync(AccountJson.Default.TicketResponse, server, HttpMethod.Post,
             $"/v1/devices/{Uri.EscapeDataString(deviceId)}/ticket",
-            new JsonObject(),
+            "{}",
             token,
             cancellationToken).ConfigureAwait(false);
-        var root = document.RootElement;
-        var encoded = String(root, "ticket");
-        if (encoded.Length == 0)
+        if (response.Ticket is not { Length: > 0 } encoded)
             throw new AccountException(Strings.MissingSessionTicket);
         try
         {
-            return new AccountTicket(Convert.FromBase64String(encoded), Number(root, "expires_at"));
+            return new AccountTicket(Convert.FromBase64String(encoded), response.ExpiresAt);
         }
         catch (FormatException)
         {
@@ -330,17 +266,13 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         string name,
         CancellationToken cancellationToken = default)
     {
-        using var document = await RequestAsync(
-            server,
-            HttpMethod.Post,
-            "/v1/enrollments",
-            new JsonObject { ["name"] = name.Trim() },
+        var response = await RequestAsync(AccountJson.Default.EnrollmentResponse, server, HttpMethod.Post, "/v1/enrollments",
+            JsonSerializer.Serialize(new EnrollmentRequest(name.Trim()), AccountJson.Default.EnrollmentRequest),
             token,
             cancellationToken).ConfigureAwait(false);
-        var code = String(document.RootElement, "code");
-        if (code.Length == 0)
+        if (response.Code is not { Length: > 0 } code)
             throw new AccountException(Strings.MissingEnrollmentCode);
-        return new AccountEnrollment(code, (int)Number(document.RootElement, "expires_in"));
+        return new AccountEnrollment(code, response.ExpiresIn);
     }
 
     internal async Task<AccountClaim> ClaimAsync(
@@ -350,24 +282,16 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         string wantedDeviceId,
         CancellationToken cancellationToken = default)
     {
-        using var document = await RequestAsync(
-            server,
-            HttpMethod.Post,
-            "/v1/claim",
-            new JsonObject
-            {
-                ["code"] = code.Trim(),
-                ["host_key"] = Convert.ToBase64String(hostKey),
-                ["device_id"] = wantedDeviceId.Trim(),
-            },
+        var response = await RequestAsync(AccountJson.Default.CertificateResponse, server, HttpMethod.Post, "/v1/claim",
+            JsonSerializer.Serialize(new ClaimRequest(code.Trim(), Convert.ToBase64String(hostKey), wantedDeviceId.Trim()),
+                AccountJson.Default.ClaimRequest),
             cancellationToken: cancellationToken).ConfigureAwait(false);
-        var root = document.RootElement;
-        var deviceId = RequiredDeviceId(root);
-        var cert = DecodeCert(root);
-        var refreshToken = String(root, "refresh_token");
-        if (refreshToken.Length == 0)
+        if (!ValidDeviceId(response.DeviceId))
+            throw new AccountException(Strings.InvalidAccountDeviceId);
+        var cert = DecodeCert(response.Cert);
+        if (response.RefreshToken is not { Length: > 0 } refreshToken)
             throw new AccountException(Strings.MissingRefreshCredential);
-        return new AccountClaim(deviceId, cert, refreshToken, String(root, "plan"), CertExpiresAt(cert));
+        return new AccountClaim(response.DeviceId!, cert, refreshToken, response.Plan ?? "", CertExpiresAt(cert));
     }
 
     internal async Task<AccountCertRefresh> RefreshCertAsync(
@@ -377,78 +301,52 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         byte[] hostKey,
         CancellationToken cancellationToken = default)
     {
-        using var document = await RequestAsync(
-            server,
-            HttpMethod.Post,
-            "/v1/devices/refresh",
-            new JsonObject
-            {
-                ["device_id"] = deviceId,
-                ["refresh_token"] = refreshToken,
-                ["host_key"] = Convert.ToBase64String(hostKey),
-            },
+        var response = await RequestAsync(AccountJson.Default.CertificateResponse, server, HttpMethod.Post, "/v1/devices/refresh",
+            JsonSerializer.Serialize(new RefreshRequest(deviceId, refreshToken, Convert.ToBase64String(hostKey)),
+                AccountJson.Default.RefreshRequest),
             cancellationToken: cancellationToken).ConfigureAwait(false);
-        var root = document.RootElement;
-        var cert = DecodeCert(root);
-        var returnedId = String(root, "device_id");
+        var cert = DecodeCert(response.Cert);
         return new AccountCertRefresh(
-            ValidDeviceId(returnedId) ? returnedId : deviceId,
+            ValidDeviceId(response.DeviceId) ? response.DeviceId! : deviceId,
             cert,
-            String(root, "plan"),
+            response.Plan ?? "",
             CertExpiresAt(cert));
     }
 
-    internal async Task ShareDeviceAsync(
+    internal Task ShareDeviceAsync(
         string server,
         string token,
         string deviceId,
         string email,
         string permission,
-        CancellationToken cancellationToken = default)
-    {
-        using var _ = await RequestAsync(
-            server,
-            HttpMethod.Post,
+        CancellationToken cancellationToken = default) =>
+        RequestAsync(server, HttpMethod.Post,
             $"/v1/devices/{Uri.EscapeDataString(deviceId)}/share",
-            new JsonObject { ["email"] = email.Trim(), ["permission"] = permission },
+            JsonSerializer.Serialize(new ShareRequest(email.Trim(), permission), AccountJson.Default.ShareRequest),
             token,
-            cancellationToken).ConfigureAwait(false);
-    }
+            cancellationToken);
 
     /// <summary>
     /// Unregisters a device owned by the signed-in account. The master also
     /// drops the relay binding, so the 9-digit id stops resolving immediately
     /// and the plan slot is freed.
     /// </summary>
-    internal async Task DeleteDeviceAsync(
+    internal Task DeleteDeviceAsync(
         string server,
         string token,
         string deviceId,
-        CancellationToken cancellationToken = default)
-    {
-        using var _ = await RequestAsync(
-            server,
-            HttpMethod.Delete,
+        CancellationToken cancellationToken = default) =>
+        RequestAsync(server, HttpMethod.Delete,
             $"/v1/devices/{Uri.EscapeDataString(deviceId)}",
             token: token,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-    }
+            cancellationToken: cancellationToken);
 
-    private static string RequiredDeviceId(JsonElement root)
+    private static bool ValidDeviceId(string? value) =>
+        value is { Length: 9 } && value.All(char.IsAsciiDigit);
+
+    private static byte[] DecodeCert(string? encoded)
     {
-        var deviceId = String(root, "device_id");
-        if (!ValidDeviceId(deviceId))
-            throw new AccountException(Strings.InvalidAccountDeviceId);
-        return deviceId;
-    }
-
-    private static bool ValidDeviceId(string value) =>
-        value.Length == 9 && value.All(char.IsAsciiDigit);
-
-    private static byte[] DecodeCert(JsonElement root)
-    {
-        var encoded = String(root, "cert");
-        if (encoded.Length == 0)
+        if (encoded is not { Length: > 0 })
             throw new AccountException(Strings.MissingDeviceCertificate);
         byte[] cert;
         try
@@ -467,4 +365,103 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
 
     private static long CertExpiresAt(byte[] cert) =>
         (long)BinaryPrimitives.ReadUInt64LittleEndian(cert.AsSpan(1 + 9 + 32 + 16 + 8));
+
+    private sealed record Credentials(string Email, string Password);
+    private sealed record EnrollmentRequest(string Name);
+    private sealed record ClaimRequest(string Code, string HostKey, string DeviceId);
+    private sealed record RefreshRequest(string DeviceId, string RefreshToken, string HostKey);
+    private sealed record ShareRequest(string Email, string Permission);
+
+    private sealed record ErrorResponse(string? Error, string? Message);
+    private sealed record UserResponse(string? Email, string? Plan);
+    private sealed record LoginResponse(string? Token,
+        [property: JsonConverter(typeof(ContainerOrNull<UserResponse>))] UserResponse? User);
+    private sealed record DeviceResponse(string? DeviceId, string? Name, bool Owner, string? Permission, string? Plan);
+    [JsonConverter(typeof(DeviceEntryConverter))]
+    private readonly record struct DeviceEntry(DeviceResponse? Value);
+    private sealed record DevicesResponse(
+        [property: JsonConverter(typeof(ContainerOrNull<DeviceEntry[]>))] DeviceEntry[]? Devices);
+    private sealed record TicketResponse(string? Ticket, long ExpiresAt);
+    private sealed record EnrollmentResponse(string? Code, int ExpiresIn);
+    private sealed record CertificateResponse(string? DeviceId, string? Cert, string? RefreshToken, string? Plan);
+
+    private static T Skip<T>(ref Utf8JsonReader reader, T fallback)
+    {
+        reader.Skip();
+        return fallback;
+    }
+
+    private sealed class StringConverter : JsonConverter<string>
+    {
+        public override string? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            reader.TokenType == JsonTokenType.String ? reader.GetString() : Skip<string?>(ref reader, null);
+
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value);
+    }
+
+    private sealed class BooleanConverter : JsonConverter<bool>
+    {
+        public override bool Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            reader.TokenType == JsonTokenType.True || Skip(ref reader, false);
+
+        public override void Write(Utf8JsonWriter writer, bool value, JsonSerializerOptions options) =>
+            writer.WriteBooleanValue(value);
+    }
+
+    private sealed class IntegerConverter<T> : JsonConverter<T> where T : IBinaryInteger<T>
+    {
+        public override T Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            reader.TokenType switch
+            {
+                JsonTokenType.Number when reader.TryGetInt64(out var number) => T.CreateTruncating(number),
+                JsonTokenType.String when long.TryParse(reader.GetString(), out var number) => T.CreateTruncating(number),
+                _ => Skip(ref reader, T.Zero),
+            };
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
+            writer.WriteNumberValue(long.CreateTruncating(value));
+    }
+
+    private sealed class ContainerOrNull<T> : JsonConverter<T> where T : class
+    {
+        private static JsonTypeInfo<T> TypeInfo(JsonSerializerOptions options) => (JsonTypeInfo<T>)options.GetTypeInfo(typeof(T));
+
+        public override T? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            reader.TokenType == (type.IsArray ? JsonTokenType.StartArray : JsonTokenType.StartObject)
+                ? JsonSerializer.Deserialize(ref reader, TypeInfo(options))
+                : Skip<T?>(ref reader, null);
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, value, TypeInfo(options));
+    }
+
+    private sealed class DeviceEntryConverter : JsonConverter<DeviceEntry>
+    {
+        private static readonly ContainerOrNull<DeviceResponse> Converter = new();
+
+        public override DeviceEntry Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(Converter.Read(ref reader, typeof(DeviceResponse), options));
+
+        public override void Write(Utf8JsonWriter writer, DeviceEntry value, JsonSerializerOptions options) =>
+            Converter.Write(writer, value.Value!, options);
+    }
+
+    [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
+        Converters = [typeof(StringConverter), typeof(BooleanConverter), typeof(IntegerConverter<long>), typeof(IntegerConverter<int>)])]
+    [JsonSerializable(typeof(JsonElement))]
+    [JsonSerializable(typeof(Credentials))]
+    [JsonSerializable(typeof(EnrollmentRequest))]
+    [JsonSerializable(typeof(ClaimRequest))]
+    [JsonSerializable(typeof(RefreshRequest))]
+    [JsonSerializable(typeof(ShareRequest))]
+    [JsonSerializable(typeof(ErrorResponse))]
+    [JsonSerializable(typeof(MasterCapabilities))]
+    [JsonSerializable(typeof(LoginResponse))]
+    [JsonSerializable(typeof(DevicesResponse))]
+    [JsonSerializable(typeof(DeviceResponse))]
+    [JsonSerializable(typeof(TicketResponse))]
+    [JsonSerializable(typeof(EnrollmentResponse))]
+    [JsonSerializable(typeof(CertificateResponse))]
+    private sealed partial class AccountJson : JsonSerializerContext;
 }

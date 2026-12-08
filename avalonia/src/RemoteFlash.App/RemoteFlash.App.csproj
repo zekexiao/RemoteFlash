@@ -17,4 +17,14 @@
     <PackageReference Include="QRCoder" />
     <ProjectReference Include="..\RemoteFlash.Native\RemoteFlash.Native.csproj" />
   </ItemGroup>
+
+  <Target Name="GenerateStrings" BeforeTargets="BeforeCompile"
+          Inputs="Strings.resx;Strings.xslt" Outputs="$(IntermediateOutputPath)Strings.cs">
+    <XslTransformation XmlInputPaths="Strings.resx" XslInputPath="Strings.xslt"
+                       OutputPaths="$(IntermediateOutputPath)Strings.cs" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)Strings.cs" />
+      <FileWrites Include="$(IntermediateOutputPath)Strings.cs" />
+    </ItemGroup>
+  </Target>
 </Project>
