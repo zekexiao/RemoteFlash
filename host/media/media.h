@@ -108,6 +108,8 @@ public:
     virtual bool restart() = 0;
     virtual const CaptureFormat& format() const noexcept = 0;
     virtual std::string captureMethod() const { return {}; }
+    // Ask for the current image even if the desktop has not changed.
+    virtual void requestRefresh() noexcept {}
 
     // A returned frame remains valid until the next acquire() or release().
     virtual CaptureStatus acquire(int timeoutMs, FramePtr& frame) = 0;

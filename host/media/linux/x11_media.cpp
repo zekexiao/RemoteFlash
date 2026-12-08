@@ -122,6 +122,7 @@ public:
 
     const CaptureFormat& format() const noexcept override { return format_; }
     std::string captureMethod() const override { return "X11 XShm"; }
+    void requestRefresh() noexcept override { dirty_ = true; }
 
     CaptureStatus acquire(int timeoutMs, FramePtr& frame) override {
         if (!attached_)
