@@ -444,6 +444,7 @@ struct HostPipeline {
         encoderFps = targetFps;
         lastEncoderReinitUs = nowUs();
         pendingKey = true;
+        capture->requestRefresh();
         {
             std::lock_guard lk(state.m);
             const std::string cap = capture->captureMethod();
