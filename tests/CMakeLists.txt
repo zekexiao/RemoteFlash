@@ -21,6 +21,9 @@ endif()
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND AND TARGET remoteflash_avalonia_ffi)
+  add_test(NAME native_ffi_lifecycle
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/native_ffi_lifecycle.py
+            $<TARGET_FILE:remoteflash_avalonia_ffi>)
   add_test(NAME relay_proxy_retry
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/relay_proxy_retry.py
             $<TARGET_FILE:remoteflash_avalonia_ffi>)

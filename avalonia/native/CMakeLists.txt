@@ -4,8 +4,6 @@
 # (VAAPI or software) and presents into an X11 child window.
 if(WIN32)
   add_library(remoteflash_avalonia_ffi SHARED
-    common/rf_ffi_common.cpp
-    common/rf_ffi_session.h
     win/rf_ffi_win.cpp
     win/d3d11_video_renderer.h win/d3d11_video_renderer.cpp
     win/keyboard_hook.h win/keyboard_hook.cpp
@@ -15,8 +13,6 @@ if(WIN32)
     win/decoder/video_decoder.cpp
   )
   target_include_directories(remoteflash_avalonia_ffi PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/common
     ${CMAKE_CURRENT_SOURCE_DIR}/win
     ${CMAKE_CURRENT_SOURCE_DIR}/win/decoder
   )
@@ -30,16 +26,12 @@ if(WIN32)
   )
 elseif(UNIX AND NOT APPLE AND NOT ANDROID)
   add_library(remoteflash_avalonia_ffi SHARED
-    common/rf_ffi_common.cpp
-    common/rf_ffi_session.h
     linux/rf_ffi_linux.cpp
     linux/linux_decoder.h linux/linux_decoder.cpp
     linux/x11_video_renderer.h linux/x11_video_renderer.cpp
     linux/x11_keyboard.h linux/x11_keyboard.cpp
   )
   target_include_directories(remoteflash_avalonia_ffi PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/common
     ${CMAKE_CURRENT_SOURCE_DIR}/linux
   )
   target_link_libraries(remoteflash_avalonia_ffi PRIVATE
@@ -63,7 +55,6 @@ elseif(APPLE)
   )
 
   target_include_directories(remoteflash_avalonia_ffi PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/mac
   )
 
@@ -81,6 +72,9 @@ elseif(APPLE)
 else()
   message(FATAL_ERROR "avalonia/native builds on Windows, macOS and Linux; Android uses avalonia/native/android")
 endif()
+
+target_sources(remoteflash_avalonia_ffi PRIVATE common/rf_ffi_common.cpp common/rf_ffi_session.h)
+target_include_directories(remoteflash_avalonia_ffi PRIVATE include common)
 
 set_target_properties(remoteflash_avalonia_ffi PROPERTIES
   OUTPUT_NAME remoteflash_ffi
