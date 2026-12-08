@@ -29,6 +29,7 @@
 
 #include <iostream>
 #include "shared_state.h"
+#include "service_protocol.h"
 #include "remoteflash/log.h"
 #include "remoteflash/adaptive.h"
 #include "remoteflash/clock.h"
@@ -156,7 +157,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
         return false;
     if ((!o.relayKey.empty() || !o.accountCert.empty()) && o.relay.empty())
         return false;
-    return o.fps >= 0 && o.fps <= 1000 && o.bitrateMbps >= 0 && o.bitrateMbps <= 1000 && o.port != 0;
+    return service::validHostRates(o.fps, o.bitrateMbps) && o.port != 0;
 }
 
 // No --bitrate given: the host advertises no fixed ceiling to the client, but

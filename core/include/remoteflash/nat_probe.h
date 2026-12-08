@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <span>
 
 #include "remoteflash/crypto.h"
 #include "remoteflash/endpoint.h"
@@ -60,6 +61,17 @@ public:
     bool started() const { return startUs_ != 0; }
     bool done() const { return done_; }
     NatType type() const { return type_; }
+
+    template <typename Send>
+    void sendDue(uint64_t nowUs, Send send) {
+        if (!started() || done())
+            return;
+        Endpoint dest[2];
+        uint8_t datagrams[2][relay::kNatProbeSize];
+        const int count = poll(nowUs, dest, datagrams);
+        for (int i = 0; i < count; ++i)
+            send(dest[i], std::span<const uint8_t>{datagrams[i]});
+    }
 
     // Fills probe datagrams due right now (at most two). Returns the count.
     // Also performs time-driven classification, so it must be called even

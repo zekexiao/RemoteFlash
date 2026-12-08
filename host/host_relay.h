@@ -68,8 +68,7 @@ public:
 
 private:
     void acceptPairOffer(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd, bool tcp);
-    void handleControl(const uint8_t* data, size_t n);
-    void handleMasterRecord(const uint8_t* rec, size_t n);
+    void handleMasterRecord(const uint8_t* data, size_t n, bool tcp);
     void ensureMasterTcp();
     void sendBind();
     void sendPunch();

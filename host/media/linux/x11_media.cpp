@@ -27,6 +27,7 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#include "ffmpeg_common.h"
 #include "media_backend.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/log.h"
@@ -35,12 +36,6 @@ extern "C" {
 namespace remoteflash::media {
 
 namespace {
-
-void logAvError(const char* what, int err) {
-    char buf[AV_ERROR_MAX_STRING_SIZE] = {};
-    av_strerror(err, buf, sizeof(buf));
-    remoteflash::log::error("encoder: %s: %s\n", what, buf);
-}
 
 // ---------------------------------------------------------------- capture
 
@@ -280,31 +275,6 @@ private:
     CaptureFormat format_;
 };
 
-// ---------------------------------------------------------------- encoder frames
-
-class AvFrame final : public Frame {
-public:
-    AvFrame() : frame_(av_frame_alloc()) {}
-    ~AvFrame() override { av_frame_free(&frame_); }
-    AvFrame(const AvFrame&) = delete;
-    AvFrame& operator=(const AvFrame&) = delete;
-
-    AVFrame* get() { return frame_; }
-    void* nativeHandle() noexcept override { return frame_; }
-    bool cpuPlanes(PlaneView* planes, int count) noexcept override {
-        if (!frame_)
-            return false;
-        for (int i = 0; i < count && i < AV_NUM_DATA_POINTERS; ++i) {
-            planes[i].data = frame_->data[i];
-            planes[i].linesize = frame_->linesize[i];
-        }
-        return true;
-    }
-
-private:
-    AVFrame* frame_;
-};
-
 // ---------------------------------------------------------------- converter
 
 class SwsConverter final : public PixelConverter {
@@ -324,7 +294,7 @@ public:
     }
 
     bool convert(Frame& source, Frame& destination) override {
-        auto* dst = dynamic_cast<AvFrame*>(&destination);
+        auto* dst = dynamic_cast<ffmpeg::Frame*>(&destination);
         PlaneView src{};
         if (!dst || !source.cpuPlanes(&src, 1))
             return false;
@@ -424,32 +394,12 @@ public:
                     : (c.kind == EncoderKind::X264 || c.kind == EncoderKind::X265) ? AV_PIX_FMT_YUV420P
                                                                                    : AV_PIX_FMT_NV12;
         ctx_ = avcodec_alloc_context3(codec);
-        ctx_->width = config.width;
-        ctx_->height = config.height;
-        ctx_->time_base = {1, config.fps};
-        ctx_->framerate = {config.fps, 1};
-        ctx_->pix_fmt = swFormat_;
-        ctx_->bit_rate = config.bitrate;
-        ctx_->rc_max_rate = config.bitrate;
-        ctx_->rc_buffer_size = static_cast<int>(config.bitrate * 2 / std::max(1, config.fps));
         // No periodic key frames; they are sent on demand.
-        ctx_->gop_size = c.kind == EncoderKind::Nvenc ? INT_MAX : INT16_MAX;
-        ctx_->keyint_min = ctx_->gop_size;
-        ctx_->max_b_frames = 0;
-        ctx_->flags |= AV_CODEC_FLAG_LOW_DELAY;
-        ctx_->color_range = AVCOL_RANGE_MPEG;
-        ctx_->colorspace = AVCOL_SPC_BT709;
-        ctx_->color_primaries = AVCOL_PRI_BT709;
-        ctx_->color_trc = AVCOL_TRC_BT709;
+        ffmpeg::configureVideo(ctx_, config, swFormat_, c.kind == EncoderKind::Nvenc ? INT_MAX : INT16_MAX);
         void* p = ctx_->priv_data;
         switch (c.kind) {
         case EncoderKind::Nvenc:
-            av_opt_set(p, "preset", "p1", 0);
-            av_opt_set(p, "tune", "ull", 0);
-            av_opt_set(p, "rc", "cbr", 0);
-            av_opt_set(p, "zerolatency", "1", 0);
-            av_opt_set(p, "delay", "0", 0);
-            av_opt_set(p, "forced-idr", "1", 0);
+            ffmpeg::configureNvenc(p);
             if (yuv444)
                 av_opt_set(p, "profile", config.codec == Codec::Hevc ? "rext" : "high444p", 0);
             break;
@@ -472,22 +422,19 @@ public:
             break;
         }
         case EncoderKind::X264:
-            av_opt_set(p, "preset", "ultrafast", 0);
-            av_opt_set(p, "tune", "zerolatency", 0);
-            av_opt_set(p, "forced-idr", "1", 0);
-            if (yuv444)
-                av_opt_set(p, "profile", "high444", 0);
-            break;
         case EncoderKind::X265:
             av_opt_set(p, "preset", "ultrafast", 0);
             av_opt_set(p, "tune", "zerolatency", 0);
             av_opt_set(p, "forced-idr", "1", 0);
-            av_opt_set(p, "x265-params", "log-level=error:repeat-headers=1", 0);
+            if (c.kind == EncoderKind::X265)
+                av_opt_set(p, "x265-params", "log-level=error:repeat-headers=1", 0);
+            else if (yuv444)
+                av_opt_set(p, "profile", "high444", 0);
             break;
         }
         if (int err = avcodec_open2(ctx_, codec, nullptr); err < 0) {
             if (log)
-                logAvError(c.name, err);
+                ffmpeg::logAvError(c.name, err);
             return false;
         }
         return true;
@@ -503,21 +450,10 @@ public:
         received_ = 0;
     }
 
-    FramePtr acquireFrame() override {
-        auto frame = std::make_unique<AvFrame>();
-        AVFrame* f = frame->get();
-        if (!f)
-            return {};
-        f->format = swFormat_;
-        f->width = width_;
-        f->height = height_;
-        if (av_frame_get_buffer(f, 0) < 0)
-            return {};
-        return frame;
-    }
+    FramePtr acquireFrame() override { return ffmpeg::acquireCpuFrame(swFormat_, width_, height_); }
 
     bool submit(Frame& frame, bool forceKey, uint64_t captureTsUs) override {
-        AVFrame* sw = static_cast<AvFrame&>(frame).get();
+        AVFrame* sw = static_cast<ffmpeg::Frame&>(frame).get();
         AVFrame* native = sw;
         if (kind_ == EncoderKind::Vaapi) {
             av_frame_free(&hwFrame_);
@@ -526,38 +462,20 @@ public:
                 return false;
             native = hwFrame_;
         }
-        native->pts = pts_++;
-        native->pict_type = forceKey ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
-#ifdef AV_FRAME_FLAG_KEY
-        if (forceKey)
-            native->flags |= AV_FRAME_FLAG_KEY;
-        else
-            native->flags &= ~AV_FRAME_FLAG_KEY;
-#else
-        native->key_frame = forceKey ? 1 : 0;
-#endif
+        ffmpeg::setFrameTiming(native, pts_++, forceKey);
         captureTs_[static_cast<size_t>(native->pts) % captureTs_.size()] = captureTsUs;
         if (int err = avcodec_send_frame(ctx_, native); err < 0) {
-            logAvError("send_frame", err);
+            ffmpeg::logAvError("send_frame", err);
             return false;
         }
         return true;
     }
 
     bool poll(const Output& out) override {
-        for (;;) {
-            const int err = avcodec_receive_packet(ctx_, pkt_);
-            if (err == AVERROR(EAGAIN) || err == AVERROR_EOF)
-                return true;
-            if (err < 0) {
-                logAvError("receive_packet", err);
-                return false;
-            }
-            out({pkt_->data, static_cast<size_t>(pkt_->size)}, (pkt_->flags & AV_PKT_FLAG_KEY) != 0,
-                captureTs_[static_cast<size_t>(pkt_->pts) % captureTs_.size()]);
-            av_packet_unref(pkt_);
+        return ffmpeg::drain(ctx_, pkt_, [&](std::span<const uint8_t> bytes, bool key, int64_t pts) {
+            out(bytes, key, captureTs_[static_cast<size_t>(pts) % captureTs_.size()]);
             ++received_;
-        }
+        });
     }
 
     int inFlight() const override { return static_cast<int>(pts_ - received_); }
@@ -566,10 +484,8 @@ public:
     bool setBitrate(int64_t bitrate) override {
         if (!ctx_ || !supportsRuntimeBitrate() || bitrate <= 0)
             return false;
-        ctx_->bit_rate = bitrate;
-        ctx_->rc_max_rate = bitrate;
         const int fps = std::max(1, ctx_->framerate.num / std::max(1, ctx_->framerate.den));
-        ctx_->rc_buffer_size = static_cast<int>(bitrate * 2 / fps);
+        ffmpeg::configureBitrate(ctx_, bitrate, fps);
         return true;
     }
 

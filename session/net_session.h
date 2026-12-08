@@ -410,6 +410,7 @@ private:
     void runOnLoop(std::function<void()> fn);
     void deactivateSession(const char* why);
     void activateSession(Candidate& c);
+    void resetSessionEpoch();
     void noteUnauthenticatedHandshake();
     void openOnPending();
     // First-contact direct handshake: publish the fingerprint, then wait for

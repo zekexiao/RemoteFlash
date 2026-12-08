@@ -31,13 +31,7 @@ void RelayLink::start(uint64_t nowUs) {
 }
 
 void RelayLink::pump(uint64_t now) {
-    if (natProbe.started() && !natProbe.done()) {
-        Endpoint dest[2];
-        uint8_t probes[2][remoteflash::relay::kNatProbeSize];
-        if (const int count = natProbe.poll(now, dest, probes))
-            for (int i = 0; i < count; ++i)
-                sock.send(dest[i], {probes[i], remoteflash::relay::kNatProbeSize});
-    }
+    natProbe.sendDue(now, [&](const Endpoint& to, std::span<const uint8_t> data) { sock.send(to, data); });
     if (natProbe.done() && !natTypeLogged) {
         natTypeLogged = true;
         remoteflash::log::info("nat type: %s\n", natTypeName(natProbe.type()));
@@ -55,7 +49,7 @@ bool RelayLink::consumeProbe(const Endpoint& from, const uint8_t* data, size_t n
 bool RelayLink::consumeControl(const Endpoint& from, const uint8_t* data, size_t n) {
     if (n < 5 || !relayEp || !(from == *relayEp) || !remoteflash::relay::isControl(data, n))
         return false;
-    handleControl(data, n);
+    handleMasterRecord(data, n, false);
     return true;
 }
 
@@ -78,15 +72,15 @@ void RelayLink::shutdown() {
     }
 }
 
-void RelayLink::handleControl(const uint8_t* data, size_t n) {
+void RelayLink::handleMasterRecord(const uint8_t* data, size_t n, bool tcp) {
     remoteflash::relay::PairOfferView offer;
     if (remoteflash::relay::readPairOffer(data, n, offer)) {
         acceptPairOffer(offer.token, offer.tokenMac, remoteflash::endpointFromWire(offer.fwdIpNbo, offer.fwdPortNbo),
-                        false);
+                        tcp);
         return;
     }
     remoteflash::relay::PeerInfoView peer;
-    if (!forceRelay && remoteflash::relay::readPeerInfo(data, n, peer)) {
+    if (!tcp && !forceRelay && remoteflash::relay::readPeerInfo(data, n, peer)) {
         const Endpoint ep = remoteflash::endpointFromWire(peer.ipNbo, peer.portNbo);
         const uint64_t until = nowUs() + 10'000'000;
         bool updated = false;
@@ -107,22 +101,10 @@ void RelayLink::handleControl(const uint8_t* data, size_t n) {
         remoteflash::log::info("hole punching towards %s\n", ep.toString().c_str());
         return;
     }
-    if (n != remoteflash::relay::kRegisterAckSize ||
+    if (n != remoteflash::relay::kRegisterAckSize || (tcp && !remoteflash::relay::isControl(data, n)) ||
         static_cast<remoteflash::relay::Type>(data[4]) != remoteflash::relay::Type::RegisterAck)
         return;
     handleRegisterAck(static_cast<remoteflash::relay::Status>(data[5]));
-}
-
-void RelayLink::handleMasterRecord(const uint8_t* rec, size_t n) {
-    remoteflash::relay::PairOfferView offer;
-    if (remoteflash::relay::readPairOffer(rec, n, offer)) {
-        acceptPairOffer(offer.token, offer.tokenMac, remoteflash::endpointFromWire(offer.fwdIpNbo, offer.fwdPortNbo),
-                        true);
-        return;
-    }
-    if (n == remoteflash::relay::kRegisterAckSize && remoteflash::relay::isControl(rec, n) &&
-        static_cast<remoteflash::relay::Type>(rec[4]) == remoteflash::relay::Type::RegisterAck)
-        handleRegisterAck(static_cast<remoteflash::relay::Status>(rec[5]));
 }
 
 void RelayLink::acceptPairOffer(const uint8_t* token, const uint8_t* mac, const Endpoint& fwd, bool tcp) {
@@ -289,7 +271,7 @@ void RelayLink::ensureMasterTcp() {
                 if (host.shuttingDown())
                     return;
                 if (masterTcp == conn)
-                    handleMasterRecord(copy.data(), copy.size());
+                    handleMasterRecord(copy.data(), copy.size(), true);
             });
         },
         [this, conn] {

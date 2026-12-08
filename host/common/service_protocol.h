@@ -3,6 +3,8 @@
 #include <cstdlib>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 
 // Contract between remoteflash_service.exe (SYSTEM) and the control center.
@@ -76,19 +78,70 @@ struct HostConfig {
     }
 };
 
+inline bool validHostRates(int fps, int bitrateMbps) {
+    return fps >= 0 && fps <= 1000 && bitrateMbps >= 0 && bitrateMbps <= 1000;
+}
+
 inline bool validHostConfig(const HostConfig& c) {
-    return c.port > 0 && c.port <= 65535 && c.fps >= 0 && c.fps <= 1000 && c.bitrateMbps >= 0 &&
-           c.bitrateMbps <= 1000 && c.monitor >= 0 && (c.codec == "auto" || c.codec == "hevc" || c.codec == "h264") &&
+    return c.port > 0 && c.port <= 65535 && validHostRates(c.fps, c.bitrateMbps) && c.monitor >= 0 &&
+           (c.codec == "auto" || c.codec == "hevc" || c.codec == "h264") &&
            (c.chroma == "auto" || c.chroma == "420" || c.chroma == "444" || c.chroma == "gray") &&
            c.tempPasswordMode >= 0 && c.tempPasswordMode <= 1 && (!c.forceRelay || !c.relay.empty());
 }
 
+enum class ConfigFormat { Start, Ini };
+
+template <typename Config, typename Visit>
+void visitConfigFields(Config& c, ConfigFormat format, Visit visit) {
+    visit("port", c.port);
+    visit("fps", c.fps);
+    visit("bitrate", c.bitrateMbps);
+    visit("codec", c.codec);
+    visit("chroma", c.chroma);
+    visit("monitor", c.monitor);
+    visit("adaptive", c.adaptive);
+    visit("relay", c.relay);
+    if (format == ConfigFormat::Start)
+        visit("relayKey", c.relayKey);
+    visit("forceRelay", c.forceRelay);
+    visit("tempmode", c.tempPasswordMode);
+}
+
+inline bool readConfigField(HostConfig& c, std::string_view key, const std::string& value, ConfigFormat format) {
+    bool found = false;
+    visitConfigFields(c, format, [&](std::string_view name, auto& field) {
+        if (name != key)
+            return;
+        using T = std::remove_reference_t<decltype(field)>;
+        if constexpr (std::is_same_v<T, bool>)
+            field = key == "forceRelay" && format == ConfigFormat::Ini ? value == "1" : value != "0";
+        else if constexpr (std::is_same_v<T, int>)
+            field = std::atoi(value.c_str());
+        else
+            field = value;
+        found = true;
+    });
+    return found;
+}
+
+inline void writeConfigFields(std::ostream& out, const HostConfig& c, ConfigFormat format) {
+    visitConfigFields(c, format, [&](std::string_view name, const auto& field) {
+        if (format == ConfigFormat::Start)
+            out << ' ';
+        out << name << '=';
+        if constexpr (std::is_same_v<std::decay_t<decltype(field)>, bool>)
+            out << (field ? 1 : 0);
+        else
+            out << field;
+        if (format == ConfigFormat::Ini)
+            out << '\n';
+    });
+}
+
 inline std::string serializeStart(const HostConfig& c) {
     std::ostringstream out;
-    out << "start port=" << c.port << " fps=" << c.fps << " bitrate=" << c.bitrateMbps << " codec=" << c.codec
-        << " chroma=" << c.chroma << " monitor=" << c.monitor << " adaptive=" << (c.adaptive ? 1 : 0)
-        << " relay=" << c.relay << " relayKey=" << c.relayKey << " forceRelay=" << (c.forceRelay ? 1 : 0)
-        << " tempmode=" << c.tempPasswordMode;
+    out << "start";
+    writeConfigFields(out, c, ConfigFormat::Start);
     return out.str();
 }
 
@@ -157,29 +210,7 @@ inline bool parseStart(const std::string& line, HostConfig& out) {
             return false;
         const std::string key = token.substr(0, eq);
         const std::string value = token.substr(eq + 1);
-        if (key == "port")
-            c.port = std::atoi(value.c_str());
-        else if (key == "fps")
-            c.fps = std::atoi(value.c_str());
-        else if (key == "bitrate")
-            c.bitrateMbps = std::atoi(value.c_str());
-        else if (key == "codec")
-            c.codec = value;
-        else if (key == "chroma")
-            c.chroma = value;
-        else if (key == "monitor")
-            c.monitor = std::atoi(value.c_str());
-        else if (key == "adaptive")
-            c.adaptive = value != "0";
-        else if (key == "relay")
-            c.relay = value;
-        else if (key == "relayKey")
-            c.relayKey = value;
-        else if (key == "forceRelay")
-            c.forceRelay = value != "0";
-        else if (key == "tempmode")
-            c.tempPasswordMode = std::atoi(value.c_str());
-        else
+        if (!readConfigField(c, key, value, ConfigFormat::Start))
             return false;
         ++seen;
     }

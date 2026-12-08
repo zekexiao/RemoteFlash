@@ -28,14 +28,8 @@ remoteflash::KeyReply makeKeyReply(const HostPath& p, const remoteflash::Identit
 void HostNetwork::sendKeyReply(HostPath& p, const KeyReply& reply) {
     std::array<uint8_t, kKeyReplySignedBodySize> body{};
     const size_t n = writeKeyReplyBody(body.data(), reply);
-    if (!n)
-        return;
-    const uint8_t count = handshakePartCount(n);
-    for (uint8_t i = 0; i < count; ++i) {
-        const size_t off = static_cast<size_t>(i) * kHandshakeChunkSize;
-        const size_t len = handshakeSliceLength(i, n);
-        sendMessage(p, HandshakePart{ControlType::KeyReply, i, count, {body.data() + off, len}}, false);
-    }
+    sendHandshakeParts(ControlType::KeyReply, {body.data(), n},
+                       [&](const HandshakePart& part) { sendMessage(p, part, false); });
 }
 
 void HostNetwork::updateHelloMeta(HostPath& p, const Hello& h) {

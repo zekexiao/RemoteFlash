@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "clipboard_worker.h"
+#include "common/service_protocol.h"
 #include "input_backend.h"
 
 using namespace remoteflash;
@@ -167,10 +168,29 @@ void testClipboard() {
     CHECK(clip.outgoing.size() == 2 && clip.outgoing.back().mode == clear && clip.lastKnown.empty());
 }
 
+void testServiceSettings() {
+    using namespace service;
+    HostConfig config;
+    CHECK(parseStart("start port=47900 relay=127.0.0.1 relayKey=test-key forceRelay=2 adaptive=0", config));
+    CHECK(config.port == 47900 && config.forceRelay && !config.adaptive);
+    HostConfig roundTrip;
+    CHECK(parseStart(serializeStart(config), roundTrip) && roundTrip.sameHostArgs(config));
+    CHECK(!parseStart("start unknown=1", roundTrip));
+
+    std::ostringstream ini;
+    writeConfigFields(ini, config, ConfigFormat::Ini);
+    CHECK(ini.str().find("relayKey") == std::string::npos && ini.str().find("test-key") == std::string::npos);
+    CHECK(ini.str().find("adaptive=0\n") != std::string::npos);
+    CHECK(ini.str().find("forceRelay=1\n") != std::string::npos);
+    CHECK(!readConfigField(roundTrip, "relayKey", "ignored", ConfigFormat::Ini));
+    CHECK(readConfigField(roundTrip, "forceRelay", "2", ConfigFormat::Ini) && !roundTrip.forceRelay);
+}
+
 }  // namespace
 
 int main() {
     testInputSessions();
     testClipboard();
+    testServiceSettings();
     return failures ? 1 : 0;
 }

@@ -1021,6 +1021,15 @@ static void testHelloRoundTrip() {
     CHECK(handshakePartCount(kHelloFullSize) == 2);
     CHECK(kHandshakePartDatagramSize <= kMaxDatagram);
     CHECK(kHandshakeChunkSize < kHelloFullSize);
+    uint8_t sent = 0;
+    sendHandshakeParts(ControlType::Hello, {body.data(), kHelloFullSize}, [&](const HandshakePart& part) {
+        CHECK(part.type == ControlType::Hello);
+        CHECK(part.index == sent++);
+        CHECK(part.count == 2);
+        CHECK(part.body.size() == handshakeSliceLength(part.index, kHelloFullSize));
+        CHECK(part.body.data() == body.data() + part.index * kHandshakeChunkSize);
+    });
+    CHECK(sent == 2);
     // Pin the wire sizes: an accidental change here is a protocol break.
     CHECK(kMaxDatagram == 1200);
     CHECK(kHelloFullSize == 1224);

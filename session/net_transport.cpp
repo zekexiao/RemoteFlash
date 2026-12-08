@@ -43,14 +43,7 @@ auto StreamClient::NetSession::makeCandidate(Xport xp) -> std::shared_ptr<Candid
 void StreamClient::NetSession::sendHello(Candidate& c, const Hello& h) {
     std::array<uint8_t, kHelloFullSize> body{};
     const size_t n = writeHelloBody(body.data(), h);
-    if (!n)
-        return;
-    const uint8_t count = handshakePartCount(n);
-    for (uint8_t i = 0; i < count; ++i) {
-        const size_t off = static_cast<size_t>(i) * kHandshakeChunkSize;
-        const size_t len = handshakeSliceLength(i, n);
-        sendMessage(c, HandshakePart{ControlType::Hello, i, count, {body.data() + off, len}});
-    }
+    sendHandshakeParts(ControlType::Hello, {body.data(), n}, [&](const HandshakePart& part) { sendMessage(c, part); });
 }
 
 bool StreamClient::NetSession::sendRecord(Candidate& c, std::span<const uint8_t> payload) {

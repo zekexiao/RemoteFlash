@@ -795,26 +795,7 @@ void ServiceRuntime::loadConfig() {
             continue;
         const std::string key = line.substr(0, eq);
         const std::string value = line.substr(eq + 1);
-        if (key == "port")
-            cfg_.port = std::atoi(value.c_str());
-        else if (key == "fps")
-            cfg_.fps = std::atoi(value.c_str());
-        else if (key == "bitrate")
-            cfg_.bitrateMbps = std::atoi(value.c_str());
-        else if (key == "codec")
-            cfg_.codec = value;
-        else if (key == "chroma")
-            cfg_.chroma = value;
-        else if (key == "monitor")
-            cfg_.monitor = std::atoi(value.c_str());
-        else if (key == "adaptive")
-            cfg_.adaptive = value != "0";
-        else if (key == "relay")
-            cfg_.relay = value;
-        else if (key == "forceRelay")
-            cfg_.forceRelay = value == "1";
-        else if (key == "tempmode")
-            cfg_.tempPasswordMode = std::atoi(value.c_str());
+        readConfigField(cfg_, key, value, ConfigFormat::Ini);
     }
     if (!validHostConfig(cfg_))
         cfg_ = HostConfig{};
@@ -828,16 +809,7 @@ void ServiceRuntime::saveConfig() const {
         std::ofstream out(tmp, std::ios::trunc);
         if (!out)
             return;
-        out << "port=" << cfg_.port << '\n'
-            << "fps=" << cfg_.fps << '\n'
-            << "bitrate=" << cfg_.bitrateMbps << '\n'
-            << "codec=" << cfg_.codec << '\n'
-            << "chroma=" << cfg_.chroma << '\n'
-            << "monitor=" << cfg_.monitor << '\n'
-            << "adaptive=" << (cfg_.adaptive ? 1 : 0) << '\n'
-            << "relay=" << cfg_.relay << '\n'
-            << "forceRelay=" << (cfg_.forceRelay ? 1 : 0) << '\n'
-            << "tempmode=" << cfg_.tempPasswordMode << '\n';
+        writeConfigFields(out, cfg_, ConfigFormat::Ini);
     }
     MoveFileExA(tmp.c_str(), configPath().c_str(), MOVEFILE_REPLACE_EXISTING);
 }

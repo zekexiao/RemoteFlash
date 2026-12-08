@@ -9,26 +9,9 @@
 
 struct AVBufferRef;
 struct AVCodecContext;
-struct AVFrame;
 struct AVPacket;
 
 namespace remoteflash::media::windows {
-
-class FfmpegFrame final : public Frame {
-public:
-    FfmpegFrame();
-    ~FfmpegFrame() override;
-    FfmpegFrame(const FfmpegFrame&) = delete;
-    FfmpegFrame& operator=(const FfmpegFrame&) = delete;
-
-    bool valid() const { return frame_ != nullptr; }
-    AVFrame* get() { return frame_; }
-    void* nativeHandle() noexcept override;
-    bool cpuPlanes(PlaneView* planes, int count) noexcept override;
-
-private:
-    AVFrame* frame_ = nullptr;
-};
 
 // Low-latency hardware encoder (AMF / NVENC through FFmpeg). 4:2:0 and gray
 // frames are NV12 D3D11 textures on the capture device; 4:4:4 has no texture
@@ -52,7 +35,6 @@ public:
 
 private:
     bool open(const char* encoderName, const EncoderConfig& config);
-    bool openCpu(const char* encoderName, const EncoderConfig& config);
 
     // Capture timestamps travel with the frames in submission order. No B
     // frames are configured, so packets come back in that same order; keeping

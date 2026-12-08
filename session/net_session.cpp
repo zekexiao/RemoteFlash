@@ -75,31 +75,14 @@ void StreamClient::NetSession::noteUnauthenticatedHandshake() {
     client.run_ = false;
 }
 
-void StreamClient::NetSession::deactivateSession(const char* why) {
-    remoteflash::log::info("client: session down (%s)\n", why);
-    if (active) {
-        active->active = false;
-        active->quiet = false;
-        resetCandidateKeys(*active);  // the old epoch can never resume
-    }
-    active = nullptr;
+void StreamClient::NetSession::resetSessionEpoch() {
     pending = nullptr;
-    // The upload itself is not lost: keep the file open and rebuild its state
-    // from the host's resume bitmap when the next session activates.
-    if (fileSend) {
-        fileSend->onSessionLost(nowUs());
-        client.fileBytesDone.store(0);
-    }
-    switchPhase = SwitchPhase::None;
     switchTarget = nullptr;
+    switchPhase = SwitchPhase::None;
     lastOpenSentUs = 0;
     openFirstSentUs = 0;
-    client.stats.activated = false;
-    client.stats.overTcp = false;
-    client.stats.rttUs = -1;
-    client.stats.pathKind = -1;
-    client.stats.qualityScore = 0;
-    client.stats.udpMediaStalled = false;
+    openPending.reset();
+    sessionOpenRequest.clear();
     firstFrameSeen = false;
     pathProbe = {};
     udpMediaStalled = false;
@@ -110,16 +93,37 @@ void StreamClient::NetSession::deactivateSession(const char* why) {
     cfgSeenGeneration = 0;
     appliedClock = 0;
     clipClock.reset();
-    openPending.reset();
-    allowPending.reset();
     configPending.reset();
     configPendingGeneration = 0;
-    sessionOpenRequest.clear();
-    localAllow = computeAllow();
-    localAllowRev = 1;
     reassembler = Reassembler();
     videoSession.reset();
     nextVideoSeq = 0;
+}
+
+void StreamClient::NetSession::deactivateSession(const char* why) {
+    remoteflash::log::info("client: session down (%s)\n", why);
+    if (active) {
+        active->active = false;
+        active->quiet = false;
+        resetCandidateKeys(*active);  // the old epoch can never resume
+    }
+    active = nullptr;
+    // The upload itself is not lost: keep the file open and rebuild its state
+    // from the host's resume bitmap when the next session activates.
+    if (fileSend) {
+        fileSend->onSessionLost(nowUs());
+        client.fileBytesDone.store(0);
+    }
+    resetSessionEpoch();
+    client.stats.activated = false;
+    client.stats.overTcp = false;
+    client.stats.rttUs = -1;
+    client.stats.pathKind = -1;
+    client.stats.qualityScore = 0;
+    client.stats.udpMediaStalled = false;
+    allowPending.reset();
+    localAllow = computeAllow();
+    localAllowRev = 1;
     client.decoderNeedsKey_ = true;
     bestRttUs = std::numeric_limits<int64_t>::max();
     pongSamples = 0;
@@ -176,36 +180,15 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
     c.quiet = false;
     if (fileSend)
         fileSend->onSessionActive(nowUs());  // a reconnect gets a fresh progress window
-    pending = nullptr;
     reconnecting = false;
-    openPending.reset();
-    sessionOpenRequest.clear();
     if (switchTarget == &c)
         lastSwitchUs = nowUs();
-    switchTarget = nullptr;
-    switchPhase = SwitchPhase::None;
-    lastOpenSentUs = 0;
-    openFirstSentUs = 0;
-    pathProbe = {};
-    udpMediaStalled = false;
+    resetSessionEpoch();
     client.stats.activated = true;
     client.stats.overTcp = c.kind == Xport::Tcp;
     client.stats.failReason = kSessionFailNone;
     unauthenticatedHandshakes = 0;
     activatedAtUs = nowUs();
-    firstFrameSeen = false;
-    nextInputSeq = 1;
-    nextPointerSeq = 1;
-    lastButtonOpSeq = 0;
-    configRev = 0;
-    cfgSeenGeneration = 0;
-    appliedClock = 0;
-    clipClock.reset();
-    configPending.reset();
-    configPendingGeneration = 0;
-    reassembler = Reassembler();
-    videoSession.reset();
-    nextVideoSeq = 0;
     feedbackReceived = feedbackLost = 0;
     feedbackLossBase = reassembler.lossEvents();
     // A staged AllowUpdate may already have arrived in the activation

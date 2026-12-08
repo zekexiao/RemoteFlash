@@ -20,16 +20,18 @@ constexpr uint64_t kTcpRaceDelayUs = 600'000;
 // Once TCP has been tried, retry the lookup at this cadence until one live
 // TCP candidate exists (or UDP activates and the standby timer takes over).
 constexpr uint64_t kTcpRetryUs = 2'000'000;
+
+size_t writeLookup(uint8_t* out, const std::string& id, std::span<const uint8_t> ticket, const std::string& key) {
+    const size_t n = relay::writeLookupId(out, id.c_str());
+    if (!ticket.empty())
+        return relay::appendAccountAuth(out, n, ticket.data(), ticket.size());
+    return key.empty() ? n : relay::appendAccessKeyAuth(out, n, key);
+}
 }  // namespace
 
 void StreamClient::NetSession::pumpNatProbe(uint64_t now) {
-    if (natProbe.started() && !natProbe.done() && !udpPathDead) {
-        Endpoint dest[2];
-        uint8_t probes[2][remoteflash::relay::kNatProbeSize];
-        if (const int count = natProbe.poll(now, dest, probes))
-            for (int i = 0; i < count; ++i)
-                client.sock_.send(dest[i], {probes[i], remoteflash::relay::kNatProbeSize});
-    }
+    if (!udpPathDead)
+        natProbe.sendDue(now, [&](const Endpoint& to, std::span<const uint8_t> data) { client.sock_.send(to, data); });
     if (natProbe.done() && !natTypeLogged) {
         natTypeLogged = true;
         remoteflash::log::info("client: nat type: %s\n", natTypeName(natProbe.type()));
@@ -44,12 +46,7 @@ void StreamClient::NetSession::pumpRendezvous(uint64_t now) {
         const bool stalePair = udpPairedAtUs != 0 && now - udpPairedAtUs >= 5'000'000 && !anyUdpProofed();
         if (expired || stalePair) {
             uint8_t msg[256];
-            size_t sz = remoteflash::relay::writeLookupId(msg, client.deviceId_.c_str());
-            const std::vector<uint8_t> ticket = client.accountTicketSnapshot();
-            if (!ticket.empty())
-                sz = remoteflash::relay::appendAccountAuth(msg, sz, ticket.data(), ticket.size());
-            else if (!client.relayKey_.empty())
-                sz = remoteflash::relay::appendAccessKeyAuth(msg, sz, client.relayKey_);
+            const size_t sz = writeLookup(msg, client.deviceId_, client.accountTicketSnapshot(), client.relayKey_);
             client.sock_.send(masterUdp, {msg, sz});
             udpLookupSentUs = now;
             if (firstLookupUs == 0)
@@ -330,11 +327,7 @@ void StreamClient::NetSession::startTcpLookup() {
             if (!conn || !conn->connected())
                 return;
             uint8_t rec[256];
-            size_t n = remoteflash::relay::writeLookupId(rec, id.c_str());
-            if (!accountTicket.empty())
-                n = remoteflash::relay::appendAccountAuth(rec, n, accountTicket.data(), accountTicket.size());
-            else if (!relayKey.empty())
-                n = remoteflash::relay::appendAccessKeyAuth(rec, n, relayKey);
+            const size_t n = writeLookup(rec, id, accountTicket, relayKey);
             conn->sendRecord({rec, n});
         },
         [&, jobWeak, connWeak](const uint8_t* rec, size_t n) {
