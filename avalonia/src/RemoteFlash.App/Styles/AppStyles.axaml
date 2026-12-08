@@ -546,6 +546,56 @@
     <Setter Property="Background" Value="#1CFFFFFF" />
   </Style>
 
+  <Style Selector="Button.chrome.active">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="#F5FAFF" />
+  </Style>
+
+  <Style Selector="Button.chrome.active /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+  </Style>
+
+  <Style Selector="Button.chrome.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#330A7AFF" />
+  </Style>
+
+  <Style Selector="TextBlock.hudLabel">
+    <Setter Property="FontFamily" Value="Consolas, Menlo, monospace" />
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="Foreground" Value="#8CFFFFFF" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="TextBlock.hudValue">
+    <Setter Property="FontFamily" Value="Consolas, Menlo, monospace" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="#F2FFFFFF" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="TextBlock.hudFps">
+    <Setter Property="Foreground" Value="#4ADE80" />
+  </Style>
+
+  <Style Selector="TextBlock.hudGood">
+    <Setter Property="Foreground" Value="#4ADE80" />
+  </Style>
+
+  <Style Selector="TextBlock.hudMuted">
+    <Setter Property="Foreground" Value="#D1D5DB" />
+  </Style>
+
+  <Style Selector="TextBlock.hudWarn">
+    <Setter Property="Foreground" Value="#FBBF24" />
+  </Style>
+
+  <Style Selector="TextBlock.hudBad">
+    <Setter Property="Foreground" Value="#F87171" />
+  </Style>
+
   <Style Selector="Button.chromeDanger">
     <Setter Property="Background" Value="{DynamicResource SessionChipBrush}" />
     <Setter Property="BorderBrush" Value="Transparent" />

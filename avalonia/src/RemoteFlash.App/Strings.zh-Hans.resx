@@ -1355,4 +1355,79 @@
   <data name="ProPlan" xml:space="preserve">
     <value>专业版</value>
   </data>
+  <data name="Custom" xml:space="preserve">
+    <value>自定义</value>
+  </data>
+  <data name="Quality" xml:space="preserve">
+    <value>画质</value>
+  </data>
+  <data name="QualityPreset" xml:space="preserve">
+    <value>预设</value>
+  </data>
+  <data name="Bitrate" xml:space="preserve">
+    <value>码率</value>
+  </data>
+  <data name="FrameRate" xml:space="preserve">
+    <value>帧率</value>
+  </data>
+  <data name="ColorFormat" xml:space="preserve">
+    <value>色彩</value>
+  </data>
+  <data name="Codec" xml:space="preserve">
+    <value>编码</value>
+  </data>
+  <data name="Auto" xml:space="preserve">
+    <value>自动</value>
+  </data>
+  <data name="Chroma420" xml:space="preserve">
+    <value>YUV 4:2:0</value>
+  </data>
+  <data name="Chroma444" xml:space="preserve">
+    <value>YUV 4:4:4 (全色度)</value>
+  </data>
+  <data name="ChromaGray" xml:space="preserve">
+    <value>灰度 (极速)</value>
+  </data>
+  <data name="CodecH264" xml:space="preserve">
+    <value>H.264</value>
+  </data>
+  <data name="CodecHevc" xml:space="preserve">
+    <value>HEVC</value>
+  </data>
+  <data name="FloatingHud" xml:space="preserve">
+    <value>悬浮状态监控</value>
+  </data>
+  <data name="FloatingHudHelp" xml:space="preserve">
+    <value>在远程画面最上层显示半透明帧率与连接状态监控</value>
+  </data>
+  <data name="ShowHud" xml:space="preserve">
+    <value>显示监控</value>
+  </data>
+  <data name="HideHud" xml:space="preserve">
+    <value>隐藏监控</value>
+  </data>
+  <data name="HudShort" xml:space="preserve">
+    <value>监控</value>
+  </data>
+  <data name="HudFpsLabel" xml:space="preserve">
+    <value>FPS</value>
+  </data>
+  <data name="HudBitrateLabel" xml:space="preserve">
+    <value>码率</value>
+  </data>
+  <data name="HudRttLabel" xml:space="preserve">
+    <value>延迟</value>
+  </data>
+  <data name="HudDecodeLabel" xml:space="preserve">
+    <value>解码</value>
+  </data>
+  <data name="HudLossLabel" xml:space="preserve">
+    <value>丢包</value>
+  </data>
+  <data name="BitrateMbpsFormat" xml:space="preserve">
+    <value>{0} Mbps</value>
+  </data>
+  <data name="FpsFormat" xml:space="preserve">
+    <value>{0} fps</value>
+  </data>
 </root>

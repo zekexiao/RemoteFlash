@@ -68,13 +68,58 @@ public sealed partial class SessionViewModel : ObservableObject
         _cursorTimer.Stop();
     }
 
+    private bool _suppressQualitySync;
+    private string _hudPathLabel = "";
+    private string _hudFpsText = "0";
+    private string _hudBitrateText = "0.0M";
+    private string _hudRttText = "-";
+    private string _hudDecodeText = "0.0ms";
+    private string _hudLossText = "0.0%";
+    private MetricLevel _hudRttLevel = MetricLevel.Good;
+    private MetricLevel _hudLossLevel = MetricLevel.Good;
+    private string _hudHostSummary = "";
+
     public SessionController Session { get; } = new();
 
     // Raised once a file-transfer connect reaches the host; the session page
     // owns the platform file picker, so the view model only asks for it.
     public event Action? SendFileRequested;
 
-    public IReadOnlyList<string> QualityOptions { get; } = [Strings.DataSaver, Strings.Balanced, Strings.Original, Strings.HighQuality, Strings.Fastest];
+    public IReadOnlyList<string> QualityOptions { get; } =
+    [
+        Strings.DataSaver,
+        Strings.Balanced,
+        Strings.Original,
+        Strings.HighQuality,
+        Strings.Fastest,
+        Strings.Custom,
+    ];
+
+    public IReadOnlyList<string> FpsOptions { get; } =
+    [
+        Strings.Auto,
+        Strings.Format(Strings.FpsFormat, 30),
+        Strings.Format(Strings.FpsFormat, 60),
+        Strings.Format(Strings.FpsFormat, 90),
+        Strings.Format(Strings.FpsFormat, 120),
+        Strings.Format(Strings.FpsFormat, 144),
+        Strings.Format(Strings.FpsFormat, 240),
+    ];
+
+    public IReadOnlyList<string> ChromaOptions { get; } =
+    [
+        Strings.Auto,
+        Strings.Chroma420,
+        Strings.Chroma444,
+        Strings.ChromaGray,
+    ];
+
+    public IReadOnlyList<string> CodecOptions { get; } =
+    [
+        Strings.Auto,
+        Strings.CodecH264,
+        Strings.CodecHevc,
+    ];
 
     // Test-only: accept the first-contact fingerprint without a human.
     public bool AutoAcceptFingerprint { get; internal set; }
@@ -91,16 +136,19 @@ public sealed partial class SessionViewModel : ObservableObject
     [ObservableProperty] private bool _inSession;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowConnectionStatus))]
     private bool _isBusy;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus)),
+     NotifyPropertyChangedFor(nameof(HudState))]
     private string _status = Strings.NotConnected;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus)),
-     NotifyPropertyChangedFor(nameof(ShowConnectionStatus))]
+     NotifyPropertyChangedFor(nameof(ShowConnectionStatus)),
+     NotifyPropertyChangedFor(nameof(HudState))]
     private string _error = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus))]
     private string _latencyText = "";
     [ObservableProperty] private string _statsText = "";
     [ObservableProperty] private string _fileProgressText = "";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus)),
+     NotifyPropertyChangedFor(nameof(HudState))]
     private string _targetText = "";
     [ObservableProperty] private bool _promptVisible;
     [ObservableProperty] private string _promptTarget = "";
@@ -118,13 +166,91 @@ public sealed partial class SessionViewModel : ObservableObject
     partial void OnSessionConnectedChanged(bool value)
     {
         if (!value)
+        {
             LatencyText = "";
+            ResetHudMetrics();
+        }
+        OnPropertyChanged(nameof(HudState));
     }
 
-    // Session presentation and quality.
-    [ObservableProperty] private int _selectedQuality = 1;
-    [ObservableProperty] private int _videoWidth;
-    [ObservableProperty] private int _videoHeight;
+    // Session presentation, HUD, and quality.
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCustomQuality)),
+     NotifyPropertyChangedFor(nameof(QualityButtonText)),
+     NotifyPropertyChangedFor(nameof(HudState)),
+     NotifyPropertyChangedFor(nameof(IsPresetDataSaver)),
+     NotifyPropertyChangedFor(nameof(IsPresetBalanced)),
+     NotifyPropertyChangedFor(nameof(IsPresetOriginal)),
+     NotifyPropertyChangedFor(nameof(IsPresetHighQuality)),
+     NotifyPropertyChangedFor(nameof(IsPresetFastest))]
+    private int _selectedQuality = 1;
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CustomBitrateText)),
+     NotifyPropertyChangedFor(nameof(QualityButtonText)),
+     NotifyPropertyChangedFor(nameof(HudState))]
+    private int _customBitrateMbps = 12;
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(QualityButtonText)),
+     NotifyPropertyChangedFor(nameof(HudState))]
+    private int _customFpsIndex = 2; // 60 fps
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(QualityButtonText)),
+     NotifyPropertyChangedFor(nameof(HudState))]
+    private int _customChromaIndex; // Auto
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(QualityButtonText)),
+     NotifyPropertyChangedFor(nameof(HudState))]
+    private int _customCodecIndex; // Auto
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HudToggleText))]
+    private bool _showHud = true;
+
+    public bool IsCustomQuality => SelectedQuality == SessionQuality.CustomIndex;
+    public bool IsPresetDataSaver => SelectedQuality == 0;
+    public bool IsPresetBalanced => SelectedQuality == 1;
+    public bool IsPresetOriginal => SelectedQuality == 2;
+    public bool IsPresetHighQuality => SelectedQuality == 3;
+    public bool IsPresetFastest => SelectedQuality == 4;
+
+    public string CustomBitrateText => CustomBitrateMbps <= 0
+        ? Strings.Auto
+        : Strings.Format(Strings.BitrateMbpsFormat, CustomBitrateMbps);
+
+    public string HudToggleText => ShowHud ? Strings.HideHud : Strings.ShowHud;
+
+    public string QualityButtonText
+    {
+        get
+        {
+            var idx = Math.Clamp(SelectedQuality, 0, QualityOptions.Count - 1);
+            if (idx != SessionQuality.CustomIndex)
+                return QualityOptions[idx];
+            var cfg = ResolveCurrentQuality();
+            var bitrate = cfg.BitrateMbps > 0 ? $"{cfg.BitrateMbps}M" : Strings.Auto;
+            var fps = cfg.Fps > 0 ? $"{cfg.Fps}fps" : Strings.Auto;
+            return $"{Strings.Custom} · {bitrate}/{fps}";
+        }
+    }
+
+    public SessionHudState HudState => new(
+        TargetText.Length > 0 ? TargetText : Strings.RemoteSession,
+        Error.Length > 0 ? Error : Status,
+        Error.Length > 0 ? ConnectionPhase.Error :
+        SessionConnected ? ConnectionPhase.Connected : ConnectionPhase.Pending,
+        SessionConnected,
+        _hudPathLabel,
+        QualityButtonText,
+        VideoWidth > 0 && VideoHeight > 0 ? $"{VideoWidth}×{VideoHeight}" : "",
+        _hudFpsText,
+        _hudBitrateText,
+        _hudRttText,
+        _hudDecodeText,
+        _hudLossText,
+        _hudRttLevel,
+        _hudLossLevel,
+        _hudHostSummary);
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HudState))] private int _videoWidth;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HudState))] private int _videoHeight;
     [ObservableProperty] private double _videoAspect = 16.0 / 9.0;
     [ObservableProperty] private double _cursorX = 0.5;
     [ObservableProperty] private double _cursorY = 0.5;
@@ -159,28 +285,118 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus)),
+     NotifyPropertyChangedFor(nameof(HudState))]
     private bool _sessionConnected;
 
-    // Bitrate, fps, codec and chroma are client requirements: 0 / -1 mean "no
-    // requirement" and the host resolves them against its hardware. 极速 uses
-    // gray chroma so the encoder spends almost nothing on color.
-    private static readonly (int BitrateMbps, int Fps, int Codec, int Chroma)[] QualityPresets =
-        [(2, 30, -1, 0), (8, 60, -1, -1), (0, 0, -1, -1), (8, 60, -1, 1), (8, 60, -1, 2)];
-
-    partial void OnSelectedQualityChanged(int value)
+    internal void LoadQualityAndHud(int quality, int customBitrateMbps, int customFps, int customCodec,
+                                    int customChroma, bool showHud)
     {
-        Main.Settings.DefaultQuality = Math.Clamp(value, 0, QualityPresets.Length - 1);
-        if (InSession)
+        _suppressQualitySync = true;
+        try
         {
-            ApplyQuality(Main.Settings.DefaultQuality);
+            SelectedQuality = Math.Clamp(quality, 0, SessionQuality.CustomIndex);
+            CustomBitrateMbps = SessionQuality.ClampBitrate(customBitrateMbps);
+            CustomFpsIndex = SessionQuality.FpsIndexFor(customFps);
+            CustomCodecIndex = SessionQuality.CodecIndexFor(customCodec);
+            CustomChromaIndex = SessionQuality.ChromaIndexFor(customChroma);
+            ShowHud = showHud;
+        }
+        finally
+        {
+            _suppressQualitySync = false;
         }
     }
 
-    private void ApplyQuality(int quality)
+    internal int CustomFpsValue => SessionQuality.FpsValues[Math.Clamp(CustomFpsIndex, 0, SessionQuality.FpsValues.Length - 1)];
+    internal int CustomCodecValue => SessionQuality.CodecValues[Math.Clamp(CustomCodecIndex, 0, SessionQuality.CodecValues.Length - 1)];
+    internal int CustomChromaValue => SessionQuality.ChromaValues[Math.Clamp(CustomChromaIndex, 0, SessionQuality.ChromaValues.Length - 1)];
+
+    public MediaQualityConfig ResolveCurrentQuality() =>
+        SessionQuality.Resolve(SelectedQuality, CustomBitrateMbps, CustomFpsValue, CustomCodecValue, CustomChromaValue);
+
+    public void ApplyCustomQuality(int bitrateMbps, int fpsIndex, int chromaIndex, int codecIndex)
     {
-        var preset = QualityPresets[Math.Clamp(quality, 0, QualityPresets.Length - 1)];
-        Session.SetConfig(preset.BitrateMbps, preset.Fps, preset.Codec, preset.Chroma);
+        _suppressQualitySync = true;
+        try
+        {
+            CustomBitrateMbps = SessionQuality.ClampBitrate(bitrateMbps);
+            CustomFpsIndex = Math.Clamp(fpsIndex, 0, SessionQuality.FpsValues.Length - 1);
+            CustomChromaIndex = Math.Clamp(chromaIndex, 0, SessionQuality.ChromaValues.Length - 1);
+            CustomCodecIndex = Math.Clamp(codecIndex, 0, SessionQuality.CodecValues.Length - 1);
+            SelectedQuality = SessionQuality.CustomIndex;
+        }
+        finally
+        {
+            _suppressQualitySync = false;
+        }
+        OnCustomParameterChanged();
+    }
+
+    [RelayCommand]
+    private void SelectQualityPreset(string? parameter)
+    {
+        if (int.TryParse(parameter, NumberStyles.Integer, CultureInfo.InvariantCulture, out var index))
+            SelectedQuality = Math.Clamp(index, 0, SessionQuality.CustomIndex);
+    }
+
+    [RelayCommand]
+    private void ToggleHud() => ShowHud = !ShowHud;
+
+    partial void OnShowHudChanged(bool value)
+    {
+        if (_suppressQualitySync)
+            return;
+        Main.Settings.ShowSessionHud = value;
+        Main.Settings.Save();
+    }
+
+    partial void OnSelectedQualityChanged(int value)
+    {
+        if (_suppressQualitySync)
+            return;
+        var clamped = Math.Clamp(value, 0, SessionQuality.CustomIndex);
+        Main.Settings.DefaultQuality = clamped;
+        Main.Settings.Save();
+        if (InSession)
+            ApplyQuality();
+    }
+
+    partial void OnCustomBitrateMbpsChanged(int value) => OnCustomParameterChanged();
+    partial void OnCustomFpsIndexChanged(int value) => OnCustomParameterChanged();
+    partial void OnCustomChromaIndexChanged(int value) => OnCustomParameterChanged();
+    partial void OnCustomCodecIndexChanged(int value) => OnCustomParameterChanged();
+
+    private void OnCustomParameterChanged()
+    {
+        if (_suppressQualitySync)
+            return;
+        Main.Settings.CustomBitrateMbps = SessionQuality.ClampBitrate(CustomBitrateMbps);
+        Main.Settings.CustomFps = CustomFpsValue;
+        Main.Settings.CustomChroma = CustomChromaValue;
+        Main.Settings.CustomCodec = CustomCodecValue;
+        Main.Settings.DefaultQuality = SessionQuality.CustomIndex;
+        if (SelectedQuality != SessionQuality.CustomIndex)
+        {
+            _suppressQualitySync = true;
+            try
+            {
+                SelectedQuality = SessionQuality.CustomIndex;
+            }
+            finally
+            {
+                _suppressQualitySync = false;
+            }
+        }
+        Main.Settings.Save();
+        if (InSession)
+            ApplyQuality();
+    }
+
+    private void ApplyQuality()
+    {
+        var cfg = ResolveCurrentQuality();
+        Session.SetConfig(cfg.BitrateMbps, cfg.Fps, cfg.Codec, cfg.Chroma);
     }
 
     [RelayCommand]
@@ -307,7 +523,7 @@ public sealed partial class SessionViewModel : ObservableObject
         _deadline = _connectStartedUtc.AddSeconds(25);
         Main.DeviceList.CachePassword(DevicesViewModel.TargetKey(profile), Password);
         Main.Preferences.SaveSettings();
-        ApplyQuality(SelectedQuality);
+        ApplyQuality();
         _stateTimer.Start();
         _statsTimer.Start();
         _cursorTimer.Start();
@@ -351,7 +567,7 @@ public sealed partial class SessionViewModel : ObservableObject
         }
         else
         {
-            ApplyQuality(SelectedQuality);
+            ApplyQuality();
             Session.RequestKeyFrame();
         }
     }
@@ -617,18 +833,36 @@ public sealed partial class SessionViewModel : ObservableObject
             2 => "TCP",
             _ => "-",
         };
+        var lossPct = s.PathLossPermille / 10.0;
+        _hudPathLabel = path == "-" ? "" : path;
+        _hudFpsText = s.DecodedFps.ToString(CultureInfo.InvariantCulture);
+        _hudBitrateText = string.Create(CultureInfo.InvariantCulture, $"{s.MegabitsPerSecond:F1}M");
+        _hudRttText = s.RttMs < 0 ? "-" : string.Create(CultureInfo.InvariantCulture, $"{s.RttMs:F1}ms");
+        _hudDecodeText = string.Create(CultureInfo.InvariantCulture, $"{s.DecodeMs:F1}ms");
+        _hudLossText = string.Create(CultureInfo.InvariantCulture, $"{lossPct:F1}%");
+        _hudRttLevel = s.RttMs < 0 || s.RttMs < 30 ? MetricLevel.Good
+            : s.RttMs < 80 ? MetricLevel.Warn : MetricLevel.Bad;
+        _hudLossLevel = lossPct < 1.0 ? MetricLevel.Good
+            : lossPct < 3.0 ? MetricLevel.Warn : MetricLevel.Bad;
+
         StatsText = Strings.Format(Strings.SessionStatistics, s.DecodedFps, s.MegabitsPerSecond,
-            s.DecodeMs, rtt, path, s.QualityScore, s.PathLossPermille / 10.0,
+            s.DecodeMs, rtt, path, s.QualityScore, lossPct,
             s.PacketsLost, s.NacksSent, s.BacklogDrops);
         if (Session.TryGetMediaInfo(out var codecCaps, out _, out var hostMaxFps, out var hostMaxMbps))
         {
             // kCodecCapHevc = 1 << 1 in protocol.h.
             var codecs = (codecCaps & 2) != 0 ? "HEVC" : "H.264";
+            _hudHostSummary = hostMaxFps > 0 ? $"{codecs} · ≤{hostMaxFps}fps" : codecs;
             StatsText += "\n" + Strings.Format(Strings.HostStatistics, codecs, hostMaxFps) +
                          (hostMaxMbps > 0
                              ? Strings.Format(Strings.HostBitrateCeiling, hostMaxMbps)
                              : Strings.HostBitrateAdaptive);
         }
+        else
+        {
+            _hudHostSummary = "";
+        }
+        OnPropertyChanged(nameof(HudState));
 
         if (Session.TryGetFileProgress(out var done, out var total, out var queued))
         {
@@ -672,6 +906,7 @@ public sealed partial class SessionViewModel : ObservableObject
         _accountTicketInUse = false;
         CursorVisible = false;
         StatsText = "";
+        ResetHudMetrics();
         WatchMode = false;
         ResetConnectMode();
         Session.SetKeyboardCapture(false);
@@ -685,6 +920,19 @@ public sealed partial class SessionViewModel : ObservableObject
             Error = "";
         ResetReconnectState();
         _closing = false;
+    }
+
+    private void ResetHudMetrics()
+    {
+        _hudPathLabel = "";
+        _hudFpsText = "0";
+        _hudBitrateText = "0.0M";
+        _hudRttText = "-";
+        _hudDecodeText = "0.0ms";
+        _hudLossText = "0.0%";
+        _hudRttLevel = MetricLevel.Good;
+        _hudLossLevel = MetricLevel.Good;
+        _hudHostSummary = "";
     }
 
     private void ResetReconnectState()

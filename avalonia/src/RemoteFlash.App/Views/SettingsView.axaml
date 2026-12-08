@@ -46,13 +46,58 @@
               </Grid>
             </Border>
             <Border Classes="listrow">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                  <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Static loc:Strings.DefaultQuality}" Classes="subtitle" />
+                    <TextBlock Text="{x:Static loc:Strings.DefaultQualityHelp}" Classes="secondary" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox Grid.Column="1" MinWidth="150" VerticalAlignment="Center"
+                            ItemsSource="{Binding Main.RemoteSession.QualityOptions}" SelectedIndex="{Binding Main.RemoteSession.SelectedQuality}" />
+                </Grid>
+
+                <Border Background="{DynamicResource SurfaceRaisedBrush}" CornerRadius="8" Padding="14,12"
+                        IsVisible="{Binding Main.RemoteSession.IsCustomQuality}">
+                  <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="110,*,72" ColumnSpacing="10">
+                      <TextBlock Grid.Column="0" Text="{x:Static loc:Strings.Bitrate}" Classes="secondary" VerticalAlignment="Center" />
+                      <Slider Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                              VerticalAlignment="Center" Value="{Binding Main.RemoteSession.CustomBitrateMbps, Mode=TwoWay}" />
+                      <TextBlock Grid.Column="2" Text="{Binding Main.RemoteSession.CustomBitrateText}" Classes="mono"
+                                 FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,12,*,12,*">
+                      <StackPanel Grid.Column="0" Spacing="4">
+                        <TextBlock Text="{x:Static loc:Strings.FrameRate}" Classes="section" />
+                        <ComboBox HorizontalAlignment="Stretch"
+                                  ItemsSource="{Binding Main.RemoteSession.FpsOptions}"
+                                  SelectedIndex="{Binding Main.RemoteSession.CustomFpsIndex, Mode=TwoWay}" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Spacing="4">
+                        <TextBlock Text="{x:Static loc:Strings.ColorFormat}" Classes="section" />
+                        <ComboBox HorizontalAlignment="Stretch"
+                                  ItemsSource="{Binding Main.RemoteSession.ChromaOptions}"
+                                  SelectedIndex="{Binding Main.RemoteSession.CustomChromaIndex, Mode=TwoWay}" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="4" Spacing="4">
+                        <TextBlock Text="{x:Static loc:Strings.Codec}" Classes="section" />
+                        <ComboBox HorizontalAlignment="Stretch"
+                                  ItemsSource="{Binding Main.RemoteSession.CodecOptions}"
+                                  SelectedIndex="{Binding Main.RemoteSession.CustomCodecIndex, Mode=TwoWay}" />
+                      </StackPanel>
+                    </Grid>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </Border>
+            <Border Classes="listrow">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
                 <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                  <TextBlock Text="{x:Static loc:Strings.DefaultQuality}" Classes="subtitle" />
-                  <TextBlock Text="{x:Static loc:Strings.DefaultQualityHelp}" Classes="secondary" TextWrapping="Wrap" />
+                  <TextBlock Text="{x:Static loc:Strings.FloatingHud}" Classes="subtitle" />
+                  <TextBlock Text="{x:Static loc:Strings.FloatingHudHelp}" Classes="secondary" TextWrapping="Wrap" />
                 </StackPanel>
-                <ComboBox Grid.Column="1" MinWidth="150" VerticalAlignment="Center"
-                          ItemsSource="{Binding Main.RemoteSession.QualityOptions}" SelectedIndex="{Binding Main.RemoteSession.SelectedQuality}" />
+                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0"
+                              IsChecked="{Binding Main.RemoteSession.ShowHud, Mode=TwoWay}" />
               </Grid>
             </Border>
           </StackPanel>

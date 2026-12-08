@@ -1,0 +1,72 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:RemoteFlash.App"
+             xmlns:vm="using:RemoteFlash.App.ViewModels"
+             x:Class="RemoteFlash.App.Views.SessionHudView"
+             x:DataType="vm:SessionHudState"
+             IsHitTestVisible="False">
+  <Border AutomationProperties.LiveSetting="Polite"
+          Background="#AD0D1017"
+          BorderBrush="#3DFFFFFF"
+          BorderThickness="1"
+          CornerRadius="8"
+          Padding="10,6"
+          HorizontalAlignment="Left"
+          VerticalAlignment="Top">
+    <StackPanel Spacing="4">
+      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+        <Ellipse Classes="connectionDot"
+                 Classes.pending="{Binding IsPending}"
+                 Classes.connected="{Binding IsConnected}"
+                 Classes.failed="{Binding IsError}"
+                 Width="7" Height="7" VerticalAlignment="Center" />
+        <TextBlock Text="{Binding Target}" FontSize="11" FontWeight="SemiBold"
+                   Foreground="#F2FFFFFF" VerticalAlignment="Center" />
+        <TextBlock Text="·" FontSize="11" Foreground="#66FFFFFF" VerticalAlignment="Center"
+                   IsVisible="{Binding HasPath}" />
+        <TextBlock Text="{Binding PathLabel}" FontSize="11" Foreground="#C8FFFFFF"
+                   VerticalAlignment="Center" IsVisible="{Binding HasPath}" />
+        <TextBlock Text="·" FontSize="11" Foreground="#66FFFFFF" VerticalAlignment="Center"
+                   IsVisible="{Binding HasResolution}" />
+        <TextBlock Text="{Binding ResolutionText}" Classes="mono" FontSize="11" Foreground="#A6FFFFFF"
+                   VerticalAlignment="Center" IsVisible="{Binding HasResolution}" />
+        <Border Background="#22FFFFFF" CornerRadius="4" Padding="5,1" VerticalAlignment="Center"
+                IsVisible="{Binding Connected}">
+          <TextBlock Text="{Binding QualityLabel}" FontSize="10" Foreground="#DDEBF9FF" />
+        </Border>
+      </StackPanel>
+
+      <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding Connected}">
+        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <TextBlock Text="{x:Static loc:Strings.HudFpsLabel}" Classes="hudLabel" />
+          <TextBlock Text="{Binding FpsText}" Classes="hudValue hudFps" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <TextBlock Text="{x:Static loc:Strings.HudBitrateLabel}" Classes="hudLabel" />
+          <TextBlock Text="{Binding BitrateText}" Classes="hudValue" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <TextBlock Text="{x:Static loc:Strings.HudRttLabel}" Classes="hudLabel" />
+          <TextBlock Text="{Binding RttText}" Classes="hudValue hudGood"
+                     Classes.hudWarn="{Binding IsRttWarn}"
+                     Classes.hudBad="{Binding IsRttBad}" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <TextBlock Text="{x:Static loc:Strings.HudDecodeLabel}" Classes="hudLabel" />
+          <TextBlock Text="{Binding DecodeText}" Classes="hudValue hudMuted" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <TextBlock Text="{x:Static loc:Strings.HudLossLabel}" Classes="hudLabel" />
+          <TextBlock Text="{Binding LossText}" Classes="hudValue hudMuted"
+                     Classes.hudWarn="{Binding IsLossWarn}"
+                     Classes.hudBad="{Binding IsLossBad}" />
+        </StackPanel>
+      </StackPanel>
+
+      <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="#D8FFFFFF"
+                 Classes.hudBad="{Binding IsError}"
+                 TextWrapping="Wrap" MaxWidth="360"
+                 IsVisible="{Binding ShowStatusText}" />
+    </StackPanel>
+  </Border>
+</UserControl>

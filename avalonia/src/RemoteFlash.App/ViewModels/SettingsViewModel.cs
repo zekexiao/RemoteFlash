@@ -428,8 +428,25 @@ public sealed partial class SettingsViewModel : ObservableObject
             v => session.ConnectByDeviceId = v, session.ConnectByDeviceId, v => settings.ConnectByDeviceId = v);
         Map(settings.ConnectForceRelay, v => session.ForceRelay = v, session.ForceRelay, v => settings.ConnectForceRelay = v);
         Map(settings.RememberPasswords, v => RememberPasswords = v, RememberPasswords, v => settings.RememberPasswords = v);
-        Map(Math.Clamp(settings.DefaultQuality, 0, session.QualityOptions.Count - 1),
-            v => session.SelectedQuality = v, session.SelectedQuality, v => settings.DefaultQuality = v);
+        if (load)
+        {
+            session.LoadQualityAndHud(
+                settings.DefaultQuality,
+                settings.CustomBitrateMbps,
+                settings.CustomFps,
+                settings.CustomCodec,
+                settings.CustomChroma,
+                settings.ShowSessionHud);
+        }
+        else
+        {
+            settings.DefaultQuality = session.SelectedQuality;
+            settings.CustomBitrateMbps = session.CustomBitrateMbps;
+            settings.CustomFps = session.CustomFpsValue;
+            settings.CustomCodec = session.CustomCodecValue;
+            settings.CustomChroma = session.CustomChromaValue;
+            settings.ShowSessionHud = session.ShowHud;
+        }
 
         void Map<T>(T stored, Action<T> loadField, T field, Action<T> saveField) =>
             (load ? loadField : saveField)(load ? stored : field);
