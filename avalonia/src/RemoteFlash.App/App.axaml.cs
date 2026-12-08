@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
+using RemoteFlash.App.Services;
 using RemoteFlash.App.ViewModels;
 using RemoteFlash.App.Views;
 
@@ -19,7 +20,9 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        Main = new MainViewModel();
+        var settings = ControlSettings.Load();
+        AppLocalization.Configure(settings.Language);
+        Main = new MainViewModel(settings);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {

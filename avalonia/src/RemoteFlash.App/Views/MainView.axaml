@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:RemoteFlash.App"
              xmlns:vm="using:RemoteFlash.App.ViewModels"
              xmlns:views="using:RemoteFlash.App.Views"
              x:Class="RemoteFlash.App.Views.MainView"
@@ -22,26 +23,26 @@
         <Border Classes="sheet" MaxWidth="440" VerticalAlignment="Center" HorizontalAlignment="Center"
                 Margin="24">
           <StackPanel Spacing="12">
-            <TextBlock Text="确认这是你要连接的电脑" Classes="sheetTitle" />
-            <TextBlock Text="第一次按 IP 直连需要确认对方身份。在被控电脑的「共享本机 → 主机指纹」里核对下面这串指纹：一致才继续，不一致就拒绝。确认之前不会发送任何加密数据。"
+            <TextBlock Text="{x:Static loc:Strings.VerifyRemoteComputer}" Classes="sheetTitle" />
+            <TextBlock Text="{x:Static loc:Strings.FirstDirectIpVerification}"
                        Classes="secondary" TextWrapping="Wrap" />
             <Border Classes="inset">
               <StackPanel Spacing="4">
-                <TextBlock Text="目标" Classes="section" />
+                <TextBlock Text="{x:Static loc:Strings.Target}" Classes="section" />
                 <TextBlock Text="{Binding RemoteSession.PromptTarget}" Classes="code" />
               </StackPanel>
             </Border>
             <Border Classes="inset">
               <StackPanel Spacing="4">
-                <TextBlock Text="主机指纹" Classes="section" />
+                <TextBlock Text="{x:Static loc:Strings.HostFingerprint}" Classes="section" />
                 <SelectableTextBlock Text="{Binding RemoteSession.PromptFingerprint}"
                                      FontFamily="Consolas, Menlo, monospace"
                                      FontSize="12" TextWrapping="Wrap" />
               </StackPanel>
             </Border>
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
-              <Button Content="拒绝" Command="{Binding RemoteSession.RejectFingerprintCommand}" />
-              <Button Content="信任并连接" Classes="primary" Command="{Binding RemoteSession.AcceptFingerprintCommand}" />
+              <Button Content="{x:Static loc:Strings.Reject}" Command="{Binding RemoteSession.RejectFingerprintCommand}" />
+              <Button Content="{x:Static loc:Strings.TrustAndConnect}" Classes="primary" Command="{Binding RemoteSession.AcceptFingerprintCommand}" />
             </StackPanel>
           </StackPanel>
         </Border>
@@ -59,53 +60,53 @@
             <StackPanel Spacing="12" IsVisible="{Binding SheetIsConnect}">
               <Border Classes="inset">
                 <StackPanel Spacing="4">
-                  <TextBlock Text="目标" Classes="section" />
+                  <TextBlock Text="{x:Static loc:Strings.Target}" Classes="section" />
                   <TextBlock Text="{Binding SheetTarget}" Classes="code" />
                 </StackPanel>
               </Border>
               <StackPanel Spacing="6">
-                <TextBlock Text="访问密码" Classes="section" />
+                <TextBlock Text="{x:Static loc:Strings.AccessPassword}" Classes="section" />
                 <TextBox Name="SheetPassword" Text="{Binding RemoteSession.Password}" PasswordChar="●"
-                         PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
+                         PlaceholderText="{x:Static loc:Strings.RemotePasswordPlaceholder}" KeyDown="SheetInput_KeyDown" />
               </StackPanel>
               <CheckBox IsChecked="{Binding RemoteSession.ForceRelay}" IsVisible="{Binding RemoteSession.ConnectByDeviceId}"
-                        Content="强制经中继连接（跳过直连尝试）" />
+                        Content="{x:Static loc:Strings.ForceRelayHelp}" />
             </StackPanel>
 
             <StackPanel Spacing="12" IsVisible="{Binding SheetIsQuick}">
               <StackPanel Orientation="Horizontal" Spacing="16">
-                <RadioButton GroupName="QuickTarget" Content="设备 ID（跨网络）"
+                <RadioButton GroupName="QuickTarget" Content="{x:Static loc:Strings.CrossNetworkDeviceId}"
                              IsChecked="{Binding RemoteSession.ConnectByDeviceId}" IsVisible="{Binding Preferences.RelayEnabled}" />
-                <RadioButton GroupName="QuickTarget" Content="IP 直连（局域网）"
+                <RadioButton GroupName="QuickTarget" Content="{x:Static loc:Strings.LocalDirectIp}"
                              IsChecked="{Binding RemoteSession.ConnectByAddress}" />
               </StackPanel>
               <StackPanel Spacing="6" IsVisible="{Binding RemoteSession.ConnectByDeviceId}">
-                <TextBlock Text="设备 ID" Classes="section" />
+                <TextBlock Text="{x:Static loc:Strings.DeviceID}" Classes="section" />
                 <TextBox Text="{Binding RemoteSession.DeviceId}" PlaceholderText="123456789" />
               </StackPanel>
               <Grid ColumnDefinitions="*,12,120" IsVisible="{Binding RemoteSession.ConnectByAddress}">
                 <StackPanel Grid.Column="0" Spacing="6">
-                  <TextBlock Text="主机地址（局域网）" Classes="section" />
+                  <TextBlock Text="{x:Static loc:Strings.LocalHostAddress}" Classes="section" />
                   <TextBox Text="{Binding RemoteSession.Host}" PlaceholderText="192.168.1.10" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Spacing="6">
-                  <TextBlock Text="端口" Classes="section" />
+                  <TextBlock Text="{x:Static loc:Strings.Port}" Classes="section" />
                   <TextBox Text="{Binding RemoteSession.PortText}" PlaceholderText="47800" />
                 </StackPanel>
               </Grid>
               <StackPanel Spacing="6">
-                <TextBlock Text="访问密码" Classes="section" />
+                <TextBlock Text="{x:Static loc:Strings.AccessPassword}" Classes="section" />
                 <TextBox Name="SheetQuickPassword" Text="{Binding RemoteSession.Password}" PasswordChar="●"
-                         PlaceholderText="被控电脑显示的密码" KeyDown="SheetInput_KeyDown" />
+                         PlaceholderText="{x:Static loc:Strings.RemotePasswordPlaceholder}" KeyDown="SheetInput_KeyDown" />
               </StackPanel>
               <CheckBox IsChecked="{Binding RemoteSession.ForceRelay}" IsVisible="{Binding RemoteSession.ConnectByDeviceId}"
-                        Content="强制经中继连接（跳过直连尝试）" />
-              <Button Content="粘贴分享链接" Classes="ghost" HorizontalAlignment="Left"
+                        Content="{x:Static loc:Strings.ForceRelayHelp}" />
+              <Button Content="{x:Static loc:Strings.PasteShareLink}" Classes="ghost" HorizontalAlignment="Left"
                       Click="PasteShareLink_Click" />
             </StackPanel>
 
             <StackPanel Spacing="6" IsVisible="{Binding SheetIsShare}">
-              <TextBlock Text="对方账号邮箱" Classes="section" />
+              <TextBlock Text="{x:Static loc:Strings.RecipientSAccountEmail}" Classes="section" />
               <TextBox Name="SheetEmail" Text="{Binding SheetInput}" PlaceholderText="friend@example.com"
                        KeyDown="SheetInput_KeyDown" />
             </StackPanel>
@@ -114,7 +115,7 @@
                        IsVisible="{Binding SheetError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
-              <Button Content="取消" Command="{Binding SheetCancelCommand}" />
+              <Button Content="{x:Static loc:Strings.Cancel}" Command="{Binding SheetCancelCommand}" />
               <Button Content="{Binding SheetPrimaryText}" Classes="primary" Command="{Binding SheetPrimaryCommand}"
                       IsVisible="{Binding !SheetIsDanger}" />
               <Button Content="{Binding SheetPrimaryText}" Classes="danger" Command="{Binding SheetPrimaryCommand}"

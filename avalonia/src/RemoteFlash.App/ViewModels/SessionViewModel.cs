@@ -74,7 +74,7 @@ public sealed partial class SessionViewModel : ObservableObject
     // owns the platform file picker, so the view model only asks for it.
     public event Action? SendFileRequested;
 
-    public IReadOnlyList<string> QualityOptions { get; } = ["省流", "均衡", "原画", "精细", "极速"];
+    public IReadOnlyList<string> QualityOptions { get; } = [Strings.DataSaver, Strings.Balanced, Strings.Original, Strings.HighQuality, Strings.Fastest];
     public bool CanSendFile => true;
 
     // Test-only: accept the first-contact fingerprint without a human.
@@ -93,7 +93,7 @@ public sealed partial class SessionViewModel : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowConnectionStatus))]
     private bool _isBusy;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus))]
-    private string _status = "未连接";
+    private string _status = Strings.NotConnected;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus)),
      NotifyPropertyChangedFor(nameof(ShowConnectionStatus))]
     private string _error = "";
@@ -110,7 +110,7 @@ public sealed partial class SessionViewModel : ObservableObject
     public bool ShowConnectionStatus => IsBusy || Error.Length > 0;
 
     public ConnectionStatus RemoteConnectionStatus => new(
-        TargetText.Length > 0 ? TargetText : "远端连接",
+        TargetText.Length > 0 ? TargetText : Strings.RemoteSession,
         Error.Length > 0 ? Error : SessionConnected && LatencyText.Length > 0
             ? $"{Status} · {LatencyText}" : Status,
         Error.Length > 0 ? ConnectionPhase.Error :
@@ -197,13 +197,13 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             if (!Main.Preferences.RelayEnabled)
             {
-                Error = "未配置中继，不能使用设备 ID；请改用 IP 直连";
+                Error = Strings.DeviceIdWithoutRelay;
                 return;
             }
             var deviceId = DeviceId.Trim();
             if (!ConnectionTarget.ValidDeviceId(deviceId))
             {
-                Error = "设备 ID 必须是 9 位数字";
+                Error = Strings.DeviceIDsMustBeDigits;
                 return;
             }
             target = ConnectionTarget.ForDeviceId(deviceId);
@@ -213,35 +213,35 @@ public sealed partial class SessionViewModel : ObservableObject
             var host = Host.Trim();
             if (host.Length == 0)
             {
-                Error = "请输入主机地址";
+                Error = Strings.EnterAHostAddress;
                 return;
             }
             if (!int.TryParse(PortText, out var port) || port is < 1 or > 65535)
             {
-                Error = "端口必须在 1–65535 之间";
+                Error = Strings.InvalidPort;
                 return;
             }
             target = ConnectionTarget.ForAddress(host, port);
         }
         if (Password.Length is < 4 or > 32)
         {
-            Error = "密码需为 4–32 个字符";
+            Error = Strings.PasswordLength;
             return;
         }
 
-        TargetText = target.IsDeviceId ? $"设备 {target.DeviceId}" : $"{target.Host}:{target.Port}";
+        TargetText = target.IsDeviceId ? Strings.Format(Strings.DeviceLabel, target.DeviceId) : $"{target.Host}:{target.Port}";
         IsBusy = true;
-        Status = "正在启动...";
+        Status = Strings.Starting;
         byte[]? accountTicket = null;
         if (Main.Preferences.AccountSignedIn && target.IsDeviceId)
         {
-            Status = "正在申请会话票据...";
+            Status = Strings.RequestingASessionTicket;
             accountTicket = await Main.Preferences.GetAccountTicketAsync(target.DeviceId, false);
             if (accountTicket is null)
             {
                 IsBusy = false;
-                Status = "未连接";
-                Error = "无法从账号服务器获取会话票据，请检查登录状态或网络";
+                Status = Strings.NotConnected;
+                Error = Strings.CannotGetSessionTicket;
                 return;
             }
         }
@@ -276,8 +276,8 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             _pendingFileTransfer = false;
             WatchMode = false;
-            Error = "无法启动会话（网络套接字创建失败）";
-            Status = "未连接";
+            Error = Strings.SessionSocketFailed;
+            Status = Strings.NotConnected;
             return;
         }
 
@@ -288,7 +288,7 @@ public sealed partial class SessionViewModel : ObservableObject
         _closing = false;
         _autoAcceptedFingerprint = null;
         _accountTicketInUse = accountTicket is not null;
-        Status = "正在连接…";
+        Status = Strings.Connecting;
         _connectStartedUtc = DateTime.UtcNow;
         _deadline = _connectStartedUtc.AddSeconds(25);
         Main.DeviceList.CachePassword(DevicesViewModel.TargetKey(profile), Password);
@@ -310,7 +310,7 @@ public sealed partial class SessionViewModel : ObservableObject
     {
         Session.RespondHostKey(true);
         PromptVisible = false;
-        Status = "正在验证主机指纹...";
+        Status = Strings.VerifyingHostFingerprint;
         _deadline = DateTime.UtcNow.AddSeconds(25);
     }
 
@@ -391,7 +391,7 @@ public sealed partial class SessionViewModel : ObservableObject
             {
                 _connected = true;
                 SessionConnected = true;
-                Status = "已连接";
+                Status = Strings.Connected;
                 Error = "";
                 _everConnected = true;
                 _reconnectAttempts = 0;
@@ -423,7 +423,7 @@ public sealed partial class SessionViewModel : ObservableObject
             SessionConnected = false;
             _dropDetectedUtc = DateTime.UtcNow;
             ScheduleRestart(DateTime.UtcNow + NativeRecoveryWindow, backoffFirst: false);
-            Status = "连接中断，正在重连…";
+            Status = Strings.ConnectionLostReconnecting;
             Error = "";
             return;
         }
@@ -434,7 +434,7 @@ public sealed partial class SessionViewModel : ObservableObject
         // socket failure is transient.
         if (reason != 0 && reason != (int)SessionFail.Socket)
         {
-            Error = SessionFailText.Describe(reason);
+            Error = SessionMessages.DescribeFailure(reason);
             _ = CloseSessionAsync(true);
             return;
         }
@@ -446,7 +446,7 @@ public sealed partial class SessionViewModel : ObservableObject
                 _dropDetectedUtc = DateTime.UtcNow;
                 if (!ScheduleRestart(DateTime.UtcNow, backoffFirst: true))
                 {
-                    Error = SessionFailText.Describe(reason);
+                    Error = SessionMessages.DescribeFailure(reason);
                     _ = CloseSessionAsync(true);
                     return;
                 }
@@ -458,7 +458,7 @@ public sealed partial class SessionViewModel : ObservableObject
                 _dropDetectedUtc = DateTime.UtcNow;
                 if (!ScheduleRestart(DateTime.UtcNow, backoffFirst: true))
                 {
-                    Error = ConnectStageText.DescribeTimeout(Session.ReadConnectStage());
+                    Error = SessionMessages.DescribeTimeout(Session.ReadConnectStage());
                     _ = CloseSessionAsync(true);
                     return;
                 }
@@ -505,7 +505,7 @@ public sealed partial class SessionViewModel : ObservableObject
             return;
         if (!_everConnected && _reconnectAttempts >= InitialRetryLimit)
         {
-            Error = ConnectStageText.DescribeTimeout(Session.ReadConnectStage());
+            Error = SessionMessages.DescribeTimeout(Session.ReadConnectStage());
             await CloseSessionAsync(true);
             return;
         }
@@ -555,7 +555,7 @@ public sealed partial class SessionViewModel : ObservableObject
             _deadline = DateTime.UtcNow + RestartWindow;
             _connectStartedUtc = DateTime.UtcNow;
             _nextRestartUtc = _deadline + ReconnectDelay(_reconnectAttempts);
-            Error = started ? "" : "无法启动会话（网络套接字创建失败），稍后重试";
+            Error = started ? "" : Strings.SessionSocketRetry;
         }
         finally
         {
@@ -567,7 +567,7 @@ public sealed partial class SessionViewModel : ObservableObject
     // relay lookup is distinguishable from a host that never answers.
     private void ShowConnectProgress()
     {
-        var label = ConnectStageText.Describe(Session.ReadConnectStage());
+        var label = SessionMessages.DescribeStage(Session.ReadConnectStage());
         if (label.Length == 0)
             return;
         var elapsed = (DateTime.UtcNow - _connectStartedUtc).TotalSeconds;
@@ -576,8 +576,8 @@ public sealed partial class SessionViewModel : ObservableObject
 
     private void ShowReconnectProgress()
     {
-        var label = ConnectStageText.Describe(Session.ReadConnectStage());
-        var prefix = _everConnected ? "重连中" : "重试中";
+        var label = SessionMessages.DescribeStage(Session.ReadConnectStage());
+        var prefix = _everConnected ? Strings.Reconnecting : Strings.Retrying;
         var elapsed = (DateTime.UtcNow - _dropDetectedUtc).TotalSeconds;
         Status = label.Length > 0 ? $"{prefix}… {label} {elapsed:F0}s" : $"{prefix}… {elapsed:F0}s";
     }
@@ -607,7 +607,6 @@ public sealed partial class SessionViewModel : ObservableObject
         }
         var rtt = s.RttMs < 0 ? "-" : s.RttMs.ToString("F1", CultureInfo.InvariantCulture);
         LatencyText = SessionConnected && s.RttMs >= 0 ? $"{rtt} ms" : "";
-        var lossPercent = (s.PathLossPermille / 10.0).ToString("F1", CultureInfo.InvariantCulture);
         if (Environment.GetEnvironmentVariable("REMOTEFLASH_STATS_STDOUT") == "1")
         {
             Console.WriteLine(
@@ -615,17 +614,24 @@ public sealed partial class SessionViewModel : ObservableObject
                 $"mbps={s.MegabitsPerSecond.ToString("F1", CultureInfo.InvariantCulture)} " +
                 $"rtt={rtt} quality={s.QualityScore} lost={s.PacketsLost} nacks={s.NacksSent}");
         }
-        StatsText =
-            $"{s.DecodedFps} fps · {s.MegabitsPerSecond.ToString("F1", CultureInfo.InvariantCulture)} Mbps · " +
-            $"decode {s.DecodeMs.ToString("F1", CultureInfo.InvariantCulture)} ms\n" +
-            $"rtt {rtt} ms · {s.PathName} · quality {s.QualityScore}/1000 · loss {lossPercent}%\n" +
-            $"lost {s.PacketsLost} packets · nacks {s.NacksSent} · backlog drops {s.BacklogDrops}";
+        var path = s.PathKind switch
+        {
+            0 => Strings.RelayUdp,
+            1 => Strings.DirectUdp,
+            2 => "TCP",
+            _ => "-",
+        };
+        StatsText = Strings.Format(Strings.SessionStatistics, s.DecodedFps, s.MegabitsPerSecond,
+            s.DecodeMs, rtt, path, s.QualityScore, s.PathLossPermille / 10.0,
+            s.PacketsLost, s.NacksSent, s.BacklogDrops);
         if (Session.TryGetMediaInfo(out var codecCaps, out _, out var hostMaxFps, out var hostMaxMbps))
         {
             // kCodecCapHevc = 1 << 1 in protocol.h.
             var codecs = (codecCaps & 2) != 0 ? "HEVC" : "H.264";
-            StatsText += $"\nhost {codecs} · up to {hostMaxFps} fps" +
-                         (hostMaxMbps > 0 ? $" · {hostMaxMbps} Mbps ceiling" : " · adaptive");
+            StatsText += "\n" + Strings.Format(Strings.HostStatistics, codecs, hostMaxFps) +
+                         (hostMaxMbps > 0
+                             ? Strings.Format(Strings.HostBitrateCeiling, hostMaxMbps)
+                             : Strings.HostBitrateAdaptive);
         }
 
         if (Session.TryGetFileProgress(out var done, out var total, out var queued))
@@ -635,17 +641,17 @@ public sealed partial class SessionViewModel : ObservableObject
             {
                 var percent = total > 0 ? done * 100.0 / total : 0;
                 FileProgressText =
-                    $"文件 {name} · {done / 1024.0 / 1024.0:F1}/{total / 1024.0 / 1024.0:F1} MiB " +
-                    $"({percent:F0}%)" + (queued > 0 ? $" · 队列 {queued}" : "");
+                    Strings.Format(Strings.FileProgress, name, done / 1024.0 / 1024.0, total / 1024.0 / 1024.0) +
+                    $"({percent:F0}%)" + (queued > 0 ? Strings.Format(Strings.FileQueueCount, queued) : "");
             }
             else
             {
                 FileProgressText = Session.FileFailReason() switch
                 {
-                    1 => "文件传输失败：无法读取本地文件",
-                    2 => "文件传输被主机拒绝",
-                    3 => "文件传输失败：主机写入失败",
-                    4 => "文件传输超时，已停止",
+                    1 => Strings.FileReadFailed,
+                    2 => Strings.FileRejected,
+                    3 => Strings.FileWriteFailed,
+                    4 => Strings.FileTransferTimeout,
                     _ => "",
                 };
             }
@@ -679,7 +685,7 @@ public sealed partial class SessionViewModel : ObservableObject
         // Stop the decoder first so it can finish presenting while that thread pumps messages.
         await Session.StopAsync();
         InSession = false;
-        Status = keepError ? "已断开" : "未连接";
+        Status = keepError ? Strings.Disconnected : Strings.NotConnected;
         if (!keepError)
             Error = "";
         _reconnectAttempts = 0;

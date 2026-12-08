@@ -23,7 +23,7 @@ internal static class ServiceElevationHelper
         {
             if (!File.Exists(startFile))
             {
-                message = "error 启动参数文件不存在";
+                message = "error " + ServiceProtocol.MissingStartParameters;
             }
             else
             {
@@ -31,7 +31,7 @@ internal static class ServiceElevationHelper
                 using var pipe = ServicePipe.TryConnect(3000);
                 if (pipe is null)
                 {
-                    message = "error 无法连接后台服务";
+                    message = "error " + ServiceProtocol.CannotConnectToBackgroundService;
                 }
                 else
                 {
@@ -58,7 +58,7 @@ internal static class ServiceElevationHelper
                     pipe.StartReading();
                     if (!pipe.TryWriteLine(line))
                     {
-                        message = "error 无法发送启动命令";
+                        message = "error " + ServiceProtocol.CannotSendStartCommand;
                     }
                     else
                     {

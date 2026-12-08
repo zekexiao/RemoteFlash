@@ -21,16 +21,16 @@ public partial class ShareView : UserControl
     }
 
     private async void CopyPassword_Click(object? sender, RoutedEventArgs e) =>
-        await CopyAsync(Vm?.SharePassword, "访问密码");
+        await CopyAsync(Vm?.SharePassword, Strings.AccessPassword);
 
     private async void CopyDeviceId_Click(object? sender, RoutedEventArgs e) =>
-        await CopyAsync(Vm?.HostDeviceId, "设备 ID");
+        await CopyAsync(Vm?.HostDeviceId, Strings.DeviceID);
 
     private async void CopyFingerprint_Click(object? sender, RoutedEventArgs e) =>
-        await CopyAsync(Vm?.HostFingerprint, "主机指纹");
+        await CopyAsync(Vm?.HostFingerprint, Strings.HostFingerprint);
 
     private async void CopyShareLink_Click(object? sender, RoutedEventArgs e) =>
-        await CopyAsync(Vm?.ShareLink, "分享链接");
+        await CopyAsync(Vm?.ShareLink, Strings.ShareLink);
 
     private async Task CopyAsync(string? text, string what)
     {
@@ -40,6 +40,6 @@ public partial class ShareView : UserControl
         if (clipboard is null)
             return;
         await clipboard.SetTextAsync(text);
-        Vm?.ReportStatus($"已复制{what}");
+        Vm?.ReportStatus(Strings.Format(Strings.CopiedItem, what));
     }
 }

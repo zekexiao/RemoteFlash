@@ -32,6 +32,21 @@ public sealed partial class SettingsViewModel : ObservableObject
     private MasterCapabilities? _capabilities;
     private int _capabilityQuery;
     private bool _settingsLoaded;
+    private AppLanguage _startupLanguage;
+    public IReadOnlyList<string> LanguageOptions { get; } = [Strings.FollowSystem, "简体中文", "English"];
+    [ObservableProperty] private int _selectedLanguage;
+    [ObservableProperty] private bool _languageRestartRequired;
+
+    partial void OnSelectedLanguageChanged(int value)
+    {
+        if (!_settingsLoaded || !Enum.IsDefined((AppLanguage)value))
+            return;
+
+        Main.Settings.Language = (AppLanguage)value;
+        Main.Settings.Save();
+        LanguageRestartRequired = (AppLanguage)value != _startupLanguage;
+    }
+
     public bool ShowHostRegistration => Main.Sharing.CanShareHost && ShowAccountSection && AccountSignedIn;
     [ObservableProperty] private string _relayAddress = "";
     [ObservableProperty] private string _relayKey = "";
@@ -41,7 +56,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     // Appearance: follow the system, or pin one variant. The app re-skins itself
     // from the theme dictionaries in App.axaml, so this only flips
     // Application.RequestedThemeVariant.
-    public IReadOnlyList<string> AppearanceOptions { get; } = ["跟随系统", "浅色", "深色"];
+    public IReadOnlyList<string> AppearanceOptions { get; } = [Strings.FollowSystem, Strings.Light, Strings.Dark];
     [ObservableProperty] private int _selectedAppearance;
 
     public bool IsAppearanceSystem => SelectedAppearance == 0;
@@ -75,14 +90,22 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _accountEmail = "";
     [ObservableProperty] private string _accountPassword = "";
     [ObservableProperty] private string _accountStatus = "";
-    [ObservableProperty] private string _accountPlan = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AccountPlanLabel))]
+    private string _accountPlan = "";
+    public string AccountPlanLabel => AccountPlan switch
+    {
+        "free" => Strings.FreePlan,
+        "pro" => Strings.ProPlan,
+        _ => AccountPlan,
+    };
     [ObservableProperty] private bool _accountBusy;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowHostRegistration), nameof(ShowAccountDevices))]
     private bool _accountSignedIn;
     [ObservableProperty] private bool _rememberPasswords = true;
     [ObservableProperty] private string _accountHostName = Environment.MachineName;
-    [ObservableProperty] private string _accountHostRegistrationText = "正在读取本机登记状态...";
+    [ObservableProperty] private string _accountHostRegistrationText = Strings.ReadingDeviceEnrollmentStatus;
     [ObservableProperty] private bool _accountHostBusy;
     [ObservableProperty] private string _relayProbeText = "";
     [ObservableProperty] private bool _relayProbeBusy;
@@ -108,11 +131,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     public string AccountServerDisplay =>
-        AccountServer.Length == 0 ? "未设置中继地址，账号服务地址会从它推导" : $"账号服务：{AccountServer}";
+        AccountServer.Length == 0 ? Strings.AccountServerFromRelay : Strings.Format(Strings.AccountServerAddress, AccountServer);
 
     public string RelayDisplay => Relay.Length == 0
-        ? "当前为局域网直连：未设置中继地址，在「设置 → 连接方式」里填写后才能使用设备 ID"
-        : $"经由 {Relay}";
+        ? Strings.DirectIpModeHelp
+        : Strings.Format(Strings.ViaRelay, Relay);
 
     // A relay (master) is what makes device IDs reachable. Whether the same
     // master also serves accounts or expects an access key is a server
@@ -130,18 +153,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool ShowForceRelay => Main.Sharing.CanShareHost && RelayEnabled;
 
     public string CapabilityText => !RelayEnabled
-        ? "未配置中继：仅局域网直连"
+        ? Strings.NoRelayConfiguredLocalDirectIPOnly
         : _capabilities is null
-            ? "正在确认服务器能力..."
+            ? Strings.CheckingServerCapabilities
             : _capabilities.Account
-                ? "服务器已启用账号"
+                ? Strings.TheServerSupportsAccounts
                 : _capabilities.AccessKey
-                    ? "服务器使用访问密钥"
-                    : "服务器不限制接入";
+                    ? Strings.TheServerUsesAnAccessKey
+                    : Strings.TheServerDoesNotRestrictAccess;
 
     public string SettingsSubtitle => RelayEnabled
-        ? "中继连接、账号和这台电脑的共享参数。"
-        : "连接方式和这台电脑的共享参数。当前为局域网直连模式。";
+        ? Strings.SettingsWithRelay
+        : Strings.SettingsWithoutRelay;
 
     // Password and device ID share one row on the share page; with no relay
     // the device ID card disappears and the password card takes the row.
@@ -179,7 +202,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             AccountSignedIn = false;
             AccountPlan = "";
             Main.DeviceList.AccountDevices.Clear();
-            AccountStatus = "服务器已更改，请重新登录";
+            AccountStatus = Strings.TheServerChangedSignInAgain;
             Main.Settings.AccountServerAddress = "";
         }
         // Rows that need a device ID are filtered out while the relay is off.
@@ -275,7 +298,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             AccountPlan = "";
             Main.DeviceList.AccountDevices.Clear();
             Main.Settings.AccountServerAddress = "";
-            AccountStatus = "该服务器未启用账号";
+            AccountStatus = Strings.ThisServerDoesNotSupportAccounts;
             SaveSettings();
         }
         Main.DeviceList.RefreshDeviceEntries();
@@ -312,8 +335,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         RelayAddress = link.Address;
         RelayKey = link.Key;
         RelayLinkStatus = link.Key.Length == 0
-            ? $"已填入中继地址 {link.Address}"
-            : $"已填入中继地址 {link.Address} 和访问密钥";
+            ? Strings.Format(Strings.RelayAddressFilled, link.Address)
+            : Strings.Format(Strings.RelayAddressAndKeyFilled, link.Address);
         return true;
     }
 
@@ -322,7 +345,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(RelayLinkInput))
         {
-            RelayLinkStatus = "请先粘贴中继连接串";
+            RelayLinkStatus = Strings.PasteTheRelayConnectionStringFirst;
             return;
         }
         ApplyRelayLink(RelayLinkInput);
@@ -346,6 +369,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         RememberPasswords = Main.Settings.RememberPasswords;
         Main.RemoteSession.SelectedQuality = Math.Clamp(Main.Settings.DefaultQuality, 0, Main.RemoteSession.QualityOptions.Count - 1);
         SelectedAppearance = Math.Clamp(Main.Settings.Appearance, 0, AppearanceOptions.Count - 1);
+        _startupLanguage = AppLocalization.Normalize(Main.Settings.Language);
+        SelectedLanguage = (int)_startupLanguage;
 
         AccountEmail = Main.Settings.AccountEmail;
         AccountPlan = Main.Settings.AccountPlan;
@@ -358,7 +383,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             _cachedTicketDevice = "";
             _cachedTicketExpiresAt = 0;
             Main.Settings.AccountServerAddress = "";
-            AccountStatus = "服务器已更改，请重新登录";
+            AccountStatus = Strings.TheServerChangedSignInAgain;
         }
         AccountSignedIn = _accountToken.Length > 0;
         var ticketText = SecretStore.Unprotect(Main.Settings.AccountTicketBlob);
@@ -380,7 +405,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             : Main.Settings.AccountHostName;
         UpdateAccountHostRegistrationText();
         if (AccountSignedIn)
-            AccountStatus = $"已登录 {AccountEmail}" + (AccountPlan.Length > 0 ? $" · {AccountPlan}" : "");
+            AccountStatus = AccountPlan.Length > 0
+                ? Strings.Format(Strings.SignedInWithPlan, AccountEmail, AccountPlanLabel)
+                : Strings.Format(Strings.SignedInAs, AccountEmail);
         _settingsLoaded = true;
     }
 
@@ -467,23 +494,23 @@ public sealed partial class SettingsViewModel : ObservableObject
         var text = target.Trim();
         if (text.Length == 0)
         {
-            RelayProbeText = "请先填写 Master 地址";
+            RelayProbeText = Strings.EnterTheMasterServerAddressFirst;
             return;
         }
         if (!TryParseEndpoint(text, out var host, out var port))
         {
-            RelayProbeText = "Master 地址格式无效";
+            RelayProbeText = Strings.InvalidMasterAddressFormat;
             return;
         }
 
         RelayProbeBusy = true;
-        RelayProbeText = $"正在测试 {host}:{port}...";
+        RelayProbeText = Strings.Format(Strings.TestingRelayEndpoint, host, port);
         try
         {
             var addresses = await Dns.GetHostAddressesAsync(host);
             if (addresses.Length == 0)
             {
-                RelayProbeText = "无法解析中继地址";
+                RelayProbeText = Strings.CouldNotResolveTheRelayAddress;
                 return;
             }
 
@@ -507,8 +534,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
 
             RelayProbeText = lastError is OperationCanceledException
-                ? $"{label} {host}:{port} · 连接超时"
-                : $"{label} {host}:{port} · {lastError?.Message ?? "无法连接"}";
+                ? Strings.Format(Strings.RelayProbeTimeout, label, host, port)
+                : Strings.Format(Strings.RelayProbeError, label, host, port, lastError?.Message ?? Strings.CannotConnect);
         }
         catch (Exception error)
         {
@@ -575,12 +602,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             _cachedTicketExpiresAt = 0;
             AccountSignedIn = false;
             AccountPlan = "";
-            AccountStatus = "账号已停用或登录已失效，请重新登录";
+            AccountStatus = Strings.AccountExpired;
             Main.Settings.AccountServerAddress = "";
             SaveSettings();
             if (Main.RemoteSession.UsesAccountTicket)
             {
-                Main.RemoteSession.Error = "账号已停用或登录已失效，远控会话已结束";
+                Main.RemoteSession.Error = Strings.AccountExpiredSessionEnded;
                 await Main.RemoteSession.CloseSessionAsync(true);
             }
             return null;
@@ -609,7 +636,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             // The token was cleared by another account call; an account-ticket
             // session must not keep running without a refreshable ticket.
-            Main.RemoteSession.Error = "账号已停用或登录已失效，远控会话已结束";
+            Main.RemoteSession.Error = Strings.AccountExpiredSessionEnded;
             await Main.RemoteSession.CloseSessionAsync(true);
             return;
         }
@@ -618,7 +645,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         var ticket = await GetAccountTicketAsync(profile.DeviceId, true);
         if (notify)
-            AccountStatus = ticket is null ? "会话票据刷新失败，稍后重试" : "会话票据已刷新";
+            AccountStatus = ticket is null ? Strings.SessionTicketRefreshFailed : Strings.SessionTicketRefreshed;
     }
 
     // A definitive 401/403/404 from a call that carries the account token means
@@ -637,7 +664,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         SaveSettings();
         if (Main.RemoteSession.UsesAccountTicket)
         {
-            Main.RemoteSession.Error = "账号已停用或登录已失效，远控会话已结束";
+            Main.RemoteSession.Error = Strings.AccountExpiredSessionEnded;
             await Main.RemoteSession.CloseSessionAsync(true);
         }
     }
@@ -648,7 +675,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (AccountBusy)
             return;
         AccountBusy = true;
-        AccountStatus = "正在登录...";
+        AccountStatus = Strings.SigningIn;
         try
         {
             var login = await AccountApi.LoginAsync(AccountServer, AccountEmail, AccountPassword);
@@ -656,7 +683,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             AccountEmail = login.Email;
             AccountPlan = login.Plan;
             AccountSignedIn = true;
-            AccountStatus = $"已登录 {login.Email} · {login.Plan}";
+            AccountStatus = Strings.Format(Strings.SignedInWithPlan, login.Email, AccountPlanLabel);
             Main.Settings.AccountServerAddress = AccountServer;
             SaveSettings();
             await RefreshAccountDevicesAsync();
@@ -678,7 +705,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (AccountBusy)
             return;
         AccountBusy = true;
-        AccountStatus = "正在注册账号...";
+        AccountStatus = Strings.CreatingAccount;
         try
         {
             var login = await AccountApi.SignupAsync(AccountServer, AccountEmail, AccountPassword);
@@ -686,7 +713,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             AccountEmail = login.Email;
             AccountPlan = login.Plan;
             AccountSignedIn = true;
-            AccountStatus = $"账号已注册并登录 {login.Email} · {login.Plan}";
+            AccountStatus = Strings.Format(Strings.AccountCreated, login.Email, AccountPlanLabel);
             Main.Settings.AccountServerAddress = AccountServer;
             SaveSettings();
             await RefreshAccountDevicesAsync();
@@ -725,12 +752,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             AccountSignedIn = false;
             AccountPlan = "";
             Main.DeviceList.AccountDevices.Clear();
-            AccountStatus = "已退出登录";
+            AccountStatus = Strings.SignedOut;
             Main.Settings.AccountServerAddress = "";
             SaveSettings();
             if (Main.RemoteSession.UsesAccountTicket)
             {
-                Main.RemoteSession.Error = "账号已退出，远控会话已结束";
+                Main.RemoteSession.Error = Strings.SignedOutSessionEnded;
                 await Main.RemoteSession.CloseSessionAsync(true);
             }
         }
@@ -751,7 +778,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             Main.DeviceList.AccountDevices.Clear();
             foreach (var device in devices)
                 Main.DeviceList.AccountDevices.Add(device);
-            AccountStatus = devices.Count == 0 ? "账号下还没有设备" : $"账号设备已刷新（{devices.Count}）";
+            AccountStatus = devices.Count == 0 ? Strings.TheAccountHasNoDevicesYet : Strings.Format(Strings.AccountDevicesRefreshed, devices.Count);
         }
         catch (AccountException error)
         {
@@ -763,13 +790,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (!_hostEnrollment.Enrolled)
         {
-            AccountHostRegistrationText = "本机尚未登记到账号";
+            AccountHostRegistrationText = Strings.ThisComputerIsNotEnrolled;
             return;
         }
         var expiry = _hostEnrollment.CertExpiresAt > 0
             ? DateTimeOffset.FromUnixTimeSeconds(_hostEnrollment.CertExpiresAt).LocalDateTime.ToString("g", CultureInfo.CurrentCulture)
-            : "未知";
-        AccountHostRegistrationText = $"设备 {_hostEnrollment.DeviceId} · 证书有效期至 {expiry}";
+            : Strings.Unknown;
+        AccountHostRegistrationText = Strings.Format(Strings.CertificateExpiry, _hostEnrollment.DeviceId, expiry);
     }
 
     // The host state directory (portable user dir or the SYSTEM service state)
@@ -785,7 +812,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             _hostEnrollment = status;
             UpdateAccountHostRegistrationText();
             if (!status.Enrolled && !string.IsNullOrEmpty(error))
-                AccountHostRegistrationText = $"无法读取主机登记状态：{error}";
+                AccountHostRegistrationText = Strings.Format(Strings.ReadEnrollmentStatusFailed, error);
         });
     }
 
@@ -799,36 +826,36 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             if (!AccountSignedIn || _accountToken.Length == 0)
             {
-                AccountStatus = "请先登录账号";
+                AccountStatus = Strings.SignInToYourAccountFirst;
                 return;
             }
             await RefreshHostEnrollmentAsync();
             if (_hostEnrollment.Enrolled)
             {
-                AccountStatus = "本机已登记到账号，请使用「刷新设备证书」或先解除绑定";
+                AccountStatus = Strings.AlreadyEnrolled;
                 return;
             }
             var name = AccountHostName.Trim();
             if (name.Length is 0 or > 64)
             {
-                AccountStatus = "设备名称需为 1–64 个字符";
+                AccountStatus = Strings.DeviceNameLength;
                 return;
             }
-            AccountStatus = "正在读取主机身份...";
+            AccountStatus = Strings.ReadingHostIdentity;
             var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync();
             if (hostKey is null)
             {
-                AccountStatus = Main.Sharing.Hosting.LastError ?? "无法读取主机身份，请先开始共享一次";
+                AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.ReadHostIdentityStartSharing;
                 return;
             }
 
-            AccountStatus = "正在创建设备登记码...";
+            AccountStatus = Strings.CreatingDeviceEnrollmentCode;
             var enrollment = await AccountApi.CreateEnrollmentAsync(AccountServer, _accountToken, name);
-            AccountStatus = "正在领取设备证书...";
+            AccountStatus = Strings.RequestingDeviceCertificate;
             var claim = await AccountApi.ClaimAsync(AccountServer, enrollment.Code, hostKey, "");
             if (!await Main.Sharing.Hosting.WriteAccountCertificateAsync(claim.Cert, claim.DeviceId, claim.RefreshToken))
             {
-                AccountStatus = Main.Sharing.Hosting.LastError ?? "写入设备证书失败";
+                AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotWriteTheDeviceCertificate;
                 return;
             }
 
@@ -836,12 +863,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             SaveSettings();
             UpdateAccountHostRegistrationText();
             await RefreshAccountDevicesAsync();
-            AccountStatus = $"本机已登记为设备 {claim.DeviceId}";
+            AccountStatus = Strings.Format(Strings.ComputerEnrolled, claim.DeviceId);
             if (Main.Sharing.ShareRunning)
             {
                 Main.Sharing.HostStatus = Main.Sharing.Hosting.Restart()
-                    ? "设备证书已更新，正在重启共享..."
-                    : "设备证书已写入，下次启动共享生效";
+                    ? Strings.CertificateUpdatedRestarting
+                    : Strings.CertificateWrittenPending;
             }
         }
         catch (AccountException error)
@@ -864,29 +891,29 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             if (!AccountSignedIn)
             {
-                AccountStatus = "请先登录账号";
+                AccountStatus = Strings.SignInToYourAccountFirst;
                 return;
             }
             await RefreshHostEnrollmentAsync();
             if (!_hostEnrollment.Enrolled || _hostEnrollment.RefreshToken.Length == 0)
             {
-                AccountStatus = "本机尚未登记到账号，或缺少刷新凭据";
+                AccountStatus = Strings.MissingEnrollmentOrRefreshCredential;
                 return;
             }
             var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync();
             if (hostKey is null)
             {
-                AccountStatus = Main.Sharing.Hosting.LastError ?? "无法读取主机身份";
+                AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotReadTheHostIdentity;
                 return;
             }
 
-            AccountStatus = "正在刷新设备证书...";
+            AccountStatus = Strings.RefreshingDeviceCertificate;
             var refreshed = await AccountApi.RefreshCertAsync(
                 AccountServer, _hostEnrollment.DeviceId, _hostEnrollment.RefreshToken, hostKey);
             if (!await Main.Sharing.Hosting.WriteAccountCertificateAsync(
                     refreshed.Cert, refreshed.DeviceId, _hostEnrollment.RefreshToken))
             {
-                AccountStatus = Main.Sharing.Hosting.LastError ?? "写入设备证书失败";
+                AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotWriteTheDeviceCertificate;
                 return;
             }
 
@@ -894,12 +921,12 @@ public sealed partial class SettingsViewModel : ObservableObject
                 refreshed.DeviceId, refreshed.CertExpiresAt, _hostEnrollment.RefreshToken);
             SaveSettings();
             UpdateAccountHostRegistrationText();
-            AccountStatus = "设备证书已刷新";
+            AccountStatus = Strings.DeviceCertificateRefreshed;
             if (Main.Sharing.ShareRunning)
             {
                 Main.Sharing.HostStatus = Main.Sharing.Hosting.Restart()
-                    ? "设备证书已刷新，正在重启共享..."
-                    : "设备证书已刷新，下次启动共享生效";
+                    ? Strings.CertificateRefreshedRestarting
+                    : Strings.CertificateRefreshedPending;
             }
         }
         catch (AccountException error)
@@ -925,12 +952,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 if (!AccountSignedIn || _accountToken.Length == 0)
                 {
-                    AccountStatus = "请先登录账号，再解除绑定：服务器上的设备记录需要账号授权删除";
+                    AccountStatus = Strings.SignInBeforeUnlinking;
                     return;
                 }
                 try
                 {
-                    AccountStatus = "正在删除服务器上的设备记录...";
+                    AccountStatus = Strings.RemovingDeviceFromTheServer;
                     await AccountApi.DeleteDeviceAsync(
                         AccountServer, _accountToken, _hostEnrollment.DeviceId);
                 }
@@ -949,7 +976,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
             if (!await Main.Sharing.Hosting.ClearAccountCertificateAsync())
             {
-                AccountStatus = Main.Sharing.Hosting.LastError ?? "解除账号绑定失败";
+                AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotUnlinkTheAccount;
                 return;
             }
 
@@ -957,12 +984,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             SaveSettings();
             UpdateAccountHostRegistrationText();
             await RefreshAccountDevicesAsync();
-            AccountStatus = "已解除本机账号绑定";
+            AccountStatus = Strings.ThisComputerHasBeenUnlinked;
             if (Main.Sharing.ShareRunning)
             {
                 Main.Sharing.HostStatus = Main.Sharing.Hosting.Restart()
-                    ? "已解除账号绑定，正在重启共享..."
-                    : "已解除账号绑定，下次启动共享生效";
+                    ? Strings.AccountUnlinkedRestarting
+                    : Strings.AccountUnlinkedPending;
             }
         }
         finally
@@ -975,14 +1002,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (!AccountSignedIn)
         {
-            AccountStatus = "请先登录账号";
+            AccountStatus = Strings.SignInToYourAccountFirst;
             Main.DeviceList.Notice = AccountStatus;
             return;
         }
         try
         {
             await AccountApi.ShareDeviceAsync(AccountServer, _accountToken, device.DeviceId, email, permission);
-            AccountStatus = $"已分享设备 {device.DeviceId} 给 {email}";
+            AccountStatus = Strings.Format(Strings.DeviceSharedWith, device.DeviceId, email);
         }
         catch (AccountException error)
         {
@@ -999,15 +1026,15 @@ public sealed partial class SettingsViewModel : ObservableObject
             var path = Path.Combine(SessionController.StateDirectory, "known_hosts");
             if (File.Exists(path))
                 File.Delete(path);
-            Main.RemoteSession.Status = "已清除已信任主机指纹，下次直连会重新确认";
+            Main.RemoteSession.Status = Strings.TrustedFingerprintsCleared;
         }
         catch (IOException)
         {
-            Main.RemoteSession.Status = "无法清除 known_hosts";
+            Main.RemoteSession.Status = Strings.CouldNotClearKnownHosts;
         }
         catch (UnauthorizedAccessException)
         {
-            Main.RemoteSession.Status = "无法清除 known_hosts";
+            Main.RemoteSession.Status = Strings.CouldNotClearKnownHosts;
         }
     }
 
@@ -1016,7 +1043,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         Main.Settings.PasswordBlobs.Clear();
         SaveSettings();
-        Main.RemoteSession.Status = "已清除所有缓存密码";
+        Main.RemoteSession.Status = Strings.AllSavedPasswordsCleared;
         Main.DeviceList.RefreshDeviceEntries();
     }
 }

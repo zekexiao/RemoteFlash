@@ -21,9 +21,9 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     {
         HostStatus = Hosting.Available
             ? HostManager.ServiceInstalled
-                ? HostManager.ServiceRunning ? "后台服务已就绪" : "后台服务已安装（未运行）"
-                : "后台未运行"
-            : "未找到 remoteflash_host.exe（请与界面一起发布）";
+                ? HostManager.ServiceRunning ? Strings.BackgroundServiceIsReady : Strings.BackgroundServiceInstalled
+                : Strings.BackgroundHostIsNotRunning
+            : Strings.WindowsHostMissing;
         Hosting.HostEvent += OnHostEvent;
         Hosting.LogReceived += OnHostLog;
         Hosting.RunningChanged += running => Dispatcher.UIThread.Post(() =>
@@ -85,14 +85,14 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _permanentPassword = "";
 
     public string ShareAddress =>
-        string.IsNullOrEmpty(LocalAddresses) ? "本机地址未知" : LocalAddresses;
+        string.IsNullOrEmpty(LocalAddresses) ? Strings.LocalAddressUnknown : LocalAddresses;
 
     public ConnectionStatus LocalConnectionStatus => new(
-        !ShareRunning ? "本机未共享"
-            : ClientConnected ? (ConnectedClients > 1 ? $"已连接 {ConnectedClients} 个客户端" : "客户端已连接")
-            : "本机共享",
+        !ShareRunning ? Strings.NotSharingThisComputer
+            : ClientConnected ? (ConnectedClients > 1 ? Strings.Format(Strings.ConnectedClientCount, ConnectedClients) : Strings.ClientConnected)
+            : Strings.LocalSharing,
         ShareError.Length > 0 ? ShareError
-            : ClientConnected && (HostStatus == "客户端已连接" || HostStatus == $"已连接 {ConnectedClients} 个客户端")
+            : ClientConnected && (HostStatus == Strings.ClientConnected || HostStatus == Strings.Format(Strings.ConnectedClientCount, ConnectedClients))
                 ? ""
                 : HostStatus,
         ShareError.Length > 0 ? ConnectionPhase.Error :
@@ -124,13 +124,13 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         }
         Main.Preferences.SaveSettings();
         ShareRunning = true;
-        HostStatus = "正在启动后台...";
+        HostStatus = Strings.StartingBackgroundHost;
         var ok = await Task.Run(() => Hosting.Start(config, PermanentPassword));
         if (!ok)
         {
             ShareRunning = false;
-            ShareError = Hosting.LastError ?? "后台启动失败";
-            HostStatus = "后台启动失败";
+            ShareError = Hosting.LastError ?? Strings.BackgroundHostFailedToStart;
+            HostStatus = Strings.BackgroundHostFailedToStart;
         }
     }
 
@@ -142,14 +142,14 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         SharePassword = "";
         ShareError = "";
         RelayState = 0;
-        HostStatus = "后台未运行";
+        HostStatus = Strings.BackgroundHostIsNotRunning;
     }
 
     [RelayCommand]
     private void RotatePassword()
     {
         Hosting.RotatePassword();
-        HostStatus = "正在轮换临时密码...";
+        HostStatus = Strings.RotatingTemporaryPassword;
     }
 
     internal void ReportStatus(string message) => HostStatus = message;
@@ -159,12 +159,12 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     {
         if (PermanentPassword.Length is > 0 and (< 4 or > 32))
         {
-            ShareError = "永久密码需为 4–32 个字符";
+            ShareError = Strings.PermanentPasswordLength;
             return;
         }
         ShareError = "";
         Hosting.SetPermanentPassword(PermanentPassword);
-        HostStatus = PermanentPassword.Length == 0 ? "已清除永久密码" : "永久密码已更新";
+        HostStatus = PermanentPassword.Length == 0 ? Strings.PermanentPasswordCleared : Strings.PermanentPasswordUpdated;
     }
 
     [RelayCommand]
@@ -190,7 +190,7 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                 ShareLink = "";
                 ShareQr?.Dispose();
                 ShareQr = null;
-                HostStatus = "未获取到本机地址，无法生成直连链接";
+                HostStatus = Strings.NoLocalAddressForLink;
                 return;
             }
             query.Insert(0, "host=" + Uri.EscapeDataString(host));
@@ -199,7 +199,7 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         ShareLink = "remoteflash://connect?" + string.Join("&", query);
         ShareQr?.Dispose();
         ShareQr = CreateQr(ShareLink);
-        HostStatus = "分享链接已生成（不包含访问密码）";
+        HostStatus = Strings.ShareLinkGenerated;
     }
 
     private static Bitmap? CreateQr(string text)
@@ -233,13 +233,13 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
             var ok = await Task.Run(() => Hosting.Start(config, PermanentPassword));
             if (!ok)
             {
-                ShareError = Hosting.LastError ?? "后台启动失败";
+                ShareError = Hosting.LastError ?? Strings.BackgroundHostFailedToStart;
                 ShareRunning = false;
             }
         }
         else
         {
-            HostStatus = "设置已保存";
+            HostStatus = Strings.SettingsSaved;
         }
         if (ShareRunning)
             Hosting.SetTempPasswordMode(TempPasswordDaily ? 1 : 0);
@@ -251,22 +251,22 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         error = "";
         if (!int.TryParse(HostPortText, out var port) || port is < 1 or > 65535)
         {
-            error = "主机端口必须在 1–65535 之间";
+            error = Strings.InvalidHostPort;
             return false;
         }
         if (!int.TryParse(HostMonitorText, out var monitor) || monitor < 0)
         {
-            error = "显示器序号无效";
+            error = Strings.InvalidMonitorIndex;
             return false;
         }
         if (PermanentPassword.Length is > 0 and (< 4 or > 32))
         {
-            error = "永久密码需为 4–32 个字符";
+            error = Strings.PermanentPasswordLength;
             return false;
         }
         if (Main.Preferences.RelayAddress.Trim().Length > 0 && !Main.Preferences.RelayEnabled)
         {
-            error = "中继地址格式无效，请检查「设置 → 连接方式」";
+            error = Strings.CheckRelayAddress;
             return false;
         }
         // Without a relay the host only accepts direct LAN connections; drop a
@@ -277,7 +277,7 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         var forceRelay = Main.Preferences.RelayEnabled && HostForceRelay;
         if (relayKey.Any(char.IsWhiteSpace))
         {
-            error = "中继访问密钥不能包含空格（服务模式按空格分隔参数）";
+            error = Strings.RelayKeySpacesInServiceMode;
             return false;
         }
         // 0 / "auto" mean "no host override": the host follows the display and
@@ -307,17 +307,17 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                 {
                 case "registering":
                     RelayState = 1;
-                    HostStatus = "正在连接中继......";
+                    HostStatus = Strings.ConnectingToRelay;
                     break;
                 case "registered":
                     RelayState = 2;
-                    HostStatus = "已连接中继";
+                    HostStatus = Strings.ConnectedToRelay;
                     break;
                 case "unauthorized":
-                    HostStatus = "中继拒绝了凭据：检查中继密钥或账号登录";
+                    HostStatus = Strings.RelayRejectedCredentials;
                     break;
                 case "id-mismatch":
-                    HostStatus = "设备 ID 已绑定到其他主机身份";
+                    HostStatus = Strings.DeviceIdAlreadyBound;
                     break;
                 }
                 break;
@@ -329,13 +329,13 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                     if (count == 0)
                     {
                         _streaming = false;
-                        HostStatus = "等待客户端连接";
+                        HostStatus = Strings.WaitingForClients;
                     }
                     else
                     {
                         HostStatus = _streaming
-                            ? count > 1 ? $"正在推流（{count} 个客户端）" : "正在推流"
-                            : count > 1 ? $"已连接 {count} 个客户端" : "客户端已连接";
+                            ? count > 1 ? Strings.Format(Strings.StreamingClientCount, count) : Strings.Streaming
+                            : count > 1 ? Strings.Format(Strings.ConnectedClientCount, count) : Strings.ClientConnected;
                     }
                 }
                 break;
@@ -361,10 +361,10 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                 }
                 HostStatus = value switch
                 {
-                    "capturing" => "正在初始化采集",
-                    "listening" => "等待客户端连接",
-                    "connected" => ConnectedClients > 1 ? $"已连接 {ConnectedClients} 个客户端" : "客户端已连接",
-                    "streaming" => ConnectedClients > 1 ? $"正在推流（{ConnectedClients} 个客户端）" : "正在推流",
+                    "capturing" => Strings.InitializingScreenCapture,
+                    "listening" => Strings.WaitingForClients,
+                    "connected" => ConnectedClients > 1 ? Strings.Format(Strings.ConnectedClientCount, ConnectedClients) : Strings.ClientConnected,
+                    "streaming" => ConnectedClients > 1 ? Strings.Format(Strings.StreamingClientCount, ConnectedClients) : Strings.Streaming,
                     _ => HostStatus,
                 };
                 break;
@@ -384,19 +384,19 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
             ConnectedClients = 0;
             _streaming = false;
             ShareError = "";
-            HostStatus = "正在启动后台...";
+            HostStatus = Strings.StartingBackgroundHost;
         }
         else if (value == "running")
         {
             ShareRunning = true;
             ShareError = "";
-            HostStatus = "后台已启动";
+            HostStatus = Strings.BackgroundHostStarted;
         }
         else if (value == "elevated")
         {
             ShareError = "";
             if (!ShareRunning)
-                HostStatus = "已获得管理员授权，正在启动后台...";
+                HostStatus = Strings.StartingHostWithElevation;
         }
         else if (value == "waiting-session")
         {
@@ -405,41 +405,41 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
             ConnectedClients = 0;
             _streaming = false;
             ShareError = "";
-            HostStatus = "等待控制台用户登录后才能启动共享";
+            HostStatus = Strings.WaitingForConsoleLogin;
         }
         else if (value == "stopped")
         {
             ShareRunning = false;
             SharePassword = "";
             RelayState = 0;
-            HostStatus = "后台未运行";
+            HostStatus = Strings.BackgroundHostIsNotRunning;
         }
         else if (value.StartsWith("exited ", StringComparison.Ordinal))
         {
             ShareRunning = false;
             SharePassword = "";
             RelayState = 0;
-            ShareError = "后台异常退出，将自动重启";
-            HostStatus = "后台异常退出，将自动重启";
+            ShareError = Strings.BackgroundHostRestarting;
+            HostStatus = Strings.BackgroundHostRestarting;
         }
         else if (value.StartsWith("failed ", StringComparison.Ordinal))
         {
             ShareRunning = false;
             ShareError = value[7..];
-            HostStatus = "后台启动失败";
+            HostStatus = Strings.BackgroundHostFailedToStart;
         }
         else if (value.StartsWith("error ", StringComparison.Ordinal))
         {
             var error = value[6..];
             ShareError = error switch
             {
-                "elevation-required" => "需要管理员授权才能启动系统服务，请在 UAC 提示中允许",
-                "invalid-start" => "服务拒绝了共享参数，请检查设置",
-                "invalid-password" => "永久密码需为 4–32 个字符",
+                "elevation-required" => Strings.ServiceElevationRequired,
+                "invalid-start" => Strings.InvalidSharingArguments,
+                "invalid-password" => Strings.PermanentPasswordLength,
                 _ => error,
             };
             if (error == "elevation-required")
-                HostStatus = "等待管理员授权...";
+                HostStatus = Strings.WaitingForAdministratorApproval;
         }
     }
 

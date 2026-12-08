@@ -54,7 +54,7 @@ public sealed partial class DevicesViewModel : ObservableObject
     }
 
     public bool NewDevicePortVisible => !NewDeviceByDeviceId;
-    public string NewDeviceLabel => NewDeviceByDeviceId ? "设备 ID" : "主机地址";
+    public string NewDeviceLabel => NewDeviceByDeviceId ? Strings.DeviceID : Strings.HostAddress;
     public string NewDevicePlaceholder => NewDeviceByDeviceId ? "123456789" : "192.168.1.20";
 
     partial void OnNewDeviceByDeviceIdChanged(bool value)
@@ -89,14 +89,14 @@ public sealed partial class DevicesViewModel : ObservableObject
     public string DeviceCountText => _deviceCount == 0 ? "" : _deviceCount.ToString(CultureInfo.InvariantCulture);
 
     public string AddDeviceHelp =>
-        "设备 ID 走中继（跨网络），需要先在「设置 → 连接方式」配置中继；IP 直连只在本局域网内使用。";
+        Strings.DeviceConnectionHelp;
 
     public string DevicesEmptyHelp =>
-        "添加一台被控电脑：跨网络选设备 ID，局域网选 IP 直连；也可以先连一次，之后它会出现在这里。";
+        Strings.AddDeviceHelp;
 
     public string DeviceFilterPlaceholder => Main.Preferences.RelayEnabled
-        ? "搜索名称、设备 ID、地址或分组"
-        : "搜索名称、地址或分组";
+        ? Strings.SearchByNameDeviceIDAddressOr
+        : Strings.SearchByNameAddressOrGroup;
 
     // ------------------------------------------------------------------
     // Credentials and account control plane
@@ -153,9 +153,9 @@ public sealed partial class DevicesViewModel : ObservableObject
                 ordered.Add((lastSeen.GetValueOrDefault(account.DeviceId), new DeviceEntry
                 {
                     Key = account.DeviceId,
-                    Title = account.Name.Length > 0 ? account.Name : $"设备 {account.DeviceId}",
+                    Title = account.Name.Length > 0 ? account.Name : Strings.Format(Strings.DeviceLabel, account.DeviceId),
                     Subtitle = account.DeviceId,
-                    Source = account.Owner ? "账号设备" : "他人分享",
+                    Source = account.Owner ? Strings.AccountDevice : Strings.SharedWithYou,
                     LastSeenText = DescribeLastSeen(lastSeen.GetValueOrDefault(account.DeviceId)),
                     HasSavedPassword = Main.Settings.PasswordBlobs.ContainsKey(account.DeviceId),
                     DeviceId = account.DeviceId,
@@ -177,9 +177,9 @@ public sealed partial class DevicesViewModel : ObservableObject
                 Key = key,
                 Title = device.Name.Length > 0
                     ? device.Name
-                    : byId ? $"设备 {device.Id}" : device.Host,
+                    : byId ? Strings.Format(Strings.DeviceLabel, device.Id) : device.Host,
                 Subtitle = byId ? device.Id : $"{device.Host}:{device.Port}",
-                Source = device.Group.Length > 0 ? device.Group : "已保存",
+                Source = device.Group.Length > 0 ? device.Group : Strings.Saved,
                 LastSeenText = DescribeLastSeen(lastSeen.GetValueOrDefault(key)),
                 HasSavedPassword = Main.Settings.PasswordBlobs.ContainsKey(key),
                 DeviceId = device.Id,
@@ -199,9 +199,9 @@ public sealed partial class DevicesViewModel : ObservableObject
             ordered.Add((recent.LastSeen, new DeviceEntry
             {
                 Key = recent.Target,
-                Title = byId ? $"设备 {recent.DeviceId}" : recent.Host,
-                Subtitle = byId ? recent.DeviceId : $"局域网直连 · 端口 {recent.Port}",
-                Source = "最近连接",
+                Title = byId ? Strings.Format(Strings.DeviceLabel, recent.DeviceId) : recent.Host,
+                Subtitle = byId ? recent.DeviceId : Strings.Format(Strings.DirectIpPort, recent.Port),
+                Source = Strings.RecentConnections,
                 LastSeenText = DescribeLastSeen(recent.LastSeen),
                 HasSavedPassword = Main.Settings.PasswordBlobs.ContainsKey(recent.Target),
                 DeviceId = recent.DeviceId,
@@ -237,14 +237,14 @@ public sealed partial class DevicesViewModel : ObservableObject
             return "";
         var span = DateTime.Now - when;
         if (span < TimeSpan.FromMinutes(1))
-            return "刚刚连接过";
+            return Strings.ConnectedJustNow;
         if (span < TimeSpan.FromHours(1))
-            return $"{(int)span.TotalMinutes} 分钟前连接";
+            return Strings.Format(Strings.ConnectedMinutesAgo, (int)span.TotalMinutes);
         if (span < TimeSpan.FromDays(1))
-            return $"{(int)span.TotalHours} 小时前连接";
+            return Strings.Format(Strings.ConnectedHoursAgo, (int)span.TotalHours);
         if (span < TimeSpan.FromDays(2))
-            return "昨天连接过";
-        return $"{when.ToString("MM-dd", CultureInfo.CurrentCulture)} 连接过";
+            return Strings.ConnectedYesterday;
+        return Strings.Format(Strings.ConnectedOnDate, when.ToString("MM-dd", CultureInfo.CurrentCulture));
     }
 
     partial void OnDeviceFilterChanged(string value) => RefreshDeviceEntries();
@@ -287,7 +287,7 @@ public sealed partial class DevicesViewModel : ObservableObject
         {
             return;
         }
-        Notice = $"已从设备列表移除 {entry.Title}";
+        Notice = Strings.Format(Strings.RemovedDevice, entry.Title);
     }
 
     [RelayCommand]
@@ -299,7 +299,7 @@ public sealed partial class DevicesViewModel : ObservableObject
             DeviceDetailOpen = false;
         Main.Settings.PasswordBlobs.Remove(entry.Key);
         Main.Preferences.SaveSettings();
-        Notice = $"已清除 {entry.Title} 的缓存密码";
+        Notice = Strings.Format(Strings.ClearedDevicePassword, entry.Title);
         RefreshDeviceEntries();
     }
 
@@ -316,8 +316,8 @@ public sealed partial class DevicesViewModel : ObservableObject
         if (targetText.Length == 0)
         {
             DeviceError = NewDeviceByDeviceId
-                ? "填 9 位设备 ID"
-                : "填局域网主机地址（如 192.168.1.20）";
+                ? Strings.EnterTheDigitDeviceID
+                : Strings.LocalHostAddressHint;
             return;
         }
 
@@ -325,12 +325,12 @@ public sealed partial class DevicesViewModel : ObservableObject
         {
             if (!Main.Preferences.RelayEnabled)
             {
-                DeviceError = "未配置中继，不能使用设备 ID；请改用 IP 直连，或先在「设置 → 连接方式」配置中继";
+                DeviceError = Strings.RelayRequiredForDeviceId;
                 return;
             }
             if (!ConnectionTarget.ValidDeviceId(targetText))
             {
-                DeviceError = "设备 ID 必须是 9 位数字";
+                DeviceError = Strings.DeviceIDsMustBeDigits;
                 return;
             }
             var existing = Devices.FirstOrDefault(d => d.Id == targetText);
@@ -342,20 +342,20 @@ public sealed partial class DevicesViewModel : ObservableObject
                 existing.Group = group;
                 RefreshDeviceEntries();
             }
-            Notice = $"已添加设备 {targetText}";
+            Notice = Strings.Format(Strings.AddedDevice, targetText);
             FinishAddingDevice();
             return;
         }
 
         if (!TryParseLanTarget(targetText, out var host, out var explicitPort))
         {
-            DeviceError = "主机地址不能包含空格；端口请填在下面的端口栏";
+            DeviceError = Strings.SpacesInHostAddress;
             return;
         }
         var portText = explicitPort > 0 ? explicitPort.ToString(CultureInfo.InvariantCulture) : NewDevicePort;
         if (!int.TryParse(portText, out var port) || port is < 1 or > 65535)
         {
-            DeviceError = "端口必须在 1–65535 之间";
+            DeviceError = Strings.InvalidPort;
             return;
         }
         var device = Devices.FirstOrDefault(d => d.Id.Length == 0 &&
@@ -369,7 +369,7 @@ public sealed partial class DevicesViewModel : ObservableObject
             device.Group = group;
             RefreshDeviceEntries();
         }
-        Notice = $"已添加设备 {host}:{port}";
+        Notice = Strings.Format(Strings.AddedDeviceWithPort, host, port);
         FinishAddingDevice();
     }
 
@@ -419,7 +419,7 @@ public sealed partial class DevicesViewModel : ObservableObject
         Recents.Clear();
         Main.Preferences.SaveSettings();
         RefreshDeviceEntries();
-        Main.RemoteSession.Status = "已清空最近连接";
+        Main.RemoteSession.Status = Strings.ClearedRecentConnections;
     }
 
     internal void RecordRecent(ConnectionProfile profile)

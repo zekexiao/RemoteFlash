@@ -12,6 +12,9 @@ public static class ServiceProtocol
     public const string ServiceName = "remoteflash";
     public const string PipeName = "remoteflash-service";
     public const string ElevatedStartSwitch = "--service-elevate-start";
+    public const string MissingStartParameters = "helper-missing-start-parameters";
+    public const string CannotConnectToBackgroundService = "helper-cannot-connect";
+    public const string CannotSendStartCommand = "helper-cannot-send-start";
 
     public static string? SerializeStart(HostConfig config)
     {
