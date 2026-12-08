@@ -32,8 +32,11 @@ constexpr ULONG_PTR kInjectedInputTag = 0x52464C4D;  // 'RFLM'
 // session still holds.
 std::unordered_map<uint64_t, std::set<uint32_t>> g_heldKeys;  // scan | 0x100 for the E0-extended form
 std::unordered_map<uint64_t, std::set<uint8_t>> g_heldButtons;
-WORD g_wheelRemX = 0;
-WORD g_wheelRemY = 0;
+struct WheelRem {
+    int x = 0;
+    int y = 0;
+};
+std::unordered_map<uint64_t, WheelRem> g_wheelRem;
 
 bool anySessionHoldsKey(uint32_t id) {
     for (const auto& [sid, keys] : g_heldKeys) {
@@ -176,14 +179,17 @@ void editKey(uint8_t action) {
     ++g_inpKeys;
 }
 
-void wheel(int dx, int dy) {
-    // Preserve fractional 120-unit remainders across events (§4).
-    g_wheelRemX = static_cast<WORD>(static_cast<short>(g_wheelRemX) + dx);
-    g_wheelRemY = static_cast<WORD>(static_cast<short>(g_wheelRemY) + dy);
-    const int clicksY = static_cast<short>(g_wheelRemY) / WHEEL_DELTA;
-    const int clicksX = static_cast<short>(g_wheelRemX) / WHEEL_DELTA;
-    g_wheelRemY = static_cast<WORD>(static_cast<short>(g_wheelRemY) - clicksY * WHEEL_DELTA);
-    g_wheelRemX = static_cast<WORD>(static_cast<short>(g_wheelRemX) - clicksX * WHEEL_DELTA);
+void wheel(uint64_t sessionId, int dx, int dy) {
+    // Preserve fractional 120-unit remainders per session across events (§4).
+    WheelRem& rem = g_wheelRem[sessionId];
+    rem.x += dx;
+    rem.y += dy;
+    const int clicksY = rem.y / WHEEL_DELTA;
+    const int clicksX = rem.x / WHEEL_DELTA;
+    rem.y -= clicksY * WHEEL_DELTA;
+    rem.x -= clicksX * WHEEL_DELTA;
+    if (rem.x == 0 && rem.y == 0)
+        g_wheelRem.erase(sessionId);
     if (clicksY) {
         INPUT in{};
         in.type = INPUT_MOUSE;
@@ -246,7 +252,7 @@ void injectInputOp(uint64_t sessionId, const InputOpMsg& op, const media::Displa
     case InputOpKind::Wheel:
         moveAbsolute(op.x, op.y, mon);
         g_inpMoves++;
-        wheel(op.dx, op.dy);
+        wheel(sessionId, op.dx, op.dy);
         return;
     case InputOpKind::ReleaseAll: injectReleaseAllHeld(sessionId); return;
     case InputOpKind::Paste: injectPasteShortcut(); return;
@@ -272,8 +278,7 @@ void injectReleaseAllHeld(uint64_t sessionId) {
                 sendMouseButton(b, false);
         }
     }
-    if (g_heldKeys.empty() && g_heldButtons.empty())
-        g_wheelRemX = g_wheelRemY = 0;
+    g_wheelRem.erase(sessionId);
 }
 
 void injectPasteShortcut() {

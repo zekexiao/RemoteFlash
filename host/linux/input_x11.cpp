@@ -70,8 +70,11 @@ XInput& x() {
 
 std::unordered_map<uint64_t, std::set<KeyCode>> g_heldKeys;
 std::unordered_map<uint64_t, std::set<uint8_t>> g_heldButtons;
-int g_wheelRemX = 0;
-int g_wheelRemY = 0;
+struct WheelRem {
+    int x = 0;
+    int y = 0;
+};
+std::unordered_map<uint64_t, WheelRem> g_wheelRem;
 constexpr int kWheelDelta = 120;
 
 bool anySessionHoldsKey(KeyCode code) {
@@ -270,17 +273,20 @@ void wheelClicks(int clicks, unsigned positiveButton, unsigned negativeButton) {
     }
 }
 
-void wheel(int dx, int dy) {
+void wheel(uint64_t sessionId, int dx, int dy) {
     if (!x().usable)
         return;
-    // Keep fractional 120-unit remainders across events (§4). Positive dy
-    // scrolls away from the user (X button 4), positive dx to the right (7).
-    g_wheelRemX += dx;
-    g_wheelRemY += dy;
-    const int clicksY = g_wheelRemY / kWheelDelta;
-    const int clicksX = g_wheelRemX / kWheelDelta;
-    g_wheelRemY -= clicksY * kWheelDelta;
-    g_wheelRemX -= clicksX * kWheelDelta;
+    // Keep fractional 120-unit remainders per session across events (§4).
+    // Positive dy scrolls away from the user (X button 4), positive dx to the right (7).
+    WheelRem& rem = g_wheelRem[sessionId];
+    rem.x += dx;
+    rem.y += dy;
+    const int clicksY = rem.y / kWheelDelta;
+    const int clicksX = rem.x / kWheelDelta;
+    rem.y -= clicksY * kWheelDelta;
+    rem.x -= clicksX * kWheelDelta;
+    if (rem.x == 0 && rem.y == 0)
+        g_wheelRem.erase(sessionId);
     wheelClicks(clicksY, 4, 5);
     wheelClicks(clicksX, 7, 6);
     flush();
@@ -333,7 +339,7 @@ void injectInputOp(uint64_t sessionId, const InputOpMsg& op, const media::Displa
     case InputOpKind::Wheel:
         moveAbsolute(op.x, op.y, mon);
         g_inpMoves++;
-        wheel(op.dx, op.dy);
+        wheel(sessionId, op.dx, op.dy);
         return;
     case InputOpKind::ReleaseAll: injectReleaseAllHeld(sessionId); return;
     case InputOpKind::Paste: injectPasteShortcut(); return;
@@ -357,8 +363,7 @@ void injectReleaseAllHeld(uint64_t sessionId) {
                 sendMouseButton(b, false);
         }
     }
-    if (g_heldKeys.empty() && g_heldButtons.empty())
-        g_wheelRemX = g_wheelRemY = 0;
+    g_wheelRem.erase(sessionId);
     if (x().usable)
         flush();
 }
