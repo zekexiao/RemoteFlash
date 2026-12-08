@@ -41,6 +41,8 @@ void DesktopDecoder::loop() {
     // hardware that does have a decoder.
     bool softwareOnly = forceSoftwareDecode();
     int failures = 0;
+    int reportedHw = -1;
+    int reportedCodec = -1;
 
     const auto prepare = [&](const CompleteFrame& in) {
         void* device = device_.load();
@@ -72,6 +74,15 @@ void DesktopDecoder::loop() {
             return std::shared_ptr<DecodedFrame>{};
         }
         failures = 0;
+        if (out) {
+            const int hw = decoder.usedHardware() ? 1 : 0;
+            const int codecVal = static_cast<int>(in.codec);
+            if (hw != reportedHw || codecVal != reportedCodec) {
+                reportedHw = hw;
+                reportedCodec = codecVal;
+                client_.setDecoderInfo(hw ? "D3D11VA" : "Software", in.codec == Codec::Hevc ? "HEVC" : "H.264");
+            }
+        }
         return out;
     });
 }

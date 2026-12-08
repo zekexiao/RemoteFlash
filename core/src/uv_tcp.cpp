@@ -303,6 +303,22 @@ void onConnect(uv_connect_t* req, int status) {
         beginClose(st);
         return;
     }
+    {
+        sockaddr_storage ss{};
+        int slen = sizeof(ss);
+        if (uv_tcp_getsockname(st->tcp, reinterpret_cast<sockaddr*>(&ss), &slen) == 0) {
+            char ipBuf[INET6_ADDRSTRLEN]{};
+            bool ok = false;
+            if (ss.ss_family == AF_INET)
+                ok = uv_ip4_name(reinterpret_cast<const sockaddr_in*>(&ss), ipBuf, sizeof(ipBuf)) == 0;
+            else if (ss.ss_family == AF_INET6)
+                ok = uv_ip6_name(reinterpret_cast<const sockaddr_in6*>(&ss), ipBuf, sizeof(ipBuf)) == 0;
+            if (ok && ipBuf[0] != '\0') {
+                std::lock_guard lk(st->self->queueMutex_);
+                st->self->localIp_ = ipBuf;
+            }
+        }
+    }
     if (st->tunnel == LoopState::Tunnel::Http) {
         auto authority = st->targetHost.find(':') == std::string::npos ? st->targetHost : "[" + st->targetHost + "]";
         authority += ":" + std::to_string(st->targetPort);
@@ -368,6 +384,11 @@ void beginClose(LoopState* st) {
 
 TcpConn::~TcpConn() {
     close();
+}
+
+std::string TcpConn::localIp() const {
+    std::lock_guard lk(queueMutex_);
+    return localIp_;
 }
 
 bool TcpConn::start(const Endpoint& dest, std::function<void()> onConnected, RecordCallback onRecord,
@@ -507,6 +528,7 @@ void TcpConn::close() {
         controlQueue_.clear();
         queuedBytes_ = 0;
         queuedControlBytes_ = 0;
+        localIp_.clear();
     }
 }
 

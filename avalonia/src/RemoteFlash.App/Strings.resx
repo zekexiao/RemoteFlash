@@ -240,6 +240,9 @@
   <data name="Close" xml:space="preserve">
     <value>Close</value>
   </data>
+  <data name="CloseTab" xml:space="preserve">
+    <value>Close tab</value>
+  </data>
   <data name="ComputerEnrolled" xml:space="preserve">
     <value>This computer is enrolled as device {0}</value>
   </data>
@@ -251,6 +254,9 @@
   </data>
   <data name="ConfirmDisconnect" xml:space="preserve">
     <value>Disconnect?</value>
+  </data>
+  <data name="ConfirmDisconnectFrom" xml:space="preserve">
+    <value>Disconnect from {0}?</value>
   </data>
   <data name="Connect" xml:space="preserve">
     <value>Connect</value>
@@ -299,6 +305,9 @@
   </data>
   <data name="ConnectionModesHelp" xml:space="preserve">
     <value>View only and File transfer both start a regular session. View only blocks input; File transfer opens the file picker after connecting.</value>
+  </data>
+  <data name="ControlCenter" xml:space="preserve">
+    <value>Control center</value>
   </data>
   <data name="ControlTheRemoteMouseAndKeyboard" xml:space="preserve">
     <value>Control the remote mouse and keyboard</value>
@@ -442,7 +451,7 @@
     <value>Disconnect</value>
   </data>
   <data name="DisconnectHelp" xml:space="preserve">
-    <value>The remote session will end and you'll return to the device list. The remote computer will continue sharing.</value>
+    <value>This remote session will end; other sessions stay connected. The remote computer will continue sharing.</value>
   </data>
   <data name="Disconnected" xml:space="preserve">
     <value>Disconnected</value>
@@ -1441,6 +1450,18 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   </data>
   <data name="HudLossLabel" xml:space="preserve">
     <value>LOSS</value>
+  </data>
+  <data name="HudLocalLabel" xml:space="preserve">
+    <value>LOC</value>
+  </data>
+  <data name="HudRemoteLabel" xml:space="preserve">
+    <value>REM</value>
+  </data>
+  <data name="HudSoftwareDecode" xml:space="preserve">
+    <value>SW</value>
+  </data>
+  <data name="RelayTcp" xml:space="preserve">
+    <value>Relay TCP</value>
   </data>
   <data name="BitrateMbpsFormat" xml:space="preserve">
     <value>{0} Mbps</value>

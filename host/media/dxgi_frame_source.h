@@ -28,6 +28,7 @@ public:
     bool initialize(const CaptureOptions& options) override;
     bool restart() override;
     const CaptureFormat& format() const noexcept override { return format_; }
+    std::string captureMethod() const override { return wgc_ ? "WGC" : "DXGI"; }
     CaptureStatus acquire(int timeoutMs, FramePtr& frame) override;
     void release() noexcept override;
 

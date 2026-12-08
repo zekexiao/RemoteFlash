@@ -140,6 +140,8 @@ struct ClientState {
     std::mutex m;
     std::vector<VideoTarget> targets;
     bool keyRequested = false;
+    HostInfoMsg hostInfo;
+    uint64_t hostInfoRev = 0;
 };
 
 constexpr uint64_t kClientTimeoutUs = 3'000'000;

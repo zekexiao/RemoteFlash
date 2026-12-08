@@ -65,7 +65,8 @@ void StreamClient::NetSession::failFileTransfer(const char* why, FileFail reason
 
 void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_t>& msg) {
     const auto type = static_cast<ReliableApp>(msg[0]);
-    if (type != ReliableApp::SessionOpen && type != ReliableApp::AllowUpdate && &c != active)
+    if (type != ReliableApp::SessionOpen && type != ReliableApp::AllowUpdate &&
+        !(type == ReliableApp::HostInfo && &c == pending) && &c != active)
         return;
     switch (type) {
     case ReliableApp::SessionOpen: {
@@ -258,6 +259,21 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
         remoteflash::log::info("client: host media [%s], max %u fps, %u Mbps ceiling, chroma caps 0x%x\n",
                                codecs.c_str(), static_cast<unsigned>(info.maxFps),
                                static_cast<unsigned>(info.maxBitrateMbps), static_cast<unsigned>(info.chromaCaps));
+        break;
+    }
+    case ReliableApp::HostInfo: {
+        HostInfoMsg info;
+        if (!parseHostInfo(msg, info))
+            break;
+        {
+            std::lock_guard lk(client.runtimeMutex_);
+            client.runtimeInfo_.hostVersion = info.version;
+            client.runtimeInfo_.hostCapture = info.capture;
+            client.runtimeInfo_.hostEncoder = info.encoder;
+            client.runtimeInfo_.hostIp = info.hostIp;
+        }
+        remoteflash::log::info("client: host info v%s, capture=%s, encoder=%s, ip=%s\n", info.version.c_str(),
+                               info.capture.c_str(), info.encoder.c_str(), info.hostIp.c_str());
         break;
     }
     default: break;  // tx-only tags never arrive inbound
