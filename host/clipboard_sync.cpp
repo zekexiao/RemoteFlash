@@ -1,13 +1,12 @@
-#include "clipboard_sync.h"
+#include "clipboard_worker.h"
 
 #include <windows.h>
 
 #include <cstring>
 #include <optional>
 
-#include "utf8_conv.h"
 #include "shared_state.h"
-#include "remoteflash/session_state.h"
+#include "utf8_conv.h"
 
 namespace {
 
@@ -75,65 +74,31 @@ bool clearClipboard() {
     return false;
 }
 
+class WindowsClipboard {
+public:
+    bool write(const std::string& utf8) { return writeClipboardUtf8(utf8); }
+    bool clear() { return clearClipboard(); }
+
+    // The OS write moves the sequence number but isn't a local copy.
+    void remoteHandled() { lastSeq_ = GetClipboardSequenceNumber(); }
+
+    std::optional<std::string> pollLocalChange() {
+        const DWORD seq = GetClipboardSequenceNumber();
+        if (seq == lastSeq_)
+            return std::nullopt;
+        lastSeq_ = seq;
+        return readClipboardUtf8();
+    }
+
+    void finishPoll() { Sleep(250); }
+
+private:
+    DWORD lastSeq_ = GetClipboardSequenceNumber();
+};
+
 }  // namespace
 
 void clipboardThread(ClipboardState& clip) {
-    DWORD lastSeq = GetClipboardSequenceNumber();
-    while (g_shared.run) {
-        // Apply incoming remote versions first: the OS write moves the
-        // sequence number, which must not look like a local copy.
-        for (;;) {
-            IncomingClip item;
-            {
-                std::lock_guard lk(clip.m);
-                if (clip.incoming.empty())
-                    break;
-                item = std::move(clip.incoming.front());
-                clip.incoming.pop_front();
-            }
-            uint8_t status = static_cast<uint8_t>(remoteflash::ClipStatus::Failed);
-            if (item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Text)) {
-                if (writeClipboardUtf8(item.utf8))
-                    status = static_cast<uint8_t>(remoteflash::ClipStatus::Applied);
-            } else if (item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Clear)) {
-                if (clearClipboard())
-                    status = static_cast<uint8_t>(remoteflash::ClipStatus::Applied);
-            }
-            lastSeq = GetClipboardSequenceNumber();
-            std::lock_guard lk(clip.m);
-            if (status == static_cast<uint8_t>(remoteflash::ClipStatus::Applied)) {
-                clip.lastKnown =
-                    item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Text) ? item.utf8 : std::string();
-                clip.appliedSessionId = item.sessionId;
-                clip.appliedClock = item.clock;
-                clip.appliedOrigin = remoteflash::ClipOrigin::Client;
-                clip.appliedLocalGen = clip.localGen;
-            }
-            clip.results.push_back({item.sessionId, item.clock, status, item.mode, std::move(item.utf8)});
-            while (clip.results.size() > 16)
-                clip.results.pop_front();
-        }
-
-        const DWORD seq = GetClipboardSequenceNumber();
-        if (seq != lastSeq) {
-            lastSeq = seq;
-            if (const auto text = readClipboardUtf8()) {
-                std::lock_guard lk(clip.m);
-                // Any real OS change invalidates a versioned paste target,
-                // even when the text happens to be identical.
-                ++clip.localGen;
-                if (*text != clip.lastKnown) {
-                    clip.lastKnown = *text;
-                    LocalClip item;
-                    item.mode = text->empty() ? static_cast<uint8_t>(remoteflash::ClipMode::Clear)
-                                              : static_cast<uint8_t>(remoteflash::ClipMode::Text);
-                    item.utf8 = *text;
-                    clip.outgoing.push_back(std::move(item));
-                    while (clip.outgoing.size() > 4)
-                        clip.outgoing.pop_front();
-                }
-            }
-        }
-        Sleep(250);
-    }
+    WindowsClipboard board;
+    runClipboardWorker(clip, board, g_shared.run, 16);
 }

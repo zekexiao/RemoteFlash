@@ -1,22 +1,15 @@
-#include "input_inject.h"
+#include "input_backend.h"
 
 #include <windows.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cstdint>
-#include <set>
-#include <unordered_map>
 #include <vector>
 
-#include "remoteflash/hid_keyboard.h"
 #include "remoteflash/protocol.h"
-#include "shared_state.h"
 #include "utf8_conv.h"
 
 using namespace remoteflash;
-
-std::atomic<uint64_t> g_inpMoves{0}, g_inpButtons{0}, g_inpKeys{0};
 
 namespace {
 
@@ -27,37 +20,18 @@ namespace {
 // untouched, so the client can recognise and drop its own echo.
 constexpr ULONG_PTR kInjectedInputTag = 0x52464C4D;  // 'RFLM'
 
-// Keys/buttons each session holds down. Released per session on authorization
-// reset, focus loss, or teardown without interrupting keys another concurrent
-// session still holds.
-std::unordered_map<uint64_t, std::set<uint32_t>> g_heldKeys;  // scan | 0x100 for the E0-extended form
-std::unordered_map<uint64_t, std::set<uint8_t>> g_heldButtons;
-struct WheelRem {
-    int x = 0;
-    int y = 0;
-};
-std::unordered_map<uint64_t, WheelRem> g_wheelRem;
+}  // namespace
 
-bool anySessionHoldsKey(uint32_t id) {
-    for (const auto& [sid, keys] : g_heldKeys) {
-        (void)sid;
-        if (keys.contains(id))
-            return true;
-    }
-    return false;
+namespace input_backend {
+
+bool available() {
+    return true;
 }
 
-bool anySessionHoldsButton(uint8_t button) {
-    for (const auto& [sid, buttons] : g_heldButtons) {
-        (void)sid;
-        if (buttons.contains(button))
-            return true;
-    }
-    return false;
-}
+void flush() {}
 
-uint32_t keyId(const HidScanMap& m) {
-    return static_cast<uint32_t>(m.scan) | (m.ext ? 0x100u : 0u);
+int keyCodeFor(const HidScanMap& m) {
+    return m.scan | (m.ext ? 0x100 : 0);
 }
 
 void moveAbsolute(uint16_t x, uint16_t y, const media::DisplayBounds& mon) {
@@ -80,8 +54,6 @@ void moveAbsolute(uint16_t x, uint16_t y, const media::DisplayBounds& mon) {
 }
 
 void sendMouseButton(uint8_t button, bool down) {
-    if (button > kInputMouseButtonMax)
-        return;
     static const DWORD downFlags[] = {MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_MIDDLEDOWN,
                                       MOUSEEVENTF_XDOWN, MOUSEEVENTF_XDOWN};
     static const DWORD upFlags[] = {MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_XUP,
@@ -95,32 +67,12 @@ void sendMouseButton(uint8_t button, bool down) {
     ++g_inpButtons;
 }
 
-void mouseButton(uint64_t sessionId, uint8_t button, bool down) {
-    if (button > kInputMouseButtonMax)
-        return;
-    if (down) {
-        auto& held = g_heldButtons[sessionId];
-        const bool alreadyAny = anySessionHoldsButton(button);
-        held.insert(button);
-        if (!alreadyAny)
-            sendMouseButton(button, true);
-    } else {
-        if (auto it = g_heldButtons.find(sessionId); it != g_heldButtons.end()) {
-            it->second.erase(button);
-            if (it->second.empty())
-                g_heldButtons.erase(it);
-        }
-        if (!anySessionHoldsButton(button))
-            sendMouseButton(button, false);
-    }
-}
-
-void keyEvent(const HidScanMap& m, bool down) {
+void keyEvent(int code, bool down) {
     INPUT in{};
     in.type = INPUT_KEYBOARD;
-    in.ki.wScan = m.scan;
+    in.ki.wScan = static_cast<WORD>(code & 0xff);
     in.ki.dwFlags = KEYEVENTF_SCANCODE;
-    if (m.ext)
+    if (code & 0x100)
         in.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
     if (!down)
         in.ki.dwFlags |= KEYEVENTF_KEYUP;
@@ -129,7 +81,7 @@ void keyEvent(const HidScanMap& m, bool down) {
     ++g_inpKeys;
 }
 
-void typeUnicode(const std::string& utf8) {
+void typeUnicode(const std::string& utf8, bool) {
     const std::wstring wide = utf8ToWide(utf8);
     std::vector<INPUT> batch;
     batch.reserve(wide.size() * 2);
@@ -179,17 +131,7 @@ void editKey(uint8_t action) {
     ++g_inpKeys;
 }
 
-void wheel(uint64_t sessionId, int dx, int dy) {
-    // Preserve fractional 120-unit remainders per session across events (§4).
-    WheelRem& rem = g_wheelRem[sessionId];
-    rem.x += dx;
-    rem.y += dy;
-    const int clicksY = rem.y / WHEEL_DELTA;
-    const int clicksX = rem.x / WHEEL_DELTA;
-    rem.y -= clicksY * WHEEL_DELTA;
-    rem.x -= clicksX * WHEEL_DELTA;
-    if (rem.x == 0 && rem.y == 0)
-        g_wheelRem.erase(sessionId);
+void wheel(int clicksX, int clicksY) {
     if (clicksY) {
         INPUT in{};
         in.type = INPUT_MOUSE;
@@ -208,94 +150,4 @@ void wheel(uint64_t sessionId, int dx, int dy) {
     }
 }
 
-}  // namespace
-
-void injectPointerMove(uint16_t x, uint16_t y, const media::DisplayBounds& mon) {
-    moveAbsolute(x, y, mon);
-    ++g_inpMoves;
-}
-
-void injectInputOp(uint64_t sessionId, const InputOpMsg& op, const media::DisplayBounds& mon) {
-    switch (op.kind) {
-    case InputOpKind::Key: {
-        if (op.page != kHidPageKeyboard)
-            return;
-        const auto mapped = hidUsageToScan(op.usage);
-        if (!mapped)
-            return;
-        const uint32_t id = keyId(*mapped);
-        if (op.down) {
-            auto& held = g_heldKeys[sessionId];
-            if (!held.insert(id).second)
-                return;  // duplicate down adds no held state (host repeats itself)
-            keyEvent(*mapped, true);
-        } else {
-            if (auto it = g_heldKeys.find(sessionId); it != g_heldKeys.end()) {
-                it->second.erase(id);
-                if (it->second.empty())
-                    g_heldKeys.erase(it);
-            }
-            if (!anySessionHoldsKey(id))
-                keyEvent(*mapped, false);
-        }
-        return;
-    }
-    case InputOpKind::CommitText:
-        typeUnicode(std::string(reinterpret_cast<const char*>(op.text.data()), op.text.size()));
-        return;
-    case InputOpKind::Edit: editKey(op.action); return;
-    case InputOpKind::Button:
-        moveAbsolute(op.x, op.y, mon);
-        g_inpMoves++;
-        mouseButton(sessionId, op.button, op.down != 0);
-        return;
-    case InputOpKind::Wheel:
-        moveAbsolute(op.x, op.y, mon);
-        g_inpMoves++;
-        wheel(sessionId, op.dx, op.dy);
-        return;
-    case InputOpKind::ReleaseAll: injectReleaseAllHeld(sessionId); return;
-    case InputOpKind::Paste: injectPasteShortcut(); return;
-    }
-}
-
-void injectReleaseAllHeld(uint64_t sessionId) {
-    if (auto it = g_heldKeys.find(sessionId); it != g_heldKeys.end()) {
-        std::set<uint32_t> keys = std::move(it->second);
-        g_heldKeys.erase(it);
-        for (const uint32_t id : keys) {
-            if (!anySessionHoldsKey(id)) {
-                HidScanMap m{0, static_cast<uint8_t>(id & 0xff), static_cast<uint8_t>((id & 0x100) ? 0xE0 : 0)};
-                keyEvent(m, false);
-            }
-        }
-    }
-    if (auto it = g_heldButtons.find(sessionId); it != g_heldButtons.end()) {
-        std::set<uint8_t> buttons = std::move(it->second);
-        g_heldButtons.erase(it);
-        for (const uint8_t b : buttons) {
-            if (!anySessionHoldsButton(b))
-                sendMouseButton(b, false);
-        }
-    }
-    g_wheelRem.erase(sessionId);
-}
-
-void injectPasteShortcut() {
-    static const HidScanMap ctrl{0xE0, 0x1D, 0};
-    static const HidScanMap v{0x19, 0x2F, 0};
-    // Synthesize only the transitions no user is already holding. An
-    // unconditional Ctrl-up would release a Ctrl a user still has down and
-    // leave g_heldKeys tracking it as held, so the real key-up would be a
-    // duplicate release and the next injected Ctrl would think it is held.
-    const bool ctrlHeld = anySessionHoldsKey(keyId(ctrl));
-    const bool vHeld = anySessionHoldsKey(keyId(v));
-    if (!ctrlHeld)
-        keyEvent(ctrl, true);
-    if (!vHeld) {
-        keyEvent(v, true);
-        keyEvent(v, false);
-    }
-    if (!ctrlHeld)
-        keyEvent(ctrl, false);
-}
+}  // namespace input_backend

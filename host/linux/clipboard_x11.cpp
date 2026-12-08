@@ -1,5 +1,3 @@
-#include "clipboard_sync.h"
-
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/extensions/Xfixes.h>
@@ -10,9 +8,9 @@
 #include <optional>
 #include <string>
 
+#include "clipboard_worker.h"
 #include "remoteflash/clock.h"
 #include "remoteflash/log.h"
-#include "remoteflash/session_state.h"
 #include "shared_state.h"
 #include "x11_display.h"
 
@@ -66,6 +64,15 @@ public:
         return true;
     }
 
+    void remoteHandled() {}
+    std::optional<std::string> pollLocalChange() {
+        if (pump(100))
+            return read();
+        return std::nullopt;
+    }
+    void finishPoll() {}
+
+private:
     // Serves pending requests; returns true once another client took (or
     // dropped) the selection, which counts as a local clipboard change.
     bool pump(int timeoutMs) {
@@ -119,7 +126,6 @@ public:
         return std::nullopt;
     }
 
-private:
     std::optional<std::string> readProperty() {
         Display* d = dpy_.get();
         Atom type = None;
@@ -182,57 +188,5 @@ void clipboardThread(ClipboardState& clip) {
         remoteflash::log::warn("clipboard: X11 clipboard unavailable\n");
         return;
     }
-    while (g_shared.run) {
-        // Apply incoming remote versions first; our own ownership change is
-        // filtered out by owner == our window, so it never looks like a copy.
-        for (;;) {
-            IncomingClip item;
-            {
-                std::lock_guard lk(clip.m);
-                if (clip.incoming.empty())
-                    break;
-                item = std::move(clip.incoming.front());
-                clip.incoming.pop_front();
-            }
-            uint8_t status = static_cast<uint8_t>(remoteflash::ClipStatus::Failed);
-            if (item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Text)) {
-                if (board.write(item.utf8))
-                    status = static_cast<uint8_t>(remoteflash::ClipStatus::Applied);
-            } else if (item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Clear)) {
-                if (board.clear())
-                    status = static_cast<uint8_t>(remoteflash::ClipStatus::Applied);
-            }
-            std::lock_guard lk(clip.m);
-            if (status == static_cast<uint8_t>(remoteflash::ClipStatus::Applied)) {
-                clip.lastKnown =
-                    item.mode == static_cast<uint8_t>(remoteflash::ClipMode::Text) ? item.utf8 : std::string();
-                clip.appliedSessionId = item.sessionId;
-                clip.appliedClock = item.clock;
-                clip.appliedOrigin = remoteflash::ClipOrigin::Client;
-                clip.appliedLocalGen = clip.localGen;
-            }
-            clip.results.push_back({item.sessionId, item.clock, status, item.mode, std::move(item.utf8)});
-            while (clip.results.size() > 32)
-                clip.results.pop_front();
-        }
-
-        if (board.pump(100)) {
-            if (const auto text = board.read()) {
-                std::lock_guard lk(clip.m);
-                // Any real ownership change invalidates a versioned paste
-                // target, even when the text happens to be identical.
-                ++clip.localGen;
-                if (*text != clip.lastKnown) {
-                    clip.lastKnown = *text;
-                    LocalClip item;
-                    item.mode = text->empty() ? static_cast<uint8_t>(remoteflash::ClipMode::Clear)
-                                              : static_cast<uint8_t>(remoteflash::ClipMode::Text);
-                    item.utf8 = *text;
-                    clip.outgoing.push_back(std::move(item));
-                    while (clip.outgoing.size() > 4)
-                        clip.outgoing.pop_front();
-                }
-            }
-        }
-    }
+    runClipboardWorker(clip, board, g_shared.run, 32);
 }

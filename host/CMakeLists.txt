@@ -24,6 +24,7 @@ add_executable(remoteflash_host
   host_transport.cpp
   host_app.cpp
   host_input.cpp
+  input_state.cpp
   host_relay.cpp
   device_id.cpp
   file_receiver.cpp

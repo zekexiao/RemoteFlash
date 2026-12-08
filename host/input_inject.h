@@ -16,7 +16,7 @@ extern std::atomic<uint64_t> g_inpKeys;
 // v3 injection: the network thread owns the InputPipeline and calls these on
 // the host. Coordinates are normalized 0..65535 over the captured monitor
 // `mon` (pixel space shared with the capture backend; on Windows thanks to
-// Per-Monitor V2 awareness). Implemented per platform: SendInput on Windows,
+// Per-Monitor V2 awareness). Shared state calls SendInput on Windows and
 // XTest on Linux/X11.
 
 // One executed InputOp of a session.

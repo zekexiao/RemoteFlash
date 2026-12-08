@@ -2,6 +2,11 @@ add_executable(remoteflash_tests core_tests.cpp)
 target_link_libraries(remoteflash_tests PRIVATE remoteflash_core)
 add_test(NAME remoteflash_tests COMMAND remoteflash_tests)
 
+add_executable(remoteflash_host_state_tests host_state_tests.cpp ../host/input_state.cpp)
+target_include_directories(remoteflash_host_state_tests PRIVATE ../host)
+target_link_libraries(remoteflash_host_state_tests PRIVATE remoteflash_core)
+add_test(NAME remoteflash_host_state_tests COMMAND remoteflash_host_state_tests)
+
 # Manual loopback probe: connects to a running host, waits for activation,
 # then reports a network change. Needs a host process and a desktop, so it is
 # built but not registered with CTest.
