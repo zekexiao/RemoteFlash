@@ -81,6 +81,24 @@ public static class TestKeys
 public sealed class ProtocolTests
 {
     [Fact]
+    public void ManagedSessionGrantMatchesCppVector()
+    {
+        const string expected =
+            "524653470666687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925b7bd55c11b781b" +
+            "0ccc43aa6e57f9dadf0660e9d1d4e27e0979ee43a407d454ae000102030405060708090a0b0c0d0e0f313233" +
+            "343536373839630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd101112131415" +
+            "161718191a1b1c1d1e1f0508070605040302011807060504030201202122232425262728292a2b2c2d2e2f30" +
+            "3132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f";
+        byte[] Range(int from, int length) => Enumerable.Range(from, length).Select(i => (byte)i).ToArray();
+        byte[] bytes = SessionGrant.EncodeUnsigned(new byte[32], "deploy", "000102030405060708090a0b0c0d0e0f",
+            "123456789", Range(0, 32), "101112131415161718191a1b1c1d1e1f",
+            GrantPermission.View | GrantPermission.Clipboard, 0x0102030405060708, 0x0102030405060718,
+            Range(32, 16), Range(48, 32));
+        Assert.Equal(271, SessionGrant.Size);
+        Assert.Equal(Convert.FromHexString(expected), bytes);
+    }
+
+    [Fact]
     public void WireSizesMatchTheCppHeader()
     {
         Assert.Equal(46, Wire.RegisterSize);

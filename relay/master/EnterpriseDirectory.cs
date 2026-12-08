@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Security.Cryptography;
 
 namespace Remoteflash.Master;
 
@@ -7,6 +8,7 @@ public sealed record OrganizationMember(string Id, string Email, string Role);
 public sealed record OrganizationGroup(string Id, string Name);
 public sealed record OrganizationDevice(string Id, string Name, string Owner, string Permission);
 public sealed record OrganizationAudit(long Id, long Time, string Actor, string Action, string Target);
+internal sealed record ManagedTarget(string Organization, byte[] HostKey, GrantPermission Permissions);
 
 public sealed class EnterpriseDirectory(Store store)
 {
@@ -278,12 +280,12 @@ public sealed class EnterpriseDirectory(Store store)
                 org, limit, offset);
         });
 
-    public List<OrganizationDevice> VisibleDevices(string actor, string device = "") => store.EnterpriseTransaction(tx =>
-        Query(tx, """
+    private const string DeviceAccessQuery = """
             SELECT d.device_id, d.name, d.user_id,
               CASE WHEN a.role = 'admin' OR a.member = d.user_id THEN 'control'
                    WHEN bool_or(x.permission = 'control') THEN 'control'
-                   WHEN bool_or(x.permission = 'view') THEN 'view' ELSE '' END AS permission
+                   WHEN bool_or(x.permission = 'view') THEN 'view' ELSE '' END AS permission,
+              a.org, d.host_key
             FROM enterprise_members a
             JOIN account_users au ON au.id = a.member AND au.status = 'active'
             JOIN enterprise_members o ON o.org = a.org
@@ -293,10 +295,41 @@ public sealed class EnterpriseDirectory(Store store)
             LEFT JOIN enterprise_device_access x ON x.org = gm.org AND x.group_id = gm.group_id
               AND x.device = d.device_id AND x.host_key = d.host_key
             WHERE a.member = @p0 AND (@p1 = '' OR d.device_id = @p1)
-            GROUP BY d.device_id, d.name, d.user_id, a.role, a.member
+            GROUP BY d.device_id, d.name, d.user_id, a.role, a.member, a.org, d.host_key
             ORDER BY d.device_id
-            """, r => new OrganizationDevice(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)),
+            """;
+
+    public List<OrganizationDevice> VisibleDevices(string actor, string device = "") => store.EnterpriseTransaction(tx =>
+        Query(tx, DeviceAccessQuery,
+            r => new OrganizationDevice(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)),
             actor, device).Where(d => d.Permission.Length > 0).ToList());
+
+    internal byte[] IssueGrant(AccountService account, string deployment, string actor, string device, byte[] controller)
+    {
+        if (!Protocol.ValidId(device) || controller.Length != Wire.IdentityKeySize)
+            throw new AccountException(400, "bad_grant_request", "Invalid device or controller public key");
+        return store.EnterpriseTransaction(tx =>
+        {
+            ManagedTarget target = GrantTarget(tx, actor, device) ?? throw Forbidden();
+            byte[] jti = RandomNumberGenerator.GetBytes(16);
+            ulong issued = Protocol.NowSeconds();
+            byte[] grant = account.MakeSessionGrant(deployment, target, device, actor, issued, jti, controller);
+            Record(tx, target.Organization, actor, "session_grant_issue", $"{device}/{Convert.ToHexStringLower(jti)}");
+            return grant;
+        });
+    }
+
+    private static ManagedTarget? GrantTarget(DbTransaction tx, string actor, string device) =>
+        Query<ManagedTarget?>(tx, DeviceAccessQuery, r =>
+        {
+            GrantPermission permissions = r.GetString(3) switch
+            {
+                "view" => GrantPermission.View,
+                "control" => GrantPermission.View | GrantPermission.Input | GrantPermission.Clipboard | GrantPermission.File,
+                _ => 0,
+            };
+            return permissions == 0 ? null : new ManagedTarget(r.GetString(4), r.GetFieldValue<byte[]>(5), permissions);
+        }, actor, device).SingleOrDefault();
 
     public void RequireEnrollmentRole(string actor) => store.EnterpriseTransaction(tx =>
     {

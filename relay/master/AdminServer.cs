@@ -313,6 +313,24 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
             }
             return Json(c, account.TicketFor(user.Id, id, enterpriseAcl: enterprise));
         });
+        if (master.Organizations is { } grantDirectory)
+            Map("/v2/devices/{deviceId}/session-grants", post, async c =>
+            {
+                AccountUser actor = RequireUser(c, account);
+                using var body = await ReadBodyAsync(c).ConfigureAwait(false);
+                byte[] controller;
+                try
+                {
+                    controller = Convert.FromBase64String(Field(body, "controller_key"));
+                }
+                catch (FormatException)
+                {
+                    throw new AccountException(400, "bad_controller_key", "Invalid controller public key");
+                }
+                byte[] grant = grantDirectory.IssueGrant(account, _config.DeploymentId, actor.Id,
+                    Route(c, "deviceId"), controller);
+                await Json(c, new { grant = Convert.ToBase64String(grant) }, 201).ConfigureAwait(false);
+            });
         if (!_config.Enterprise) Map("/v1/devices/{deviceId}/share", post, async c =>
         {
             AccountUser user = RequireUser(c, account);

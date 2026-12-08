@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "remoteflash/protocol.h"
+#include "remoteflash/session_grant.h"
 
 namespace remoteflash {
 
@@ -19,6 +20,8 @@ static_assert(kKemSharedSecretSize == crypto_kem_xwing_SHAREDSECRETBYTES, "KEM s
 // mirror image: the client's rx is the host's tx.
 constexpr std::string_view kServerToClient = "remoteflash v5 s2c";
 constexpr std::string_view kClientToServer = "remoteflash v5 c2s";
+constexpr std::string_view kManagedServerToClient = "remoteflash v6 managed s2c";
+constexpr std::string_view kManagedClientToServer = "remoteflash v6 managed c2s";
 
 bool deriveDirectional(CryptoKey& out, const CryptoKey& shared, std::string_view label) {
     return crypto_generichash(out.data(), out.size(), reinterpret_cast<const unsigned char*>(label.data()),
@@ -39,6 +42,15 @@ bool mixPassword(CryptoKey& key, std::string_view password) {
 
 bool mixPassword(SessionKeys& keys, std::string_view password) {
     return mixPassword(keys.rx, password) && mixPassword(keys.tx, password);
+}
+
+auto grantProofMessage(const SessionGrantBytes& bytes, const SessionOpenMsg& open, const CryptoKey& handshakeHash) {
+    constexpr std::string_view domain = "remoteflash v6 controller proof";
+    std::array<uint8_t, domain.size() + 2 * kCryptoKeySize + kSessionOpenBodySize> message{};
+    ByteWriter w(message);
+    w.put(std::span(reinterpret_cast<const uint8_t*>(domain.data()), domain.size()), grantHash(bytes), handshakeHash,
+          open.caps, open.allow, open.nonce);
+    return message;
 }
 
 }  // namespace
@@ -94,6 +106,41 @@ bool deriveServerSessionKeys(SessionKeys& out, const CryptoKey& shared, std::str
     if (!deriveDirectional(out.rx, shared, kClientToServer) || !deriveDirectional(out.tx, shared, kServerToClient))
         return false;
     return mixPassword(out, password);
+}
+
+bool deriveManagedSessionKeys(SessionKeys& out, const CryptoKey& shared, bool host) {
+    return cryptoInit() && deriveDirectional(out.rx, shared, host ? kManagedClientToServer : kManagedServerToClient) &&
+           deriveDirectional(out.tx, shared, host ? kManagedServerToClient : kManagedClientToServer);
+}
+
+CryptoKey grantHash(std::span<const uint8_t> value) {
+    CryptoKey out{};
+    crypto_hash_sha256(out.data(), value.data(), value.size());
+    return out;
+}
+
+CryptoKey grantHandshakeHash(const HandshakePublicKey& clientKey, const KeyReply& reply) {
+    uint8_t transcript[kHandshakeTranscriptSize];
+    buildHandshakeTranscript(transcript, clientKey, reply);
+    return grantHash(transcript);
+}
+
+bool validateSessionGrant(const SessionGrantBytes& bytes, const GrantBinding& binding, uint64_t now,
+                          SessionGrant& grant) {
+    return parseSessionGrant(bytes, grant) && grant.issued <= now && now < grant.expires &&
+           grant.issuer == grantHash(binding.issuerKey) && grant.deployment == binding.deployment &&
+           grant.organization == binding.organization && grant.device == binding.device && grant.host == binding.host &&
+           identityVerify(grant.signature.data(), std::span(bytes).first(kGrantSignedSize), binding.issuerKey.data());
+}
+
+bool signGrantProof(GrantProof& proof, const SessionGrantBytes& bytes, const SessionOpenMsg& open,
+                    const CryptoKey& handshakeHash, const uint8_t secret[kIdentitySecretKeySize]) {
+    return identitySign(proof.data(), grantProofMessage(bytes, open, handshakeHash), secret);
+}
+
+bool verifyGrantProof(const GrantProof& proof, const SessionGrantBytes& bytes, const SessionOpenMsg& open,
+                      const CryptoKey& handshakeHash, const uint8_t controller[kIdentityPublicKeySize]) {
+    return identityVerify(proof.data(), grantProofMessage(bytes, open, handshakeHash), controller);
 }
 
 size_t encryptDatagram(std::span<uint8_t> out, std::span<const uint8_t> plain, const CryptoKey& key) {

@@ -173,8 +173,9 @@ def main():
             assert api("/v1/enrollments", "POST", {}, token=member_token, admin=False)[0] == 403
             status, enrollment = api("/v1/enrollments", "POST", {"name": "Lab host"}, token=token, admin=False)
             assert status == 201
+            host = HostIdentity(bin_dir)
             status, claim = api("/v1/claim", "POST",
-                {"code": enrollment["code"], "host_key": base64.b64encode(HostIdentity(bin_dir).public).decode()},
+                {"code": enrollment["code"], "host_key": base64.b64encode(host.public).decode()},
                 admin=False)
             assert status == 201
             device_id = claim["device_id"]
@@ -183,15 +184,32 @@ def main():
             assert api(group_path, "PUT", {"state": "add"}, token=token)[0] == 200
             devices = "/v1/devices"
             ticket = devices + "/" + device_id + "/ticket"
+            grant_path = f"/v2/devices/{device_id}/session-grants"
+            grant_request = {"controller_key": base64.b64encode(host.public).decode()}
+            assert api(grant_path, "POST", grant_request, admin=False)[0] == 401
+            assert api(grant_path, "POST", grant_request, token=token)[0] == 404
+            assert api(grant_path, "POST", grant_request, token=login(bob), admin=False)[0] == 403
             assert api(devices, token=member_token, admin=False)[1]["devices"] == []
             for permission in ("view", "control"):
                 assert api(device_path + "/policy", "PUT", {"group": group["id"], "permission": permission},
                            token=token)[0] == 200
                 assert api(devices, token=member_token, admin=False)[1]["devices"][0]["permission"] == permission
                 assert api(ticket, "POST", {}, token=member_token, admin=False)[0] == (200 if permission == "control" else 403)
+                status, result = api(grant_path, "POST", grant_request, token=member_token, admin=False)
+                assert status == 201, result
+                grant = base64.b64decode(result["grant"])
+                assert len(grant) == 271 and grant[:5] == b"RFSG\x06"
+                assert grant[69:85].hex() == mine.rsplit("/", 1)[1]
+                assert grant[85:94] == device_id.encode()
+                assert grant[94:126] == hashlib.sha256(host.public).digest()
+                assert grant[142] == (1 if permission == "view" else 15)
+                assert 0 < int.from_bytes(grant[151:159], "little") - int.from_bytes(grant[143:151], "little") <= 30
+                assert grant[175:207] == host.public
             assert api(group_path, "PUT", {"state": "remove"}, token=token)[0] == 200
             assert api(ticket, "POST", {}, token=member_token, admin=False)[0] == 403
+            assert api(grant_path, "POST", grant_request, token=member_token, admin=False)[0] == 403
             assert api(device_path + "/revoke", "POST", {}, token=token)[0] == 200
+            assert api(grant_path, "POST", grant_request, token=token, admin=False)[0] == 403
             status, audit = api(mine + "/audit", token=token)
             assert status == 200 and {"oidc_login", "group_create", "enrollment_create"} <= {row["action"] for row in audit}
             for invalid in ({"nonce": "wrong"}, {"iss": "https://other.example.com"}, {"aud": "wrong"}):

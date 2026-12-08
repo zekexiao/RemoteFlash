@@ -1087,6 +1087,17 @@ public sealed partial class AccountService
         return output;
     }
 
+    internal byte[] MakeSessionGrant(string deployment, ManagedTarget target, string device, string actor, ulong issued,
+        byte[] jti, byte[] controller)
+    {
+        byte[] unsigned = SessionGrant.EncodeUnsigned(PublicKey, deployment, target.Organization, device, target.HostKey,
+            actor, target.Permissions, issued, issued + SessionGrant.MaxLeaseSeconds, jti, controller);
+        byte[] result = new byte[SessionGrant.Size];
+        unsigned.CopyTo(result, 0);
+        Sign(unsigned).CopyTo(result, SessionGrant.SignedSize);
+        return result;
+    }
+
     private byte[] Sign(ReadOnlySpan<byte> data)
     {
         var signer = new Ed25519Signer();
