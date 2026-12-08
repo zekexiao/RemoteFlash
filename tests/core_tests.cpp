@@ -8,6 +8,8 @@
 #include <thread>
 #include <vector>
 
+#include <uv.h>
+
 #include "remoteflash/adaptive.h"
 #include "remoteflash/auth_limiter.h"
 #include "remoteflash/clock.h"
@@ -30,6 +32,7 @@
 #include "remoteflash/session_state.h"
 #include "remoteflash/udp_socket.h"
 #include "remoteflash/uv_socket.h"
+#include "remoteflash/uv_tcp.h"
 
 using namespace remoteflash;
 
@@ -2107,6 +2110,97 @@ static void testRewritePacketSeq() {
     CHECK(!rewritePacketSeq(small, 1));
 }
 
+static void testTcpProxy(bool socks5, const char* proxyHost = "127.0.0.1") {
+    struct Proxy {
+        uv_tcp_t peer{};
+        uv_write_t writes[2]{};
+        std::string input;
+        std::string replies[2];
+        bool socks5;
+        int step = 0;
+        char buffer[512];
+    } proxy{.socks5 = socks5};
+
+    uv_loop_t loop;
+    CHECK(uv_loop_init(&loop) == 0);
+    uv_tcp_t listener;
+    uv_tcp_init(&loop, &listener);
+    uv_tcp_init(&loop, &proxy.peer);
+    listener.data = &proxy;
+    proxy.peer.data = &proxy;
+    sockaddr_in address;
+    uv_ip4_addr("127.0.0.1", 0, &address);
+    CHECK(uv_tcp_bind(&listener, reinterpret_cast<const sockaddr*>(&address), 0) == 0);
+    CHECK(uv_listen(reinterpret_cast<uv_stream_t*>(&listener), 1, [](uv_stream_t* listener, int status) {
+              CHECK(status == 0);
+              if (status != 0)
+                  return;
+              auto& proxy = *static_cast<Proxy*>(listener->data);
+              CHECK(uv_accept(listener, reinterpret_cast<uv_stream_t*>(&proxy.peer)) == 0);
+              uv_read_start(
+                  reinterpret_cast<uv_stream_t*>(&proxy.peer),
+                  [](uv_handle_t* handle, size_t, uv_buf_t* buffer) {
+                      auto& proxy = *static_cast<Proxy*>(handle->data);
+                      *buffer = uv_buf_init(proxy.buffer, sizeof(proxy.buffer));
+                  },
+                  [](uv_stream_t* peer, ssize_t n, const uv_buf_t* buf) {
+                      if (n <= 0)
+                          return;
+                      auto& proxy = *static_cast<Proxy*>(peer->data);
+                      proxy.input.append(buf->base, static_cast<size_t>(n));
+                      std::string expected;
+                      if (!proxy.socks5) {
+                          expected = "CONNECT master.invalid:47810 HTTP/1.1\r\nHost: master.invalid:47810\r\n\r\n";
+                      } else if (proxy.step == 0) {
+                          expected = std::string("\x05\x01\x00", 3);
+                      } else {
+                          expected = std::string("\x05\x01\x00\x03\x0e", 5) + "master.invalid" + "\xba\xc2";
+                      }
+                      if (proxy.input.size() < expected.size())
+                          return;
+                      CHECK(proxy.input == expected);
+                      proxy.input.clear();
+                      const int step = proxy.step++;
+                      auto& response = proxy.replies[step];
+                      if (proxy.socks5 && step == 0) {
+                          response.assign("\x05\x00", 2);
+                      } else {
+                          uv_read_stop(peer);
+                          response = proxy.socks5 ? std::string("\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00", 10)
+                                                  : "HTTP/1.1 200 Connection Established\r\n\r\n";
+                          const uint8_t body[] = {'h', 'e', 'y'};
+                          uint8_t framed[sizeof(body) + kRecordLenSize];
+                          const auto size = writeRecordFramed(framed, body);
+                          response.append(reinterpret_cast<const char*>(framed), size);
+                      }
+                      auto reply = uv_buf_init(response.data(), static_cast<unsigned>(response.size()));
+                      CHECK(uv_write(&proxy.writes[step], peer, &reply, 1, nullptr) == 0);
+                  });
+          }) == 0);
+    int addressSize = sizeof(address);
+    CHECK(uv_tcp_getsockname(&listener, reinterpret_cast<sockaddr*>(&address), &addressSize) == 0);
+
+    TcpConn conn;
+    std::atomic<int> stage = 0;
+    CHECK(conn.start(
+        {0, 47810}, [&] { stage = 1; },
+        [&](const uint8_t* rec, size_t size) {
+            stage = stage == 1 && size == 3 && std::memcmp(rec, "hey", 3) == 0 ? 2 : -1;
+        },
+        [] {}, 1500, {proxyHost, ntohs(address.sin_port), socks5}, "master.invalid"));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (stage >= 0 && stage < 2 && std::chrono::steady_clock::now() < deadline) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(stage == 2);
+    conn.close();
+    uv_close(reinterpret_cast<uv_handle_t*>(&proxy.peer), nullptr);
+    uv_close(reinterpret_cast<uv_handle_t*>(&listener), nullptr);
+    uv_run(&loop, UV_RUN_DEFAULT);
+    CHECK(uv_loop_close(&loop) == 0);
+}
+
 int main() {
     testHeaderRoundTrip();
     testPacketizeSizes();
@@ -2145,6 +2239,9 @@ int main() {
     testKnownHosts();
     testAuthLimiter();
     testRecordFraming();
+    testTcpProxy(false);
+    testTcpProxy(true);
+    testTcpProxy(false, "localhost");
     testTfr3Wire();
     testV3AppMessages();
     testV3PointerAndProbe();

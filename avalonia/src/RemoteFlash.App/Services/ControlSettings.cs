@@ -59,7 +59,15 @@ public sealed class ControlSettings
     public bool RememberPasswords { get; set; } = true;
     public bool AutomaticUpdateChecks { get; set; } = true;
     public string ProxyAddress { get; set; } = "";
+    public bool UseAppProxy { get; set; }
     public bool UseUpdateProxy { get; set; } = true;
+
+    internal string? DraftProxyAddress { get; set; }
+    internal HttpProxyOptions AppProxy => ProxyOptions(UseAppProxy);
+    internal HttpProxyOptions UpdateProxy => ProxyOptions(UseUpdateProxy);
+
+    private HttpProxyOptions ProxyOptions(bool useProxy) =>
+        useProxy ? new(true, DraftProxyAddress ?? ProxyAddress ?? "") : new(false, "");
 
     // 0 follows the system appearance, 1 pins light, 2 pins dark.
     public int Appearance { get; set; }

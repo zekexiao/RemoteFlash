@@ -31,13 +31,18 @@ RF_API void rf_destroy(void* h);
 // Directory for per-device state (known_hosts today). Call before rf_start.
 RF_API void rf_set_state_dir(void* h, const char* dir);
 
+// Resolves the system proxy for a forwarder. Returns 0 for direct, 1 for HTTP,
+// 2 for SOCKS5, or -1 for failure. Proxy results fill the host buffer and port.
+typedef int (*rf_relay_proxy_resolver)(const char* destination, char* proxy_host, int host_size, int* proxy_port);
+
 // Connects. `relay` is "host[:port]" (master); `id` selects device-id mode.
 // `account_ticket` is an optional signed control-plane ticket. `codec_caps`
 // is the kCodecCap* bitmask the platform decoder supports. Returns 0 on
 // failure to start, 1 once the network thread is running.
 RF_API int rf_start(void* h, const char* host, int port, const char* password, const char* relay, const char* relay_key,
-                    const char* id, const void* account_ticket, int account_ticket_len, int force_relay,
-                    int codec_caps);
+                    const char* id, const void* account_ticket, int account_ticket_len, int force_relay, int codec_caps,
+                    int relay_tcp_only, const char* proxy_host, int proxy_port, int proxy_socks5,
+                    rf_relay_proxy_resolver forwarder_proxy_resolver);
 
 // Replaces the signed control-plane ticket used by later rendezvous lookups.
 RF_API void rf_set_account_ticket(void* h, const void* account_ticket, int account_ticket_len);

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace RemoteFlash.Native;
 
@@ -14,6 +15,7 @@ public sealed class SessionController : IDisposable
     private readonly long[] _mediaInfo = new long[4];
     private IntPtr _handle;
     private bool _disposed;
+    private NativeMethods.RelayProxyResolver? _forwarderProxyResolver;
 
     public SessionStats Stats { get; } = new();
 
@@ -83,6 +85,10 @@ public sealed class SessionController : IDisposable
 
         // A stopped session keeps its handle; stop any previous run first.
         NativeMethods.rf_stop(handle);
+        _forwarderProxyResolver = profile.ResolveForwarderProxy is { } resolve
+            ? (IntPtr destination, IntPtr host, int size, out int port) =>
+                ResolveProxy(resolve, destination, host, size, out port)
+            : null;
         Stats.Reset();
 
         var ticket = profile.AccountTicket ?? Array.Empty<byte>();
@@ -97,7 +103,34 @@ public sealed class SessionController : IDisposable
             ticket,
             ticket.Length,
             profile.ForceRelay ? 1 : 0,
-            profile.CodecCaps) != 0;
+            profile.CodecCaps,
+            profile.RelayTcpOnly ? 1 : 0,
+            profile.RelayProxy?.IdnHost,
+            profile.RelayProxy?.Port ?? 0,
+            profile.RelayProxy?.Scheme == "socks5" ? 1 : 0,
+            _forwarderProxyResolver) != 0;
+    }
+
+    private static int ResolveProxy(Func<string, Uri?> resolve, IntPtr destination, IntPtr host, int size, out int port)
+    {
+        port = 0;
+        try
+        {
+            var proxy = resolve(Marshal.PtrToStringUTF8(destination)!);
+            if (proxy is null)
+                return 0;
+            var bytes = Encoding.ASCII.GetBytes(proxy.IdnHost);
+            if (bytes.Length >= size)
+                return -1;
+            Marshal.Copy(bytes, 0, host, bytes.Length);
+            Marshal.WriteByte(host, bytes.Length, 0);
+            port = proxy.Port;
+            return proxy.Scheme == "socks5" ? 2 : 1;
+        }
+        catch (Exception)
+        {
+            return -1;
+        }
     }
 
     public async Task StopAsync()
@@ -117,7 +150,10 @@ public sealed class SessionController : IDisposable
     private void StopCore()
     {
         if (_handle != IntPtr.Zero && !_disposed)
+        {
             NativeMethods.rf_stop(_handle);
+            _forwarderProxyResolver = null;
+        }
         Stats.Reset();
     }
 

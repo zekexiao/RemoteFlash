@@ -253,18 +253,30 @@
       </StackPanel>
 
       <StackPanel Spacing="8">
+        <TextBlock Text="代理" Classes="grp" />
+        <Border Classes="card pad">
+          <StackPanel Spacing="2">
+            <CheckBox Content="软件使用代理" IsChecked="{Binding Main.Proxy.UseAppProxy}" />
+            <CheckBox Content="更新使用代理" IsChecked="{Binding Main.Proxy.UseUpdateProxy}" />
+            <TextBox PlaceholderText="代理地址（留空使用系统代理）"
+                     Text="{Binding Main.Proxy.ProxyAddress, UpdateSourceTrigger=LostFocus}"
+                     IsEnabled="{Binding Main.Proxy.ProxyEnabled}" />
+            <TextBlock Text="支持 http://host:port 或 socks5://host:port，不支持在地址中填写凭据。"
+                       Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="代理地址格式无效，未保存此修改。" Classes="error"
+                       IsVisible="{Binding Main.Proxy.InvalidProxyAddress}" />
+            <TextBlock Text="软件代理用于账号、服务发现和新的设备 ID 连接；设备 ID 使用 TCP 中继，IP 直连仍使用 UDP，不经过代理。"
+                       Classes="muted" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
+      <StackPanel Spacing="8">
         <TextBlock Text="关于" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="2">
             <TextBlock Text="{Binding Main.AppVersion, StringFormat='RemoteFlash {0}'}" FontSize="13" FontWeight="SemiBold" />
             <CheckBox Content="自动检查更新" IsChecked="{Binding Main.Updates.AutomaticChecks}" />
-            <CheckBox Content="更新使用代理" IsChecked="{Binding Main.Updates.UseUpdateProxy}" />
-            <TextBox PlaceholderText="代理地址（留空使用系统代理）"
-                     Text="{Binding Main.Updates.ProxyAddress, UpdateSourceTrigger=LostFocus}"
-                     IsEnabled="{Binding Main.Updates.UseUpdateProxy}" />
-            <TextBlock Text="支持 http://host:port 或 socks5://host:port，不支持在地址中填写凭据。"
-                       Classes="muted" TextWrapping="Wrap" />
-            <TextBlock Text="代理地址格式无效。" Classes="error" IsVisible="{Binding Main.Updates.InvalidProxyAddress}" />
             <TextBlock Text="会话内容端到端加密，中继服务器只负责转发流量。" Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
