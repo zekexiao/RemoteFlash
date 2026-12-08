@@ -2,6 +2,7 @@
 """Admin console API test: status, forget-id and the built-in account panel."""
 
 import base64
+import json
 import os
 import socket
 import time
