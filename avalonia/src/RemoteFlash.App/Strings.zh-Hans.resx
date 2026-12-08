@@ -234,6 +234,9 @@
   <data name="Close" xml:space="preserve">
     <value>关闭</value>
   </data>
+  <data name="CloseTab" xml:space="preserve">
+    <value>关闭标签页</value>
+  </data>
   <data name="ComputerEnrolled" xml:space="preserve">
     <value>本机已登记为设备 {0}</value>
   </data>
@@ -245,6 +248,9 @@
   </data>
   <data name="ConfirmDisconnect" xml:space="preserve">
     <value>断开连接？</value>
+  </data>
+  <data name="ConfirmDisconnectFrom" xml:space="preserve">
+    <value>断开与 {0} 的连接？</value>
   </data>
   <data name="Connect" xml:space="preserve">
     <value>连接</value>
@@ -293,6 +299,9 @@
   </data>
   <data name="ConnectionModesHelp" xml:space="preserve">
     <value>观看模式和文件传输都会先建立一次正常会话；观看模式会屏蔽控制端的输入，文件传输在连上后自动打开文件选择器。</value>
+  </data>
+  <data name="ControlCenter" xml:space="preserve">
+    <value>控制中心</value>
   </data>
   <data name="ControlTheRemoteMouseAndKeyboard" xml:space="preserve">
     <value>操作远端的鼠标和键盘</value>

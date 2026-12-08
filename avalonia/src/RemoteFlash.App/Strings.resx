@@ -234,6 +234,9 @@
   <data name="Close" xml:space="preserve">
     <value>Close</value>
   </data>
+  <data name="CloseTab" xml:space="preserve">
+    <value>Close tab</value>
+  </data>
   <data name="ComputerEnrolled" xml:space="preserve">
     <value>This computer is enrolled as device {0}</value>
   </data>
@@ -245,6 +248,9 @@
   </data>
   <data name="ConfirmDisconnect" xml:space="preserve">
     <value>Disconnect?</value>
+  </data>
+  <data name="ConfirmDisconnectFrom" xml:space="preserve">
+    <value>Disconnect from {0}?</value>
   </data>
   <data name="Connect" xml:space="preserve">
     <value>Connect</value>
@@ -293,6 +299,9 @@
   </data>
   <data name="ConnectionModesHelp" xml:space="preserve">
     <value>View only and File transfer both start a regular session. View only blocks input; File transfer opens the file picker after connecting.</value>
+  </data>
+  <data name="ControlCenter" xml:space="preserve">
+    <value>Control center</value>
   </data>
   <data name="ControlTheRemoteMouseAndKeyboard" xml:space="preserve">
     <value>Control the remote mouse and keyboard</value>

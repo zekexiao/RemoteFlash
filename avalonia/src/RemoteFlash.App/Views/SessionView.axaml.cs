@@ -29,6 +29,8 @@ public partial class SessionView : UserControl
     private bool _wasInSession;
     private bool _imeOn;
     private bool _fullScreen;
+    private bool _chromeHidden;
+    private bool _transparencyApplied;
     private string _lastRemoteClipboard = "";
     private string _lastSentClipboard = "";
     private string _typedSoFar = "";
@@ -154,7 +156,7 @@ public partial class SessionView : UserControl
     {
         if (VideoSlot.Content is not Control host)
             return;
-        host.IsVisible = Vm is not { } vm || (!vm.Main.SheetVisible && !vm.PromptVisible);
+        host.IsVisible = Vm is not { } vm || (vm.IsActiveTab && !vm.Main.SheetVisible && !vm.PromptVisible);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -229,6 +231,11 @@ public partial class SessionView : UserControl
             UpdateHud();
             return;
         }
+        if (e.PropertyName == nameof(SessionViewModel.IsActiveTab))
+        {
+            OnActiveTabChanged();
+            return;
+        }
         if (e.PropertyName == nameof(SessionViewModel.WatchMode))
         {
             // Leaving watch mode should put the keyboard and pointer back on the
@@ -270,6 +277,45 @@ public partial class SessionView : UserControl
             UpdateCursor();
     }
 
+    // Every running session keeps its view attached; switching tabs only moves
+    // the keyboard, overlays and native picture to the selected one.
+    private void OnActiveTabChanged()
+    {
+        UpdateSessionTransparency();
+        UpdateVideoHostVisibility();
+        if (Vm is not { IsActiveTab: true } vm)
+        {
+            if (_fullScreen)
+            {
+                _fullScreen = false;
+                PlatformFeatures.SetFullscreen(false);
+                SetChromeHidden(false);
+            }
+            _heldUsages.Clear();
+            CloseIme();
+            CloseMenus();
+            PlatformFeatures.HideSoftKeyboard?.Invoke();
+            SetKeyboardCapture(false);
+            Vm?.Session.ReleaseAll();
+            _cursorOverlay?.Hide();
+            _hudOverlay?.Hide();
+            FloatingHud.IsVisible = false;
+            return;
+        }
+        vm.Main.TabStripHidden = _chromeHidden;
+        RequestVideoHost();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Vm is not { IsActiveTab: true })
+                return;
+            if (Vm is { WatchMode: false })
+                VideoArea.Focus();
+            UpdateKeyboardCapture();
+            UpdateHud();
+            UpdateCursor();
+        }, DispatcherPriority.Loaded);
+    }
+
     private void OnCursorSizeChanged(object? sender, SizeChangedEventArgs e) => UpdateCursor();
     private void OnVideoAreaSizeChanged(object? sender, SizeChangedEventArgs e) => UpdateHud();
     private void OnVideoAreaLayoutUpdated(object? sender, EventArgs e) => UpdateHud();
@@ -285,7 +331,7 @@ public partial class SessionView : UserControl
         }
 
         var wantHud = vm.InSession && (vm.ShowHud || !vm.SessionConnected || vm.Error.Length > 0);
-        var blocked = vm.Main.SheetVisible || vm.PromptVisible;
+        var blocked = !vm.IsActiveTab || vm.Main.SheetVisible || vm.PromptVisible;
         var useNativeOverlay = _hudOverlay is not null && !OperatingSystem.IsAndroid() &&
                                VideoSlot.Content is NativeControlHost;
 
@@ -330,7 +376,7 @@ public partial class SessionView : UserControl
         {
             if (!_windowActive || _window is not { IsVisible: true } || _window.WindowState == WindowState.Minimized ||
                 !VideoArea.IsAttachedToVisualTree() || VideoArea.Bounds.Width < 1 || VideoArea.Bounds.Height < 1 ||
-                vm.Main.SheetVisible || vm.PromptVisible)
+                !vm.IsActiveTab || vm.Main.SheetVisible || vm.PromptVisible)
             {
                 _cursorOverlay.Hide();
                 return;
@@ -366,15 +412,23 @@ public partial class SessionView : UserControl
     {
         if (_topLevel is null)
             return;
-        if (Vm?.InSession == true)
+        // Several session views share the top level; only the selected one
+        // sets it, and a view only clears what it set itself.
+        if (Vm is { InSession: true, IsActiveTab: true })
         {
             _topLevel.Background = Brushes.Transparent;
             _topLevel.TransparencyBackgroundFallback = Brushes.Transparent;
+            _transparencyApplied = true;
         }
-        else
+        else if (_transparencyApplied)
         {
             _topLevel.ClearValue(BackgroundProperty);
             _topLevel.ClearValue(TopLevel.TransparencyBackgroundFallbackProperty);
+            _transparencyApplied = false;
+        }
+        else
+        {
+            return;
         }
         if (_transparencyFallback is not null)
             _transparencyFallback.Background = _topLevel.TransparencyBackgroundFallback;
@@ -432,6 +486,16 @@ public partial class SessionView : UserControl
             _lastRemoteClipboard = "";
             _lastSentClipboard = "";
             _wasInSession = true;
+        }
+        if (!vm.IsActiveTab)
+        {
+            // Only the selected session shares the local clipboard. Drop what a
+            // background host copies so switching tabs never overwrites the
+            // local clipboard with stale text; once selected, the local text
+            // goes to this host.
+            while (vm.TakeRemoteClipboard() is { } skipped)
+                _lastRemoteClipboard = skipped;
+            return;
         }
 
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
@@ -867,8 +931,11 @@ public partial class SessionView : UserControl
 
     private void SetChromeHidden(bool hidden)
     {
+        _chromeHidden = hidden;
         ChromeBar.IsVisible = !hidden;
         ChromeHandle.IsVisible = hidden;
+        if (Vm is { IsActiveTab: true } vm)
+            vm.Main.TabStripHidden = hidden;
     }
 
     private void FullScreen_Click(object? sender, RoutedEventArgs e)
@@ -1048,7 +1115,8 @@ public partial class SessionView : UserControl
         CloseMenus();
         // The confirmation is the shared in-app sheet, so phone and desktop
         // behave the same and no dialog window is needed.
-        Vm?.Main.ConfirmDisconnect();
+        if (Vm is { } vm)
+            vm.Main.ConfirmDisconnect(vm);
     }
 
     private async void CopyClipboard_Click(object? sender, RoutedEventArgs e)

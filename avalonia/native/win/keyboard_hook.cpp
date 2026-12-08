@@ -122,10 +122,12 @@ struct KeyboardHookImpl {
         return CallNextHookEx(nullptr, code, wParam, lParam);
     }
 
-    static KeyboardHookImpl* self;
+    // A low-level hook runs on the thread that installed it, and every session
+    // owns its own hook thread, so each thread keeps its own instance.
+    static thread_local KeyboardHookImpl* self;
 };
 
-KeyboardHookImpl* KeyboardHookImpl::self = nullptr;
+thread_local KeyboardHookImpl* KeyboardHookImpl::self = nullptr;
 
 }  // namespace remoteflash::detail
 

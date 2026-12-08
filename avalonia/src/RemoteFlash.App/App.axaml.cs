@@ -57,7 +57,7 @@ public partial class App : Application
         if (Environment.GetEnvironmentVariable("REMOTEFLASH_AUTOSTART_SHARE") == "1")
             _ = StartShareThenConnectAsync(Main, autoConnect);
         else if (autoConnect)
-            _ = Main.RemoteSession.ConnectCommand.ExecuteAsync(null);
+            _ = Main.ConnectNewSessionAsync();
 
         base.OnFrameworkInitializationCompleted();
         Main.Updates.Start();
@@ -71,6 +71,6 @@ public partial class App : Application
         // The host needs a moment to bind the port and apply the permanent
         // password before a same-process loopback connect can authenticate.
         await Task.Delay(2500);
-        await main.RemoteSession.ConnectCommand.ExecuteAsync(null);
+        await main.ConnectNewSessionAsync();
     }
 }

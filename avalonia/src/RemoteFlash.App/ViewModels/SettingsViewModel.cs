@@ -27,9 +27,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly DispatcherTimer _accountTimer;
     private readonly AccountApi _account;
     private string _accountToken = "";
-    private byte[]? _cachedTicket;
-    private string _cachedTicketDevice = "";
-    private long _cachedTicketExpiresAt;
+    // One ticket per device, so several account sessions can each refresh
+    // their own. Only the most recent one is persisted.
+    private readonly Dictionary<string, (byte[] Bytes, long ExpiresAt)> _tickets = new(StringComparer.Ordinal);
+    private string _lastTicketDevice = "";
     private HostEnrollmentStatus _hostEnrollment = HostEnrollmentStatus.None;
     private MasterCapabilities? _capabilities;
     private int _capabilityQuery;
@@ -341,19 +342,20 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         AccountSignedIn = _accountToken.Length > 0;
         var ticketText = SecretStore.Unprotect(settings.AccountTicketBlob);
-        if (!string.IsNullOrEmpty(ticketText))
+        _tickets.Clear();
+        _lastTicketDevice = "";
+        if (!string.IsNullOrEmpty(ticketText) && settings.AccountTicketDevice.Length > 0)
         {
             try
             {
-                _cachedTicket = Convert.FromBase64String(ticketText);
+                _tickets[settings.AccountTicketDevice] =
+                    (Convert.FromBase64String(ticketText), settings.AccountTicketExpiresAt);
+                _lastTicketDevice = settings.AccountTicketDevice;
             }
             catch (FormatException)
             {
-                _cachedTicket = null;
             }
         }
-        _cachedTicketDevice = settings.AccountTicketDevice;
-        _cachedTicketExpiresAt = settings.AccountTicketExpiresAt;
         AccountHostName = string.IsNullOrWhiteSpace(settings.AccountHostName)
             ? Environment.MachineName
             : settings.AccountHostName;
@@ -382,15 +384,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (SecretStore.Available)
         {
             settings.AccountTokenBlob = ProtectSetting(_accountToken, settings.AccountTokenBlob);
-            if (_cachedTicket is { Length: > 0 })
+            if (_tickets.TryGetValue(_lastTicketDevice, out var cached) && cached.Bytes.Length > 0)
             {
                 // Ticket metadata must match the encrypted blob.
-                var ticketBlob = SecretStore.Protect(Convert.ToBase64String(_cachedTicket));
+                var ticketBlob = SecretStore.Protect(Convert.ToBase64String(cached.Bytes));
                 if (ticketBlob is not null)
                 {
                     settings.AccountTicketBlob = ticketBlob;
-                    settings.AccountTicketDevice = _cachedTicketDevice;
-                    settings.AccountTicketExpiresAt = _cachedTicketExpiresAt;
+                    settings.AccountTicketDevice = _lastTicketDevice;
+                    settings.AccountTicketExpiresAt = cached.ExpiresAt;
                 }
             }
             else
@@ -557,9 +559,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     private bool CachedTicketValid(string deviceId) =>
-        _cachedTicket is { Length: > 0 } &&
-        string.Equals(_cachedTicketDevice, deviceId, StringComparison.Ordinal) &&
-        _cachedTicketExpiresAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 30;
+        TicketValidFor(deviceId, 30);
+
+    private bool TicketValidFor(string deviceId, long marginSeconds) =>
+        _tickets.TryGetValue(deviceId, out var cached) && cached.Bytes.Length > 0 &&
+        cached.ExpiresAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + marginSeconds;
 
     internal async Task<byte[]?> GetAccountTicketAsync(string deviceId, bool force)
     {
@@ -567,15 +571,19 @@ public sealed partial class SettingsViewModel : ObservableObject
             deviceId.Length != 9)
             return null;
         if (!force && CachedTicketValid(deviceId))
-            return _cachedTicket;
+            return _tickets[deviceId].Bytes;
 
         try
         {
             var ticket = await _account.TicketAsync(AccountServer, _accountToken, deviceId);
-            _cachedTicket = ticket.Bytes;
-            _cachedTicketDevice = deviceId;
-            _cachedTicketExpiresAt = ticket.ExpiresAt;
-            Main.RemoteSession.Session.SetAccountTicket(ticket.Bytes);
+            _tickets[deviceId] = (ticket.Bytes, ticket.ExpiresAt);
+            _lastTicketDevice = deviceId;
+            foreach (var session in Main.Sessions)
+            {
+                if (session.UsesAccountTicket &&
+                    string.Equals(session.ActiveProfile?.DeviceId, deviceId, StringComparison.Ordinal))
+                    session.Session.SetAccountTicket(ticket.Bytes);
+            }
             SaveSettings();
             return ticket.Bytes;
         }
@@ -594,7 +602,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             // The account server can be temporarily unreachable; a still-valid
             // cached ticket is enough to keep an established session alive.
-            return CachedTicketValid(deviceId) ? _cachedTicket : null;
+            return CachedTicketValid(deviceId) ? _tickets[deviceId].Bytes : null;
         }
     }
 
@@ -608,21 +616,27 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private async Task RefreshAccountTicketAsync()
     {
-        if (!Main.RemoteSession.UsesAccountTicket || Main.RemoteSession.ActiveProfile is not { } profile)
+        var devices = Main.Sessions
+            .Where(session => session.UsesAccountTicket && session.ActiveProfile is { DeviceId.Length: > 0 })
+            .Select(session => session.ActiveProfile!.DeviceId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (devices.Count == 0)
             return;
         if (!AccountSignedIn)
         {
             // The token was cleared by another account call; an account-ticket
             // session must not keep running without a refreshable ticket.
-            Main.RemoteSession.Error = Strings.AccountExpiredSessionEnded;
-            await Main.RemoteSession.CloseSessionAsync(true);
+            await EndAccountSessionAsync(Strings.AccountExpiredSessionEnded);
             return;
         }
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (_cachedTicketExpiresAt > 0 && _cachedTicketExpiresAt - now > 300)
-            return;
-        var ticket = await GetAccountTicketAsync(profile.DeviceId, true);
-        AccountStatus = ticket is null ? Strings.SessionTicketRefreshFailed : Strings.SessionTicketRefreshed;
+        foreach (var deviceId in devices)
+        {
+            if (TicketValidFor(deviceId, 300))
+                continue;
+            var ticket = await GetAccountTicketAsync(deviceId, true);
+            AccountStatus = ticket is null ? Strings.SessionTicketRefreshFailed : Strings.SessionTicketRefreshed;
+        }
     }
 
     // A definitive 401/403/404 from a call that carries the account token means
@@ -645,18 +659,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void ClearAccountCredentials()
     {
         _accountToken = "";
-        _cachedTicket = null;
-        _cachedTicketDevice = "";
-        _cachedTicketExpiresAt = 0;
+        _tickets.Clear();
+        _lastTicketDevice = "";
     }
 
     private Task EndAccountSessionAsync(string error)
     {
-        var session = Main.RemoteSession;
-        if (!session.UsesAccountTicket)
-            return Task.CompletedTask;
-        session.Error = error;
-        return session.CloseSessionAsync(true);
+        var sessions = Main.Sessions.Where(session => session.UsesAccountTicket).ToList();
+        foreach (var session in sessions)
+            session.Error = error;
+        return Task.WhenAll(sessions.Select(session => session.CloseSessionAsync(true)));
     }
 
     [RelayCommand]
