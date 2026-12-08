@@ -48,9 +48,11 @@ public sealed partial class SessionViewModel : ObservableObject
     private bool _accountTicketInUse;
     private DeviceConnectMode _pendingConnectMode = DeviceConnectMode.Control;
     private bool _pendingFileTransfer;
+    private bool _appBackground;
+    private bool _cancelPending;
 
     internal bool UsesAccountTicket => InSession && _accountTicketInUse;
-    internal bool CanCaptureKeyboard => InSession && SessionConnected && !WatchMode && !_closing;
+    internal bool CanCaptureKeyboard => InSession && SessionConnected && !WatchMode && !_closing && IsActiveTab;
     internal ConnectionProfile? ActiveProfile => _activeProfile;
 
     internal void SetConnectMode(DeviceConnectMode mode) => _pendingConnectMode = mode;
@@ -81,7 +83,83 @@ public sealed partial class SessionViewModel : ObservableObject
     private string _hudLocalSummary = "";
     private string _hudRemoteSummary = "";
 
-    public SessionController Session { get; } = new();
+    // Created on first use: the connect form in MainViewModel.RemoteSession
+    // never starts a session, so it needs no native handle.
+    private SessionController? _session;
+    public SessionController Session => _session ??= new();
+
+    internal void DisposeSession() => _session?.Dispose();
+
+    // The tab this session is shown in is the selected one. Only that tab owns
+    // the keyboard, the overlays and full media quality.
+    [ObservableProperty] private bool _isActiveTab;
+
+    // The device name the tab was opened from; empty for quick connect.
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(TabTitle))]
+    private string _displayName = "";
+
+    public string TabTitle => DisplayName.Length > 0 ? DisplayName
+        : TargetText.Length > 0 ? TargetText : Strings.RemoteSession;
+
+    // Inactive tabs and a backgrounded app keep the session alive on a low
+    // media profile; the picture comes back with a key frame.
+    private bool Throttled => _appBackground || !IsActiveTab;
+
+    partial void OnIsActiveTabChanged(bool value)
+    {
+        if (!value)
+            Session.ReleaseAll();
+        if (!InSession)
+            return;
+        ApplyQuality();
+        if (!Throttled)
+            Session.RequestKeyFrame();
+    }
+
+    partial void OnPromptVisibleChanged(bool value)
+    {
+        // The fingerprint prompt blocks this session only; bring its tab forward.
+        if (value)
+            Main.ActivateSession(this);
+    }
+
+    internal void CopyConnectForm(SessionViewModel form)
+    {
+        Host = form.Host;
+        PortText = form.PortText;
+        Password = form.Password;
+        DeviceId = form.DeviceId;
+        ForceRelay = form.ForceRelay;
+        ConnectByDeviceId = form.ConnectByDeviceId;
+        AutoAcceptFingerprint = form.AutoAcceptFingerprint;
+        CodecCaps = form.CodecCaps;
+        _pendingConnectMode = form._pendingConnectMode;
+        _appBackground = form._appBackground;
+        LoadQualityAndHud(form.SelectedQuality, form.CustomBitrateMbps, form.CustomFpsValue, form.CustomCodecValue,
+            form.CustomChromaValue, form.ShowHud);
+    }
+
+    // The control center shows why the last session ended once its tab is gone.
+    internal void ShowEndedSession(SessionViewModel ended)
+    {
+        TargetText = ended.TargetText;
+        Status = ended.Status;
+        Error = ended.Error;
+    }
+
+    internal DeviceConnectMode PendingConnectMode => _pendingConnectMode;
+
+    // Closing a tab that is still before rf_start: let ConnectAsync stop at its
+    // next await instead of starting a session nobody is looking at.
+    internal void CancelPendingConnect() => _cancelPending = true;
+
+    internal void RequestSendFile()
+    {
+        if (SessionConnected)
+            SendFileRequested?.Invoke();
+        else
+            _pendingFileTransfer = true;
+    }
 
     // Raised once a file-transfer connect reaches the host; the session page
     // owns the platform file picker, so the view model only asks for it.
@@ -150,7 +228,7 @@ public sealed partial class SessionViewModel : ObservableObject
     [ObservableProperty] private string _statsText = "";
     [ObservableProperty] private string _fileProgressText = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus)),
-     NotifyPropertyChangedFor(nameof(HudState))]
+     NotifyPropertyChangedFor(nameof(HudState)), NotifyPropertyChangedFor(nameof(TabTitle))]
     private string _targetText = "";
     [ObservableProperty] private bool _promptVisible;
     [ObservableProperty] private string _promptTarget = "";
@@ -353,6 +431,7 @@ public sealed partial class SessionViewModel : ObservableObject
             return;
         Main.Settings.ShowSessionHud = value;
         Main.Settings.Save();
+        Main.SyncSessionDefaults(this);
     }
 
     partial void OnSelectedQualityChanged(int value)
@@ -362,6 +441,7 @@ public sealed partial class SessionViewModel : ObservableObject
         var clamped = Math.Clamp(value, 0, SessionQuality.CustomIndex);
         Main.Settings.DefaultQuality = clamped;
         Main.Settings.Save();
+        Main.SyncSessionDefaults(this);
         if (InSession)
             ApplyQuality();
     }
@@ -393,12 +473,18 @@ public sealed partial class SessionViewModel : ObservableObject
             }
         }
         Main.Settings.Save();
+        Main.SyncSessionDefaults(this);
         if (InSession)
             ApplyQuality();
     }
 
     private void ApplyQuality()
     {
+        if (Throttled)
+        {
+            Session.SetConfig(1, 5, -1, -1);
+            return;
+        }
         var cfg = ResolveCurrentQuality();
         Session.SetConfig(cfg.BitrateMbps, cfg.Fps, cfg.Codec, cfg.Chroma);
     }
@@ -455,6 +541,12 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             Status = Strings.RequestingASessionTicket;
             accountTicket = await Main.Preferences.GetAccountTicketAsync(target.DeviceId, false);
+            if (_cancelPending)
+            {
+                IsBusy = false;
+                Status = Strings.NotConnected;
+                return;
+            }
             if (accountTicket is null)
             {
                 IsBusy = false;
@@ -506,6 +598,13 @@ public sealed partial class SessionViewModel : ObservableObject
 
         var started = await Session.StartAsync(profile);
         IsBusy = false;
+        if (_cancelPending)
+        {
+            await Session.StopAsync();
+            _pendingFileTransfer = false;
+            Status = Strings.NotConnected;
+            return;
+        }
         if (!started)
         {
             _pendingFileTransfer = false;
@@ -562,18 +661,14 @@ public sealed partial class SessionViewModel : ObservableObject
 
     public void SetBackground(bool background)
     {
+        _appBackground = background;
         if (!InSession)
             return;
         if (background)
-        {
             Session.ReleaseAll();
-            Session.SetConfig(1, 5, -1, -1);
-        }
-        else
-        {
-            ApplyQuality();
+        ApplyQuality();
+        if (!Throttled)
             Session.RequestKeyFrame();
-        }
     }
 
     private void PollState()
@@ -903,9 +998,8 @@ public sealed partial class SessionViewModel : ObservableObject
         // The disconnect confirmation belongs to the session, so whatever ends
         // it (the sheet button, a timeout or an auth failure) must take the
         // sheet down too; otherwise it stays over the device list.
-        Main.DismissDisconnectConfirmation();
+        Main.DismissDisconnectConfirmation(this);
         StopPolling();
-        Main.Preferences.StopAccountRefresh();
         IsBusy = false;
         PromptVisible = false;
         _connected = false;
@@ -927,6 +1021,7 @@ public sealed partial class SessionViewModel : ObservableObject
             Error = "";
         ResetReconnectState();
         _closing = false;
+        Main.RemoveSession(this, keepError);
     }
 
     private void ResetHudMetrics()

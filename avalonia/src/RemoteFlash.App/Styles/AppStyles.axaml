@@ -459,6 +459,78 @@
     <Setter Property="Stroke" Value="{DynamicResource AccentBrush}" />
   </Style>
 
+  <!-- Window tabs above the page: the control center and one per running
+       session. The selected tab is the same soft pill as the sidebar. -->
+  <Style Selector="Button.sessionTab">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Border.sessionTab">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="Padding" Value="10,0,4,0" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.sessionTab:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+  </Style>
+
+  <Style Selector="Border.sessionTab:pointerover">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+  </Style>
+
+  <Style Selector="Button.sessionTab.active /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource NavSelectedBrush}" />
+  </Style>
+
+  <Style Selector="Border.sessionTab.active">
+    <Setter Property="Background" Value="{DynamicResource NavSelectedBrush}" />
+  </Style>
+
+  <Style Selector=":is(Control).sessionTab TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource NavTextBrush}" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+
+  <Style Selector=":is(Control).sessionTab.active TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource NavSelectedTextBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Button.sessionTab Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource SecondaryTextBrush}" />
+  </Style>
+
+  <Style Selector="Button.sessionTab.active Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource NavSelectedTextBrush}" />
+  </Style>
+
+  <Style Selector="Button.tabClose">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Width" Value="20" />
+    <Setter Property="Height" Value="20" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+  </Style>
+
+  <Style Selector="Button.tabClose:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+  </Style>
+
   <!-- Collapsible rows (share links, fingerprint, log): a full-width row with a
        chevron that turns when the row is open. The selector names ToggleButton
        on purpose: Avalonia type selectors match the control's StyleKey only, so
