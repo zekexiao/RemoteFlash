@@ -15,9 +15,9 @@ public static class DesktopTray
     public static void Attach(Application application, MainWindow window)
     {
         var icon = new WindowIcon(AssetLoader.Open(new Uri("avares://RemoteFlash.App/Assets/appicon.png")));
-        var open = new NativeMenuItem("打开 remoteflash");
+        var open = new NativeMenuItem(Strings.OpenRemoteFlash);
         open.Click += (_, _) => window.ShowFromTray();
-        var exit = new NativeMenuItem("退出");
+        var exit = new NativeMenuItem(Strings.Quit);
         exit.Click += (_, _) => window.RequestExit();
 
         var menu = new NativeMenu();

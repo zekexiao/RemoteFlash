@@ -106,10 +106,10 @@ public partial class MainView : UserControl
         var text = await clipboard.TryGetTextAsync();
         if (string.IsNullOrEmpty(text))
         {
-            vm.SheetError = "本机剪贴板没有文本";
+            vm.SheetError = Strings.NoTextOnTheLocalClipboard;
             return;
         }
         if (!vm.ApplyShareLink(text))
-            vm.SheetError = "剪贴板不是 RemoteFlash 分享链接";
+            vm.SheetError = Strings.ClipboardLinkInvalid;
     }
 }

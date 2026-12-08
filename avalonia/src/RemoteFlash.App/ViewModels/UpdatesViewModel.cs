@@ -36,8 +36,8 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
     }
 
     public bool HasUpdate => _release is not null;
-    public string Notice => _release is { } update ? $"发现新版本 {update.Version}" : "";
-    public string ActionText => _release?.Installer is not null ? "下载并安装" : "查看发布页";
+    public string Notice => _release is { } update ? Strings.Format(Strings.UpdateAvailable, update.Version) : "";
+    public string ActionText => _release?.Installer is not null ? Strings.DownloadAndInstall : Strings.ViewReleasePage;
 
     internal UpdatesViewModel(ControlSettings settings, string currentVersion)
     {
@@ -125,21 +125,21 @@ public sealed partial class UpdatesViewModel : ObservableObject, IDisposable
         {
             if (release.Installer is not null)
             {
-                Status = "正在下载并启动安装程序…";
+                Status = Strings.DownloadingAndStartingTheInstaller;
                 await ReleaseUpdates.LaunchInstallerAsync(release, _settings.UpdateProxy);
                 Status = "";
                 installerStarted();
             }
             else
             {
-                Status = await openPage(release.Page) ? "" : "无法打开发布页。";
+                Status = await openPage(release.Page) ? "" : Strings.CouldNotOpenTheReleasePage;
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or
                                          UnauthorizedAccessException or OperationCanceledException or
                                          InvalidOperationException or Win32Exception)
         {
-            Status = "无法下载、校验或打开更新。请重试，或前往 GitHub Releases。";
+            Status = Strings.UpdateFailed;
         }
         finally
         {

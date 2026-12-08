@@ -24,7 +24,7 @@ internal readonly record struct HttpProxyOptions(bool Enabled, string Address)
         if (!Enabled)
             return new SocketsHttpHandler { UseProxy = false };
         if (!TryParseAddress(Address, out var uri))
-            throw new InvalidOperationException("Invalid proxy address.");
+            throw new InvalidOperationException(Strings.InvalidProxyAddress);
 
         return new SocketsHttpHandler { UseProxy = true, Proxy = uri is null ? null : new WebProxy(uri) };
     }
@@ -34,7 +34,7 @@ internal readonly record struct HttpProxyOptions(bool Enabled, string Address)
         if (!Enabled)
             return null;
         if (!TryParseAddress(Address, out var proxy))
-            throw new InvalidOperationException("代理地址格式无效");
+            throw new InvalidOperationException(Strings.InvalidProxyAddress);
         if (proxy is not null)
             return proxy;
 
@@ -45,7 +45,7 @@ internal readonly record struct HttpProxyOptions(bool Enabled, string Address)
         if (route is null || route == destination)
             return null;
         if (!TryParseAddress(route.AbsoluteUri, out proxy))
-            throw new InvalidOperationException("TCP 中继仅支持无凭据的 HTTP 或 SOCKS5 代理");
+            throw new InvalidOperationException(Strings.RelayProxyUnsupported);
         return proxy;
     }
 }

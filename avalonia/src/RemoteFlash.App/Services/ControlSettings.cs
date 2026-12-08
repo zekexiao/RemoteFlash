@@ -71,6 +71,7 @@ public sealed class ControlSettings
 
     // 0 follows the system appearance, 1 pins light, 2 pins dark.
     public int Appearance { get; set; }
+    public AppLanguage Language { get; set; }
 
     // Optional account control plane. The token and cached session ticket are
     // stored as keystore blobs, never as plaintext.

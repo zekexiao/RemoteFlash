@@ -1,33 +1,34 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RemoteFlash.App.ViewModels"
+             xmlns:loc="using:RemoteFlash.App"
              x:Class="RemoteFlash.App.Views.SettingsView"
              x:DataType="vm:SettingsViewModel">
   <ScrollViewer>
     <StackPanel MaxWidth="900" Margin="30,26,30,30" Spacing="18">
 
       <StackPanel Spacing="4">
-        <TextBlock Text="设置" Classes="title" />
+        <TextBlock Text="{x:Static loc:Strings.Settings}" Classes="title" />
         <TextBlock Text="{Binding SettingsSubtitle}" Classes="muted" />
       </StackPanel>
 
       <StackPanel Spacing="8">
-        <TextBlock Text="外观与显示" Classes="grp" />
+        <TextBlock Text="{x:Static loc:Strings.AppearanceAndDisplay}" Classes="grp" />
         <Border Classes="card">
           <StackPanel Margin="0,-1,0,0">
             <Border Classes="listrow">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
                 <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                  <TextBlock Text="外观" Classes="subtitle" />
-                  <TextBlock Text="跟随系统，或固定浅色 / 深色" Classes="secondary" />
+                  <TextBlock Text="{x:Static loc:Strings.Appearance}" Classes="subtitle" />
+                  <TextBlock Text="{x:Static loc:Strings.AppearanceHelp}" Classes="secondary" TextWrapping="Wrap" />
                 </StackPanel>
                 <Border Grid.Column="1" Classes="segmentGroup" VerticalAlignment="Center">
                   <StackPanel Orientation="Horizontal" Spacing="2">
-                    <Button Classes="segment" Classes.active="{Binding IsAppearanceSystem}" Content="跟随系统"
+                    <Button Classes="segment" Classes.active="{Binding IsAppearanceSystem}" Content="{x:Static loc:Strings.FollowSystem}"
                             Click="AppearanceSystem_Click" />
-                    <Button Classes="segment" Classes.active="{Binding IsAppearanceLight}" Content="浅色"
+                    <Button Classes="segment" Classes.active="{Binding IsAppearanceLight}" Content="{x:Static loc:Strings.Light}"
                             Click="AppearanceLight_Click" />
-                    <Button Classes="segment" Classes.active="{Binding IsAppearanceDark}" Content="深色"
+                    <Button Classes="segment" Classes.active="{Binding IsAppearanceDark}" Content="{x:Static loc:Strings.Dark}"
                             Click="AppearanceDark_Click" />
                   </StackPanel>
                 </Border>
@@ -35,9 +36,20 @@
             </Border>
             <Border Classes="listrow">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                <StackPanel Spacing="1" VerticalAlignment="Center">
+                  <TextBlock Text="{x:Static loc:Strings.Language}" Classes="subtitle" />
+                  <TextBlock Text="{x:Static loc:Strings.LanguageRestartRequired}" Classes="secondary"
+                             TextWrapping="Wrap" IsVisible="{Binding LanguageRestartRequired}" />
+                </StackPanel>
+                <ComboBox Grid.Column="1" MinWidth="150" VerticalAlignment="Center"
+                          ItemsSource="{Binding LanguageOptions}" SelectedIndex="{Binding SelectedLanguage, Mode=TwoWay}" />
+              </Grid>
+            </Border>
+            <Border Classes="listrow">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
                 <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                  <TextBlock Text="默认画质" Classes="subtitle" />
-                  <TextBlock Text="连接时使用的画质档位，会话中可随时改" Classes="secondary" />
+                  <TextBlock Text="{x:Static loc:Strings.DefaultQuality}" Classes="subtitle" />
+                  <TextBlock Text="{x:Static loc:Strings.DefaultQualityHelp}" Classes="secondary" TextWrapping="Wrap" />
                 </StackPanel>
                 <ComboBox Grid.Column="1" MinWidth="150" VerticalAlignment="Center"
                           ItemsSource="{Binding Main.RemoteSession.QualityOptions}" SelectedIndex="{Binding Main.RemoteSession.SelectedQuality}" />
@@ -50,7 +62,7 @@
       <!-- Identity. Signing in is optional: it syncs the device list, it is not
            part of connecting. -->
       <StackPanel Spacing="8" IsVisible="{Binding ShowAccountSection}">
-        <TextBlock Text="账号" Classes="grp" />
+        <TextBlock Text="{x:Static loc:Strings.Account}" Classes="grp" />
         <Border Classes="card">
           <StackPanel Margin="0,-1,0,0">
             <Border Classes="listrow" IsVisible="{Binding AccountSignedIn}">
@@ -63,13 +75,13 @@
                 <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                   <TextBlock Text="{Binding AccountEmail}" FontSize="13" FontWeight="SemiBold"
                              TextTrimming="CharacterEllipsis" />
-                  <TextBlock Text="{Binding AccountPlan}" Classes="secondary" />
+                  <TextBlock Text="{Binding AccountPlanLabel}" Classes="secondary" />
                   <TextBlock Text="{Binding AccountServer}" Classes="secondary" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                  <Button Content="刷新设备" Classes="ghost sm" Command="{Binding RefreshAccountDevicesCommand}"
+                  <Button Content="{x:Static loc:Strings.RefreshDevices}" Classes="ghost sm" Command="{Binding RefreshAccountDevicesCommand}"
                           IsEnabled="{Binding !AccountBusy}" />
-                  <Button Content="退出登录" Classes="danger sm" Command="{Binding LogoutAccountCommand}"
+                  <Button Content="{x:Static loc:Strings.SignOut}" Classes="danger sm" Command="{Binding LogoutAccountCommand}"
                           IsEnabled="{Binding !AccountBusy}" />
                 </StackPanel>
               </Grid>
@@ -77,23 +89,23 @@
 
             <Border Classes="listrow" IsVisible="{Binding !AccountSignedIn}">
               <StackPanel Spacing="12">
-                <TextBlock Text="登录后，账号下的设备会出现在「设备」页，换一台手机或电脑登录就能看到同一份列表。"
+                <TextBlock Text="{x:Static loc:Strings.AccountDeviceSyncHelp}"
                            Classes="muted" TextWrapping="Wrap" />
                 <TextBlock Text="{Binding AccountServerDisplay}" Classes="muted" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,12,*">
                   <StackPanel Grid.Column="0" Spacing="6">
-                    <TextBlock Text="邮箱" Classes="section" />
+                    <TextBlock Text="{x:Static loc:Strings.Email}" Classes="section" />
                     <TextBox Text="{Binding AccountEmail}" PlaceholderText="you@example.com" />
                   </StackPanel>
                   <StackPanel Grid.Column="2" Spacing="6">
-                    <TextBlock Text="密码" Classes="section" />
-                    <TextBox Text="{Binding AccountPassword}" PasswordChar="●" PlaceholderText="至少 8 个字符" />
+                    <TextBlock Text="{x:Static loc:Strings.Password}" Classes="section" />
+                    <TextBox Text="{Binding AccountPassword}" PasswordChar="●" PlaceholderText="{x:Static loc:Strings.AtLeastCharacters}" />
                   </StackPanel>
                 </Grid>
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Content="登录" Classes="primary" Command="{Binding LoginAccountCommand}"
+                  <Button Content="{x:Static loc:Strings.SignIn}" Classes="primary" Command="{Binding LoginAccountCommand}"
                           IsEnabled="{Binding !AccountBusy}" />
-                  <Button Content="注册账号" Command="{Binding SignupAccountCommand}"
+                  <Button Content="{x:Static loc:Strings.CreateAccount}" Command="{Binding SignupAccountCommand}"
                           IsEnabled="{Binding !AccountBusy}" />
                 </StackPanel>
               </StackPanel>
@@ -103,15 +115,15 @@
                  lives with the account. Needs both a signed-in account and a host. -->
             <Border Classes="listrow" IsVisible="{Binding ShowHostRegistration}">
               <StackPanel Spacing="10">
-                <TextBlock Text="把本机登记到账号" Classes="subtitle" />
+                <TextBlock Text="{x:Static loc:Strings.EnrollThisComputer}" Classes="subtitle" />
                 <TextBlock Text="{Binding AccountHostRegistrationText}" Classes="secondary" TextWrapping="Wrap" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                  <TextBox Text="{Binding AccountHostName}" Width="220" PlaceholderText="例如：办公室电脑" />
-                  <Button Content="登记本机" Classes="primary sm" Command="{Binding RegisterHostCommand}"
+                  <TextBox Text="{Binding AccountHostName}" Width="220" PlaceholderText="{x:Static loc:Strings.ExampleComputer}" />
+                  <Button Content="{x:Static loc:Strings.Enroll}" Classes="primary sm" Command="{Binding RegisterHostCommand}"
                           IsEnabled="{Binding !AccountHostBusy}" />
-                  <Button Content="刷新设备证书" Classes="sm" Command="{Binding RefreshHostCertificateCommand}"
+                  <Button Content="{x:Static loc:Strings.RefreshDeviceCertificate}" Classes="sm" Command="{Binding RefreshHostCertificateCommand}"
                           IsEnabled="{Binding !AccountHostBusy}" />
-                  <Button Content="解除绑定" Classes="danger sm" Command="{Binding ClearHostRegistrationCommand}"
+                  <Button Content="{x:Static loc:Strings.Unlink}" Classes="danger sm" Command="{Binding ClearHostRegistrationCommand}"
                           IsEnabled="{Binding !AccountHostBusy}" />
                 </StackPanel>
               </StackPanel>
@@ -124,45 +136,45 @@
 
       <!-- How computers find each other across networks. -->
       <StackPanel Spacing="8">
-        <TextBlock Text="连接方式" Classes="grp" />
+        <TextBlock Text="{x:Static loc:Strings.ConnectionMethod}" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="14">
-            <TextBlock Text="同一局域网内按 IP 直连不需要任何设置。要用设备 ID 跨网络连接，控制端和被控电脑都要填同一台中继服务器（master）的地址。"
+            <TextBlock Text="{x:Static loc:Strings.RelaySetupHelp}"
                        Classes="muted" TextWrapping="Wrap" />
             <TextBlock Text="{Binding CapabilityText}" Classes="secondary" TextWrapping="Wrap" />
 
             <StackPanel Spacing="6">
-              <TextBlock Text="中继连接串（粘贴后自动填入地址和密钥）" Classes="section" />
+              <TextBlock Text="{x:Static loc:Strings.RelayConnectionStringHelp}" Classes="section" />
               <Grid ColumnDefinitions="*,8,Auto,8,Auto">
                 <TextBox Grid.Column="0" Text="{Binding RelayLinkInput}" PasswordChar="●"
-                         PlaceholderText="relay.example.com:47810#访问密钥" />
-                <Button Grid.Column="2" Content="粘贴" Click="PasteRelayLink_Click" />
-                <Button Grid.Column="4" Content="填入" Command="{Binding ApplyRelayLinkFromInputCommand}" />
+                         PlaceholderText="{x:Static loc:Strings.RelayConnectionStringExample}" />
+                <Button Grid.Column="2" Content="{x:Static loc:Strings.Paste}" Click="PasteRelayLink_Click" />
+                <Button Grid.Column="4" Content="{x:Static loc:Strings.FillIn}" Command="{Binding ApplyRelayLinkFromInputCommand}" />
               </Grid>
               <TextBlock Text="{Binding RelayLinkStatus}" Classes="muted" TextWrapping="Wrap" />
             </StackPanel>
 
             <StackPanel Spacing="6">
-              <TextBlock Text="中继地址" Classes="section" />
+              <TextBlock Text="{x:Static loc:Strings.RelayAddress}" Classes="section" />
               <TextBox Text="{Binding RelayAddress}" PlaceholderText="relay.example.com:47810" />
             </StackPanel>
             <StackPanel Spacing="6" IsVisible="{Binding ShowRelayKey}">
-              <TextBlock Text="中继访问密钥（服务器要求访问密钥时填写）" Classes="section" />
+              <TextBlock Text="{x:Static loc:Strings.RelayAccessKeyHelp}" Classes="section" />
               <TextBox Text="{Binding RelayKey}" PasswordChar="●" />
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Content="测试中继" Command="{Binding ProbeMasterRelayCommand}"
+              <Button Content="{x:Static loc:Strings.TestRelay}" Command="{Binding ProbeMasterRelayCommand}"
                       IsEnabled="{Binding !RelayProbeBusy}" />
-              <Button Content="复制中继连接串" Classes="ghost" Click="CopyRelayLink_Click" />
+              <Button Content="{x:Static loc:Strings.CopyRelayConnectionString}" Classes="ghost" Click="CopyRelayLink_Click" />
               <TextBlock Text="{Binding RelayProbeText}" Classes="muted" VerticalAlignment="Center"
                          TextWrapping="Wrap" />
             </StackPanel>
 
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" IsVisible="{Binding ShowForceRelay}">
               <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                <TextBlock Text="本机共享时强制走中继" Classes="subtitle" />
-                <TextBlock Text="跳过直连尝试" Classes="secondary" />
+                <TextBlock Text="{x:Static loc:Strings.ForceRelayWhenSharing}" Classes="subtitle" />
+                <TextBlock Text="{x:Static loc:Strings.SkipDirectConnection}" Classes="secondary" />
               </StackPanel>
               <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0" IsChecked="{Binding Main.Sharing.HostForceRelay}" />
             </Grid>
@@ -173,46 +185,46 @@
       <!-- Port and monitor belong to the sharing machine. Bitrate, fps, codec
            and chroma are chosen by each connected client. -->
       <StackPanel Spacing="8" IsVisible="{Binding Main.Sharing.CanShareHost}">
-        <TextBlock Text="本机共享" Classes="grp" />
+        <TextBlock Text="{x:Static loc:Strings.LocalSharing}" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="14">
-            <TextBlock Text="端口和要共享的显示器由这台电脑决定；画质、码率、编码器和色彩模式由连接的控制端按自己的网络和设备选择。保存后，正在进行的共享会重启。"
+            <TextBlock Text="{x:Static loc:Strings.HostSharingSetupHelp}"
                        Classes="muted" TextWrapping="Wrap" />
             <Grid ColumnDefinitions="*,12,*">
               <StackPanel Grid.Column="0" Spacing="6">
-                <TextBlock Text="端口" Classes="section" />
+                <TextBlock Text="{x:Static loc:Strings.Port}" Classes="section" />
                 <TextBox Text="{Binding Main.Sharing.HostPortText}" PlaceholderText="47800" />
               </StackPanel>
               <StackPanel Grid.Column="2" Spacing="6">
-                <TextBlock Text="显示器序号" Classes="section" />
+                <TextBlock Text="{x:Static loc:Strings.DisplayIndex}" Classes="section" />
                 <TextBox Text="{Binding Main.Sharing.HostMonitorText}" PlaceholderText="0" />
               </StackPanel>
             </Grid>
 
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
               <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                <TextBlock Text="自适应码率" Classes="subtitle" />
-                <TextBlock Text="网络变差时自动降低画质" Classes="secondary" />
+                <TextBlock Text="{x:Static loc:Strings.AdaptiveBitrate}" Classes="subtitle" />
+                <TextBlock Text="{x:Static loc:Strings.AdaptiveBitrateHelp}" Classes="secondary" />
               </StackPanel>
               <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0" IsChecked="{Binding Main.Sharing.HostAdaptive}" />
             </Grid>
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
               <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                <TextBlock Text="临时密码每天轮换" Classes="subtitle" />
-                <TextBlock Text="默认在首次被使用后轮换" Classes="secondary" />
+                <TextBlock Text="{x:Static loc:Strings.RotateTemporaryPasswordDaily}" Classes="subtitle" />
+                <TextBlock Text="{x:Static loc:Strings.DefaultRotationHelp}" Classes="secondary" />
               </StackPanel>
               <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0" IsChecked="{Binding Main.Sharing.TempPasswordDaily}" />
             </Grid>
 
             <StackPanel Spacing="6">
-              <TextBlock Text="永久密码（留空表示只用临时密码）" Classes="section" />
-              <TextBox Text="{Binding Main.Sharing.PermanentPassword}" PasswordChar="●" PlaceholderText="4–32 个字符"
+              <TextBlock Text="{x:Static loc:Strings.PermanentPasswordHelp}" Classes="section" />
+              <TextBox Text="{Binding Main.Sharing.PermanentPassword}" PasswordChar="●" PlaceholderText="{x:Static loc:Strings.Characters}"
                        MaxWidth="320" HorizontalAlignment="Left" />
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Content="保存并应用" Classes="primary" Command="{Binding Main.Sharing.ApplyHostSettingsCommand}" />
-              <Button Content="应用永久密码" Command="{Binding Main.Sharing.ApplyPermanentPasswordCommand}" />
+              <Button Content="{x:Static loc:Strings.SaveAndApply}" Classes="primary" Command="{Binding Main.Sharing.ApplyHostSettingsCommand}" />
+              <Button Content="{x:Static loc:Strings.ApplyPermanentPassword}" Command="{Binding Main.Sharing.ApplyPermanentPasswordCommand}" />
             </StackPanel>
 
             <TextBlock Text="{Binding Main.Sharing.ShareError}" Classes="error"
@@ -223,14 +235,14 @@
       </StackPanel>
 
       <StackPanel Spacing="8">
-        <TextBlock Text="客户端" Classes="grp" />
+        <TextBlock Text="{x:Static loc:Strings.Client}" Classes="grp" />
         <Border Classes="card">
           <StackPanel Margin="0,-1,0,0">
             <Border Classes="listrow">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
                 <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                  <TextBlock Text="记住连接密码" Classes="subtitle" />
-                  <TextBlock Text="用系统密钥库加密保存" Classes="secondary" />
+                  <TextBlock Text="{x:Static loc:Strings.RememberConnectionPasswords}" Classes="subtitle" />
+                  <TextBlock Text="{x:Static loc:Strings.PasswordStorageHelp}" Classes="secondary" />
                 </StackPanel>
                 <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-12,0" IsChecked="{Binding RememberPasswords}" />
               </Grid>
@@ -238,13 +250,13 @@
             <Border Classes="listrow">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
                 <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                  <TextBlock Text="清除本机数据" Classes="subtitle" />
-                  <TextBlock Text="已信任的主机指纹、已保存的密码、最近连接" Classes="secondary" />
+                  <TextBlock Text="{x:Static loc:Strings.ClearLocalData}" Classes="subtitle" />
+                  <TextBlock Text="{x:Static loc:Strings.ClearLocalDataHelp}" Classes="secondary" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                  <Button Content="清除指纹" Classes="ghost sm" Command="{Binding ClearKnownHostsCommand}" />
-                  <Button Content="清除密码" Classes="ghost sm" Command="{Binding ClearSavedPasswordsCommand}" />
-                  <Button Content="清空最近连接" Classes="ghost sm" Command="{Binding Main.DeviceList.ClearRecentsCommand}" />
+                  <Button Content="{x:Static loc:Strings.ClearFingerprints}" Classes="ghost sm" Command="{Binding ClearKnownHostsCommand}" />
+                  <Button Content="{x:Static loc:Strings.ClearPassword}" Classes="ghost sm" Command="{Binding ClearSavedPasswordsCommand}" />
+                  <Button Content="{x:Static loc:Strings.ClearRecentConnections}" Classes="ghost sm" Command="{Binding Main.DeviceList.ClearRecentsCommand}" />
                 </StackPanel>
               </Grid>
             </Border>
@@ -253,31 +265,31 @@
       </StackPanel>
 
       <StackPanel Spacing="8">
-        <TextBlock Text="代理" Classes="grp" />
+        <TextBlock Text="{x:Static loc:Strings.Proxy}" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="2">
-            <CheckBox Content="软件使用代理" IsChecked="{Binding Main.Proxy.UseAppProxy}" />
-            <CheckBox Content="更新使用代理" IsChecked="{Binding Main.Proxy.UseUpdateProxy}" />
-            <TextBox PlaceholderText="代理地址（留空使用系统代理）"
+            <CheckBox Content="{x:Static loc:Strings.UseProxyForApp}" IsChecked="{Binding Main.Proxy.UseAppProxy}" />
+            <CheckBox Content="{x:Static loc:Strings.UseProxyForUpdates}" IsChecked="{Binding Main.Proxy.UseUpdateProxy}" />
+            <TextBox PlaceholderText="{x:Static loc:Strings.ProxyAddressPlaceholder}"
                      Text="{Binding Main.Proxy.ProxyAddress, UpdateSourceTrigger=LostFocus}"
                      IsEnabled="{Binding Main.Proxy.ProxyEnabled}" />
-            <TextBlock Text="支持 http://host:port 或 socks5://host:port，不支持在地址中填写凭据。"
+            <TextBlock Text="{x:Static loc:Strings.ProxyAddressHelp}"
                        Classes="muted" TextWrapping="Wrap" />
-            <TextBlock Text="代理地址格式无效，未保存此修改。" Classes="error"
+            <TextBlock Text="{x:Static loc:Strings.ProxyAddressNotSaved}" Classes="error"
                        IsVisible="{Binding Main.Proxy.InvalidProxyAddress}" />
-            <TextBlock Text="软件代理用于账号、服务发现和新的设备 ID 连接；设备 ID 使用 TCP 中继，IP 直连仍使用 UDP，不经过代理。"
+            <TextBlock Text="{x:Static loc:Strings.AppProxyHelp}"
                        Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
       </StackPanel>
 
       <StackPanel Spacing="8">
-        <TextBlock Text="关于" Classes="grp" />
+        <TextBlock Text="{x:Static loc:Strings.About}" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="2">
             <TextBlock Text="{Binding Main.AppVersion, StringFormat='RemoteFlash {0}'}" FontSize="13" FontWeight="SemiBold" />
-            <CheckBox Content="自动检查更新" IsChecked="{Binding Main.Updates.AutomaticChecks}" />
-            <TextBlock Text="会话内容端到端加密，中继服务器只负责转发流量。" Classes="muted" TextWrapping="Wrap" />
+            <CheckBox Content="{x:Static loc:Strings.CheckForUpdatesAutomatically}" IsChecked="{Binding Main.Updates.AutomaticChecks}" />
+            <TextBlock Text="{x:Static loc:Strings.EncryptionHelp}" Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
       </StackPanel>

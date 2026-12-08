@@ -39,7 +39,7 @@ public static class RelayLinkFormat
         var value = (text ?? "").Trim();
         if (value.Length == 0)
         {
-            error = "中继连接串为空";
+            error = Strings.TheRelayConnectionStringIsEmpty;
             return false;
         }
 
@@ -53,7 +53,7 @@ public static class RelayLinkFormat
                 var pair = part.Split('=', 2);
                 if (pair.Length != 2)
                 {
-                    error = "中继连接串参数缺少值";
+                    error = Strings.MissingRelayParameterValue;
                     return false;
                 }
 
@@ -69,7 +69,7 @@ public static class RelayLinkFormat
                 {
                     if (!TryPort(parameter.Trim(), out var parsed))
                     {
-                        error = "中继连接串端口无效";
+                        error = Strings.InvalidRelayConnectionPort;
                         return false;
                     }
                     port = parsed;
@@ -83,7 +83,7 @@ public static class RelayLinkFormat
                 }
                 else
                 {
-                    error = $"中继连接串包含未知参数 {name}";
+                    error = Strings.Format(Strings.UnknownRelayParameter, name);
                     return false;
                 }
             }
@@ -101,7 +101,7 @@ public static class RelayLinkFormat
 
         if (string.IsNullOrWhiteSpace(host))
         {
-            error = "中继连接串缺少服务器地址";
+            error = Strings.MissingRelayServer;
             return false;
         }
 
@@ -116,20 +116,20 @@ public static class RelayLinkFormat
         }
         else if (!TryParseAddress(host, DefaultPort, out parsedHost, out parsedPort))
         {
-            error = "中继连接串的服务器地址无效";
+            error = Strings.InvalidRelayConnectionServer;
             return false;
         }
 
         if (!ValidHost(parsedHost))
         {
-            error = "中继连接串的服务器地址无效";
+            error = Strings.InvalidRelayConnectionServer;
             return false;
         }
 
         key ??= "";
         if (key.Any(char.IsWhiteSpace))
         {
-            error = "中继连接串里的访问密钥不能包含空格";
+            error = Strings.InvalidRelayConnectionAccessKey;
             return false;
         }
 

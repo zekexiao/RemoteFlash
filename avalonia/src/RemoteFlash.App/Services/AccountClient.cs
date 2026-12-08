@@ -48,7 +48,7 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
     private static HttpClient CreateClient(HttpProxyOptions proxy)
     {
         if (proxy.Enabled && !HttpProxyOptions.TryParseAddress(proxy.Address, out _))
-            throw new AccountException("代理地址格式无效");
+            throw new AccountException(Strings.InvalidProxyAddress);
         var handler = proxy.CreateHandler();
         handler.AllowAutoRedirect = false;
         handler.ConnectTimeout = TimeSpan.FromSeconds(10);
@@ -59,17 +59,17 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
     {
         var text = server.Trim().TrimEnd('/');
         if (text.Length == 0)
-            throw new AccountException("请先在「账号」页填写 Master 地址");
+            throw new AccountException(Strings.MissingMasterAddress);
 
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Host.Length == 0 ||
             uri.UserInfo.Length != 0 || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
-            throw new AccountException("Master 地址无效");
+            throw new AccountException(Strings.InvalidMasterServerAddress);
 
         var loopback = uri.Host is "127.0.0.1" or "::1" or "localhost";
         if (uri.Scheme == Uri.UriSchemeHttp && !loopback)
-            throw new AccountException("账号服务器必须使用 HTTPS");
+            throw new AccountException(Strings.TheAccountServerMustUseHTTPS);
         if (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)
-            throw new AccountException("账号服务器必须使用 HTTPS");
+            throw new AccountException(Strings.TheAccountServerMustUseHTTPS);
 
         return new Uri(uri, path);
     }
@@ -97,11 +97,11 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new AccountException("账号服务器超时");
+            throw new AccountException(Strings.AccountServerTimedOut);
         }
         catch (HttpRequestException)
         {
-            throw new AccountException("无法连接账号服务器");
+            throw new AccountException(Strings.CouldNotConnectToTheAccountServer);
         }
 
         using (response)
@@ -126,7 +126,7 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
                 var code = root.ValueKind == JsonValueKind.Object ? String(root, "error") : "";
                 document.Dispose();
                 throw new AccountException(
-                    message.Length > 0 ? message : $"账号服务器返回 HTTP {(int)response.StatusCode}",
+                    ErrorMessage(code, message, (int)response.StatusCode),
                     (int)response.StatusCode,
                     code);
             }
@@ -134,6 +134,32 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
             return document;
         }
     }
+
+    internal static string ErrorMessage(string code, string message, int statusCode) => code switch
+    {
+        "bad_code" => Strings.AccountBadCode,
+        "bad_credentials" => Strings.AccountBadCredentials,
+        "bad_device_credential" => Strings.AccountBadDeviceCredential,
+        "bad_host_key" => Strings.AccountBadHostKey,
+        "bad_json" => Strings.AccountBadJson,
+        "bad_permission" => Strings.AccountBadPermission,
+        "bad_request" => Strings.AccountBadRequest,
+        "device_limit" => Strings.AccountDeviceLimit,
+        "disabled" => Strings.AccountDisabled,
+        "email_taken" => Strings.AccountEmailTaken,
+        "forbidden" => Strings.AccountForbidden,
+        "id_space_exhausted" => Strings.AccountIdSpaceExhausted,
+        "internal" => Strings.AccountInternalError,
+        "invalid_email" => Strings.AccountInvalidEmail,
+        "method_not_allowed" => Strings.AccountMethodNotAllowed,
+        "no_such_user" => Strings.AccountNoSuchUser,
+        "not_found" => Strings.AccountNotFound,
+        "rate_limited" => Strings.AccountRateLimited,
+        "self_share" => Strings.AccountSelfShare,
+        "unauthorized" => Strings.AccountUnauthorized,
+        "weak_password" => Strings.AccountWeakPassword,
+        _ => message.Length > 0 ? message : Strings.Format(Strings.AccountServerReturnedHTTP, statusCode),
+    };
 
     private static string String(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
@@ -191,7 +217,7 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         var root = document.RootElement;
         var token = String(root, "token");
         if (token.Length == 0)
-            throw new AccountException("账号服务器没有返回登录凭据");
+            throw new AccountException(Strings.MissingLoginCredentials);
         var user = root.TryGetProperty("user", out var value) ? value : default;
         return new AccountLogin(
             token,
@@ -214,7 +240,7 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         var root = document.RootElement;
         var token = String(root, "token");
         if (token.Length == 0)
-            throw new AccountException("账号服务器没有返回登录凭据");
+            throw new AccountException(Strings.MissingLoginCredentials);
         var user = root.TryGetProperty("user", out var value) ? value : default;
         return new AccountLogin(
             token,
@@ -287,14 +313,14 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         var root = document.RootElement;
         var encoded = String(root, "ticket");
         if (encoded.Length == 0)
-            throw new AccountException("账号服务器没有返回会话票据");
+            throw new AccountException(Strings.MissingSessionTicket);
         try
         {
             return new AccountTicket(Convert.FromBase64String(encoded), Number(root, "expires_at"));
         }
         catch (FormatException)
         {
-            throw new AccountException("账号服务器返回的会话票据无效");
+            throw new AccountException(Strings.InvalidSessionTicket);
         }
     }
 
@@ -313,7 +339,7 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
             cancellationToken).ConfigureAwait(false);
         var code = String(document.RootElement, "code");
         if (code.Length == 0)
-            throw new AccountException("账号服务器没有返回设备登记码");
+            throw new AccountException(Strings.MissingEnrollmentCode);
         return new AccountEnrollment(code, (int)Number(document.RootElement, "expires_in"));
     }
 
@@ -340,7 +366,7 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         var cert = DecodeCert(root);
         var refreshToken = String(root, "refresh_token");
         if (refreshToken.Length == 0)
-            throw new AccountException("账号服务器没有返回设备刷新凭据");
+            throw new AccountException(Strings.MissingRefreshCredential);
         return new AccountClaim(deviceId, cert, refreshToken, String(root, "plan"), CertExpiresAt(cert));
     }
 
@@ -412,7 +438,7 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
     {
         var deviceId = String(root, "device_id");
         if (!ValidDeviceId(deviceId))
-            throw new AccountException("账号服务器返回的设备 ID 无效");
+            throw new AccountException(Strings.InvalidAccountDeviceId);
         return deviceId;
     }
 
@@ -423,7 +449,7 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
     {
         var encoded = String(root, "cert");
         if (encoded.Length == 0)
-            throw new AccountException("账号服务器没有返回设备证书");
+            throw new AccountException(Strings.MissingDeviceCertificate);
         byte[] cert;
         try
         {
@@ -431,11 +457,11 @@ internal sealed class AccountApi(Func<HttpProxyOptions> getProxy)
         }
         catch (FormatException)
         {
-            throw new AccountException("账号服务器返回的设备证书无效");
+            throw new AccountException(Strings.InvalidDeviceCertificate);
         }
         // relay_protocol.h: DeviceCertSize = 1 + 9 + 32 + 16 + 8 + 8 + 2 + 64.
         if (cert.Length != 140)
-            throw new AccountException("账号服务器返回的设备证书长度不正确");
+            throw new AccountException(Strings.InvalidCertificateLength);
         return cert;
     }
 

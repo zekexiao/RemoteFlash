@@ -42,7 +42,7 @@ public sealed class DeviceEntry
     public ConnectionTargetKind TargetKind =>
         DeviceId.Length > 0 ? ConnectionTargetKind.DeviceId : ConnectionTargetKind.Direct;
     public bool IsDeviceId => TargetKind == ConnectionTargetKind.DeviceId;
-    public string TargetLabel => IsDeviceId ? "设备 ID" : "IP 直连";
+    public string TargetLabel => IsDeviceId ? Strings.DeviceID : Strings.DirectIP;
 
     // Saved devices and recent-only connections can both be taken off the list;
     // account devices are owned by the account, not by this client.

@@ -64,11 +64,8 @@ def main(argv: list[str]) -> int:
         contents = app / "Contents"
         macos = contents / "MacOS"
         resources = contents / "Resources"
-        macos.mkdir(parents=True)
+        shutil.copytree(publish, macos)
         resources.mkdir()
-        for item in publish.iterdir():
-            if item.is_file():
-                shutil.copy2(item, macos / item.name)
         exe_in_app = macos / "remoteflash"
         exe_in_app.chmod(0o755)
         write_icon(resources)

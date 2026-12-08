@@ -1,0 +1,1358 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <data name="About" xml:space="preserve">
+    <value>About</value>
+  </data>
+  <data name="AccessPassword" xml:space="preserve">
+    <value>Access password</value>
+  </data>
+  <data name="AccessPasswordLength" xml:space="preserve">
+    <value>The access password must be 4–32 characters</value>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>Account</value>
+  </data>
+  <data name="AccountCreated" xml:space="preserve">
+    <value>Account created and signed in as {0} · {1}</value>
+  </data>
+  <data name="AccountDevice" xml:space="preserve">
+    <value>Account device</value>
+  </data>
+  <data name="AccountDeviceSyncHelp" xml:space="preserve">
+    <value>Sign in to see your account's devices on the Devices page. The same list is available on any phone or computer where you sign in.</value>
+  </data>
+  <data name="AccountDevicesRefreshed" xml:space="preserve">
+    <value>Account devices refreshed ({0})</value>
+  </data>
+  <data name="AccountExpired" xml:space="preserve">
+    <value>Your account was disabled or your sign-in expired. Sign in again.</value>
+  </data>
+  <data name="AccountExpiredSessionEnded" xml:space="preserve">
+    <value>Your account was disabled or your sign-in expired. The remote session ended.</value>
+  </data>
+  <data name="AccountServerAddress" xml:space="preserve">
+    <value>Account server: {0}</value>
+  </data>
+  <data name="AccountServerFromRelay" xml:space="preserve">
+    <value>The account server is determined from the relay address. No relay is configured.</value>
+  </data>
+  <data name="AccountServerReturnedHTTP" xml:space="preserve">
+    <value>Account server returned HTTP {0}</value>
+  </data>
+  <data name="AccountServerTimedOut" xml:space="preserve">
+    <value>Account server timed out</value>
+  </data>
+  <data name="AccountShareHelp" xml:space="preserve">
+    <value>The recipient will see this computer in their device list after they sign in to their account.</value>
+  </data>
+  <data name="AccountUnlinkedPending" xml:space="preserve">
+    <value>Account unlinked. The change takes effect the next time you start sharing.</value>
+  </data>
+  <data name="AccountUnlinkedRestarting" xml:space="preserve">
+    <value>Account unlinked. Restarting sharing…</value>
+  </data>
+  <data name="ActivatingSession" xml:space="preserve">
+    <value>Activating session</value>
+  </data>
+  <data name="ActivationTimeout" xml:space="preserve">
+    <value>Connection timed out: the host did not accept the session. Another session may be active or the password may have changed.</value>
+  </data>
+  <data name="AdaptiveBitrate" xml:space="preserve">
+    <value>Adaptive bitrate</value>
+  </data>
+  <data name="AdaptiveBitrateHelp" xml:space="preserve">
+    <value>Automatically lower quality when the network degrades</value>
+  </data>
+  <data name="Add" xml:space="preserve">
+    <value>Add</value>
+  </data>
+  <data name="AddDevice" xml:space="preserve">
+    <value>Add device</value>
+  </data>
+  <data name="AddDeviceHelp" xml:space="preserve">
+    <value>Add a computer by device ID for cross-network access or by IP for local access. Computers also appear here after you connect to them.</value>
+  </data>
+  <data name="AddedDevice" xml:space="preserve">
+    <value>Added device {0}</value>
+  </data>
+  <data name="AddedDeviceWithPort" xml:space="preserve">
+    <value>Added device {0}:{1}</value>
+  </data>
+  <data name="AddedToTheSendQueue" xml:space="preserve">
+    <value>Added to the send queue</value>
+  </data>
+  <data name="AdministratorApprovalWasCanceled" xml:space="preserve">
+    <value>Administrator approval was canceled</value>
+  </data>
+  <data name="AllSavedPasswordsCleared" xml:space="preserve">
+    <value>All saved passwords cleared</value>
+  </data>
+  <data name="AlreadyEnrolled" xml:space="preserve">
+    <value>This computer is already enrolled. Refresh the device certificate or unlink it first.</value>
+  </data>
+  <data name="AppProxyHelp" xml:space="preserve">
+    <value>The app proxy applies to account requests, service discovery, and new device ID connections. Device ID connections use TCP relay; direct IP connections still use UDP and bypass the proxy.</value>
+  </data>
+  <data name="Appearance" xml:space="preserve">
+    <value>Appearance</value>
+  </data>
+  <data name="AppearanceAndDisplay" xml:space="preserve">
+    <value>Appearance and display</value>
+  </data>
+  <data name="AppearanceHelp" xml:space="preserve">
+    <value>Follow the system theme or select light or dark</value>
+  </data>
+  <data name="ApplyPermanentPassword" xml:space="preserve">
+    <value>Apply permanent password</value>
+  </data>
+  <data name="AtLeastCharacters" xml:space="preserve">
+    <value>At least 8 characters</value>
+  </data>
+  <data name="AuthenticatingHandshake" xml:space="preserve">
+    <value>Authenticating handshake</value>
+  </data>
+  <data name="AuthenticationFailed" xml:space="preserve">
+    <value>Incorrect password or the host refused the connection</value>
+  </data>
+  <data name="BackgroundHostFailedToStart" xml:space="preserve">
+    <value>Background host failed to start</value>
+  </data>
+  <data name="BackgroundHostIsNotRunning" xml:space="preserve">
+    <value>Background host is not running</value>
+  </data>
+  <data name="BackgroundHostRestarting" xml:space="preserve">
+    <value>The background host stopped unexpectedly and will restart automatically</value>
+  </data>
+  <data name="BackgroundHostStarted" xml:space="preserve">
+    <value>Background host started</value>
+  </data>
+  <data name="BackgroundServiceInstalled" xml:space="preserve">
+    <value>Background service installed (not running)</value>
+  </data>
+  <data name="BackgroundServiceIsReady" xml:space="preserve">
+    <value>Background service is ready</value>
+  </data>
+  <data name="Balanced" xml:space="preserve">
+    <value>Balanced</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="CannotConnectToBackgroundService" xml:space="preserve">
+    <value>Could not connect to the background service</value>
+  </data>
+  <data name="CannotGetSessionTicket" xml:space="preserve">
+    <value>Could not get a session ticket from the account server. Check your sign-in status or network connection.</value>
+  </data>
+  <data name="CannotReadServiceState" xml:space="preserve">
+    <value>The background service is not running. Start the service or start sharing before reading its state folder.</value>
+  </data>
+  <data name="CannotSendStartCommand" xml:space="preserve">
+    <value>Could not send the start command</value>
+  </data>
+  <data name="CannotWriteServiceState" xml:space="preserve">
+    <value>The background service is not running. Start the service or start sharing before writing to its state folder.</value>
+  </data>
+  <data name="CertificateExpiry" xml:space="preserve">
+    <value>Device {0} · Certificate expires {1}</value>
+  </data>
+  <data name="CertificateRefreshedPending" xml:space="preserve">
+    <value>Device certificate refreshed. It will take effect the next time you start sharing.</value>
+  </data>
+  <data name="CertificateRefreshedRestarting" xml:space="preserve">
+    <value>Device certificate refreshed. Restarting sharing…</value>
+  </data>
+  <data name="CertificateUpdatedRestarting" xml:space="preserve">
+    <value>Device certificate updated. Restarting sharing…</value>
+  </data>
+  <data name="CertificateWrittenPending" xml:space="preserve">
+    <value>Device certificate saved. It will take effect the next time you start sharing.</value>
+  </data>
+  <data name="Characters" xml:space="preserve">
+    <value>4–32 characters</value>
+  </data>
+  <data name="CheckForUpdatesAutomatically" xml:space="preserve">
+    <value>Check for updates automatically</value>
+  </data>
+  <data name="CheckRelayAddress" xml:space="preserve">
+    <value>Invalid relay address. Check Settings → Connection method.</value>
+  </data>
+  <data name="CheckingServerCapabilities" xml:space="preserve">
+    <value>Checking server capabilities…</value>
+  </data>
+  <data name="ChooseFilesToSendAfterConnecting" xml:space="preserve">
+    <value>Choose files to send after connecting</value>
+  </data>
+  <data name="ClearFingerprints" xml:space="preserve">
+    <value>Clear fingerprints</value>
+  </data>
+  <data name="ClearLocalData" xml:space="preserve">
+    <value>Clear local data</value>
+  </data>
+  <data name="ClearLocalDataHelp" xml:space="preserve">
+    <value>Trusted host fingerprints, saved passwords, recent connections</value>
+  </data>
+  <data name="ClearPassword" xml:space="preserve">
+    <value>Clear password</value>
+  </data>
+  <data name="ClearRecentConnections" xml:space="preserve">
+    <value>Clear recent connections</value>
+  </data>
+  <data name="ClearSavedPassword" xml:space="preserve">
+    <value>Clear saved password</value>
+  </data>
+  <data name="ClearedDevicePassword" xml:space="preserve">
+    <value>Cleared the saved password for {0}</value>
+  </data>
+  <data name="ClearedRecentConnections" xml:space="preserve">
+    <value>Cleared recent connections</value>
+  </data>
+  <data name="Client" xml:space="preserve">
+    <value>Client</value>
+  </data>
+  <data name="ClientConnected" xml:space="preserve">
+    <value>Client connected</value>
+  </data>
+  <data name="Clipboard" xml:space="preserve">
+    <value>Clipboard</value>
+  </data>
+  <data name="ClipboardClearedFromRemote" xml:space="preserve">
+    <value>Cleared the local clipboard to match the remote clipboard</value>
+  </data>
+  <data name="ClipboardLinkInvalid" xml:space="preserve">
+    <value>The clipboard does not contain a RemoteFlash share link</value>
+  </data>
+  <data name="ClipboardUnavailable" xml:space="preserve">
+    <value>Clipboard is unavailable on this platform</value>
+  </data>
+  <data name="Close" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="ComputerEnrolled" xml:space="preserve">
+    <value>This computer is enrolled as device {0}</value>
+  </data>
+  <data name="ConfigureRelayInSettings" xml:space="preserve">
+    <value>Configure relay in Settings</value>
+  </data>
+  <data name="Confirm" xml:space="preserve">
+    <value>Confirm</value>
+  </data>
+  <data name="ConfirmDisconnect" xml:space="preserve">
+    <value>Disconnect?</value>
+  </data>
+  <data name="Connect" xml:space="preserve">
+    <value>Connect</value>
+  </data>
+  <data name="ConnectAcrossNetworks" xml:space="preserve">
+    <value>Connect across networks</value>
+  </data>
+  <data name="Connected" xml:space="preserve">
+    <value>Connected</value>
+  </data>
+  <data name="ConnectedClientCount" xml:space="preserve">
+    <value>{0} clients connected</value>
+  </data>
+  <data name="ConnectedHoursAgo" xml:space="preserve">
+    <value>Connected {0} hr ago</value>
+  </data>
+  <data name="ConnectedJustNow" xml:space="preserve">
+    <value>Connected just now</value>
+  </data>
+  <data name="ConnectedMinutesAgo" xml:space="preserve">
+    <value>Connected {0} min ago</value>
+  </data>
+  <data name="ConnectedOnDate" xml:space="preserve">
+    <value>Connected on {0}</value>
+  </data>
+  <data name="ConnectedToRelay" xml:space="preserve">
+    <value>Connected to relay</value>
+  </data>
+  <data name="ConnectedYesterday" xml:space="preserve">
+    <value>Connected yesterday</value>
+  </data>
+  <data name="Connecting" xml:space="preserve">
+    <value>Connecting…</value>
+  </data>
+  <data name="ConnectingToHost" xml:space="preserve">
+    <value>Connecting to host</value>
+  </data>
+  <data name="ConnectingToRelay" xml:space="preserve">
+    <value>Connecting to relay…</value>
+  </data>
+  <data name="ConnectionLostReconnecting" xml:space="preserve">
+    <value>Connection lost. Reconnecting…</value>
+  </data>
+  <data name="ConnectionMethod" xml:space="preserve">
+    <value>Connection method</value>
+  </data>
+  <data name="ConnectionModesHelp" xml:space="preserve">
+    <value>View only and File transfer both start a regular session. View only blocks input; File transfer opens the file picker after connecting.</value>
+  </data>
+  <data name="ControlTheRemoteMouseAndKeyboard" xml:space="preserve">
+    <value>Control the remote mouse and keyboard</value>
+  </data>
+  <data name="CopiedItem" xml:space="preserve">
+    <value>Copied {0}</value>
+  </data>
+  <data name="CopiedRemoteClipboard" xml:space="preserve">
+    <value>Copied remote clipboard</value>
+  </data>
+  <data name="Copy" xml:space="preserve">
+    <value>Copy</value>
+  </data>
+  <data name="CopyFingerprint" xml:space="preserve">
+    <value>Copy fingerprint</value>
+  </data>
+  <data name="CopyLink" xml:space="preserve">
+    <value>Copy link</value>
+  </data>
+  <data name="CopyRelayConnectionString" xml:space="preserve">
+    <value>Copy relay connection string</value>
+  </data>
+  <data name="CouldNotClearKnownHosts" xml:space="preserve">
+    <value>Could not clear known_hosts</value>
+  </data>
+  <data name="CouldNotConnectToTheAccountServer" xml:space="preserve">
+    <value>Could not connect to the account server</value>
+  </data>
+  <data name="CouldNotDetermineTheProgramPath" xml:space="preserve">
+    <value>Could not determine the program path</value>
+  </data>
+  <data name="CouldNotOpenTheFilePicker" xml:space="preserve">
+    <value>Could not open the file picker</value>
+  </data>
+  <data name="CouldNotOpenTheNetworkSocket" xml:space="preserve">
+    <value>Could not open the network socket</value>
+  </data>
+  <data name="CouldNotOpenTheReleasePage" xml:space="preserve">
+    <value>Could not open the release page.</value>
+  </data>
+  <data name="CouldNotReadTheHostIdentity" xml:space="preserve">
+    <value>Could not read the host identity</value>
+  </data>
+  <data name="CouldNotResolveTheRelayAddress" xml:space="preserve">
+    <value>Could not resolve the relay address</value>
+  </data>
+  <data name="CouldNotStartTheAdministratorHelper" xml:space="preserve">
+    <value>Could not start the administrator helper</value>
+  </data>
+  <data name="CouldNotUnlinkTheAccount" xml:space="preserve">
+    <value>Could not unlink the account</value>
+  </data>
+  <data name="CouldNotWriteTheDeviceCertificate" xml:space="preserve">
+    <value>Could not write the device certificate</value>
+  </data>
+  <data name="CreateAccount" xml:space="preserve">
+    <value>Create account</value>
+  </data>
+  <data name="CreatingAccount" xml:space="preserve">
+    <value>Creating account…</value>
+  </data>
+  <data name="CreatingDeviceEnrollmentCode" xml:space="preserve">
+    <value>Creating device enrollment code…</value>
+  </data>
+  <data name="CrossNetworkDeviceId" xml:space="preserve">
+    <value>Device ID (across networks)</value>
+  </data>
+  <data name="Dark" xml:space="preserve">
+    <value>Dark</value>
+  </data>
+  <data name="DataSaver" xml:space="preserve">
+    <value>Data saver</value>
+  </data>
+  <data name="DefaultQuality" xml:space="preserve">
+    <value>Default quality</value>
+  </data>
+  <data name="DefaultQualityHelp" xml:space="preserve">
+    <value>Initial quality for new sessions. You can change it during a session.</value>
+  </data>
+  <data name="DefaultRotationHelp" xml:space="preserve">
+    <value>By default, the password rotates after its first use</value>
+  </data>
+  <data name="Details" xml:space="preserve">
+    <value>Details</value>
+  </data>
+  <data name="DeviceCertificateRefreshed" xml:space="preserve">
+    <value>Device certificate refreshed</value>
+  </data>
+  <data name="DeviceConnectionHelp" xml:space="preserve">
+    <value>Device ID connections across networks require a relay configured in Settings → Connection method. Direct IP connections work only on the local network.</value>
+  </data>
+  <data name="DeviceDetails" xml:space="preserve">
+    <value>Device details</value>
+  </data>
+  <data name="DeviceID" xml:space="preserve">
+    <value>Device ID</value>
+  </data>
+  <data name="DeviceIDsMustBeDigits" xml:space="preserve">
+    <value>Device IDs must be 9 digits</value>
+  </data>
+  <data name="DeviceIdAlreadyBound" xml:space="preserve">
+    <value>The device ID is already associated with another host identity</value>
+  </data>
+  <data name="DeviceIdSharingHelp" xml:space="preserve">
+    <value>Give the device ID and access password to anyone who needs to connect.</value>
+  </data>
+  <data name="DeviceIdWithoutRelay" xml:space="preserve">
+    <value>Device IDs require a relay. Connect by IP instead.</value>
+  </data>
+  <data name="DeviceLabel" xml:space="preserve">
+    <value>Device {0}</value>
+  </data>
+  <data name="DeviceNameLength" xml:space="preserve">
+    <value>The device name must be 1–64 characters</value>
+  </data>
+  <data name="DeviceSharedWith" xml:space="preserve">
+    <value>Shared device {0} with {1}</value>
+  </data>
+  <data name="Devices" xml:space="preserve">
+    <value>Devices</value>
+  </data>
+  <data name="DiagnosticLog" xml:space="preserve">
+    <value>Diagnostic log</value>
+  </data>
+  <data name="DirectIP" xml:space="preserve">
+    <value>Direct IP</value>
+  </data>
+  <data name="DirectIpModeHelp" xml:space="preserve">
+    <value>Direct IP only: no relay is configured. To use a device ID, set a relay in Settings → Connection method.</value>
+  </data>
+  <data name="DirectIpPort" xml:space="preserve">
+    <value>Direct IP · Port {0}</value>
+  </data>
+  <data name="Disconnect" xml:space="preserve">
+    <value>Disconnect</value>
+  </data>
+  <data name="DisconnectHelp" xml:space="preserve">
+    <value>The remote session will end and you'll return to the device list. The remote computer will continue sharing.</value>
+  </data>
+  <data name="Disconnected" xml:space="preserve">
+    <value>Disconnected</value>
+  </data>
+  <data name="DisplayIndex" xml:space="preserve">
+    <value>Display index</value>
+  </data>
+  <data name="DownloadAndInstall" xml:space="preserve">
+    <value>Download and install</value>
+  </data>
+  <data name="DownloadingAndStartingTheInstaller" xml:space="preserve">
+    <value>Downloading and starting the installer…</value>
+  </data>
+  <data name="ElevationCanceledEvent" xml:space="preserve">
+    <value>Administrator approval was canceled. Could not start in service mode.</value>
+  </data>
+  <data name="ElevationHelperExitCode" xml:space="preserve">
+    <value>Administrator helper exit code: {0}</value>
+  </data>
+  <data name="Email" xml:space="preserve">
+    <value>Email</value>
+  </data>
+  <data name="EncryptionHelp" xml:space="preserve">
+    <value>Sessions are end-to-end encrypted. The relay only forwards traffic.</value>
+  </data>
+  <data name="Enroll" xml:space="preserve">
+    <value>Enroll</value>
+  </data>
+  <data name="EnrollThisComputer" xml:space="preserve">
+    <value>Enroll this computer</value>
+  </data>
+  <data name="EnterADeviceIDOrHostAddress" xml:space="preserve">
+    <value>Enter a device ID or host address</value>
+  </data>
+  <data name="EnterAHostAddress" xml:space="preserve">
+    <value>Enter a host address</value>
+  </data>
+  <data name="EnterAValidRelayAddressFirst" xml:space="preserve">
+    <value>Enter a valid relay address first</value>
+  </data>
+  <data name="EnterTheDigitDeviceID" xml:space="preserve">
+    <value>Enter the 9-digit device ID</value>
+  </data>
+  <data name="EnterTheMasterServerAddressFirst" xml:space="preserve">
+    <value>Enter the master server address first</value>
+  </data>
+  <data name="EnterTheRecipientSAccountEmail" xml:space="preserve">
+    <value>Enter the recipient's account email</value>
+  </data>
+  <data name="ExampleComputer" xml:space="preserve">
+    <value>e.g. Office PC</value>
+  </data>
+  <data name="ExampleGroups" xml:space="preserve">
+    <value>e.g. Home, Work</value>
+  </data>
+  <data name="ExecutableNotFound" xml:space="preserve">
+    <value>Could not find {0}</value>
+  </data>
+  <data name="Fastest" xml:space="preserve">
+    <value>Fastest</value>
+  </data>
+  <data name="FileProgress" xml:space="preserve">
+    <value>File {0} · {1:F1}/{2:F1} MiB </value>
+  </data>
+  <data name="FileQueueCount" xml:space="preserve">
+    <value> · Queue: {0}</value>
+  </data>
+  <data name="FileReadFailed" xml:space="preserve">
+    <value>File transfer failed: could not read the local file</value>
+  </data>
+  <data name="FileRejected" xml:space="preserve">
+    <value>The host refused the file transfer</value>
+  </data>
+  <data name="FileTransfer" xml:space="preserve">
+    <value>File transfer</value>
+  </data>
+  <data name="FileTransferPasswordHelp" xml:space="preserve">
+    <value>Enter this computer's access password. The file picker opens after you connect so you can send files to the host.</value>
+  </data>
+  <data name="FileTransferTimeout" xml:space="preserve">
+    <value>The file transfer timed out and was stopped</value>
+  </data>
+  <data name="FileWriteFailed" xml:space="preserve">
+    <value>File transfer failed: the host could not write the file</value>
+  </data>
+  <data name="Files" xml:space="preserve">
+    <value>Files</value>
+  </data>
+  <data name="FillIn" xml:space="preserve">
+    <value>Fill in</value>
+  </data>
+  <data name="FingerprintCheckHint" xml:space="preserve">
+    <value>Verify on the first direct IP connection</value>
+  </data>
+  <data name="FingerprintSharingHelp" xml:space="preserve">
+    <value>The other person will see this fingerprint on their first direct IP connection. The encrypted connection is established only after they verify it matches.</value>
+  </data>
+  <data name="FirstDirectIpVerification" xml:space="preserve">
+    <value>On your first direct IP connection, verify the remote computer's identity. Compare this fingerprint with Share this computer → Host fingerprint on the remote computer. Continue only if they match. No encrypted data is sent before you confirm.</value>
+  </data>
+  <data name="FollowSystem" xml:space="preserve">
+    <value>System</value>
+  </data>
+  <data name="ForceRelayHelp" xml:space="preserve">
+    <value>Force relay connection (skip direct connection)</value>
+  </data>
+  <data name="ForceRelayWhenSharing" xml:space="preserve">
+    <value>Force relay when sharing</value>
+  </data>
+  <data name="FullKeyboard" xml:space="preserve">
+    <value>Full keyboard</value>
+  </data>
+  <data name="FullScreen" xml:space="preserve">
+    <value>Full screen</value>
+  </data>
+  <data name="GenerateLink" xml:space="preserve">
+    <value>Generate link</value>
+  </data>
+  <data name="GroupOptional" xml:space="preserve">
+    <value>Group (optional)</value>
+  </data>
+  <data name="HandshakeTimeout" xml:space="preserve">
+    <value>Connection timed out: the host did not complete authentication</value>
+  </data>
+  <data name="HideToolbar" xml:space="preserve">
+    <value>Hide toolbar</value>
+  </data>
+  <data name="HighQuality" xml:space="preserve">
+    <value>High quality</value>
+  </data>
+  <data name="HostAddress" xml:space="preserve">
+    <value>Host address</value>
+  </data>
+  <data name="HostFingerprint" xml:space="preserve">
+    <value>Host fingerprint</value>
+  </data>
+  <data name="HostFingerprintRejected" xml:space="preserve">
+    <value>Host fingerprint rejected. No connection was made.</value>
+  </data>
+  <data name="HostKeyChanged" xml:space="preserve">
+    <value>The host identity key changed. The connection was refused. If you reinstalled the host, clear trusted host fingerprints and try again.</value>
+  </data>
+  <data name="HostProbeTimeout" xml:space="preserve">
+    <value>Connection timed out: the host did not respond. It may be offline or unreachable through NAT.</value>
+  </data>
+  <data name="HostSharingSetupHelp" xml:space="preserve">
+    <value>This computer sets the port and shared display. The connected client chooses quality, bitrate, codec, and color mode to suit its network and device. Saving restarts sharing if active.</value>
+  </data>
+  <data name="HostTimeout" xml:space="preserve">
+    <value>Connection timed out: the host did not respond</value>
+  </data>
+  <data name="InitializingScreenCapture" xml:space="preserve">
+    <value>Initializing screen capture</value>
+  </data>
+  <data name="InvalidAccountDeviceId" xml:space="preserve">
+    <value>The account server returned an invalid device ID</value>
+  </data>
+  <data name="InvalidCertificateLength" xml:space="preserve">
+    <value>The account server returned a device certificate with an invalid length</value>
+  </data>
+  <data name="InvalidDeviceCertificate" xml:space="preserve">
+    <value>The account server returned an invalid device certificate</value>
+  </data>
+  <data name="InvalidEnrollmentCredentials" xml:space="preserve">
+    <value>Invalid device certificate, device ID, or refresh credential</value>
+  </data>
+  <data name="InvalidEnrollmentStatus" xml:space="preserve">
+    <value>The background service returned an invalid account enrollment status</value>
+  </data>
+  <data name="InvalidHostIdentityFileFormat" xml:space="preserve">
+    <value>Invalid host identity file format</value>
+  </data>
+  <data name="InvalidHostPort" xml:space="preserve">
+    <value>Host port must be between 1 and 65535</value>
+  </data>
+  <data name="InvalidHostPublicKey" xml:space="preserve">
+    <value>The background service returned an invalid host public key</value>
+  </data>
+  <data name="InvalidHostSignature" xml:space="preserve">
+    <value>Could not verify the host signature</value>
+  </data>
+  <data name="InvalidMasterAddressFormat" xml:space="preserve">
+    <value>The master server address format is invalid</value>
+  </data>
+  <data name="InvalidMasterServerAddress" xml:space="preserve">
+    <value>Invalid master server address</value>
+  </data>
+  <data name="InvalidMonitorIndex" xml:space="preserve">
+    <value>Invalid monitor index</value>
+  </data>
+  <data name="InvalidPort" xml:space="preserve">
+    <value>Port must be between 1 and 65535</value>
+  </data>
+  <data name="InvalidProxyAddress" xml:space="preserve">
+    <value>Invalid proxy address.</value>
+  </data>
+  <data name="InvalidRelayConnectionAccessKey" xml:space="preserve">
+    <value>The access key in the relay connection string cannot contain spaces</value>
+  </data>
+  <data name="InvalidRelayConnectionPort" xml:space="preserve">
+    <value>Invalid relay connection port</value>
+  </data>
+  <data name="InvalidRelayConnectionServer" xml:space="preserve">
+    <value>Invalid server address in the relay connection string</value>
+  </data>
+  <data name="InvalidSessionTicket" xml:space="preserve">
+    <value>The account server returned an invalid session ticket</value>
+  </data>
+  <data name="InvalidSharingArguments" xml:space="preserve">
+    <value>The service rejected the sharing settings. Check your settings.</value>
+  </data>
+  <data name="Keyboard" xml:space="preserve">
+    <value>Keyboard</value>
+  </data>
+  <data name="Language" xml:space="preserve">
+    <value>Language</value>
+  </data>
+  <data name="LanguageRestartRequired" xml:space="preserve">
+    <value>Restart RemoteFlash to apply the language change.</value>
+  </data>
+  <data name="LastConnected" xml:space="preserve">
+    <value>Last connected</value>
+  </data>
+  <data name="Light" xml:space="preserve">
+    <value>Light</value>
+  </data>
+  <data name="LocalAddressSharingHelp" xml:space="preserve">
+    <value>Devices on the same local network can connect directly using the address below. Find the port under Settings → Local sharing.</value>
+  </data>
+  <data name="LocalAddressUnknown" xml:space="preserve">
+    <value>Local address unknown</value>
+  </data>
+  <data name="LocalDirectIpHeading" xml:space="preserve">
+    <value>Local direct IP</value>
+  </data>
+  <data name="LocalDirectIp" xml:space="preserve">
+    <value>Direct IP (local network)</value>
+  </data>
+  <data name="LocalHostAddress" xml:space="preserve">
+    <value>Host address (local network)</value>
+  </data>
+  <data name="LocalHostAddressHint" xml:space="preserve">
+    <value>Enter a local host address (e.g. 192.168.1.20)</value>
+  </data>
+  <data name="LocalSharing" xml:space="preserve">
+    <value>Local sharing</value>
+  </data>
+  <data name="MissingDeviceCertificate" xml:space="preserve">
+    <value>The account server did not return a device certificate</value>
+  </data>
+  <data name="MissingEnrollmentCode" xml:space="preserve">
+    <value>The account server did not return a device enrollment code</value>
+  </data>
+  <data name="MissingEnrollmentOrRefreshCredential" xml:space="preserve">
+    <value>This computer is not enrolled or is missing its refresh credential</value>
+  </data>
+  <data name="MissingHostIdentity" xml:space="preserve">
+    <value>No host identity has been generated. Start sharing once and try again.</value>
+  </data>
+  <data name="MissingLoginCredentials" xml:space="preserve">
+    <value>The account server did not return login credentials</value>
+  </data>
+  <data name="MissingMasterAddress" xml:space="preserve">
+    <value>Enter the master server address in Account first</value>
+  </data>
+  <data name="MissingRefreshCredential" xml:space="preserve">
+    <value>The account server did not return a device refresh credential</value>
+  </data>
+  <data name="MissingRelayParameterValue" xml:space="preserve">
+    <value>A relay connection parameter is missing a value</value>
+  </data>
+  <data name="MissingRelayServer" xml:space="preserve">
+    <value>The relay connection string is missing a server address</value>
+  </data>
+  <data name="MissingSessionTicket" xml:space="preserve">
+    <value>The account server did not return a session ticket</value>
+  </data>
+  <data name="MissingStartParameters" xml:space="preserve">
+    <value>Start parameters file not found</value>
+  </data>
+  <data name="More" xml:space="preserve">
+    <value>More</value>
+  </data>
+  <data name="Name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="NoDevicesYet" xml:space="preserve">
+    <value>No devices yet</value>
+  </data>
+  <data name="NoLocalAddressForLink" xml:space="preserve">
+    <value>Could not get a local address to generate a direct connection link</value>
+  </data>
+  <data name="NoMatchingDevices" xml:space="preserve">
+    <value>No matching devices</value>
+  </data>
+  <data name="NoRelayConfiguredLocalDirectIPOnly" xml:space="preserve">
+    <value>No relay configured: local direct IP only</value>
+  </data>
+  <data name="NoRemoteClipboardTextReceivedYet" xml:space="preserve">
+    <value>No remote clipboard text received yet</value>
+  </data>
+  <data name="NoTextOnTheLocalClipboard" xml:space="preserve">
+    <value>No text on the local clipboard</value>
+  </data>
+  <data name="NotConnected" xml:space="preserve">
+    <value>Not connected</value>
+  </data>
+  <data name="NotSharingThisComputer" xml:space="preserve">
+    <value>Not sharing this computer</value>
+  </data>
+  <data name="NotSignedIn" xml:space="preserve">
+    <value>Not signed in</value>
+  </data>
+  <data name="OfficePC" xml:space="preserve">
+    <value>Office PC</value>
+  </data>
+  <data name="OnScreenKeyboardOpened" xml:space="preserve">
+    <value>On-screen keyboard opened</value>
+  </data>
+  <data name="OpenRemoteFlash" xml:space="preserve">
+    <value>Open RemoteFlash</value>
+  </data>
+  <data name="Original" xml:space="preserve">
+    <value>Original</value>
+  </data>
+  <data name="Password" xml:space="preserve">
+    <value>Password</value>
+  </data>
+  <data name="PasswordLength" xml:space="preserve">
+    <value>The password must be 4–32 characters</value>
+  </data>
+  <data name="PasswordNotSaved" xml:space="preserve">
+    <value>Not saved; enter when connecting</value>
+  </data>
+  <data name="PasswordSaved" xml:space="preserve">
+    <value>Password saved</value>
+  </data>
+  <data name="PasswordSavedDetail" xml:space="preserve">
+    <value>Saved</value>
+  </data>
+  <data name="PasswordStorageHelp" xml:space="preserve">
+    <value>Store encrypted in the system key store</value>
+  </data>
+  <data name="Paste" xml:space="preserve">
+    <value>Paste</value>
+  </data>
+  <data name="PasteShareLink" xml:space="preserve">
+    <value>Paste share link</value>
+  </data>
+  <data name="PasteTheRelayConnectionStringFirst" xml:space="preserve">
+    <value>Paste the relay connection string first</value>
+  </data>
+  <data name="PermanentPasswordCleared" xml:space="preserve">
+    <value>Permanent password cleared</value>
+  </data>
+  <data name="PermanentPasswordHelp" xml:space="preserve">
+    <value>Permanent password (leave blank to use only temporary passwords)</value>
+  </data>
+  <data name="PermanentPasswordLength" xml:space="preserve">
+    <value>The permanent password must be 4–32 characters</value>
+  </data>
+  <data name="PermanentPasswordUpdated" xml:space="preserve">
+    <value>Permanent password updated</value>
+  </data>
+  <data name="PickFilesToSend" xml:space="preserve">
+    <value>Choose files to send to the host</value>
+  </data>
+  <data name="Port" xml:space="preserve">
+    <value>Port</value>
+  </data>
+  <data name="ProtocolVersionMismatch" xml:space="preserve">
+    <value>Protocol versions do not match. Update both ends.</value>
+  </data>
+  <data name="Proxy" xml:space="preserve">
+    <value>Proxy</value>
+  </data>
+  <data name="ProxyAddressHelp" xml:space="preserve">
+    <value>Supports http://host:port or socks5://host:port. Do not include credentials in the address.</value>
+  </data>
+  <data name="ProxyAddressNotSaved" xml:space="preserve">
+    <value>Invalid proxy address. This change was not saved.</value>
+  </data>
+  <data name="ProxyAddressPlaceholder" xml:space="preserve">
+    <value>Proxy address (blank uses system proxy)</value>
+  </data>
+  <data name="QueryingRelay" xml:space="preserve">
+    <value>Querying relay</value>
+  </data>
+  <data name="QuickConnect" xml:space="preserve">
+    <value>Quick connect</value>
+  </data>
+  <data name="QuickConnectHelp" xml:space="preserve">
+    <value>Connect without saving the computer to your device list. Use a device ID across networks or an IP address on the local network.</value>
+  </data>
+  <data name="Quit" xml:space="preserve">
+    <value>Quit</value>
+  </data>
+  <data name="ReadEnrollmentStatusFailed" xml:space="preserve">
+    <value>Could not read host enrollment status: {0}</value>
+  </data>
+  <data name="ReadHostIdentityStartSharing" xml:space="preserve">
+    <value>Could not read the host identity. Start sharing once and try again.</value>
+  </data>
+  <data name="ReadRemoteClipboard" xml:space="preserve">
+    <value>Read remote clipboard</value>
+  </data>
+  <data name="ReadingDeviceEnrollmentStatus" xml:space="preserve">
+    <value>Reading device enrollment status…</value>
+  </data>
+  <data name="ReadingHostIdentity" xml:space="preserve">
+    <value>Reading host identity…</value>
+  </data>
+  <data name="RecentConnections" xml:space="preserve">
+    <value>Recent connections</value>
+  </data>
+  <data name="RecipientSAccountEmail" xml:space="preserve">
+    <value>Recipient's account email</value>
+  </data>
+  <data name="Reconnecting" xml:space="preserve">
+    <value>Reconnecting</value>
+  </data>
+  <data name="RefreshAccountDevices" xml:space="preserve">
+    <value>Refresh account devices</value>
+  </data>
+  <data name="RefreshDeviceCertificate" xml:space="preserve">
+    <value>Refresh device certificate</value>
+  </data>
+  <data name="RefreshDevices" xml:space="preserve">
+    <value>Refresh devices</value>
+  </data>
+  <data name="RefreshingDeviceCertificate" xml:space="preserve">
+    <value>Refreshing device certificate…</value>
+  </data>
+  <data name="Reject" xml:space="preserve">
+    <value>Reject</value>
+  </data>
+  <data name="RelayAccessKeyHelp" xml:space="preserve">
+    <value>Relay access key (if required by the server)</value>
+  </data>
+  <data name="RelayAddress" xml:space="preserve">
+    <value>Relay address</value>
+  </data>
+  <data name="RelayAddressAndKeyFilled" xml:space="preserve">
+    <value>Relay address set to {0} and access key filled in</value>
+  </data>
+  <data name="RelayAddressFilled" xml:space="preserve">
+    <value>Relay address set to {0}</value>
+  </data>
+  <data name="RelayConnectionStringExample" xml:space="preserve">
+    <value>relay.example.com:47810#access-key</value>
+  </data>
+  <data name="RelayConnectionStringHelp" xml:space="preserve">
+    <value>Relay connection string (paste to fill in the address and key)</value>
+  </data>
+  <data name="RelayKeySpacesInServiceMode" xml:space="preserve">
+    <value>The relay access key cannot contain spaces because service mode uses them to separate arguments</value>
+  </data>
+  <data name="RelayProbeError" xml:space="preserve">
+    <value>{0} {1}:{2} · {3}</value>
+  </data>
+  <data name="RelayProbeTimeout" xml:space="preserve">
+    <value>{0} {1}:{2} · Connection timed out</value>
+  </data>
+  <data name="RelayProxyUnsupported" xml:space="preserve">
+    <value>TCP relay supports only HTTP or SOCKS5 proxies without credentials.</value>
+  </data>
+  <data name="RelayRejectedCredentials" xml:space="preserve">
+    <value>The relay rejected the credentials. Check the access key or sign in again.</value>
+  </data>
+  <data name="RelayRequiredForDeviceId" xml:space="preserve">
+    <value>Device IDs require a relay. Connect by IP instead, or configure a relay in Settings → Connection method.</value>
+  </data>
+  <data name="RelaySetupHelp" xml:space="preserve">
+    <value>Direct IP connections on the same local network need no setup. To connect across networks with a device ID, enter the same relay (master) address on both devices.</value>
+  </data>
+  <data name="RelaySharingHelp" xml:space="preserve">
+    <value>Device ID connections use a relay to help the two computers find each other. Direct IP connections on the same local network do not need a relay.</value>
+  </data>
+  <data name="RelayStringCopied" xml:space="preserve">
+    <value>Relay connection string copied to the local clipboard</value>
+  </data>
+  <data name="RelayTimeout" xml:space="preserve">
+    <value>Connection timed out: the relay did not respond. Check the relay address and network.</value>
+  </data>
+  <data name="ReleaseAllKeys" xml:space="preserve">
+    <value>Release all keys</value>
+  </data>
+  <data name="RememberConnectionPasswords" xml:space="preserve">
+    <value>Remember connection passwords</value>
+  </data>
+  <data name="RemoteAccessPasswordHelp" xml:space="preserve">
+    <value>Enter the access password shown under Share this computer on the remote computer.</value>
+  </data>
+  <data name="RemoteControl" xml:space="preserve">
+    <value>Remote control</value>
+  </data>
+  <data name="RemoteDesktop" xml:space="preserve">
+    <value>Remote desktop</value>
+  </data>
+  <data name="RemotePasswordPlaceholder" xml:space="preserve">
+    <value>Password shown on the remote computer</value>
+  </data>
+  <data name="RemoteSession" xml:space="preserve">
+    <value>Remote session</value>
+  </data>
+  <data name="Remove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="RemoveFromDeviceList" xml:space="preserve">
+    <value>Remove from device list</value>
+  </data>
+  <data name="RemovedDevice" xml:space="preserve">
+    <value>Removed {0} from the device list</value>
+  </data>
+  <data name="RemovingDeviceFromTheServer" xml:space="preserve">
+    <value>Removing device from the server…</value>
+  </data>
+  <data name="RequestKeyframe" xml:space="preserve">
+    <value>Request keyframe</value>
+  </data>
+  <data name="RequestingASessionTicket" xml:space="preserve">
+    <value>Requesting a session ticket…</value>
+  </data>
+  <data name="RequestingDeviceCertificate" xml:space="preserve">
+    <value>Requesting device certificate…</value>
+  </data>
+  <data name="ResolveTimeout" xml:space="preserve">
+    <value>Connection timed out: could not resolve the host or relay address</value>
+  </data>
+  <data name="ResolvingAddress" xml:space="preserve">
+    <value>Resolving address</value>
+  </data>
+  <data name="Retrying" xml:space="preserve">
+    <value>Retrying</value>
+  </data>
+  <data name="RotatePassword" xml:space="preserve">
+    <value>Rotate password</value>
+  </data>
+  <data name="RotateTemporaryPasswordDaily" xml:space="preserve">
+    <value>Rotate temporary password daily</value>
+  </data>
+  <data name="RotatingTemporaryPassword" xml:space="preserve">
+    <value>Rotating temporary password…</value>
+  </data>
+  <data name="SaveAndApply" xml:space="preserve">
+    <value>Save and apply</value>
+  </data>
+  <data name="Saved" xml:space="preserve">
+    <value>Saved</value>
+  </data>
+  <data name="SearchByNameAddressOrGroup" xml:space="preserve">
+    <value>Search by name, address, or group</value>
+  </data>
+  <data name="SearchByNameDeviceIDAddressOr" xml:space="preserve">
+    <value>Search by name, device ID, address, or group</value>
+  </data>
+  <data name="SendFiles" xml:space="preserve">
+    <value>Send files</value>
+  </data>
+  <data name="SendLocalClipboard" xml:space="preserve">
+    <value>Send local clipboard</value>
+  </data>
+  <data name="ServiceAndPortableHostUnavailable" xml:space="preserve">
+    <value>The background service is not running and the portable host was not found. Start the RemoteFlash service as administrator.</value>
+  </data>
+  <data name="ServiceElevationRequired" xml:space="preserve">
+    <value>Administrator approval is required to start the system service. Approve the UAC prompt.</value>
+  </data>
+  <data name="SessionNotConnectedOrAuthorized" xml:space="preserve">
+    <value>The session is offline or not authorized</value>
+  </data>
+  <data name="SessionSocketFailed" xml:space="preserve">
+    <value>Could not start the session (network socket creation failed)</value>
+  </data>
+  <data name="SessionSocketRetry" xml:space="preserve">
+    <value>Could not start the session (network socket creation failed). Try again in a moment.</value>
+  </data>
+  <data name="SessionTicketRefreshFailed" xml:space="preserve">
+    <value>Could not refresh the session ticket. Try again later.</value>
+  </data>
+  <data name="SessionTicketRefreshed" xml:space="preserve">
+    <value>Session ticket refreshed</value>
+  </data>
+  <data name="Settings" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="SettingsSaved" xml:space="preserve">
+    <value>Settings saved</value>
+  </data>
+  <data name="SettingsWithRelay" xml:space="preserve">
+    <value>Relay, account, and sharing settings for this computer.</value>
+  </data>
+  <data name="SettingsWithoutRelay" xml:space="preserve">
+    <value>Connection and sharing settings for this computer. Local direct IP is active.</value>
+  </data>
+  <data name="Share" xml:space="preserve">
+    <value>Share</value>
+  </data>
+  <data name="ShareDevice" xml:space="preserve">
+    <value>Share {0}</value>
+  </data>
+  <data name="ShareLink" xml:space="preserve">
+    <value>Share link</value>
+  </data>
+  <data name="ShareLinkAndQRCode" xml:space="preserve">
+    <value>Share link and QR code</value>
+  </data>
+  <data name="ShareLinkGenerated" xml:space="preserve">
+    <value>Share link generated (does not include the access password)</value>
+  </data>
+  <data name="ShareLinkHelp" xml:space="preserve">
+    <value>The link contains connection details only, not the access password</value>
+  </data>
+  <data name="ShareLinkPrefilled" xml:space="preserve">
+    <value>Share link filled in. Enter the access password.</value>
+  </data>
+  <data name="ShareLinkPrefilledHelp" xml:space="preserve">
+    <value>Connection details were filled in from the share link. Enter the access password to connect.</value>
+  </data>
+  <data name="ShareThisComputer" xml:space="preserve">
+    <value>Share this computer</value>
+  </data>
+  <data name="ShareWithAnAccount" xml:space="preserve">
+    <value>Share with an account</value>
+  </data>
+  <data name="SharedWithYou" xml:space="preserve">
+    <value>Shared with you</value>
+  </data>
+  <data name="Sharing" xml:space="preserve">
+    <value>Sharing</value>
+  </data>
+  <data name="SharingAccessHelp" xml:space="preserve">
+    <value>While sharing is on, people with the password can see the screen and control the mouse and keyboard.</value>
+  </data>
+  <data name="SharingControls" xml:space="preserve">
+    <value>Sharing controls</value>
+  </data>
+  <data name="SharingHelp" xml:space="preserve">
+    <value>Allow other devices to control this computer remotely. No one can connect while sharing is off.</value>
+  </data>
+  <data name="Shortcuts" xml:space="preserve">
+    <value>Shortcuts</value>
+  </data>
+  <data name="ShowStatistics" xml:space="preserve">
+    <value>Show statistics</value>
+  </data>
+  <data name="SignIn" xml:space="preserve">
+    <value>Sign in</value>
+  </data>
+  <data name="SignInBeforeUnlinking" xml:space="preserve">
+    <value>Sign in before unlinking this computer. Your account must authorize removing the device from the server.</value>
+  </data>
+  <data name="SignInToYourAccountFirst" xml:space="preserve">
+    <value>Sign in to your account first</value>
+  </data>
+  <data name="SignOut" xml:space="preserve">
+    <value>Sign out</value>
+  </data>
+  <data name="SignedInAs" xml:space="preserve">
+    <value>Signed in as {0}</value>
+  </data>
+  <data name="SignedInWithPlan" xml:space="preserve">
+    <value>Signed in as {0} · {1}</value>
+  </data>
+  <data name="SignedOut" xml:space="preserve">
+    <value>Signed out</value>
+  </data>
+  <data name="SignedOutInitial" xml:space="preserve">
+    <value>–</value>
+  </data>
+  <data name="SignedOutSessionEnded" xml:space="preserve">
+    <value>You signed out. The remote session ended.</value>
+  </data>
+  <data name="SigningIn" xml:space="preserve">
+    <value>Signing in…</value>
+  </data>
+  <data name="SkipDirectConnection" xml:space="preserve">
+    <value>Skip direct connection</value>
+  </data>
+  <data name="Source" xml:space="preserve">
+    <value>Source</value>
+  </data>
+  <data name="SpacesInHostAddress" xml:space="preserve">
+    <value>The host address cannot contain spaces. Enter the port in the field below.</value>
+  </data>
+  <data name="StartSharing" xml:space="preserve">
+    <value>Start sharing</value>
+  </data>
+  <data name="Starting" xml:space="preserve">
+    <value>Starting…</value>
+  </data>
+  <data name="StartingBackgroundHost" xml:space="preserve">
+    <value>Starting background host…</value>
+  </data>
+  <data name="StartingHostWithElevation" xml:space="preserve">
+    <value>Administrator approval granted. Starting background host…</value>
+  </data>
+  <data name="StopSharing" xml:space="preserve">
+    <value>Stop sharing</value>
+  </data>
+  <data name="Streaming" xml:space="preserve">
+    <value>Streaming</value>
+  </data>
+  <data name="StreamingClientCount" xml:space="preserve">
+    <value>Streaming ({0} clients)</value>
+  </data>
+  <data name="TakeControl" xml:space="preserve">
+    <value>Take control</value>
+  </data>
+  <data name="TapForDetails" xml:space="preserve">
+    <value>Tap for details</value>
+  </data>
+  <data name="Target" xml:space="preserve">
+    <value>Target</value>
+  </data>
+  <data name="TempPasswordDailyHelp" xml:space="preserve">
+    <value>The temporary password rotates once a day.</value>
+  </data>
+  <data name="TempPasswordFirstUseHelp" xml:space="preserve">
+    <value>The temporary password rotates automatically after its first use.</value>
+  </data>
+  <data name="TestRelay" xml:space="preserve">
+    <value>Test relay</value>
+  </data>
+  <data name="TestingRelayEndpoint" xml:space="preserve">
+    <value>Testing {0}:{1}…</value>
+  </data>
+  <data name="TextAddedToTheSendQueue" xml:space="preserve">
+    <value>Text added to the send queue</value>
+  </data>
+  <data name="TextSizeLimit" xml:space="preserve">
+    <value>Text exceeds the 56 KiB limit</value>
+  </data>
+  <data name="TheAccountHasNoDevicesYet" xml:space="preserve">
+    <value>The account has no devices yet</value>
+  </data>
+  <data name="TheAccountServerMustUseHTTPS" xml:space="preserve">
+    <value>The account server must use HTTPS</value>
+  </data>
+  <data name="TheRelayConnectionStringIsEmpty" xml:space="preserve">
+    <value>The relay connection string is empty</value>
+  </data>
+  <data name="TheServerChangedSignInAgain" xml:space="preserve">
+    <value>The server changed. Sign in again.</value>
+  </data>
+  <data name="TheServerDoesNotRestrictAccess" xml:space="preserve">
+    <value>The server does not restrict access</value>
+  </data>
+  <data name="TheServerSupportsAccounts" xml:space="preserve">
+    <value>The server supports accounts</value>
+  </data>
+  <data name="TheServerUsesAnAccessKey" xml:space="preserve">
+    <value>The server uses an access key</value>
+  </data>
+  <data name="ThisComputerHasBeenUnlinked" xml:space="preserve">
+    <value>This computer has been unlinked</value>
+  </data>
+  <data name="ThisComputerIsNotEnrolled" xml:space="preserve">
+    <value>This computer is not enrolled</value>
+  </data>
+  <data name="ThisDevice" xml:space="preserve">
+    <value>This device</value>
+  </data>
+  <data name="ThisServerDoesNotSupportAccounts" xml:space="preserve">
+    <value>This server does not support accounts</value>
+  </data>
+  <data name="TrustAndConnect" xml:space="preserve">
+    <value>Trust and connect</value>
+  </data>
+  <data name="TrustedFingerprintsCleared" xml:space="preserve">
+    <value>Trusted host fingerprints cleared. You'll be asked to verify again on your next direct connection.</value>
+  </data>
+  <data name="Unknown" xml:space="preserve">
+    <value>Unknown</value>
+  </data>
+  <data name="UnknownRelayParameter" xml:space="preserve">
+    <value>Unknown relay connection parameter: {0}</value>
+  </data>
+  <data name="Unlink" xml:space="preserve">
+    <value>Unlink</value>
+  </data>
+  <data name="UnsupportedServiceArguments" xml:space="preserve">
+    <value>Sharing settings contain spaces or line breaks not supported in service mode</value>
+  </data>
+  <data name="UpdateAvailable" xml:space="preserve">
+    <value>Version {0} is available</value>
+  </data>
+  <data name="UpdateFailed" xml:space="preserve">
+    <value>Could not download, verify, or open the update. Try again or visit GitHub Releases.</value>
+  </data>
+  <data name="UseProxyForApp" xml:space="preserve">
+    <value>Use proxy for the app</value>
+  </data>
+  <data name="UseProxyForUpdates" xml:space="preserve">
+    <value>Use proxy for updates</value>
+  </data>
+  <data name="VerifyRemoteComputer" xml:space="preserve">
+    <value>Verify this is the computer you want to connect to</value>
+  </data>
+  <data name="VerifyingHostFingerprint" xml:space="preserve">
+    <value>Verifying host fingerprint…</value>
+  </data>
+  <data name="ViaRelay" xml:space="preserve">
+    <value>Via {0}</value>
+  </data>
+  <data name="ViewOnly" xml:space="preserve">
+    <value>View only</value>
+  </data>
+  <data name="ViewOnlyHelp" xml:space="preserve">
+    <value>View the screen without sending input to the host</value>
+  </data>
+  <data name="ViewOnlyPasswordHelp" xml:space="preserve">
+    <value>Enter this computer's access password. You'll be able to view the screen without sending mouse or keyboard input.</value>
+  </data>
+  <data name="ViewReleasePage" xml:space="preserve">
+    <value>View release page</value>
+  </data>
+  <data name="Viewing" xml:space="preserve">
+    <value>Viewing</value>
+  </data>
+  <data name="WaitingForAdministratorApproval" xml:space="preserve">
+    <value>Waiting for administrator approval…</value>
+  </data>
+  <data name="WaitingForClients" xml:space="preserve">
+    <value>Waiting for clients</value>
+  </data>
+  <data name="WaitingForConsoleLogin" xml:space="preserve">
+    <value>Waiting for a console user to sign in before sharing can start</value>
+  </data>
+  <data name="WindowsHostMissing" xml:space="preserve">
+    <value>Could not find remoteflash_host.exe. Publish it with the app.</value>
+  </data>
+  <data name="CannotConnect" xml:space="preserve">
+    <value>Could not connect</value>
+  </data>
+  <data name="DirectUdp" xml:space="preserve">
+    <value>Direct UDP</value>
+  </data>
+  <data name="RelayUdp" xml:space="preserve">
+    <value>Relay UDP</value>
+  </data>
+  <data name="SessionStatistics" xml:space="preserve">
+    <value>{0} fps · {1:F1} Mbps · decode {2:F1} ms
+RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
+{7} packets lost · {8} NACKs · {9} backlog drops</value>
+  </data>
+  <data name="HostStatistics" xml:space="preserve">
+    <value>Host {0} · up to {1} fps</value>
+  </data>
+  <data name="HostBitrateCeiling" xml:space="preserve">
+    <value> · {0} Mbps limit</value>
+  </data>
+  <data name="HostBitrateAdaptive" xml:space="preserve">
+    <value> · adaptive</value>
+  </data>
+  <data name="AccountBadCode" xml:space="preserve">
+    <value>The enrollment code is invalid or expired</value>
+  </data>
+  <data name="AccountBadCredentials" xml:space="preserve">
+    <value>Incorrect email or password</value>
+  </data>
+  <data name="AccountBadDeviceCredential" xml:space="preserve">
+    <value>Invalid device credentials</value>
+  </data>
+  <data name="AccountBadHostKey" xml:space="preserve">
+    <value>Invalid host public key</value>
+  </data>
+  <data name="AccountBadJson" xml:space="preserve">
+    <value>The request is not valid JSON</value>
+  </data>
+  <data name="AccountBadPermission" xml:space="preserve">
+    <value>Permission must be view or control</value>
+  </data>
+  <data name="AccountBadRequest" xml:space="preserve">
+    <value>The request body is too large or empty</value>
+  </data>
+  <data name="AccountDeviceLimit" xml:space="preserve">
+    <value>This plan's device limit has been reached</value>
+  </data>
+  <data name="AccountDisabled" xml:space="preserve">
+    <value>The account has been disabled</value>
+  </data>
+  <data name="AccountEmailTaken" xml:space="preserve">
+    <value>This email address is already registered</value>
+  </data>
+  <data name="AccountForbidden" xml:space="preserve">
+    <value>You do not have access to this device</value>
+  </data>
+  <data name="AccountIdSpaceExhausted" xml:space="preserve">
+    <value>No device IDs are available</value>
+  </data>
+  <data name="AccountInternalError" xml:space="preserve">
+    <value>Internal account server error</value>
+  </data>
+  <data name="AccountInvalidEmail" xml:space="preserve">
+    <value>Invalid email address</value>
+  </data>
+  <data name="AccountMethodNotAllowed" xml:space="preserve">
+    <value>The account server does not support this request method</value>
+  </data>
+  <data name="AccountNoSuchUser" xml:space="preserve">
+    <value>This email address is not registered</value>
+  </data>
+  <data name="AccountNotFound" xml:space="preserve">
+    <value>The requested device, share, or account was not found</value>
+  </data>
+  <data name="AccountRateLimited" xml:space="preserve">
+    <value>Too many attempts. Try again later.</value>
+  </data>
+  <data name="AccountSelfShare" xml:space="preserve">
+    <value>You cannot share a device with yourself</value>
+  </data>
+  <data name="AccountUnauthorized" xml:space="preserve">
+    <value>Sign in first</value>
+  </data>
+  <data name="AccountWeakPassword" xml:space="preserve">
+    <value>Password must be at least 8 characters</value>
+  </data>
+  <data name="FreePlan" xml:space="preserve">
+    <value>Free</value>
+  </data>
+  <data name="ProPlan" xml:space="preserve">
+    <value>Pro</value>
+  </data>
+</root>

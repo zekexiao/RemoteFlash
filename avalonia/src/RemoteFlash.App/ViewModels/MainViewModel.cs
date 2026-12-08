@@ -45,7 +45,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _sheetTarget = "";
     [ObservableProperty] private string _sheetInput = "";
     [ObservableProperty] private string _sheetError = "";
-    [ObservableProperty] private string _sheetPrimaryText = "确认";
+    [ObservableProperty] private string _sheetPrimaryText = Strings.Confirm;
     private Func<Task>? _sheetPrimary;
     private AccountDevice? _sheetShareDevice;
 
@@ -53,16 +53,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
     public string QuickConnectMessage =>
-        "临时连接一台电脑，不保存到设备列表。选择设备 ID（跨网络）或 IP 直连（局域网）。";
+        Strings.QuickConnectHelp;
 
-    public MainViewModel()
+    internal MainViewModel(ControlSettings settings)
     {
         RemoteSession = new SessionViewModel(this);
         Sharing = new SharingViewModel(this);
         DeviceList = new DevicesViewModel(this);
         Preferences = new SettingsViewModel(this);
         Current = this;
-        Settings = ControlSettings.Load();
+        Settings = settings;
         Updates = new UpdatesViewModel(Settings, AppVersion);
         Proxy = new ProxySettingsViewModel(Settings, Updates.RefreshProxyRoute, Preferences.RefreshProxyRoute);
         DeviceList.LoadSettings();
@@ -115,8 +115,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         SelectedTabIndex = 0;
         OpenQuickConnect();
-        SheetMessage = "已从分享链接填入连接信息，补充访问密码即可连接。";
-        DeviceList.Notice = "已填入分享链接，请补充访问密码";
+        SheetMessage = Strings.ShareLinkPrefilledHelp;
+        DeviceList.Notice = Strings.ShareLinkPrefilled;
         return true;
     }
 
@@ -157,13 +157,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SheetMessage = mode switch
         {
             DeviceConnectMode.Watch =>
-                "输入这台电脑的访问密码。连接成功后只显示画面，不会向主机发送鼠标或键盘输入。",
+                Strings.ViewOnlyPasswordHelp,
             DeviceConnectMode.Files =>
-                "输入这台电脑的访问密码。连接成功后会自动打开文件选择器，把文件发送到主机。",
-            _ => "输入这台电脑的访问密码，密码显示在被控电脑的「共享本机」页。",
+                Strings.FileTransferPasswordHelp,
+            _ => Strings.RemoteAccessPasswordHelp,
         };
         SheetTarget = entry.Subtitle;
-        SheetPrimaryText = "连接";
+        SheetPrimaryText = Strings.Connect;
         RemoteSession.Host = entry.Host;
         RemoteSession.PortText = entry.PortText;
         RemoteSession.DeviceId = entry.DeviceId;
@@ -182,10 +182,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         RemoteSession.SetConnectMode(DeviceConnectMode.Control);
         SheetIsDanger = false;
-        SheetTitle = "快速连接";
+        SheetTitle = Strings.QuickConnect;
         SheetMessage = QuickConnectMessage;
         SheetTarget = "";
-        SheetPrimaryText = "连接";
+        SheetPrimaryText = Strings.Connect;
         RemoteSession.Password = "";
         RemoteSession.ConnectByDeviceId = Preferences.RelayEnabled && ConnectionTarget.ValidDeviceId(RemoteSession.DeviceId.Trim());
         _sheetPrimary = ConnectFromSheetAsync;
@@ -199,10 +199,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         _sheetShareDevice = device;
         SheetIsDanger = false;
-        SheetTitle = $"分享 {entry.Title}";
-        SheetMessage = "对方用自己的账号登录后，就能在设备列表里看到这台电脑。";
+        SheetTitle = Strings.Format(Strings.ShareDevice, entry.Title);
+        SheetMessage = Strings.AccountShareHelp;
         SheetInput = "";
-        SheetPrimaryText = "分享";
+        SheetPrimaryText = Strings.Share;
         _sheetPrimary = ShareFromSheetAsync;
         ShowSheet(connect: false, quick: false, share: true, confirm: false);
     }
@@ -212,9 +212,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!RemoteSession.InSession)
             return;
         SheetIsDanger = true;
-        SheetTitle = "断开连接？";
-        SheetMessage = "远控会话将结束并返回设备列表，被控电脑的共享不受影响。";
-        SheetPrimaryText = "断开";
+        SheetTitle = Strings.ConfirmDisconnect;
+        SheetMessage = Strings.DisconnectHelp;
+        SheetPrimaryText = Strings.Disconnect;
         _sheetPrimary = () => RemoteSession.CloseSessionAsync(false);
         ShowSheet(connect: false, quick: false, share: false, confirm: true);
     }
@@ -258,17 +258,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (RemoteSession.Host.Trim().Length == 0 && (!Preferences.RelayEnabled || RemoteSession.DeviceId.Trim().Length == 0))
         {
-            SheetError = Preferences.RelayEnabled ? "请输入设备 ID 或主机地址" : "请输入主机地址";
+            SheetError = Preferences.RelayEnabled ? Strings.EnterADeviceIDOrHostAddress : Strings.EnterAHostAddress;
             return;
         }
         if (!int.TryParse(RemoteSession.PortText, out var port) || port is < 1 or > 65535)
         {
-            SheetError = "端口必须在 1–65535 之间";
+            SheetError = Strings.InvalidPort;
             return;
         }
         if (RemoteSession.Password.Length is < 4 or > 32)
         {
-            SheetError = "访问密码需为 4–32 个字符";
+            SheetError = Strings.AccessPasswordLength;
             return;
         }
         SheetVisible = false;
@@ -282,7 +282,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var email = SheetInput.Trim();
         if (email.Length == 0 || !email.Contains('@'))
         {
-            SheetError = "请输入对方账号邮箱";
+            SheetError = Strings.EnterTheRecipientSAccountEmail;
             return;
         }
         SheetVisible = false;
