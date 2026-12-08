@@ -446,6 +446,7 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             Main.Settings.ShowRemoteCursor = value;
             Main.Settings.Save();
+            Main.SyncSessionDefaults(this);
         }
     }
 

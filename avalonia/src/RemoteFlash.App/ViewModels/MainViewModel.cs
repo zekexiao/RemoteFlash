@@ -187,7 +187,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Dispatcher.UIThread.Post(session.DisposeSession, DispatcherPriority.Background);
     }
 
-    // A session tab changed the saved quality/HUD defaults; mirror them into
+    // A session tab changed the saved display defaults; mirror them into
     // the connect form the settings page edits.
     internal void SyncSessionDefaults(SessionViewModel source)
     {
