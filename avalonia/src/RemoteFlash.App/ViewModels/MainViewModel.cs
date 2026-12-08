@@ -103,11 +103,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             session.SetBackground(background);
     }
 
-    public void NotifyNetworkChanged()
+    // Network callbacks arrive on a background thread; Sessions is UI-owned.
+    public void NotifyNetworkChanged() => Dispatcher.UIThread.Post(() =>
     {
         foreach (var session in Sessions.ToList())
             session.NotifyNetworkChanged();
-    }
+    });
 
     partial void OnActiveSessionChanged(SessionViewModel? oldValue, SessionViewModel? newValue)
     {
