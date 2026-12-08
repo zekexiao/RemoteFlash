@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Release version helpers.
 
-The root CMakeLists.txt is the single source of truth. `bump` writes a new
-version into the Inno Setup script and the Android versionCode, while
-avalonia/Directory.Build.props reads the version out of CMakeLists.txt for the
-client assembly and Android display version. `check` refuses a tag that
-disagrees with it. The release workflow runs `check` before building anything.
+The root CMakeLists.txt holds the default project version. `bump` writes a
+version into CMakeLists.txt, the Inno Setup script and the Android versionCode,
+while avalonia/Directory.Build.props reads the version out of CMakeLists.txt
+for the client assembly and Android display version. The release workflow uses
+`validate` to check a dispatched version and `bump`/`check` inside each build
+job so every platform artifact carries that version without needing a manual
+tag push.
 """
 
 from __future__ import annotations
@@ -137,11 +139,24 @@ def _bump(version: str) -> list[str]:
     return changed
 
 
+def _normalize_version(raw: str) -> str:
+    version = raw.strip()
+    if version.startswith("v"):
+        version = version[1:]
+    if not re.fullmatch(VERSION, version):
+        raise SystemExit(f"error: '{raw}' is not MAJOR.MINOR.PATCH (optional leading 'v')")
+    android_version_code(version)
+    return version
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("show", help="print the version from CMakeLists.txt")
+
+    validate_parser = sub.add_parser("validate", help="validate and normalize a release version (x.y.z or vx.y.z)")
+    validate_parser.add_argument("version")
 
     check_parser = sub.add_parser("check", help="verify a vX.Y.Z tag against every source")
     check_parser.add_argument("tag")
@@ -153,6 +168,10 @@ def main(argv: list[str]) -> int:
 
     if args.command == "show":
         print(cmake_version())
+        return 0
+
+    if args.command == "validate":
+        print(_normalize_version(args.version))
         return 0
 
     if args.command == "check":
@@ -179,7 +198,7 @@ def main(argv: list[str]) -> int:
         return 0
 
     print(f"updated {', '.join(changed)} to {version}")
-    print(f"next: python tools/version.py check v{version}, then open a PR (see docs/RELEASE.md)")
+    print(f"next: trigger the release workflow with version={version} (see docs/RELEASE.md)")
     return 0
 
 
