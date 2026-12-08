@@ -1,11 +1,10 @@
-// Admin console, relay admin API and the built-in account control plane. The
-// same listener serves the static page, /api/* and /v1/*: put it behind an
-// HTTPS reverse proxy in production, because the data plane never calls it.
+// The admin console and account APIs share one HTTP listener behind an HTTPS reverse proxy.
 
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -13,30 +12,20 @@ using Microsoft.Extensions.Logging;
 
 namespace Remoteflash.Master;
 
-public sealed class AdminServer
+public sealed class AdminServer(Master master)
 {
     private static readonly byte[] AdminPage = LoadResource("admin.html");
     private static readonly byte[] AdminCss = LoadResource("admin.css");
     private static readonly byte[] AdminJs = LoadResource("admin.js");
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private readonly Master _master;
-    private readonly Config _config;
+    private readonly Config _config = master.Config;
     private WebApplication? _app;
-
-    public AdminServer(Master master)
-    {
-        _master = master;
-        _config = master.Config;
-    }
 
     private static byte[] LoadResource(string name)
     {
-        var assembly = typeof(AdminServer).Assembly;
-        using Stream? stream = assembly.GetManifestResourceStream(name);
-        if (stream is null)
-        {
-            throw new InvalidOperationException($"{name} is missing from the assembly");
-        }
+        using Stream stream = typeof(AdminServer).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException($"{name} is missing from the assembly");
         using var memory = new MemoryStream();
         stream.CopyTo(memory);
         return memory.ToArray();
@@ -73,7 +62,8 @@ public sealed class AdminServer
             }
         });
         WebApplication app = builder.Build();
-        app.Run(HandleAsync);
+        app.Use(HandleErrorsAsync);
+        MapEndpoints(app);
         await app.StartAsync(cancellationToken).ConfigureAwait(false);
         _app = app;
     }
@@ -88,9 +78,162 @@ public sealed class AdminServer
         }
     }
 
-    // ------------------------------------------------------------------ routing
+    private void MapEndpoints(WebApplication app)
+    {
+        string get = HttpMethods.Get, post = HttpMethods.Post, delete = HttpMethods.Delete;
 
-    private async Task HandleAsync(HttpContext context)
+        // Match all verbs so each endpoint can preserve its 404/405 body and auth precedence.
+        void Map(string pattern, string? method, RequestDelegate handler, bool legacyAdmin = false,
+            bool hideOtherMethods = false)
+        {
+            string[] segments = pattern.Split('/');
+            app.Map(pattern, context =>
+            {
+                if (!ExactPath(context, segments))
+                {
+                    return NotFound(context);
+                }
+                if (legacyAdmin && !AdminAllowed(context))
+                {
+                    return Text(context, 401, "unauthorized\n");
+                }
+                if (method is not null && !HttpMethods.Equals(context.Request.Method, method))
+                {
+                    return hideOtherMethods ? NotFound(context) : legacyAdmin
+                        ? Text(context, 405, "method not allowed\n")
+                        : Json(context, new ErrorResponse("method_not_allowed", "请求方法不支持"), 405);
+                }
+                return handler(context);
+            });
+        }
+
+        Map("/", null, c => Asset(c, AdminPage, "text/html; charset=utf-8"));
+        Map("/admin.css", null, c => Asset(c, AdminCss, "text/css; charset=utf-8"));
+        Map("/admin.js", null, c => Asset(c, AdminJs, "text/javascript; charset=utf-8"));
+        Map("/v1/meta", get, c =>
+        {
+            bool accountAuth = _config.AccountPublicKey.Length > 0;
+            bool accessKey = !accountAuth && _config.AccessKey.Length > 0;
+            return Json(c, new MetaResponse(master.Account is not null, accountAuth, accessKey,
+                !accountAuth && !accessKey, _config.TicketTtl, AccountService.EnrollmentTtl));
+        });
+        Map("/api/status", null, c => Json(c, master.Status()), legacyAdmin: true);
+        Map("/api/audit", get, c => Json(c, new AuditResponse(master.Audit.Recent(
+            int.TryParse(c.Request.Query["limit"], out int limit) ? Math.Clamp(limit, 1, 500) : 100))),
+            legacyAdmin: true);
+        Map("/api/forget-id", post, ForgetIdAsync, legacyAdmin: true);
+
+        if (master.Account is not AccountService account)
+        {
+            return;
+        }
+
+        Map("/healthz", get, c => Json(c, new HealthResponse(true, DateTimeOffset.UtcNow.ToUnixTimeSeconds())));
+        Map("/v1/signup", post, async c =>
+        {
+            using JsonDocument body = await ReadBodyAsync(c).ConfigureAwait(false);
+            var request = new Credentials(Field(body, "email"), Field(body, "password"));
+            (AccountUser user, string token) = account.Signup(request.Email, request.Password);
+            Record(c, "signup", user.Email, "account created");
+            await Json(c, new SessionResponse(token, account.PublicUser(user)), 201).ConfigureAwait(false);
+        });
+        Map("/v1/login", post, c => LoginAsync(c, account));
+        Map("/v1/logout", post, c =>
+        {
+            account.Logout(BearerToken(c));
+            return Ok(c);
+        });
+        Map("/v1/me", get, c => Json(c, new UserResponse(account.PublicUser(RequireUser(c, account)))));
+        Map("/v1/enrollments", post, async c =>
+        {
+            AccountUser user = RequireUser(c, account);
+            using JsonDocument body = await ReadBodyAsync(c).ConfigureAwait(false);
+            var request = new EnrollmentRequest(Field(body, "name"));
+            string code = account.CreateEnrollment(user.Id, request.Name);
+            await Json(c, new EnrollmentResponse(code, AccountService.EnrollmentTtl), 201).ConfigureAwait(false);
+        });
+        Map("/v1/claim", post, async c =>
+        {
+            using JsonDocument body = await ReadBodyAsync(c).ConfigureAwait(false);
+            byte[] hostKey = HostKey(body);
+            var request = new ClaimRequest(Field(body, "code"), Field(body, "device_id"), hostKey);
+            await Json(c, account.Claim(request.Code, request.HostKey, request.DeviceId), 201).ConfigureAwait(false);
+        });
+        Map("/v1/devices/refresh", post, async c =>
+        {
+            using JsonDocument body = await ReadBodyAsync(c).ConfigureAwait(false);
+            byte[] hostKey = HostKey(body);
+            var request = new RefreshRequest(Field(body, "device_id"), Field(body, "refresh_token"), hostKey);
+            await Json(c, account.RefreshCert(request.DeviceId, request.RefreshToken, request.HostKey))
+                .ConfigureAwait(false);
+        });
+        Task Devices(HttpContext c) => Json(c, new DevicesResponse(account.DevicesFor(RequireUser(c, account).Id)));
+        Map("/v1/devices", get, Devices);
+        Map("/v1/addressbook", get, Devices);
+        Map("/v1/devices/{deviceId}", delete, c =>
+        {
+            AccountUser user = RequireUser(c, account);
+            string id = Route(c, "deviceId");
+            account.DeleteDeviceForOwner(user.Id, id);
+            master.ForgetId(id);
+            Record(c, "device_delete", user.Email, "device " + id);
+            return Ok(c);
+        }, hideOtherMethods: true);
+        Map("/v1/devices/{deviceId}/ticket", post,
+            c => Json(c, account.TicketFor(RequireUser(c, account).Id, Route(c, "deviceId"))));
+        Map("/v1/devices/{deviceId}/share", post, async c =>
+        {
+            AccountUser user = RequireUser(c, account);
+            using JsonDocument body = await ReadBodyAsync(c).ConfigureAwait(false);
+            string permission = Field(body, "permission");
+            var request = new ShareRequest(Field(body, "email"), permission.Length == 0 ? "control" : permission);
+            account.Share(user.Id, Route(c, "deviceId"), request.Email, request.Permission);
+            await Ok(c).ConfigureAwait(false);
+        });
+        Map("/v1/admin/users", get, Admin(c => Json(c, account.AdminSnapshot())));
+        Map("/v1/admin/stats", get, Admin(c => Json(c, account.Stats())));
+        Map("/v1/admin/users/{userId}/{action?}", post, Admin(c => SetUserAsync(c, account)), hideOtherMethods: true);
+        Map("/v1/admin/devices/{deviceId}", delete, Admin(c =>
+        {
+            string id = Route(c, "deviceId");
+            account.DeleteDevice(id);
+            master.ForgetId(id);
+            return AdminOk(c, "delete-device " + id);
+        }), hideOtherMethods: true);
+        Map("/v1/admin/shares/{deviceId}/{userId}", delete, Admin(c =>
+        {
+            string deviceId = Route(c, "deviceId"), userId = Route(c, "userId");
+            account.RemoveShare(deviceId, userId);
+            return AdminOk(c, $"remove-share {deviceId}/{userId}");
+        }), hideOtherMethods: true);
+    }
+
+    private static bool ExactPath(HttpContext context, string[] template)
+    {
+        // Endpoint routing is case-insensitive and ignores a trailing slash.
+        string[] actual = (context.Request.Path.Value ?? "/").Split('/');
+        if (actual.Length != template.Length)
+        {
+            return false;
+        }
+        for (int i = 0; i < template.Length; i++)
+        {
+            bool match = template[i] switch
+            {
+                "{deviceId}" => Protocol.ValidId(actual[i]),
+                "{userId}" => AccountService.ValidUserId(actual[i]),
+                "{action?}" => true,
+                _ => actual[i] == template[i],
+            };
+            if (!match)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private async Task HandleErrorsAsync(HttpContext context, RequestDelegate next)
     {
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         context.Response.Headers["X-Frame-Options"] = "DENY";
@@ -100,140 +243,105 @@ public sealed class AdminServer
             "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
         string path = context.Request.Path.Value ?? "/";
-        if (path == "/" || path == "/admin.css" || path == "/admin.js")
+        try
         {
-            (byte[] content, string type) = path switch
-            {
-                "/admin.css" => (AdminCss, "text/css; charset=utf-8"),
-                "/admin.js" => (AdminJs, "text/javascript; charset=utf-8"),
-                _ => (AdminPage, "text/html; charset=utf-8"),
-            };
-            context.Response.StatusCode = 200;
-            context.Response.ContentType = type;
-            context.Response.Headers.CacheControl = "no-store";
-            await context.Response.Body.WriteAsync(content).ConfigureAwait(false);
-            return;
+            await next(context).ConfigureAwait(false);
         }
-        if (path == "/v1/meta")
+        catch (AccountException error)
         {
-            if (!HttpMethods.IsGet(context.Request.Method))
-            {
-                await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                return;
-            }
-            bool accountPlane = _master.Account is not null;
-            bool accountAuth = _config.AccountPublicKey.Length > 0;
-            bool accessKey = !accountAuth && _config.AccessKey.Length > 0;
-            context.Response.Headers.CacheControl = "no-store";
-            await WriteJsonAsync(context, 200, new
-            {
-                account = accountPlane,
-                account_auth = accountAuth,
-                access_key = accessKey,
-                open = !accountAuth && !accessKey,
-                ticket_ttl = _config.TicketTtl,
-                enrollment_ttl = AccountService.EnrollmentTtl,
-            }).ConfigureAwait(false);
-            return;
+            await Json(context, new ErrorResponse(error.Code, error.Message), error.Status).ConfigureAwait(false);
         }
-        if (path == "/api/status")
+        catch (Exception error) when (error is not OperationCanceledException && master.Account is not null &&
+            (path == "/healthz" || (path != "/v1/meta" && path.StartsWith("/v1/", StringComparison.Ordinal))))
         {
-            if (!AdminAllowed(context))
+            Log.Error("account request failed", ("path", path), ("error", error.Message));
+            if (!context.Response.HasStarted)
             {
-                await WriteTextAsync(context, 401, "unauthorized\n").ConfigureAwait(false);
-                return;
+                await Json(context, new ErrorResponse("internal", "服务器内部错误"), 500).ConfigureAwait(false);
             }
-            await WriteJsonAsync(context, 200, _master.Status()).ConfigureAwait(false);
-            return;
         }
-        if (path == "/api/forget-id")
-        {
-            if (!AdminAllowed(context))
-            {
-                await WriteTextAsync(context, 401, "unauthorized\n").ConfigureAwait(false);
-                return;
-            }
-            if (!HttpMethods.IsPost(context.Request.Method))
-            {
-                await WriteTextAsync(context, 405, "method not allowed\n").ConfigureAwait(false);
-                return;
-            }
-            string? id = null;
-            using JsonDocument? document = await ReadJsonAsync(context, limit: 4096).ConfigureAwait(false);
-            if (document is null)
-            {
-                return;
-            }
-            id = JsonString(document.RootElement, "id");
-            if (!Protocol.ValidId(id))
-            {
-                await WriteTextAsync(context, 400, "bad request\n").ConfigureAwait(false);
-                return;
-            }
-            if (!_master.ForgetId(id!))
-            {
-                await WriteTextAsync(context, 404, "id is not bound\n").ConfigureAwait(false);
-                return;
-            }
-            _master.Audit.Record(new AuditEvent
-            {
-                Kind = "admin",
-                Actor = "admin",
-                Detail = "forget-id " + id,
-                Remote = HttpAudit.RequestHost(context),
-            });
-            await WriteJsonAsync(context, 200, new { ok = true }).ConfigureAwait(false);
-            return;
-        }
-        if (path == "/api/audit")
-        {
-            if (!AdminAllowed(context))
-            {
-                await WriteTextAsync(context, 401, "unauthorized\n").ConfigureAwait(false);
-                return;
-            }
-            if (!HttpMethods.IsGet(context.Request.Method))
-            {
-                await WriteTextAsync(context, 405, "method not allowed\n").ConfigureAwait(false);
-                return;
-            }
-            int limit = 100;
-            if (int.TryParse(context.Request.Query["limit"], out int requested))
-            {
-                limit = Math.Clamp(requested, 1, 500);
-            }
-            await WriteJsonAsync(context, 200, new { events = _master.Audit.Recent(limit) }).ConfigureAwait(false);
-            return;
-        }
+    }
 
-        if (_master.Account is not null && (path == "/healthz" || path.StartsWith("/v1/", StringComparison.Ordinal)))
+    private async Task ForgetIdAsync(HttpContext context)
+    {
+        using JsonDocument body = await ReadBodyAsync(context, limit: 4096).ConfigureAwait(false);
+        var request = new ForgetIdRequest(Field(body, "id"));
+        if (!Protocol.ValidId(request.Id))
         {
-            try
+            await Text(context, 400, "bad request\n").ConfigureAwait(false);
+            return;
+        }
+        if (!master.ForgetId(request.Id))
+        {
+            await Text(context, 404, "id is not bound\n").ConfigureAwait(false);
+            return;
+        }
+        await AdminOk(context, "forget-id " + request.Id).ConfigureAwait(false);
+    }
+
+    private async Task LoginAsync(HttpContext context, AccountService account)
+    {
+        using JsonDocument body = await ReadBodyAsync(context).ConfigureAwait(false);
+        string email = Field(body, "email").Trim().ToLowerInvariant();
+        string remote = HttpAudit.RequestHost(context);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        TimeSpan wait = master.Logins.RetryAfter(email, remote, now);
+        if (wait > TimeSpan.Zero)
+        {
+            Record(context, "login_blocked", email, "attempt while blocked", quiet: true);
+            throw RateLimited(context, wait);
+        }
+        try
+        {
+            var request = new Credentials(email, Field(body, "password"));
+            (AccountUser user, string token) = account.Login(request.Email, request.Password);
+            master.Logins.Success(email);
+            Record(context, "login_ok", user.Email, "session issued");
+            await Json(context, new SessionResponse(token, account.PublicUser(user))).ConfigureAwait(false);
+        }
+        catch (AccountException error)
+        {
+            if (error.Status == 401)
             {
-                await HandleAccountAsync(context, path).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception error)
-            {
-                // Anything the account service did not classify is a server
-                // error, not a client error; never leak the exception text.
-                Log.Error("account request failed", ("path", path), ("error", error.Message));
-                if (!context.Response.HasStarted)
+                TimeSpan block = master.Logins.Failure(email, remote, now);
+                if (block > TimeSpan.Zero)
                 {
-                    await WriteJsonAsync(context, 500, new
-                    {
-                        error = "internal",
-                        message = "服务器内部错误",
-                    }).ConfigureAwait(false);
+                    Record(context, "login_blocked", email, "too many failures");
+                    throw RateLimited(context, block);
                 }
             }
+            Record(context, "login_fail", email, error.Code, quiet: true);
+            throw;
+        }
+    }
+
+    private async Task SetUserAsync(HttpContext context, AccountService account)
+    {
+        string id = Route(context, "userId"), action = Route(context, "action");
+        using JsonDocument body = await ReadBodyAsync(context).ConfigureAwait(false);
+        if (action is not ("plan" or "status" or "password"))
+        {
+            await NotFound(context).ConfigureAwait(false);
             return;
         }
-
-        context.Response.StatusCode = 404;
+        var request = new UserChangeRequest(Field(body, action));
+        string detail;
+        switch (action)
+        {
+            case "plan":
+                account.SetPlan(id, request.Value);
+                detail = $"plan {id}={request.Value}";
+                break;
+            case "status":
+                account.SetStatus(id, request.Value);
+                detail = $"status {id}={request.Value}";
+                break;
+            default:
+                account.SetPassword(id, request.Value);
+                detail = "reset-password " + id;
+                break;
+        }
+        await AdminOk(context, detail).ConfigureAwait(false);
     }
 
     private bool AdminAllowed(HttpContext context)
@@ -242,718 +350,150 @@ public sealed class AdminServer
         {
             return HttpAudit.RemoteIsLoopback(HttpAudit.RequestHost(context));
         }
-        string key = "";
-        string header = context.Request.Headers.Authorization.ToString();
-        if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-        {
-            key = header["Bearer ".Length..].Trim();
-        }
+        string key = BearerToken(context);
         if (key.Length == 0)
         {
             key = context.Request.Headers["X-Admin-Key"].ToString();
         }
-        return FixedTimeEquals(key, _config.AdminKey);
+        return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(_config.AdminKey));
     }
 
-    private static bool FixedTimeEquals(string left, string right)
+    private RequestDelegate Admin(RequestDelegate handler) => context =>
+        AdminAllowed(context) ? handler(context) : throw new AccountException(403, "forbidden", "管理员密钥无效");
+
+    private static AccountUser RequireUser(HttpContext context, AccountService account)
     {
-        byte[] leftBytes = Encoding.UTF8.GetBytes(left);
-        byte[] rightBytes = Encoding.UTF8.GetBytes(right);
-        return leftBytes.Length == rightBytes.Length &&
-               CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
-    }
-
-    // --------------------------------------------------------- account control
-
-    private async Task HandleAccountAsync(HttpContext context, string path)
-    {
-        AccountService account = _master.Account!;
-        if (path == "/healthz")
-        {
-            if (!HttpMethods.IsGet(context.Request.Method))
-            {
-                await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                return;
-            }
-            await WriteJsonAsync(context, 200, new
-            {
-                ok = true,
-                time = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            }).ConfigureAwait(false);
-            return;
-        }
-
-        switch (path)
-        {
-            case "/v1/signup":
-            {
-                if (!HttpMethods.IsPost(context.Request.Method))
-                {
-                    await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                    return;
-                }
-                using JsonDocument? body = await ReadJsonAsync(context).ConfigureAwait(false);
-                if (body is null)
-                {
-                    return;
-                }
-                try
-                {
-                    (AccountUser user, string token) = account.Signup(
-                        JsonString(body.RootElement, "email"),
-                        JsonString(body.RootElement, "password"));
-                    _master.Audit.Record(new AuditEvent
-                    {
-                        Kind = "signup",
-                        Actor = user.Email,
-                        Detail = "account created",
-                        Remote = HttpAudit.RequestHost(context),
-                    });
-                    await WriteJsonAsync(context, 201, new
-                    {
-                        token,
-                        user = account.PublicUser(user),
-                    }).ConfigureAwait(false);
-                }
-                catch (AccountException error)
-                {
-                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                }
-                return;
-            }
-
-            case "/v1/login":
-            {
-                if (!HttpMethods.IsPost(context.Request.Method))
-                {
-                    await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                    return;
-                }
-                using JsonDocument? body = await ReadJsonAsync(context).ConfigureAwait(false);
-                if (body is null)
-                {
-                    return;
-                }
-                string email = JsonString(body.RootElement, "email").Trim().ToLowerInvariant();
-                string remote = HttpAudit.RequestHost(context);
-                DateTimeOffset now = DateTimeOffset.UtcNow;
-                TimeSpan wait = _master.Logins.RetryAfter(email, remote, now);
-                if (wait > TimeSpan.Zero)
-                {
-                    context.Response.Headers.RetryAfter = HttpAudit.RetryAfterHeader(wait);
-                    _master.Audit.Add(new AuditEvent
-                    {
-                        Kind = "login_blocked",
-                        Actor = email,
-                        Detail = "attempt while blocked",
-                        Remote = remote,
-                    });
-                    await WriteAccountErrorAsync(context,
-                        new AccountException(429, "rate_limited", "尝试过于频繁，请稍后再试")).ConfigureAwait(false);
-                    return;
-                }
-                try
-                {
-                    (AccountUser user, string token) = account.Login(email,
-                        JsonString(body.RootElement, "password"));
-                    _master.Logins.Success(email);
-                    _master.Audit.Record(new AuditEvent
-                    {
-                        Kind = "login_ok",
-                        Actor = user.Email,
-                        Detail = "session issued",
-                        Remote = remote,
-                    });
-                    await WriteJsonAsync(context, 200, new
-                    {
-                        token,
-                        user = account.PublicUser(user),
-                    }).ConfigureAwait(false);
-                }
-                catch (AccountException error)
-                {
-                    if (error.Status == 401)
-                    {
-                        TimeSpan block = _master.Logins.Failure(email, remote, now);
-                        if (block > TimeSpan.Zero)
-                        {
-                            context.Response.Headers.RetryAfter = HttpAudit.RetryAfterHeader(block);
-                            _master.Audit.Record(new AuditEvent
-                            {
-                                Kind = "login_blocked",
-                                Actor = email,
-                                Detail = "too many failures",
-                                Remote = remote,
-                            });
-                            await WriteAccountErrorAsync(context,
-                                new AccountException(429, "rate_limited", "尝试过于频繁，请稍后再试")).ConfigureAwait(false);
-                            return;
-                        }
-                    }
-                    _master.Audit.Add(new AuditEvent
-                    {
-                        Kind = "login_fail",
-                        Actor = email,
-                        Detail = error.Code,
-                        Remote = remote,
-                    });
-                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                }
-                return;
-            }
-
-            case "/v1/logout":
-            {
-                if (!HttpMethods.IsPost(context.Request.Method))
-                {
-                    await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                    return;
-                }
-                try
-                {
-                    account.Logout(BearerToken(context));
-                    await WriteJsonAsync(context, 200, new { ok = true }).ConfigureAwait(false);
-                }
-                catch (AccountException error)
-                {
-                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                }
-                return;
-            }
-
-            case "/v1/me":
-            {
-                if (!HttpMethods.IsGet(context.Request.Method))
-                {
-                    await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                    return;
-                }
-                (bool ok, AccountUser user) = await RequireUserAsync(context, account);
-                if (!ok)
-                {
-                    return;
-                }
-                await WriteJsonAsync(context, 200, new { user = account.PublicUser(user) }).ConfigureAwait(false);
-                return;
-            }
-
-            case "/v1/enrollments":
-            {
-                if (!HttpMethods.IsPost(context.Request.Method))
-                {
-                    await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                    return;
-                }
-                (bool ok, AccountUser user) = await RequireUserAsync(context, account);
-                if (!ok)
-                {
-                    return;
-                }
-                using JsonDocument? body = await ReadJsonAsync(context).ConfigureAwait(false);
-                if (body is null)
-                {
-                    return;
-                }
-                try
-                {
-                    string code = account.CreateEnrollment(user.Id, JsonString(body.RootElement, "name"));
-                    await WriteJsonAsync(context, 201, new
-                    {
-                        code,
-                        expires_in = AccountService.EnrollmentTtl,
-                    }).ConfigureAwait(false);
-                }
-                catch (AccountException error)
-                {
-                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                }
-                return;
-            }
-
-            case "/v1/claim":
-            {
-                if (!HttpMethods.IsPost(context.Request.Method))
-                {
-                    await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                    return;
-                }
-                using JsonDocument? body = await ReadJsonAsync(context).ConfigureAwait(false);
-                if (body is null)
-                {
-                    return;
-                }
-                if (!TryDecodeHostKey(JsonString(body.RootElement, "host_key"), out byte[]? hostKey))
-                {
-                    await WriteAccountErrorAsync(context,
-                        new AccountException(400, "bad_host_key", "主机公钥不是 base64")).ConfigureAwait(false);
-                    return;
-                }
-                try
-                {
-                    AccountClaim claim = account.Claim(
-                        JsonString(body.RootElement, "code"),
-                        hostKey!,
-                        JsonString(body.RootElement, "device_id"));
-                    await WriteJsonAsync(context, 201, claim).ConfigureAwait(false);
-                }
-                catch (AccountException error)
-                {
-                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                }
-                return;
-            }
-
-            case "/v1/devices/refresh":
-            {
-                if (!HttpMethods.IsPost(context.Request.Method))
-                {
-                    await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                    return;
-                }
-                using JsonDocument? body = await ReadJsonAsync(context).ConfigureAwait(false);
-                if (body is null)
-                {
-                    return;
-                }
-                if (!TryDecodeHostKey(JsonString(body.RootElement, "host_key"), out byte[]? hostKey))
-                {
-                    await WriteAccountErrorAsync(context,
-                        new AccountException(400, "bad_host_key", "主机公钥不是 base64")).ConfigureAwait(false);
-                    return;
-                }
-                try
-                {
-                    AccountRefreshResult result = account.RefreshCert(
-                        JsonString(body.RootElement, "device_id"),
-                        JsonString(body.RootElement, "refresh_token"),
-                        hostKey!);
-                    await WriteJsonAsync(context, 200, result).ConfigureAwait(false);
-                }
-                catch (AccountException error)
-                {
-                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                }
-                return;
-            }
-
-            case "/v1/devices":
-            case "/v1/addressbook":
-            {
-                if (!HttpMethods.IsGet(context.Request.Method))
-                {
-                    await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                    return;
-                }
-                (bool ok, AccountUser user) = await RequireUserAsync(context, account);
-                if (!ok)
-                {
-                    return;
-                }
-                await WriteJsonAsync(context, 200, new
-                {
-                    devices = account.DevicesFor(user.Id),
-                }).ConfigureAwait(false);
-                return;
-            }
-
-            case "/v1/admin/users":
-            {
-                if (!HttpMethods.IsGet(context.Request.Method))
-                {
-                    await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                    return;
-                }
-                if (!await RequireAdminAsync(context))
-                {
-                    return;
-                }
-                await WriteJsonAsync(context, 200, account.AdminSnapshot()).ConfigureAwait(false);
-                return;
-            }
-
-            case "/v1/admin/stats":
-            {
-                if (!HttpMethods.IsGet(context.Request.Method))
-                {
-                    await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                    return;
-                }
-                if (!await RequireAdminAsync(context))
-                {
-                    return;
-                }
-                await WriteJsonAsync(context, 200, account.Stats()).ConfigureAwait(false);
-                return;
-            }
-        }
-
-        if (path.StartsWith("/v1/devices/", StringComparison.Ordinal))
-        {
-            string[] parts = path["/v1/devices/".Length..].Split('/');
-            if (parts.Length == 1 && Protocol.ValidId(parts[0]) &&
-                HttpMethods.IsDelete(context.Request.Method))
-            {
-                (bool ok, AccountUser user) = await RequireUserAsync(context, account).ConfigureAwait(false);
-                if (!ok)
-                {
-                    return;
-                }
-                try
-                {
-                    account.DeleteDeviceForOwner(user.Id, parts[0]);
-                }
-                catch (AccountException error)
-                {
-                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                    return;
-                }
-                // The relay binding is a separate registry; dropping it here
-                // keeps "unregister this computer" from leaving a stale id.
-                _master.ForgetId(parts[0]);
-                _master.Audit.Record(new AuditEvent
-                {
-                    Kind = "device_delete",
-                    Actor = user.Email,
-                    Detail = "device " + parts[0],
-                    Remote = HttpAudit.RequestHost(context),
-                });
-                await WriteJsonAsync(context, 200, new { ok = true }).ConfigureAwait(false);
-                return;
-            }
-            if (parts.Length == 2 && Protocol.ValidId(parts[0]))
-            {
-                switch (parts[1])
-                {
-                    case "ticket":
-                    {
-                        if (!HttpMethods.IsPost(context.Request.Method))
-                        {
-                            await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                            return;
-                        }
-                        (bool ok, AccountUser user) = await RequireUserAsync(context, account);
-                        if (!ok)
-                        {
-                            return;
-                        }
-                        try
-                        {
-                            AccountTicketResult result = account.TicketFor(user.Id, parts[0]);
-                            await WriteJsonAsync(context, 200, result).ConfigureAwait(false);
-                        }
-                        catch (AccountException error)
-                        {
-                            await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                        }
-                        return;
-                    }
-                    case "share":
-                    {
-                        if (!HttpMethods.IsPost(context.Request.Method))
-                        {
-                            await MethodNotAllowedAsync(context).ConfigureAwait(false);
-                            return;
-                        }
-                        (bool ok, AccountUser user) = await RequireUserAsync(context, account);
-                        if (!ok)
-                        {
-                            return;
-                        }
-                        using JsonDocument? body = await ReadJsonAsync(context).ConfigureAwait(false);
-                        if (body is null)
-                        {
-                            return;
-                        }
-                        string permission = JsonString(body.RootElement, "permission");
-                        if (permission.Length == 0)
-                        {
-                            permission = "control";
-                        }
-                        try
-                        {
-                            account.Share(user.Id, parts[0], JsonString(body.RootElement, "email"), permission);
-                            await WriteJsonAsync(context, 200, new { ok = true }).ConfigureAwait(false);
-                        }
-                        catch (AccountException error)
-                        {
-                            await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                        }
-                        return;
-                    }
-                }
-            }
-        }
-
-        if (path.StartsWith("/v1/admin/users/", StringComparison.Ordinal))
-        {
-            string[] parts = path["/v1/admin/users/".Length..].Split('/');
-            if (parts.Length == 2 && AccountService.ValidUserId(parts[0]) &&
-                HttpMethods.IsPost(context.Request.Method))
-            {
-                if (!await RequireAdminAsync(context))
-                {
-                    return;
-                }
-                using JsonDocument? body = await ReadJsonAsync(context).ConfigureAwait(false);
-                if (body is null)
-                {
-                    return;
-                }
-                string detail;
-                try
-                {
-                    switch (parts[1])
-                    {
-                        case "plan":
-                        {
-                            string plan = JsonString(body.RootElement, "plan");
-                            account.SetPlan(parts[0], plan);
-                            detail = "plan " + parts[0] + "=" + plan;
-                            break;
-                        }
-                        case "status":
-                        {
-                            string status = JsonString(body.RootElement, "status");
-                            account.SetStatus(parts[0], status);
-                            detail = "status " + parts[0] + "=" + status;
-                            break;
-                        }
-                        case "password":
-                        {
-                            account.SetPassword(parts[0], JsonString(body.RootElement, "password"));
-                            detail = "reset-password " + parts[0];
-                            break;
-                        }
-                        default:
-                            context.Response.StatusCode = 404;
-                            return;
-                    }
-                }
-                catch (AccountException error)
-                {
-                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                    return;
-                }
-                _master.Audit.Record(new AuditEvent
-                {
-                    Kind = "admin",
-                    Actor = "admin",
-                    Detail = detail,
-                    Remote = HttpAudit.RequestHost(context),
-                });
-                await WriteJsonAsync(context, 200, new { ok = true }).ConfigureAwait(false);
-                return;
-            }
-        }
-
-        if (path.StartsWith("/v1/admin/devices/", StringComparison.Ordinal))
-        {
-            string deviceId = path["/v1/admin/devices/".Length..];
-            if (HttpMethods.IsDelete(context.Request.Method) && Protocol.ValidId(deviceId))
-            {
-                if (!await RequireAdminAsync(context))
-                {
-                    return;
-                }
-                try
-                {
-                    account.DeleteDevice(deviceId);
-                    _master.ForgetId(deviceId);
-                }
-                catch (AccountException error)
-                {
-                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                    return;
-                }
-                _master.Audit.Record(new AuditEvent
-                {
-                    Kind = "admin",
-                    Actor = "admin",
-                    Detail = "delete-device " + deviceId,
-                    Remote = HttpAudit.RequestHost(context),
-                });
-                await WriteJsonAsync(context, 200, new { ok = true }).ConfigureAwait(false);
-                return;
-            }
-        }
-
-        if (path.StartsWith("/v1/admin/shares/", StringComparison.Ordinal))
-        {
-            string[] parts = path["/v1/admin/shares/".Length..].Split('/');
-            if (parts.Length == 2 && HttpMethods.IsDelete(context.Request.Method) &&
-                Protocol.ValidId(parts[0]) && AccountService.ValidUserId(parts[1]))
-            {
-                if (!await RequireAdminAsync(context))
-                {
-                    return;
-                }
-                try
-                {
-                    account.RemoveShare(parts[0], parts[1]);
-                }
-                catch (AccountException error)
-                {
-                    await WriteAccountErrorAsync(context, error).ConfigureAwait(false);
-                    return;
-                }
-                _master.Audit.Record(new AuditEvent
-                {
-                    Kind = "admin",
-                    Actor = "admin",
-                    Detail = "remove-share " + parts[0] + "/" + parts[1],
-                    Remote = HttpAudit.RequestHost(context),
-                });
-                await WriteJsonAsync(context, 200, new { ok = true }).ConfigureAwait(false);
-                return;
-            }
-        }
-
-        context.Response.StatusCode = 404;
-    }
-
-    private async Task<(bool Ok, AccountUser User)> RequireUserAsync(HttpContext context, AccountService account)
-    {
-        (AccountUser found, bool ok) = account.UserForToken(BearerToken(context));
-        if (!ok)
-        {
-            await WriteAccountErrorAsync(context,
-                new AccountException(401, "unauthorized", "请先登录")).ConfigureAwait(false);
-            return (false, new AccountUser());
-        }
-        return (true, found);
-    }
-
-    private async Task<bool> RequireAdminAsync(HttpContext context)
-    {
-        if (AdminAllowed(context))
-        {
-            return true;
-        }
-        await WriteAccountErrorAsync(context,
-            new AccountException(403, "forbidden", "管理员密钥无效")).ConfigureAwait(false);
-        return false;
+        (AccountUser user, bool ok) = account.UserForToken(BearerToken(context));
+        return ok ? user : throw new AccountException(401, "unauthorized", "请先登录");
     }
 
     private static string BearerToken(HttpContext context)
     {
         string header = context.Request.Headers.Authorization.ToString();
-        if (!header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-        {
-            return "";
-        }
-        return header["Bearer ".Length..].Trim();
+        return header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? header["Bearer ".Length..].Trim() : "";
     }
 
-    private static bool TryDecodeHostKey(string text, out byte[]? key)
+    private static AccountException RateLimited(HttpContext context, TimeSpan wait)
+    {
+        context.Response.Headers.RetryAfter = HttpAudit.RetryAfterHeader(wait);
+        return new AccountException(429, "rate_limited", "尝试过于频繁，请稍后再试");
+    }
+
+    private Task AdminOk(HttpContext context, string detail)
+    {
+        Record(context, "admin", "admin", detail);
+        return Ok(context);
+    }
+
+    private void Record(HttpContext context, string kind, string actor, string detail, bool quiet = false)
+    {
+        var audit = new AuditEvent { Kind = kind, Actor = actor, Detail = detail, Remote = HttpAudit.RequestHost(context) };
+        if (quiet)
+        {
+            master.Audit.Add(audit);
+        }
+        else
+        {
+            master.Audit.Record(audit);
+        }
+    }
+
+    private static string Route(HttpContext context, string key) => context.Request.RouteValues[key] as string ?? "";
+
+    private static string Field(JsonDocument body, string key) =>
+        body.RootElement.TryGetProperty(key, out JsonElement value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? "" : "";
+
+    private static byte[] HostKey(JsonDocument body)
     {
         try
         {
-            key = Convert.FromBase64String(text);
-            return true;
+            return Convert.FromBase64String(Field(body, "host_key"));
         }
         catch (FormatException)
         {
-            key = null;
-            return false;
+            throw new AccountException(400, "bad_host_key", "主机公钥不是 base64");
         }
     }
 
-    // ------------------------------------------------------------------ helpers
-
-    private static string JsonString(JsonElement root, string key)
-    {
-        return root.ValueKind == JsonValueKind.Object &&
-               root.TryGetProperty(key, out JsonElement value) &&
-               value.ValueKind == JsonValueKind.String
-            ? value.GetString() ?? ""
-            : "";
-    }
-
-    /// <summary>
-    /// Reads a JSON object body no larger than 64 KiB. Returns null after
-    /// writing the error response; throws only on cancellation.
-    /// </summary>
-    private static async Task<JsonDocument?> ReadJsonAsync(HttpContext context, int limit = AccountService.MaxBody)
+    // Bodies were accepted regardless of Content-Type, with case-sensitive string fields and explicit size limits.
+    private static async Task<JsonDocument> ReadBodyAsync(HttpContext context, int limit = AccountService.MaxBody)
     {
         if (context.Request.ContentLength is > AccountService.MaxBody)
         {
-            await WriteAccountErrorAsync(context,
-                new AccountException(400, "bad_request", "请求体过大或为空")).ConfigureAwait(false);
-            return null;
+            throw new AccountException(400, "bad_request", "请求体过大或为空");
         }
         byte[] buffer = new byte[limit + 1];
-        int total = 0;
-        while (total < buffer.Length)
-        {
-            int read = await context.Request.Body.ReadAsync(buffer.AsMemory(total)).ConfigureAwait(false);
-            if (read == 0)
-            {
-                break;
-            }
-            total += read;
-        }
+        int total = await context.Request.Body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false)
+            .ConfigureAwait(false);
         if (total == 0 || total > limit)
         {
-            await WriteAccountErrorAsync(context,
-                new AccountException(400, "bad_request", "请求体过大或为空")).ConfigureAwait(false);
-            return null;
+            throw new AccountException(400, "bad_request", "请求体过大或为空");
         }
         try
         {
-            JsonDocument document = JsonDocument.Parse(buffer.AsMemory(0, total));
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            JsonDocument body = JsonDocument.Parse(buffer.AsMemory(0, total));
+            if (body.RootElement.ValueKind == JsonValueKind.Object)
             {
-                document.Dispose();
-                await WriteAccountErrorAsync(context,
-                    new AccountException(400, "bad_json", "请求体不是 JSON")).ConfigureAwait(false);
-                return null;
+                return body;
             }
-            return document;
+            body.Dispose();
         }
         catch (JsonException)
         {
-            await WriteAccountErrorAsync(context,
-                new AccountException(400, "bad_json", "请求体不是 JSON")).ConfigureAwait(false);
-            return null;
         }
+        throw new AccountException(400, "bad_json", "请求体不是 JSON");
     }
 
-    private static async Task MethodNotAllowedAsync(HttpContext context)
+    private static Task NotFound(HttpContext context)
     {
-        await WriteJsonAsync(context, 405, new
-        {
-            error = "method_not_allowed",
-            message = "请求方法不支持",
-        }).ConfigureAwait(false);
+        context.Response.StatusCode = 404;
+        return Task.CompletedTask;
     }
 
-    private static async Task WriteAccountErrorAsync(HttpContext context, AccountException error)
+    private static Task Asset(HttpContext context, byte[] content, string type)
     {
-        await WriteJsonAsync(context, error.Status, new
-        {
-            error = error.Code,
-            message = error.Message,
-        }).ConfigureAwait(false);
+        context.Response.ContentType = type;
+        context.Response.Headers.CacheControl = "no-store";
+        return context.Response.Body.WriteAsync(content).AsTask();
     }
 
-    private static async Task WriteJsonAsync(HttpContext context, int status, object value)
+    private static Task Ok(HttpContext context) => Json(context, new OkResponse(true));
+
+    private static Task Json<T>(HttpContext context, T value, int status = 200)
     {
+        context.Response.Headers.CacheControl = "no-store";
         context.Response.StatusCode = status;
         context.Response.ContentType = "application/json; charset=utf-8";
-        context.Response.Headers.CacheControl = "no-store";
-        string json = JsonSerializer.Serialize(value, JsonOptions);
-        await context.Response.WriteAsync(json).ConfigureAwait(false);
+        return context.Response.WriteAsync(JsonSerializer.Serialize(value, JsonOptions));
     }
 
-    private static async Task WriteTextAsync(HttpContext context, int status, string text)
+    private static Task Text(HttpContext context, int status, string text)
     {
         context.Response.StatusCode = status;
         context.Response.ContentType = "text/plain; charset=utf-8";
-        await context.Response.WriteAsync(text).ConfigureAwait(false);
+        return context.Response.WriteAsync(text);
     }
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.Never,
-    };
+    private sealed record Credentials(string Email, string Password);
+    private sealed record EnrollmentRequest(string Name);
+    private sealed record ClaimRequest(string Code, string DeviceId, byte[] HostKey);
+    private sealed record RefreshRequest(string DeviceId, string RefreshToken, byte[] HostKey);
+    private sealed record ShareRequest(string Email, string Permission);
+    private sealed record UserChangeRequest(string Value);
+    private sealed record ForgetIdRequest(string Id);
+
+    private sealed record MetaResponse(bool Account,
+        [property: JsonPropertyName("account_auth")] bool AccountAuth,
+        [property: JsonPropertyName("access_key")] bool AccessKey, bool Open,
+        [property: JsonPropertyName("ticket_ttl")] int TicketTtl,
+        [property: JsonPropertyName("enrollment_ttl")] int EnrollmentTtl);
+    private sealed record OkResponse(bool Ok);
+    private sealed record HealthResponse(bool Ok, long Time);
+    private sealed record ErrorResponse(string Error, string Message);
+    private sealed record AuditResponse(List<AuditEvent> Events);
+    private sealed record SessionResponse(string Token, AccountPublicUser User);
+    private sealed record UserResponse(AccountPublicUser User);
+    private sealed record EnrollmentResponse(string Code, [property: JsonPropertyName("expires_in")] int ExpiresIn);
+    private sealed record DevicesResponse(List<AccountDeviceView> Devices);
 }

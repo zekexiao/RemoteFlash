@@ -39,6 +39,50 @@ def request(url: str, method: str = "GET", body=None, header=None):
             return error.code, {}
 
 
+def check_http_contract(admin, auth, user_id):
+    def check(path, method, status, expected, body=None, headers=None):
+        req = urllib.request.Request(admin + path, data=body, method=method, headers=headers or {})
+        try:
+            response = urllib.request.urlopen(req, timeout=10)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            assert response.code == status, (method, path, response.code, status)
+            assert response.headers["X-Content-Type-Options"] == "nosniff", path
+            assert "Allow" not in response.headers, path
+            raw = response.read()
+            if isinstance(expected, dict):
+                assert response.headers["Content-Type"] == "application/json; charset=utf-8", path
+                assert response.headers["Cache-Control"] == "no-store", path
+                assert json.loads(raw) == expected, (path, raw)
+            else:
+                assert raw == expected, (path, raw)
+                if raw:
+                    assert response.headers["Content-Type"] == "text/plain; charset=utf-8", path
+
+    unsupported = {"error": "method_not_allowed", "message": "请求方法不支持"}
+    bad_json = {"error": "bad_json", "message": "请求体不是 JSON"}
+    bad_body = {"error": "bad_request", "message": "请求体过大或为空"}
+    check("/api/audit", "POST", 401, b"unauthorized\n")
+    check("/api/audit", "POST", 405, b"method not allowed\n", headers=auth)
+    check("/api/forget-id", "POST", 400, bad_json, b"[]", auth)
+    check("/api/forget-id", "POST", 400, bad_body, b" " * 4097, auth)
+    check("/api/forget-id", "POST", 400, b"bad request\n", b'{"ID":"123456789","id":123456789}', auth)
+    check("/api/forget-id", "POST", 404, b"id is not bound\n", b'{"id":"123456789"}', auth)
+    check("/v1/admin/users", "POST", 405, unsupported)
+    for path in ("/Healthz", "/healthz/", "/v1/Devices", "/v1/devices/", "/v1/devices/invalid/ticket",
+                 "/v1/devices/123456789/Ticket", "/v1/devices/123456789/ticket/"):
+        check(path, "GET", 404, b"")
+    check("/v1/devices/123456789/ticket", "GET", 405, unsupported)
+    check("/v1/devices/123456789", "POST", 404, b"")
+    check("/v1/enrollments", "POST", 401, {"error": "unauthorized", "message": "请先登录"}, b"[]")
+    for action in ("UNKNOWN", ""):
+        path = f"/v1/admin/users/{user_id}/{action}"
+        check(path, "POST", 403, {"error": "forbidden", "message": "管理员密钥无效"})
+        check(path, "POST", 400, bad_json, b"[]", auth)
+        check(path, "POST", 404, b"", b"{}", auth)
+
+
 def main() -> int:
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     bin_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "build", "win-release", "bin")
@@ -112,6 +156,7 @@ def main() -> int:
         user_id = body["user_id"]
         cert = base64.b64decode(body["cert"])
         assert len(cert) == 140, len(cert)
+        check_http_contract(admin, auth, user_id)
 
         base = MAGIC + bytes([REGISTER]) + ID + host_key
         ack_header = MAGIC + bytes([REGISTER_ACK])
