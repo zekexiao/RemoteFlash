@@ -191,6 +191,7 @@ public sealed partial class AccountService
 
     public const string KeyFilename = "account.ed25519";
     public const string PublicFilename = "account.pub";
+    private const string LegacyDataFilename = "account.json";
 
     public static readonly Dictionary<string, AccountPlan> Plans = new(StringComparer.Ordinal)
     {
@@ -228,7 +229,13 @@ public sealed partial class AccountService
         (_private, byte[] publicKey) = LoadAccountKey(dir);
         PublicKey = publicKey;
 
-        _data = store.LoadAccount().Data;
+        (_data, bool found) = store.LoadAccount();
+        if (!found && File.Exists(System.IO.Path.Combine(dir, LegacyDataFilename)))
+        {
+            throw new InvalidOperationException(
+                $"{LegacyDataFilename} in {dir} was never imported into {store.Path}; " +
+                "upgrade through the previous release first so it imports the account data");
+        }
         if (PruneLocked())
         {
             try

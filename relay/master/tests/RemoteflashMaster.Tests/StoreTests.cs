@@ -142,4 +142,13 @@ public sealed class StoreTests : IDisposable
         reopened.SaveAccount(AccountData.Create());
         Assert.False(reopened.LoadAccount().Found);
     }
+
+    [Fact]
+    public void AccountRefusesUnimportedLegacyJson()
+    {
+        string dir = TempDirectory();
+        File.WriteAllText(Path.Combine(dir, "account.json"), "{}");
+        using Store store = Store.Open(Path.Combine(dir, "relay.db"))!;
+        Assert.Throws<InvalidOperationException>(() => new AccountService(dir, 3600, store));
+    }
 }
