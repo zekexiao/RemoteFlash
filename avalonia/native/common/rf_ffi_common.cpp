@@ -233,6 +233,41 @@ RF_API int rf_fill_media_info(void* h, int64_t* out) {
     return 1;
 }
 
+RF_API char* rf_session_details(void* h) {
+    auto s = acquireSession(h);
+    if (!s)
+        return nullptr;
+    const auto info = s->client.runtimeInfo();
+    auto sanitize = [](const std::string& v) {
+        std::string out;
+        out.reserve(v.size());
+        for (char ch : v) {
+            if (ch != '\n' && ch != '\r')
+                out.push_back(ch);
+        }
+        return out;
+    };
+    std::string text;
+    auto append = [&](const char* key, const std::string& val) {
+        if (val.empty())
+            return;
+        if (!text.empty())
+            text.push_back('\n');
+        text.append(key);
+        text.push_back('=');
+        text.append(sanitize(val));
+    };
+    append("local_ip", info.localIp);
+    append("remote_ip", info.remoteIp);
+    append("host_ip", info.hostIp);
+    append("host_version", info.hostVersion);
+    append("host_capture", info.hostCapture);
+    append("host_encoder", info.hostEncoder);
+    append("local_decoder", info.localDecoder);
+    append("local_codec", info.localCodec);
+    return copyString(text);
+}
+
 RF_API void rf_send_file(void* h, const char* path) {
     if (auto s = acquireSession(h); s && path && *path)
         s->client.sendFile(path);

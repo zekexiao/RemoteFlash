@@ -234,6 +234,24 @@ public sealed class SessionController : IDisposable
         }
     }
 
+    public SessionRuntimeDetails GetRuntimeDetails()
+    {
+        var handle = _handle;
+        if (handle == IntPtr.Zero || _disposed)
+            return SessionRuntimeDetails.Empty;
+        var p = NativeMethods.rf_session_details(handle);
+        if (p == IntPtr.Zero)
+            return SessionRuntimeDetails.Empty;
+        try
+        {
+            return SessionRuntimeDetails.Parse(Marshal.PtrToStringUTF8(p));
+        }
+        finally
+        {
+            NativeMethods.rf_free_string(p);
+        }
+    }
+
     public void RespondHostKey(bool accept)
     {
         if (_handle != IntPtr.Zero && !_disposed)

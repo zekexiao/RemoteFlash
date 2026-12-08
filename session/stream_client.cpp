@@ -68,6 +68,12 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     stats.connectStage = kConnectResolving;
     stats.activated = false;
     stats.overTcp = false;
+    {
+        std::lock_guard lk(runtimeMutex_);
+        runtimeInfo_ = {};
+        lastPublishedPathId_ = 0;
+        lastPublishedPeer_ = {};
+    }
     effectiveAllow_ = 0;
     fileFailReason = kFileFailNone;
     fileBytesDone = 0;
@@ -350,6 +356,17 @@ void StreamClient::setSessionConfig(uint32_t bitrateCapMbps, int fpsCap, uint8_t
 std::optional<MediaInfoMsg> StreamClient::mediaInfo() const {
     std::lock_guard lk(mediaMutex_);
     return mediaInfo_;
+}
+
+StreamClient::RuntimeInfo StreamClient::runtimeInfo() const {
+    std::lock_guard lk(runtimeMutex_);
+    return runtimeInfo_;
+}
+
+void StreamClient::setDecoderInfo(std::string decoder, std::string codec) {
+    std::lock_guard lk(runtimeMutex_);
+    runtimeInfo_.localDecoder = std::move(decoder);
+    runtimeInfo_.localCodec = std::move(codec);
 }
 
 void StreamClient::setClipboardSyncEnabled(bool enabled) {

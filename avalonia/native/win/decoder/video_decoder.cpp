@@ -103,7 +103,7 @@ bool VideoDecoder::init(Codec codec, void* d3d11Device, bool allowHardware) {
 }
 
 bool VideoDecoder::decode(const CompleteFrame& in, std::shared_ptr<DecodedFrame>& out) {
-    return decodePacket<Output::Single>(in, out, [](AvFramePtr frame) -> std::shared_ptr<DecodedFrame> {
+    return decodePacket<Output::Single>(in, out, [this](AvFramePtr frame) -> std::shared_ptr<DecodedFrame> {
         // Hardware frames stay as D3D11 textures; software frames are planar YUV
         // that the renderer uploads.
         const auto format = static_cast<AVPixelFormat>(frame->format);
@@ -111,6 +111,7 @@ bool VideoDecoder::decode(const CompleteFrame& in, std::shared_ptr<DecodedFrame>
             log::error("decoder: unsupported pixel format %s\n", av_get_pix_fmt_name(format));
             return {};
         }
+        usedHardware_ = format == AV_PIX_FMT_D3D11;
         auto decoded = std::make_shared<DecodedFrame>();
         decoded->frameId = static_cast<uint32_t>(frame->pts);
         decoded->frame = frame.release();

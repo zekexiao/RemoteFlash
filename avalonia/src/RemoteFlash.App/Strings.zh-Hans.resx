@@ -1433,6 +1433,18 @@
   <data name="HudLossLabel" xml:space="preserve">
     <value>丢包</value>
   </data>
+  <data name="HudLocalLabel" xml:space="preserve">
+    <value>本地</value>
+  </data>
+  <data name="HudRemoteLabel" xml:space="preserve">
+    <value>远程</value>
+  </data>
+  <data name="HudSoftwareDecode" xml:space="preserve">
+    <value>软解</value>
+  </data>
+  <data name="RelayTcp" xml:space="preserve">
+    <value>中继 TCP</value>
+  </data>
   <data name="BitrateMbpsFormat" xml:space="preserve">
     <value>{0} Mbps</value>
   </data>
