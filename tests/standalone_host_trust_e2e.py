@@ -4,6 +4,7 @@ import ctypes
 from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -74,7 +75,7 @@ def deployment(root, key_file, label):
         process = start_process(stack, [
             sys.argv[2], "--server-mode", "forward", "--port", str(host_port), "--relay", loopback(port),
             "--state-dir", str(state), "--id", ID.decode(), "--password", HOST_PASSWORD.decode(),
-        ], log=host_log, env=env)
+        ], log=host_log, env=env, stdin=subprocess.DEVNULL)
         def host_is_ready():
             assert process.poll() is None, host_log.read_text()
             return "@event relay registered" in host_log.read_text()

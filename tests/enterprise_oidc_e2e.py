@@ -46,7 +46,7 @@ def managed_session(api, root, stack, bin_dir, relay, host, claim, org, admin, v
         str(Path(bin_dir) / ("remoteflash_host" + EXE)), "--server-mode", "enterprise",
         "--port", str(host_port), "--relay", loopback(relay), "--state-dir", str(state), "--id", device,
         "--issuer-key", issuer, "--deployment-id", "enterprise-oidc-test",
-    ], log=host_log)
+    ], log=host_log, stdin=subprocess.DEVNULL)
     ffi = ctypes.CDLL(sys.argv[2])
     ptr, integer, string = ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p
     ffi.rf_create.restype = ptr

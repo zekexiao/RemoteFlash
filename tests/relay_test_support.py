@@ -70,12 +70,12 @@ def stop_process(process: subprocess.Popen, timeout=5, terminate=True) -> None:
 
 
 def start_process(stack, args, *, log=None, env=None, stderr=subprocess.DEVNULL,
-                  stop_timeout=5, terminate=True):
+                  stop_timeout=5, terminate=True, stdin=None):
     if log is None:
-        process = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=stderr, env=env)
+        process = subprocess.Popen(args, stdin=stdin, stdout=subprocess.DEVNULL, stderr=stderr, env=env)
     else:
         with open(log, "w", encoding="utf-8") as out:
-            process = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, env=env)
+            process = subprocess.Popen(args, stdin=stdin, stdout=out, stderr=subprocess.STDOUT, env=env)
     stack.callback(stop_process, process, stop_timeout, terminate)
     return process
 
