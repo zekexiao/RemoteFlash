@@ -84,6 +84,11 @@ static void testHeaderRoundTrip() {
     CHECK(w.ok());
     CHECK(w.size() == kPacketHeaderSize + kVideoHeaderSize);
     CHECK(buf[2] == 0x34 && buf[3] == 0x12);  // little-endian
+    const uint8_t expected[] = {
+        0x01, 0x03, 0x34, 0x12, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x2a, 0x00, 0x00, 0x00, 0x03, 0x00,
+        0x09, 0x00, 0x01, 0x00, 0x00, 0x00, 0x11, 0x00, 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x39, 0x30, 0x00, 0x00,
+    };
+    CHECK(w.size() == sizeof(expected) && std::memcmp(buf, expected, sizeof(expected)) == 0);
 
     ByteReader r({buf, w.size()});
     const PacketHeader ph = readPacketHeader(r);
@@ -936,6 +941,12 @@ static void testKeyReplySignatureRoundTrip() {
 
     std::array<uint8_t, kKeyReplySignedBodySize> msg{};
     CHECK(writeKeyReplyBody(msg.data(), reply) == kKeyReplySignedBodySize);
+    CHECK(std::memcmp(msg.data(), ciphertext.data(), 1120) == 0);
+    CHECK(std::memcmp(msg.data() + 1120, reply.clientKeyHash.data(), 32) == 0);
+    CHECK(std::memcmp(msg.data() + 1152, pk, 32) == 0);
+    CHECK(msg[1184] == 5);
+    CHECK(std::memcmp(msg.data() + 1185, reply.signature.data(), 64) == 0);
+    CHECK(!parseKeyReplyBody({msg.data(), msg.size() - 1}));
     const auto copy = parseKeyReplyBody({msg.data(), kKeyReplySignedBodySize});
     CHECK(copy.has_value());
     CHECK(copy->hasSignature);
@@ -1040,6 +1051,20 @@ static void testHelloRoundTrip() {
     const auto metaOut = parseHelloBody({metaBody.data(), kHelloMetaSize});
     CHECK(metaOut.has_value() && !(metaOut->flags & kHelloHasKey));
 
+    // A keyed v4 Hello uses the same framing and preserves its version byte.
+    Hello v4 = in;
+    v4.version = 4;
+    v4.lastFrameId = 0x01020304;
+    std::array<uint8_t, 1224> v4Body{};
+    CHECK(writeHelloBody(v4Body.data(), v4) == v4Body.size());
+    const uint8_t prefix[] = {in.flags, 4, 3, 2, 1};
+    const uint8_t suffix[] = {7, 3, 4};
+    CHECK(std::memcmp(v4Body.data(), prefix, sizeof(prefix)) == 0);
+    CHECK(std::memcmp(v4Body.data() + 5, v4.publicKey.data(), 1216) == 0);
+    CHECK(std::memcmp(v4Body.data() + 1221, suffix, sizeof(suffix)) == 0);
+    const auto v4Parsed = parseHelloBody(v4Body);
+    CHECK(v4Parsed && v4Parsed->version == 4 && v4Parsed->publicKey == v4.publicKey);
+
     // The size decides whether a key is present; a disagreeing flag is
     // malformed, never a silently truncated key.
     CHECK(!parseHelloBody({body.data(), kHelloMetaSize}).has_value());
@@ -1095,10 +1120,15 @@ static void testHelloRoundTrip() {
 
     LegacyKeyReply legacyReply;
     legacyReply.version = kProtocolVersion;
+    legacyReply.serverKey.fill(0x31);
+    legacyReply.clientKey.fill(0x67);
     std::array<uint8_t, kLegacyKeyReplyBodySize> legacyMsg{};
     ByteWriter lw(legacyMsg);
     write(lw, legacyReply);
     CHECK(lw.ok() && lw.size() == kLegacyKeyReplyBodySize);
+    CHECK(legacyMsg[0] == 6 && legacyMsg[65] == 5);
+    CHECK(std::memcmp(legacyMsg.data() + 1, legacyReply.serverKey.data(), 32) == 0);
+    CHECK(std::memcmp(legacyMsg.data() + 33, legacyReply.clientKey.data(), 32) == 0);
     ByteReader lr({legacyMsg.data(), lw.size()});
     CHECK(lr.get<uint8_t>() == static_cast<uint8_t>(ControlType::KeyReply));
     CHECK(readLegacyKeyReply(lr).version == kProtocolVersion);
@@ -1525,6 +1555,7 @@ static void testV3AppMessages() {
 
     const uint8_t text[] = {'h', 'i'};
     auto big = std::vector<uint8_t>(1 + 16 + 8 + 1 + sizeof(text));
+    CHECK(buildInputOpCommitText(std::span{big}.first(big.size() - 1), auth, 10, text) == 0);
     n = buildInputOpCommitText(big, auth, 10, text);
     CHECK(parseInputOp({big.data(), n}, op));
     CHECK(op.kind == InputOpKind::CommitText && op.text.size() == 2 && op.text[0] == 'h');
