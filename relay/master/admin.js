@@ -27,6 +27,11 @@ const button = (label, data, cls = '', extra = '') => `<button class="btn small 
 const emptyRow = (cols, text, cls = '') => `<tr><td colspan="${cols}" class="empty-row ${cls}">${esc(text)}</td></tr>`;
 const tbody = (id, rows, cols, empty) => { $(id).innerHTML = rows.length ? rows.join('') : emptyRow(cols, empty); };
 const table = (head, rows) => `<table><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
+const groupBy = items => {
+  const map = new Map();
+  for (const item of items) (map.get(item.user_id) || map.set(item.user_id, []).get(item.user_id)).push(item);
+  return map;
+};
 const accountsOn = () => !!(state.status && state.status.accountConfigured);
 const isOnline = device => state.onlineIds.has(device.device_id);
 
@@ -288,12 +293,10 @@ const sorts = {
 };
 
 function accountsView() {
-  const { devices, shares } = state.accounts || EMPTY;
+  const snapshot = state.accounts || EMPTY, devices = groupBy(snapshot.devices), shares = groupBy(snapshot.shares);
   const { plan, status, sort } = lists.account, query = lists.account.query.trim().toLowerCase();
-  return (state.accounts || EMPTY).users.map(user => ({
-    user,
-    devices: devices.filter(d => d.user_id === user.id),
-    shares: shares.filter(s => s.user_id === user.id),
+  return snapshot.users.map(user => ({
+    user, devices: devices.get(user.id) || [], shares: shares.get(user.id) || [],
   })).filter(({ user, devices }) =>
     (!plan || user.plan === plan) && (!status || user.status === status) &&
     (matches(query, user.email, user.id) || devices.some(d => matches(query, d.device_id, d.name)))
