@@ -8,6 +8,9 @@ internal sealed record ShareLink(ServerMode Mode, string Host, int Port, string 
 {
     private const string Prefix = "remoteflash://connect?";
 
+    internal bool RequiresAccountOriginApproval(ServerProfile current) =>
+        Mode == ServerMode.Enterprise && AccountOrigin.Length > 0 && AccountOrigin != current.AccountServer;
+
     internal string Format()
     {
         var mode = Mode switch

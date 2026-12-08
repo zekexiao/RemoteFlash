@@ -166,6 +166,19 @@ public sealed class ForwardProfileTests
         Assert.Equal(share.AccountOrigin, new ServerProfile(parsed!.Mode, parsed.Relay, parsed.AccountOrigin).AccountServer);
     }
 
+    [Fact]
+    public void NewEnterpriseAccountOriginRequiresApprovalButAnExistingOriginDoesNot()
+    {
+        const string link = "remoteflash://connect?mode=enterprise&relay=relay.example";
+        const string origin = "https://accounts.example:8443";
+        var direct = new ServerProfile(ServerMode.DirectIp, "");
+        var configured = new ServerProfile(ServerMode.Enterprise, "relay.example", origin);
+        var customLink = link + "&account_origin=" + Uri.EscapeDataString(origin);
+        Assert.True(ShareLink.Parse(customLink, direct, _ => false)!.RequiresAccountOriginApproval(direct));
+        Assert.False(ShareLink.Parse(customLink, configured, _ => false)!.RequiresAccountOriginApproval(configured));
+        Assert.False(ShareLink.Parse(link, direct, _ => false)!.RequiresAccountOriginApproval(direct));
+    }
+
     [Theory]
     [InlineData("enterprise", "http://accounts.example")]
     [InlineData("enterprise", "https://user@accounts.example")]

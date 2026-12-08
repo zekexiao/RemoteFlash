@@ -200,10 +200,32 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public bool ApplyShareLink(string link)
     {
-        var parsed = ShareLink.Parse(link, Preferences.Server, Settings.ServerKeyBlobs.ContainsKey);
+        var current = Preferences.Server;
+        var parsed = ShareLink.Parse(link, current, Settings.ServerKeyBlobs.ContainsKey);
         if (parsed is null)
             return false;
+        if (parsed.RequiresAccountOriginApproval(current))
+        {
+            SheetIsDanger = false;
+            SheetTitle = Strings.ConfirmShareLinkAccountOrigin;
+            SheetMessage = Strings.Format(Strings.ShareLinkAccountOriginHelp, parsed.AccountOrigin);
+            SheetPrimaryText = Strings.Confirm;
+            ShowSheet(SheetKind.Confirm, () =>
+            {
+                if (Preferences.Server == current)
+                    ApplyParsedShareLink(parsed);
+                else
+                    SheetError = Strings.ServerProfileMismatch;
+                return Task.CompletedTask;
+            });
+        }
+        else
+            ApplyParsedShareLink(parsed);
+        return true;
+    }
 
+    private void ApplyParsedShareLink(ShareLink parsed)
+    {
         if (parsed.Relay.Length > 0)
         {
             if (parsed.Mode == ServerMode.Enterprise && !Preferences.IsEnterprise)
@@ -228,7 +250,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RemoteSession.ConnectByDeviceId = parsed.Relay.Length > 0;
         SheetMessage = Strings.ShareLinkPrefilledHelp;
         DeviceList.Notice = Strings.ShareLinkPrefilled;
-        return true;
     }
 
     private enum SheetKind { Connect, Quick, Share, Confirm }
