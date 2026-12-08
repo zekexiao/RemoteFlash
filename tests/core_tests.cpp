@@ -1537,6 +1537,55 @@ static void testV3AppMessages() {
     CHECK(info2.maxFps == 144 && info2.maxBitrateMbps == 100);
     CHECK(!parseMediaInfo({msg, n - 1}, info2));
 
+    // HostInfo encodes version, capture backend, encoder and host IP as u8-prefixed UTF-8 strings.
+    uint8_t hostInfoBuf[300];
+    const uint8_t expectHostInfo[] = {
+        static_cast<uint8_t>(ReliableApp::HostInfo),
+        5,
+        '0',
+        '.',
+        '3',
+        '.',
+        '0',
+        4,
+        'D',
+        'X',
+        'G',
+        'I',
+        10,
+        'h',
+        'e',
+        'v',
+        'c',
+        '_',
+        'n',
+        'v',
+        'e',
+        'n',
+        'c',
+        9,
+        '1',
+        '2',
+        '7',
+        '.',
+        '0',
+        '.',
+        '0',
+        '.',
+        '1',
+    };
+    HostInfoMsg hostInfo{"0.3.0", "DXGI", "hevc_nvenc", "127.0.0.1"};
+    n = buildHostInfo(hostInfoBuf, hostInfo);
+    CHECK(n == sizeof(expectHostInfo));
+    CHECK(std::memcmp(hostInfoBuf, expectHostInfo, n) == 0);
+    HostInfoMsg hostInfo2;
+    CHECK(parseHostInfo({hostInfoBuf, n}, hostInfo2));
+    CHECK(hostInfo2.version == "0.3.0" && hostInfo2.capture == "DXGI");
+    CHECK(hostInfo2.encoder == "hevc_nvenc" && hostInfo2.hostIp == "127.0.0.1");
+    CHECK(!parseHostInfo({hostInfoBuf, n - 1}, hostInfo2));
+    hostInfoBuf[n] = 0;
+    CHECK(!parseHostInfo({hostInfoBuf, n + 1}, hostInfo2));
+
     // InputOp round-trips per kind with exact length enforcement.
     AllowAuth auth{5, 3};
     uint8_t opBuf[64];

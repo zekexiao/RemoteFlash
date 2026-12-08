@@ -27,13 +27,11 @@ public partial class MainView : UserControl
         if (_vm is { } previous)
         {
             previous.PropertyChanged -= OnViewModelPropertyChanged;
-            previous.RemoteSession.PropertyChanged -= OnSessionPropertyChanged;
         }
         _vm = DataContext as MainViewModel;
         if (_vm is { } current)
         {
             current.PropertyChanged += OnViewModelPropertyChanged;
-            current.RemoteSession.PropertyChanged += OnSessionPropertyChanged;
         }
         ApplyWindowChrome();
     }
@@ -53,26 +51,25 @@ public partial class MainView : UserControl
 
     // Window transparency is only wanted while the control center shows its
     // vibrancy sidebar. A translucent top-level window would composite the
-    // native video child window against a layered surface, so a running session
-    // turns it off.
+    // native video child window against a layered surface, so a selected
+    // session tab turns it off.
     private void ApplyWindowChrome()
     {
         if (_window is null)
             return;
-        var translucent = _vm?.RemoteSession.InSession != true;
+        var translucent = _vm?.ActiveSession is null;
         _window.TransparencyLevelHint = translucent
             ? [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None]
             : [WindowTransparencyLevel.None];
     }
 
-    private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(SessionViewModel.InSession))
-            ApplyWindowChrome();
-    }
-
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainViewModel.ActiveSession))
+        {
+            ApplyWindowChrome();
+            return;
+        }
         if (e.PropertyName != nameof(MainViewModel.SheetVisible) || _vm is not { SheetVisible: true })
             return;
         // Focus the field the sheet asks for, once it has been laid out.
@@ -88,6 +85,25 @@ public partial class MainView : UserControl
             else if (sheet.SheetIsShare)
                 SheetEmail.Focus();
         }, DispatcherPriority.Input);
+    }
+
+    private void SessionTab_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Control { DataContext: SessionViewModel session } tab || _vm is not { } vm)
+            return;
+        var kind = e.GetCurrentPoint(tab).Properties.PointerUpdateKind;
+        if (kind == PointerUpdateKind.MiddleButtonPressed)
+            vm.ConfirmDisconnect(session);
+        else if (kind == PointerUpdateKind.LeftButtonPressed)
+            vm.ActivateSession(session);
+        e.Handled = true;
+    }
+
+    private void SessionTabClose_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: SessionViewModel session })
+            _vm?.ConfirmDisconnect(session);
+        e.Handled = true;
     }
 
     private void SheetInput_KeyDown(object? sender, KeyEventArgs e)

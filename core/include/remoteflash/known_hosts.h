@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -41,7 +42,15 @@ inline std::string formatFingerprint(const std::array<uint8_t, 32>& key) {
     return out;
 }
 
+// Several client sessions in one process can pin hosts at the same time; the
+// read-modify-write below must not lose another session's new entry.
+inline std::mutex& knownHostsMutex() {
+    static std::mutex m;
+    return m;
+}
+
 inline std::optional<std::array<uint8_t, 32>> loadHostKeyPin(const std::string& path, const std::string& deviceId) {
+    std::lock_guard lock(knownHostsMutex());
     if (path.empty())
         return std::nullopt;
     std::ifstream in(path);
@@ -74,6 +83,7 @@ inline std::optional<std::array<uint8_t, 32>> loadHostKeyPin(const std::string& 
 inline bool saveHostKeyPin(const std::string& path, const std::string& deviceId, const std::array<uint8_t, 32>& key) {
     if (path.empty())
         return false;
+    std::lock_guard lock(knownHostsMutex());
     std::vector<std::string> lines;
     bool replaced = false;
     {

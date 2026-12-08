@@ -266,6 +266,18 @@ void HostNetwork::housekeeping() {
 
     pumpClipboard();
 
+    {
+        uint64_t currentHostInfoRev = 0;
+        {
+            std::lock_guard lk(state.m);
+            currentHostInfoRev = state.hostInfoRev;
+        }
+        for (auto& s : sessions) {
+            if (s->activePath && !s->activePath->drop && s->sentHostInfoRev != currentHostInfoRev)
+                queueHostInfo(*s, *s->activePath);
+        }
+    }
+
     if (now - lastClipSweepUs > 5'000'000) {
         lastClipSweepUs = now;
         for (auto& s : sessions) {

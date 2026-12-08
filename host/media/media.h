@@ -107,6 +107,7 @@ public:
     // Recreates the active capture stream after a device loss or mode change.
     virtual bool restart() = 0;
     virtual const CaptureFormat& format() const noexcept = 0;
+    virtual std::string captureMethod() const { return {}; }
 
     // A returned frame remains valid until the next acquire() or release().
     virtual CaptureStatus acquire(int timeoutMs, FramePtr& frame) = 0;

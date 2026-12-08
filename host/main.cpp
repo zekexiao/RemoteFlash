@@ -444,6 +444,16 @@ struct HostPipeline {
         encoderFps = targetFps;
         lastEncoderReinitUs = nowUs();
         pendingKey = true;
+        {
+            std::lock_guard lk(state.m);
+            const std::string cap = capture->captureMethod();
+            const std::string enc = encoder->name();
+            if (state.hostInfo.capture != cap || state.hostInfo.encoder != enc) {
+                state.hostInfo.capture = cap;
+                state.hostInfo.encoder = enc;
+                ++state.hostInfoRev;
+            }
+        }
         return true;
     }
 
@@ -866,6 +876,15 @@ int main(int argc, char** argv) {
     }
 
     ClientState state;
+    {
+        std::lock_guard lk(state.m);
+#ifdef REMOTEFLASH_VERSION
+        state.hostInfo.version = REMOTEFLASH_VERSION;
+#endif
+        state.hostInfo.capture = media.capture->captureMethod();
+        state.hostInfo.hostIp = Endpoint::localIpFor(relayEp.value_or(Endpoint{}));
+        state.hostInfoRev = 1;
+    }
     SendStore store;
     ClipboardState clipState;
     std::thread clipThread(clipboardThread, std::ref(clipState));

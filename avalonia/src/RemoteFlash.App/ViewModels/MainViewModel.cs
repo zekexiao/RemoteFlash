@@ -1,4 +1,6 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using RemoteFlash.App.Services;
 
@@ -11,7 +13,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public DevicesViewModel DeviceList { get; }
     public SharingViewModel Sharing { get; }
     public SettingsViewModel Preferences { get; }
+    // The connect form and the quality/HUD defaults new sessions start from.
+    // It never connects itself; every connection gets its own tab in Sessions.
     public SessionViewModel RemoteSession { get; }
+    public ObservableCollection<SessionViewModel> Sessions { get; } = new();
     public UpdatesViewModel Updates { get; }
     public ProxySettingsViewModel Proxy { get; }
     internal ControlSettings Settings { get; }
@@ -25,6 +30,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool IsDevicesTab => SelectedTabIndex == 0;
     public bool IsShareTab => SelectedTabIndex == 1;
     public bool IsSettingsTab => SelectedTabIndex == 2;
+
+    // The selected window tab: null is the control center, otherwise one of
+    // Sessions. Every session keeps running whichever tab is selected.
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsControlCenterActive))]
+    private SessionViewModel? _activeSession;
+
+    public bool IsControlCenterActive => ActiveSession is null;
+    public bool HasSessions => Sessions.Count > 0;
+
+    // The selected session hid its chrome (full screen or on request).
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowTabStrip))]
+    private bool _tabStripHidden;
+
+    public bool ShowTabStrip => HasSessions && !(TabStripHidden && ActiveSession is not null);
+
+    private SessionViewModel? _sheetSession;
+    private string _pendingDisplayName = "";
 
     // Sheets are in-app overlays so they also work on Android.
     [ObservableProperty] private bool _sheetVisible;
@@ -61,6 +83,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         DeviceList.ObserveCollections();
         Preferences.RefreshServerState();
         Sharing.StartMonitoring();
+        Sessions.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasSessions));
+            OnPropertyChanged(nameof(ShowTabStrip));
+        };
     }
 
     public int CodecCaps
@@ -69,9 +96,96 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         set => RemoteSession.CodecCaps = value;
     }
 
-    public void SetBackground(bool background) => RemoteSession.SetBackground(background);
+    public void SetBackground(bool background)
+    {
+        RemoteSession.SetBackground(background);
+        foreach (var session in Sessions.ToList())
+            session.SetBackground(background);
+    }
 
-    public void NotifyNetworkChanged() => RemoteSession.NotifyNetworkChanged();
+    // Network callbacks arrive on a background thread; Sessions is UI-owned.
+    public void NotifyNetworkChanged() => Dispatcher.UIThread.Post(() =>
+    {
+        foreach (var session in Sessions.ToList())
+            session.NotifyNetworkChanged();
+    });
+
+    partial void OnActiveSessionChanged(SessionViewModel? oldValue, SessionViewModel? newValue)
+    {
+        // Deactivate first so the old tab drops the keyboard and its overlays
+        // before the new one takes them.
+        if (oldValue is not null)
+            oldValue.IsActiveTab = false;
+        if (newValue is not null)
+            newValue.IsActiveTab = true;
+        else
+            TabStripHidden = false;
+        OnPropertyChanged(nameof(ShowTabStrip));
+    }
+
+    [RelayCommand]
+    public void ShowControlCenter() => ActiveSession = null;
+
+    internal void ActivateSession(SessionViewModel session)
+    {
+        if (Sessions.Contains(session))
+            ActiveSession = session;
+    }
+
+    // A second connect to a target that already has a tab selects that tab.
+    internal SessionViewModel? FindSession(SessionViewModel form)
+    {
+        var key = form.ConnectByDeviceId ? form.DeviceId.Trim() : $"{form.Host.Trim()}:{form.PortText.Trim()}";
+        return Sessions.FirstOrDefault(session => session is { InSession: true, ActiveProfile: { } profile } &&
+                                                  string.Equals(DevicesViewModel.TargetKey(profile), key,
+                                                      StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal async Task ConnectNewSessionAsync(string displayName = "")
+    {
+        var form = RemoteSession;
+        if (FindSession(form) is { } existing)
+        {
+            var mode = form.PendingConnectMode;
+            form.ResetConnectMode();
+            ActiveSession = existing;
+            if (mode == DeviceConnectMode.Files)
+                existing.RequestSendFile();
+            return;
+        }
+        var session = new SessionViewModel(this);
+        session.CopyConnectForm(form);
+        session.DisplayName = displayName;
+        form.ResetConnectMode();
+        form.Error = "";
+        Sessions.Add(session);
+        ActiveSession = session;
+        await session.ConnectAsync();
+        if (!session.InSession)
+            RemoveSession(session, keepError: true);
+    }
+
+    // Called once a session has stopped: drop its tab and release its native
+    // handle. A failure moves to the control center so the reason stays visible.
+    internal void RemoveSession(SessionViewModel session, bool keepError)
+    {
+        var index = Sessions.IndexOf(session);
+        if (index < 0)
+            return;
+        var failed = keepError && session.Error.Length > 0;
+        if (failed)
+            RemoteSession.ShowEndedSession(session);
+        if (ReferenceEquals(ActiveSession, session))
+            ActiveSession = failed || Sessions.Count == 1 ? null : Sessions[index > 0 ? index - 1 : 1];
+        DismissDisconnectConfirmation(session);
+        Sessions.RemoveAt(index);
+        session.StopPolling();
+        if (!Sessions.Any(other => other.UsesAccountTicket))
+            Preferences.StopAccountRefresh();
+        // The view detaches with the tab and destroys the video host on this
+        // pass; free the native session after that.
+        Dispatcher.UIThread.Post(session.DisposeSession, DispatcherPriority.Background);
+    }
 
     public bool ApplyShareLink(string link)
     {
@@ -103,6 +217,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
+        ActiveSession = null;
         SelectedTabIndex = 0;
         OpenQuickConnect();
         SheetMessage = Strings.ShareLinkPrefilledHelp;
@@ -115,6 +230,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void ShowSheet(SheetKind kind, Func<Task> primary)
     {
         _sheetPrimary = primary;
+        _sheetSession = null;
         SheetIsConnect = kind == SheetKind.Connect;
         SheetIsQuick = kind == SheetKind.Quick;
         SheetIsShare = kind == SheetKind.Share;
@@ -153,6 +269,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
         SheetTarget = entry.Subtitle;
         SheetPrimaryText = Strings.Connect;
+        _pendingDisplayName = entry.Title;
         RemoteSession.Host = entry.Host;
         RemoteSession.PortText = entry.PortText;
         RemoteSession.DeviceId = entry.DeviceId;
@@ -174,6 +291,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SheetMessage = Strings.QuickConnectHelp;
         SheetTarget = "";
         SheetPrimaryText = Strings.Connect;
+        _pendingDisplayName = "";
         RemoteSession.Password = "";
         RemoteSession.ConnectByDeviceId = Preferences.RelayEnabled && ConnectionTarget.ValidDeviceId(RemoteSession.DeviceId.Trim());
         ShowSheet(SheetKind.Quick, ConnectFromSheetAsync);
@@ -193,15 +311,38 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ShowSheet(SheetKind.Share, ShareFromSheetAsync);
     }
 
-    public void ConfirmDisconnect()
+    public void ConfirmDisconnect(SessionViewModel session)
     {
-        if (!RemoteSession.InSession)
+        if (!Sessions.Contains(session))
             return;
+        if (!session.InSession)
+        {
+            // Still before rf_start: nothing to confirm.
+            session.CancelPendingConnect();
+            return;
+        }
         SheetIsDanger = true;
-        SheetTitle = Strings.ConfirmDisconnect;
+        SheetTitle = Sessions.Count > 1
+            ? Strings.Format(Strings.ConfirmDisconnectFrom, session.TabTitle)
+            : Strings.ConfirmDisconnect;
         SheetMessage = Strings.DisconnectHelp;
         SheetPrimaryText = Strings.Disconnect;
-        ShowSheet(SheetKind.Confirm, () => RemoteSession.CloseSessionAsync(false));
+        ShowSheet(SheetKind.Confirm, () => session.CloseSessionAsync(false));
+        _sheetSession = session;
+    }
+
+    [RelayCommand]
+    private void CloseSessionTab(SessionViewModel? session)
+    {
+        if (session is not null)
+            ConfirmDisconnect(session);
+    }
+
+    [RelayCommand]
+    private void SelectSessionTab(SessionViewModel? session)
+    {
+        if (session is not null)
+            ActivateSession(session);
     }
 
     [RelayCommand]
@@ -226,39 +367,44 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void SheetCancel()
     {
         _sheetPrimary = null;
+        _sheetSession = null;
         RemoteSession.ResetConnectMode();
         SheetVisible = false;
     }
 
-    internal void DismissDisconnectConfirmation()
+    internal void DismissDisconnectConfirmation(SessionViewModel session)
     {
-        if (!SheetIsConfirm)
+        if (!SheetIsConfirm || !ReferenceEquals(_sheetSession, session))
             return;
         _sheetPrimary = null;
+        _sheetSession = null;
         SheetVisible = false;
     }
 
-    private async Task ConnectFromSheetAsync()
+    private Task ConnectFromSheetAsync()
     {
         if (RemoteSession.Host.Trim().Length == 0 && (!Preferences.RelayEnabled || RemoteSession.DeviceId.Trim().Length == 0))
         {
             SheetError = Preferences.RelayEnabled ? Strings.EnterADeviceIDOrHostAddress : Strings.EnterAHostAddress;
-            return;
+            return Task.CompletedTask;
         }
         if (!int.TryParse(RemoteSession.PortText, out var port) || port is < 1 or > 65535)
         {
             SheetError = Strings.InvalidPort;
-            return;
+            return Task.CompletedTask;
         }
         if (RemoteSession.Password.Length is < 4 or > 32)
         {
             SheetError = Strings.AccessPasswordLength;
-            return;
+            return Task.CompletedTask;
         }
         SheetVisible = false;
         DeviceList.Notice = "";
         RemoteSession.Error = "";
-        await RemoteSession.ConnectAsync();
+        // Do not hold the sheet command for the whole connect: another tab's
+        // disconnect confirmation must stay usable meanwhile.
+        _ = ConnectNewSessionAsync(_pendingDisplayName);
+        return Task.CompletedTask;
     }
 
     private async Task ShareFromSheetAsync()
@@ -326,10 +472,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         Updates.Dispose();
-        RemoteSession.StopPolling();
         Preferences.StopAccountRefresh();
         Sharing.Dispose();
-        RemoteSession.Session.Dispose();
+        foreach (var session in Sessions.ToList())
+        {
+            session.StopPolling();
+            session.DisposeSession();
+        }
+        RemoteSession.DisposeSession();
         Preferences.SaveSettings();
         if (ReferenceEquals(Current, this))
             Current = null;

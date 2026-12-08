@@ -52,10 +52,12 @@ public:
 
     bool ready() const { return ctx_ != nullptr; }
     Codec codec() const { return codec_; }
+    bool usedHardware() const { return usedHardware_; }
 
     bool decode(const CompleteFrame& in, std::shared_ptr<CpuFrame>& out) {
-        return decodePacket<Output::Drain>(in, out, [](AvFramePtr frame) -> std::shared_ptr<CpuFrame> {
-            if (frame->format == AV_PIX_FMT_VAAPI) {
+        return decodePacket<Output::Drain>(in, out, [this](AvFramePtr frame) -> std::shared_ptr<CpuFrame> {
+            usedHardware_ = frame->format == AV_PIX_FMT_VAAPI;
+            if (usedHardware_) {
                 AvFramePtr sw(av_frame_alloc());
                 if (!sw || av_hwframe_transfer_data(sw.get(), frame.get(), 0) < 0)
                     return {};
@@ -70,6 +72,7 @@ public:
 
 private:
     Codec codec_ = Codec::Hevc;
+    bool usedHardware_ = false;
 };
 
 }  // namespace
@@ -96,6 +99,8 @@ void LinuxDecoder::loop() {
     // VAAPI is tried first; one failure (no device, no profile, 4:4:4) falls
     // back to software for the rest of this pipeline.
     bool softwareOnly = forceSoftwareDecode();
+    int reportedHw = -1;
+    int reportedCodec = -1;
     const auto prepare = [&](const CompleteFrame& in) {
         if (!decoder.ready() || decoder.codec() != in.codec) {
             if (in.type != FrameType::Key) {
@@ -117,8 +122,18 @@ void LinuxDecoder::loop() {
         client_, run_, frames, onFrame_, 16, prepare,
         [&](const CompleteFrame& in) {
             std::shared_ptr<CpuFrame> out;
-            if (decoder.decode(in, out))
+            if (decoder.decode(in, out)) {
+                if (out) {
+                    const int hw = decoder.usedHardware() ? 1 : 0;
+                    const int codecVal = static_cast<int>(in.codec);
+                    if (hw != reportedHw || codecVal != reportedCodec) {
+                        reportedHw = hw;
+                        reportedCodec = codecVal;
+                        client_.setDecoderInfo(hw ? "VAAPI" : "Software", in.codec == Codec::Hevc ? "HEVC" : "H.264");
+                    }
+                }
                 return out;
+            }
             decoder.close();
             softwareOnly = true;
             client_.requestKeyFrame();

@@ -63,6 +63,19 @@
         </StackPanel>
       </StackPanel>
 
+      <StackPanel Spacing="2" IsVisible="{Binding Connected}">
+        <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasLocalSummary}">
+          <TextBlock Text="{x:Static loc:Strings.HudLocalLabel}" Classes="hudLabel" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding LocalSummary}" Classes="mono" FontSize="10" Foreground="#C8FFFFFF"
+                     VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasRemoteSummary}">
+          <TextBlock Text="{x:Static loc:Strings.HudRemoteLabel}" Classes="hudLabel" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding RemoteSummary}" Classes="mono" FontSize="10" Foreground="#C8FFFFFF"
+                     VerticalAlignment="Center" />
+        </StackPanel>
+      </StackPanel>
+
       <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="#D8FFFFFF"
                  Classes.hudBad="{Binding IsError}"
                  TextWrapping="Wrap" MaxWidth="360"

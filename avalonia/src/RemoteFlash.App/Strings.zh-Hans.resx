@@ -240,6 +240,9 @@
   <data name="Close" xml:space="preserve">
     <value>关闭</value>
   </data>
+  <data name="CloseTab" xml:space="preserve">
+    <value>关闭标签页</value>
+  </data>
   <data name="ComputerEnrolled" xml:space="preserve">
     <value>本机已登记为设备 {0}</value>
   </data>
@@ -251,6 +254,9 @@
   </data>
   <data name="ConfirmDisconnect" xml:space="preserve">
     <value>断开连接？</value>
+  </data>
+  <data name="ConfirmDisconnectFrom" xml:space="preserve">
+    <value>断开与 {0} 的连接？</value>
   </data>
   <data name="Connect" xml:space="preserve">
     <value>连接</value>
@@ -299,6 +305,9 @@
   </data>
   <data name="ConnectionModesHelp" xml:space="preserve">
     <value>观看模式和文件传输都会先建立一次正常会话；观看模式会屏蔽控制端的输入，文件传输在连上后自动打开文件选择器。</value>
+  </data>
+  <data name="ControlCenter" xml:space="preserve">
+    <value>控制中心</value>
   </data>
   <data name="ControlTheRemoteMouseAndKeyboard" xml:space="preserve">
     <value>操作远端的鼠标和键盘</value>
@@ -439,7 +448,7 @@
     <value>断开</value>
   </data>
   <data name="DisconnectHelp" xml:space="preserve">
-    <value>远控会话将结束并返回设备列表，被控电脑的共享不受影响。</value>
+    <value>此远控会话将结束，其他会话保持连接；被控电脑的共享不受影响。</value>
   </data>
   <data name="Disconnected" xml:space="preserve">
     <value>已断开</value>
@@ -1409,6 +1418,12 @@
   <data name="FloatingHud" xml:space="preserve">
     <value>悬浮状态监控</value>
   </data>
+  <data name="ShowRemoteCursor" xml:space="preserve">
+    <value>显示远端鼠标</value>
+  </data>
+  <data name="ShowRemoteCursorHelp" xml:space="preserve">
+    <value>在会话中显示远程电脑的鼠标指针。</value>
+  </data>
   <data name="FloatingHudHelp" xml:space="preserve">
     <value>在远程画面最上层显示半透明帧率与连接状态监控</value>
   </data>
@@ -1435,6 +1450,18 @@
   </data>
   <data name="HudLossLabel" xml:space="preserve">
     <value>丢包</value>
+  </data>
+  <data name="HudLocalLabel" xml:space="preserve">
+    <value>本地</value>
+  </data>
+  <data name="HudRemoteLabel" xml:space="preserve">
+    <value>远程</value>
+  </data>
+  <data name="HudSoftwareDecode" xml:space="preserve">
+    <value>软解</value>
+  </data>
+  <data name="RelayTcp" xml:space="preserve">
+    <value>中继 TCP</value>
   </data>
   <data name="BitrateMbpsFormat" xml:space="preserve">
     <value>{0} Mbps</value>

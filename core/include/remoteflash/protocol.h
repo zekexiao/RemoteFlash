@@ -7,6 +7,7 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <string>
 
 #include "remoteflash/crypto.h"
 
@@ -60,6 +61,7 @@ enum class ReliableApp : uint8_t {
     InputOp = 6, ClipUpdate = 7, ClipResult = 8, FileResult = 9, PasteResult = 10,
     MediaInfo = 11,  // host -> client: what the capture/encoder hardware can actually do
     FileResume = 12, // host -> client: which chunks of an upload it already holds
+    HostInfo = 13,   // host -> client: runtime info (version, capture, encoder, local IP)
 };
 // clang-format on
 
@@ -147,6 +149,16 @@ struct MediaInfoMsg {
     uint16_t maxBitrateMbps = 0;
 };
 inline constexpr size_t kMediaInfoBodySize = 6;
+
+// Host -> client runtime metadata shown in the HUD. Each field is a short
+// UTF-8 string length-prefixed with a u8 (capped at kHostInfoMaxFieldBytes).
+inline constexpr size_t kHostInfoMaxFieldBytes = 64;
+struct HostInfoMsg {
+    std::string version;
+    std::string capture;
+    std::string encoder;
+    std::string hostIp;
+};
 
 // ---------------------------------------------------------------------------
 // InputOp: one ordered reliable stream carrying all discrete input actions
@@ -993,6 +1005,42 @@ inline size_t buildMediaInfo(std::span<uint8_t> out, const MediaInfoMsg& m) {
 inline bool parseMediaInfo(std::span<const uint8_t> msg, MediaInfoMsg& out) {
     return protocol_detail::readTaggedBody<kMediaInfoBodySize>(msg, out.codecCaps, out.chromaCaps, out.maxFps,
                                                                out.maxBitrateMbps);
+}
+
+inline size_t buildHostInfo(std::span<uint8_t> out, const HostInfoMsg& m) {
+    auto writeField = [](ByteWriter& w, const std::string& field) {
+        const size_t n = std::min(field.size(), kHostInfoMaxFieldBytes);
+        w.put(static_cast<uint8_t>(n));
+        if (n > 0)
+            w.putBytes({reinterpret_cast<const uint8_t*>(field.data()), n});
+    };
+    ByteWriter w(out);
+    w.put(static_cast<uint8_t>(ReliableApp::HostInfo));
+    writeField(w, m.version);
+    writeField(w, m.capture);
+    writeField(w, m.encoder);
+    writeField(w, m.hostIp);
+    return w.ok() ? w.size() : 0;
+}
+
+inline bool parseHostInfo(std::span<const uint8_t> msg, HostInfoMsg& out) {
+    if (msg.size() < 5 || msg[0] != static_cast<uint8_t>(ReliableApp::HostInfo))
+        return false;
+    ByteReader r(msg.subspan(1));
+    auto readField = [&](std::string& field) {
+        const uint8_t n = r.get<uint8_t>();
+        const auto bytes = r.rest();
+        if (!r.ok() || n > kHostInfoMaxFieldBytes || !r.take(n))
+            return false;
+        field.assign(reinterpret_cast<const char*>(bytes.data()), n);
+        return true;
+    };
+    HostInfoMsg parsed;
+    if (!readField(parsed.version) || !readField(parsed.capture) || !readField(parsed.encoder) ||
+        !readField(parsed.hostIp) || !r.rest().empty())
+        return false;
+    out = std::move(parsed);
+    return true;
 }
 
 namespace protocol_detail {
