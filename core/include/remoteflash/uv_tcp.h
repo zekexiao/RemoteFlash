@@ -74,6 +74,7 @@ public:
 
     bool connected() const { return connected_.load(); }
     bool closed() const { return closed_.load(); }
+    std::string localIp() const;
 
 // internal: libuv trampolines reach the state through handle back-pointers.
 public:
@@ -100,11 +101,12 @@ public:
     // Wakes the loop thread, if it is still accepting wakeups. Thread-safe.
     void wakeLoop();
 
-    std::mutex queueMutex_;
+    mutable std::mutex queueMutex_;
     std::deque<QueuedWrite> writeQueue_;       // video / bulk
     std::deque<QueuedWrite> controlQueue_;     // priority control, drained first
     size_t queuedBytes_ = 0;                   // guarded by queueMutex_
     size_t queuedControlBytes_ = 0;            // guarded by queueMutex_
+    std::string localIp_;                      // guarded by queueMutex_
 };
 
 }  // namespace remoteflash

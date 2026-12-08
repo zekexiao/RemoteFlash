@@ -71,6 +71,7 @@ bool StreamClient::start(const std::string& host, uint16_t port, std::string pas
     {
         std::lock_guard lk(runtimeMutex_);
         runtimeInfo_ = {};
+        lastPublishedPathId_ = 0;
         lastPublishedPeer_ = {};
     }
     effectiveAllow_ = 0;

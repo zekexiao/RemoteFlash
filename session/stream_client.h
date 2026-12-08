@@ -369,6 +369,7 @@ private:
     std::optional<MediaInfoMsg> mediaInfo_;
     mutable std::mutex runtimeMutex_;
     RuntimeInfo runtimeInfo_;
+    uint64_t lastPublishedPathId_ = 0;
     Endpoint lastPublishedPeer_{};
 
     std::atomic<uint8_t> codecCaps_{0};  // kCodecCap* bitmask, written once at startup

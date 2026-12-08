@@ -125,6 +125,7 @@ void StreamClient::NetSession::deactivateSession(const char* why) {
         std::lock_guard lk(client.runtimeMutex_);
         client.runtimeInfo_.localIp.clear();
         client.runtimeInfo_.remoteIp.clear();
+        client.lastPublishedPathId_ = 0;
         client.lastPublishedPeer_ = {};
     }
     allowPending.reset();
@@ -408,11 +409,17 @@ void StreamClient::NetSession::publishPathStats() {
     client.stats.pathLossPermille = active->quality.lossPermille();
     client.stats.jitterUs = active->quality.jitterUs();
     client.stats.udpMediaStalled = udpMediaStalled;
-    if (active->udp.ip != 0 && !(active->udp == client.lastPublishedPeer_)) {
+    if (active->udp.ip != 0 &&
+        (active->id != client.lastPublishedPathId_ || !(active->udp == client.lastPublishedPeer_))) {
         const Endpoint peer = active->udp;
         std::string remoteIp = peer.ipString();
-        std::string localIp = Endpoint::localIpFor(peer);
+        std::string localIp;
+        if (active->kind == Xport::Tcp && active->tcp)
+            localIp = active->tcp->localIp();
+        if (localIp.empty())
+            localIp = Endpoint::localIpFor(peer);
         std::lock_guard lk(client.runtimeMutex_);
+        client.lastPublishedPathId_ = active->id;
         client.lastPublishedPeer_ = peer;
         client.runtimeInfo_.remoteIp = std::move(remoteIp);
         client.runtimeInfo_.localIp = std::move(localIp);
