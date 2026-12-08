@@ -53,6 +53,7 @@ public sealed class ControlSettings : IJsonOnDeserialized
     // the account URL from it (AccountServer in MainViewModel).
     public string RelayAddress { get; set; } = "";
     public ServerProfile? ServerProfile { get; set; }
+    public ServerMode LastServerMode { get; set; } = ServerMode.Forward;
     public Dictionary<string, string> ServerKeyBlobs { get; set; } = [];
     public string AccountDeploymentId { get; set; } = "";
     public string HostEnrollmentDeploymentId { get; set; } = "";

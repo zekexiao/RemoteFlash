@@ -224,6 +224,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool UseOidc => IsEnterprise && _capabilities?.Oidc == true;
     internal ServerProfile Server => new(ConnectionMode, ControlSettings.NormalizeRelayAddress(RelayAddress),
                                          EnterpriseAccountOrigin);
+    private ServerProfile ConfiguredServer => UseServer ? Server : Server with { Mode = _lastServerMode };
     public string Relay => Server.Endpoint;
     internal string DeploymentId => IsEnterprise && _capabilities is
         { Mode: "enterprise", Account: true, AccountRequired: true, AccessKey: false, DeploymentId: { Length: > 0 } id }
@@ -296,7 +297,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     partial void OnRelayAddressChanged(string value)
     {
-        var newScope = Server.CredentialScope;
+        var configured = ConfiguredServer;
+        var newScope = configured.CredentialScope;
         if (_relayKeyScope != newScope && _settingsLoaded)
         {
             SaveScopedRelayKey();
@@ -320,18 +322,15 @@ public sealed partial class SettingsViewModel : ObservableObject
             Main.DeviceList.NewDeviceByDeviceId = false;
             Main.RemoteSession.ConnectByDeviceId = false;
         }
-        // Keep the token when disabling relay, but not when switching masters.
-        if (_settingsLoaded && _accountToken.Length > 0 &&
-            (!string.Equals(Main.Settings.AccountServerAddress, AccountServer, StringComparison.OrdinalIgnoreCase) ||
-             IsLegacy && Main.Settings.AccountDeploymentId.Length > 0))
+        if (_settingsLoaded && _accountToken.Length > 0 && !AccountCredentialsMatch(configured))
         {
             ClearAccountCredentials();
-            AccountSignedIn = false;
             AccountPlan = "";
             Main.DeviceList.AccountDevices.Clear();
             AccountStatus = Strings.TheServerChangedSignInAgain;
             Main.Settings.AccountServerAddress = "";
         }
+        AccountSignedIn = UseServer && _accountToken.Length > 0;
         Main.DeviceList.RefreshDeviceEntries();
         if (!RelayEnabled && Main.Sharing.ShareLink.Length > 0)
         {
@@ -344,6 +343,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         else
             ApplyCapabilities(null);
     }
+
+    private bool AccountCredentialsMatch(ServerProfile profile) =>
+        profile.AccountServer is { Length: > 0 } origin &&
+        string.Equals(Main.Settings.AccountServerAddress, origin, StringComparison.OrdinalIgnoreCase) &&
+        (profile.Mode != ServerMode.Legacy || Main.Settings.AccountDeploymentId.Length == 0);
 
     private void NotifyCapabilityChanged()
     {
@@ -475,19 +479,18 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         AccountEmail = settings.AccountEmail;
         AccountPlan = settings.AccountPlan;
-        _accountToken = AccountServer.Length == 0 ? "" : SecretStore.Unprotect(settings.AccountTokenBlob) ?? "";
-        if (_accountToken.Length > 0 &&
-            !string.Equals(settings.AccountServerAddress, AccountServer, StringComparison.OrdinalIgnoreCase))
+        _accountToken = SecretStore.Unprotect(settings.AccountTokenBlob) ?? "";
+        if (_accountToken.Length > 0 && !AccountCredentialsMatch(ConfiguredServer))
         {
             ClearAccountCredentials();
             settings.AccountServerAddress = "";
             AccountStatus = Strings.TheServerChangedSignInAgain;
         }
-        AccountSignedIn = _accountToken.Length > 0;
+        AccountSignedIn = UseServer && _accountToken.Length > 0;
         var ticketText = SecretStore.Unprotect(settings.AccountTicketBlob);
         _tickets.Clear();
         _lastTicketDevice = "";
-        if (AccountSignedIn && !string.IsNullOrEmpty(ticketText) && settings.AccountTicketDevice.Length > 0)
+        if (_accountToken.Length > 0 && !string.IsNullOrEmpty(ticketText) && settings.AccountTicketDevice.Length > 0)
         {
             try
             {
@@ -575,10 +578,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (load)
         {
             var profile = settings.EffectiveServer;
+            _lastServerMode = settings.LastServerMode is ServerMode.Enterprise or ServerMode.Legacy
+                ? settings.LastServerMode : ServerMode.Forward;
             ConnectionMode = profile.Mode;
             RelayAddress = profile.Address;
             EnterpriseAccountOrigin = profile.AccountOrigin;
-            _relayKeyScope = Server.CredentialScope;
+            _relayKeyScope = ConfiguredServer.CredentialScope;
             RelayKey = settings.ServerProfile is null && profile.Mode == ServerMode.Legacy
                 ? SecretStore.Unprotect(settings.RelayKeyBlob) ?? ""
                 : ReadScopedRelayKey(_relayKeyScope);
@@ -586,7 +591,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         else
         {
             settings.ServerProfile = Server;
-            if (IsLegacy || ConnectionMode == ServerMode.Forward)
+            settings.LastServerMode = _lastServerMode;
+            if (_lastServerMode is ServerMode.Legacy or ServerMode.Forward)
                 SaveScopedRelayKey();
         }
         Map(settings.ForceRelay, v => sharing.HostForceRelay = v, sharing.HostForceRelay, v => settings.ForceRelay = v);
