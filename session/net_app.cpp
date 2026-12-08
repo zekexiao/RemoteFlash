@@ -65,7 +65,8 @@ void StreamClient::NetSession::failFileTransfer(const char* why, FileFail reason
 
 void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_t>& msg) {
     const auto type = static_cast<ReliableApp>(msg[0]);
-    if (type != ReliableApp::SessionOpen && type != ReliableApp::AllowUpdate && &c != active)
+    if (type != ReliableApp::SessionOpen && type != ReliableApp::AllowUpdate &&
+        !(type == ReliableApp::HostInfo && &c == pending) && &c != active)
         return;
     switch (type) {
     case ReliableApp::SessionOpen: {
