@@ -1,14 +1,23 @@
 name: release
 
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (MAJOR.MINOR.PATCH, e.g. 0.3.1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark as prerelease (does not become Latest or update relay latest)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -16,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,20 +35,40 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Check tag and version
+      - name: Check branch, version, and tag
         id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
+          set -euo pipefail
           git merge-base --is-ancestor HEAD origin/main
-          python tools/version.py check "$GITHUB_REF_NAME"
-          echo "version=$(python tools/version.py show)" >> "$GITHUB_OUTPUT"
+          version=$(python3 tools/version.py validate "$INPUT_VERSION")
+          tag="v${version}"
+          if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
+            echo "error: tag ${tag} already exists on origin" >&2
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "error: GitHub release ${tag} already exists" >&2
+            exit 1
+          fi
+          python3 tools/version.py bump "$version"
+          python3 tools/version.py check "$tag"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: verify
     uses: ./.github/workflows/build-windows.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
 
   android:
     needs: verify
     uses: ./.github/workflows/build-android.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
     # Reusable workflows do not get repository secrets implicitly. The Android
     # job needs the keystore secrets to sign the release APK; it fails the build
     # instead of publishing a debug-signed APK when they are missing.
@@ -47,17 +77,24 @@ jobs:
   macos:
     needs: verify
     uses: ./.github/workflows/build-macos.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
 
   linux:
     needs: verify
     uses: ./.github/workflows/build-linux.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
 
   relay:
-    needs: [windows, android, macos, linux]
+    needs: [verify, windows, android, macos, linux]
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/relay-image.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
+      prerelease: ${{ inputs.prerelease }}
 
   publish:
     needs: [verify, relay]
@@ -87,11 +124,15 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.verify.outputs.tag }}
           VERSION: ${{ needs.verify.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          gh release create "$TAG" dist/* \
-            --verify-tag \
-            --title "RemoteFlash $VERSION" \
-            --generate-notes \
-            --latest
+          set -euo pipefail
+          flags=(--target "$GITHUB_SHA" --title "RemoteFlash $VERSION" --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--prerelease --latest=false)
+          else
+            flags+=(--latest)
+          fi
+          gh release create "$TAG" dist/* "${flags[@]}"

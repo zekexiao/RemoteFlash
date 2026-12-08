@@ -6,6 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      version:
+        description: 'Release version override (MAJOR.MINOR.PATCH)'
+        required: false
+        type: string
+        default: ''
     # Optional so forks and secret-less repositories can still build, but a
     # release build refuses to produce a debug-signed APK.
     secrets:
@@ -24,8 +30,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.ref }}
-  cancel-in-progress: true
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.workflow != 'release' }}
 
 jobs:
   android-apk:
@@ -38,6 +44,16 @@ jobs:
       ANDROID_SIGNING_CONFIGURED: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_BASE64 != '' && 'yes' || '' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Apply release version
+        if: inputs.version != ''
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 tools/version.py bump "$RELEASE_VERSION"
+          python3 tools/version.py check "v${RELEASE_VERSION}"
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -169,6 +185,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ env.ANDROID_SIGNING_CONFIGURED == 'yes' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
           ANDROID_KEY_ALIAS: ${{ env.ANDROID_SIGNING_CONFIGURED == 'yes' && secrets.ANDROID_KEY_ALIAS || '' }}
           ANDROID_KEY_PASSWORD: ${{ env.ANDROID_SIGNING_CONFIGURED == 'yes' && secrets.ANDROID_KEY_PASSWORD || '' }}
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           signing=()
@@ -183,7 +200,7 @@ jobs:
               -p:AndroidSigningStorePass=env:ANDROID_KEYSTORE_PASSWORD
               -p:AndroidSigningKeyPass=env:ANDROID_KEY_PASSWORD
             )
-          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+          elif [ "$GITHUB_REF_TYPE" = tag ] || [ -n "${RELEASE_VERSION:-}" ]; then
             echo "release builds need ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD" >&2
             exit 1
           fi

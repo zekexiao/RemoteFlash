@@ -14,18 +14,29 @@ on:
       - '.github/workflows/relay-image.yml'
   workflow_dispatch:
   workflow_call:
+    inputs:
+      version:
+        description: 'Release version (MAJOR.MINOR.PATCH)'
+        required: false
+        type: string
+        default: ''
+      prerelease:
+        description: 'Prerelease (skip major, minor and latest floating tags)'
+        required: false
+        type: boolean
+        default: false
 
-# Publishes the relay image (master + forwarder) to GHCR. Release tags drive
-# semver tags; main keeps a rolling edge tag; pull requests only build and
-# smoke-test, never push.
+# Publishes the relay image (master + forwarder) to GHCR. Release dispatches
+# drive semver tags; main keeps a rolling edge tag; pull requests only build
+# and smoke-test, never push.
 
 permissions:
   contents: read
   packages: write
 
 concurrency:
-  group: relay-image-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: relay-image-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.workflow != 'release' }}
 
 jobs:
   image:
@@ -48,12 +59,12 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           tags: |
-            type=ref,event=branch
-            type=raw,value=edge,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=ref,event=branch,enable=${{ inputs.version == '' }}
+            type=raw,value=edge,enable=${{ inputs.version == '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+            type=semver,pattern={{version}},value=v${{ inputs.version }},enable=${{ inputs.version != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ inputs.version }},enable=${{ inputs.version != '' && !inputs.prerelease }}
+            type=semver,pattern={{major}},value=v${{ inputs.version }},enable=${{ inputs.version != '' && !inputs.prerelease }}
+            type=raw,value=latest,enable=${{ inputs.version != '' && !inputs.prerelease }}
             type=sha,format=short,prefix=sha-
 
       - name: Log in to GHCR
