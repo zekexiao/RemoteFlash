@@ -48,7 +48,8 @@ public sealed class OidcLogin(Config config) : IDisposable
     {
         var retriever = new HttpDocumentRetriever(_http) { RequireHttps = new Uri(config.OidcIssuer).Scheme == "https" };
         var manager = LazyInitializer.EnsureInitialized(ref _metadata, () => new ConfigurationManager<OpenIdConnectConfiguration>(
-            config.OidcIssuer + "/.well-known/openid-configuration", new OpenIdConnectConfigurationRetriever(), retriever));
+            config.OidcIssuer.TrimEnd('/') + "/.well-known/openid-configuration",
+            new OpenIdConnectConfigurationRetriever(), retriever));
         try
         {
             var metadata = await manager.GetConfigurationAsync(ct).ConfigureAwait(false);

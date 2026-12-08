@@ -99,7 +99,7 @@ public sealed class Config
                     config.ImportSqlite = value;
                     break;
                 case "oidc-issuer":
-                    config.OidcIssuer = value.TrimEnd('/');
+                    config.OidcIssuer = value;
                     break;
                 case "oidc-client":
                     config.OidcClient = value;

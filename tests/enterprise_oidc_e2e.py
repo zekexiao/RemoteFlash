@@ -170,7 +170,7 @@ def serve_issuer(stack, folder):
 
         def do_GET(self):
             if self.path == "/.well-known/openid-configuration":
-                self.reply({"issuer": origin, "authorization_endpoint": origin + "/authorize",
+                self.reply({"issuer": issuer, "authorization_endpoint": origin + "/authorize",
                             "token_endpoint": origin + "/token", "jwks_uri": origin + "/keys"})
             elif self.path == "/keys":
                 self.reply(key_set)
@@ -189,7 +189,7 @@ def serve_issuer(stack, folder):
                 encoded(hashlib.sha256(data["code_verifier"][0].encode()).digest()) != params["code_challenge"][0]):
                 self.reply({}, 400)
                 return
-            claims = {"iss": origin, "aud": "rf-client", "sub": subject, "iat": int(time()),
+            claims = {"iss": issuer, "aud": "rf-client", "sub": subject, "iat": int(time()),
                       "exp": int(time()) + 60, "nonce": params["nonce"][0], **overrides}
             message = (encoded(b'{"alg":"RS256","kid":"local-test"}') + "." +
                        encoded(json.dumps(claims).encode())).encode()
@@ -198,11 +198,12 @@ def serve_issuer(stack, folder):
 
     server = ThreadingHTTPServer(("127.0.0.1", 47826), Issuer)
     origin = "http://" + loopback(server.server_port)
+    issuer = origin + "/"
     stack.callback(server.server_close)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     stack.callback(server.shutdown)
-    return origin, codes
+    return issuer, codes
 
 
 def browser_callback(redirect, params, code):
