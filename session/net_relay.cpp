@@ -79,7 +79,7 @@ void StreamClient::NetSession::pumpRendezvous(uint64_t now) {
             auto conn = (*it)->conn;
             it = masterJobs.erase(it);
             if (conn)
-                runOnLoop([conn] { conn->close(); });
+                conn->close();
         } else {
             ++it;
         }
