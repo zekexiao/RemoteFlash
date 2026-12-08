@@ -52,13 +52,18 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     public bool CanShareHost => OperatingSystem.IsWindows();
 
     // Host/share state.
-    [ObservableProperty] private bool _shareRunning;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]
+    private bool _shareRunning;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]
+    private bool _clientConnected;
     [ObservableProperty] private string _sharePassword = "";
     [ObservableProperty] private string _hostDeviceId = "";
     [ObservableProperty] private string _hostFingerprint = "";
-    [ObservableProperty] private string _hostStatus = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]
+    private string _hostStatus = "";
     [ObservableProperty] private string _hostLog = "";
-    [ObservableProperty] private string _shareError = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(LocalConnectionStatus))]
+    private string _shareError = "";
     [ObservableProperty] private int _relayState;
     [ObservableProperty] private string _localAddresses = "";
     [ObservableProperty] private string _shareLink = "";
@@ -76,6 +81,19 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
 
     public string ShareAddress =>
         string.IsNullOrEmpty(LocalAddresses) ? "本机地址未知" : LocalAddresses;
+
+    public ConnectionStatus LocalConnectionStatus => new(
+        !ShareRunning ? "本机未共享" : ClientConnected ? "客户端已连接" : "本机共享",
+        ShareError.Length > 0 ? ShareError : ClientConnected && HostStatus == "客户端已连接" ? "" : HostStatus,
+        ShareError.Length > 0 ? ConnectionPhase.Error :
+        !ShareRunning ? ConnectionPhase.Idle :
+        ClientConnected ? ConnectionPhase.Connected : ConnectionPhase.Pending);
+
+    partial void OnShareRunningChanged(bool value)
+    {
+        if (!value)
+            ClientConnected = false;
+    }
 
     // ------------------------------------------------------------------
     // Share control
@@ -119,6 +137,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         Hosting.RotatePassword();
         HostStatus = "正在轮换临时密码...";
     }
+
+    internal void ReportStatus(string message) => HostStatus = message;
 
     [RelayCommand]
     private void ApplyPermanentPassword()
@@ -196,7 +216,6 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         Main.Preferences.SaveSettings();
         if (ShareRunning)
         {
-            HostStatus = "设置已变更，正在重启后台...";
             var ok = await Task.Run(() => Hosting.Start(config, PermanentPassword));
             if (!ok)
             {
@@ -289,6 +308,8 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                 }
                 break;
             case "state":
+                if (value is "capturing" or "listening" or "connected" or "streaming")
+                    ClientConnected = value is "connected" or "streaming";
                 HostStatus = value switch
                 {
                     "capturing" => "正在初始化采集",
@@ -310,6 +331,7 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         if (value == "starting")
         {
             ShareRunning = true;
+            ClientConnected = false;
             ShareError = "";
             HostStatus = "正在启动后台...";
         }
@@ -328,6 +350,7 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         else if (value == "waiting-session")
         {
             ShareRunning = true;
+            ClientConnected = false;
             ShareError = "";
             HostStatus = "等待控制台用户登录后才能启动共享";
         }

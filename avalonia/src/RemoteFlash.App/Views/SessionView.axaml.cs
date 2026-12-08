@@ -104,7 +104,8 @@ public partial class SessionView : UserControl
     // the child HWND (Windows) or SurfaceView (Android) that owns the picture.
     private void RequestVideoHost()
     {
-        if (VideoSlot.Content is not null || Vm is not { SessionConnected: true, PromptVisible: false } ||
+        if (VideoSlot.Content is not null ||
+            Vm is not { InSession: true, SessionConnected: true, PromptVisible: false } ||
             VideoHostFactory.Create is not { } create)
             return;
         // Creating the native child window during the first layout pass can
@@ -116,10 +117,13 @@ public partial class SessionView : UserControl
 
     private void CreateVideoHost()
     {
-        if (_pendingVideo is not { } create || VideoSlot.Content is not null || Vm is not { } vm)
-            return;
+        var create = _pendingVideo;
         _pendingVideo = null;
+        if (create is null || VideoSlot.Content is not null ||
+            Vm is not { InSession: true, SessionConnected: true, PromptVisible: false } vm)
+            return;
         VideoSlot.Content = create(vm.Session);
+        UpdateConnectionStatusPlacement();
         UpdateVideoHostVisibility();
         // A fresh decoder has no reference frame yet; ask the host for one
         // instead of waiting for its periodic key frame.
@@ -141,7 +145,6 @@ public partial class SessionView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        _pendingVideo = null;
         if (_fullScreen)
         {
             _fullScreen = false;
@@ -173,12 +176,26 @@ public partial class SessionView : UserControl
         _window = null;
         _topLevel = null;
         _transparencyFallback = null;
-        if (VideoSlot.Content is IDisposable disposable)
-            disposable.Dispose();
-        VideoSlot.Content = null;
+        ClearVideoHost();
         _heldUsages.Clear();
         CloseIme();
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void ClearVideoHost()
+    {
+        _pendingVideo = null;
+        if (VideoSlot.Content is IDisposable disposable)
+            disposable.Dispose();
+        VideoSlot.Content = null;
+        UpdateConnectionStatusPlacement();
+    }
+
+    private void UpdateConnectionStatusPlacement()
+    {
+        var docked = !OperatingSystem.IsAndroid() && VideoSlot.Content is NativeControlHost;
+        DockedConnectionStatus.IsVisible = docked;
+        FloatingConnectionStatus.IsVisible = !docked;
     }
 
     private void OnMainPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -195,6 +212,7 @@ public partial class SessionView : UserControl
         {
             RequestVideoHost();
             UpdateVideoHostVisibility();
+            UpdateKeyboardCapture();
             return;
         }
         if (e.PropertyName == nameof(SessionViewModel.WatchMode))
@@ -218,15 +236,9 @@ public partial class SessionView : UserControl
         if (e.PropertyName == nameof(SessionViewModel.InSession))
         {
             UpdateSessionTransparency();
-            // A failed or timed-out connection ends the session without
-            // deactivating the window, and CloseSessionAsync turns the native
-            // hook off directly. Keep the cached state in step so the next
-            // session re-arms it, and re-evaluate right away when a session
-            // starts while the video already has focus.
+            UpdateKeyboardCapture();
             if (Vm is { InSession: false })
-                _keyboardCapture = false;
-            else
-                UpdateKeyboardCapture();
+                ClearVideoHost();
             return;
         }
         if (e.PropertyName is nameof(SessionViewModel.CursorX) or nameof(SessionViewModel.CursorY) or
@@ -299,6 +311,7 @@ public partial class SessionView : UserControl
     {
         if (e.Property != Visual.IsVisibleProperty && e.Property != Window.WindowStateProperty)
             return;
+        UpdateKeyboardCapture();
         if (_window is not { IsVisible: true } || _window.WindowState == WindowState.Minimized)
             _cursorOverlay?.Hide();
         else
@@ -379,7 +392,9 @@ public partial class SessionView : UserControl
 
     private void UpdateKeyboardCapture()
     {
-        var want = Vm is { InSession: true, WatchMode: false } && _windowActive && VideoArea.IsFocused && !_imeOn;
+        var want = Vm is { CanCaptureKeyboard: true } && _windowActive &&
+                   _window is { IsVisible: true } && _window.WindowState != WindowState.Minimized &&
+                   VideoArea.IsFocused && !_imeOn;
         SetKeyboardCapture(want);
     }
 
@@ -513,6 +528,7 @@ public partial class SessionView : UserControl
     private void VideoArea_LostFocus(object? sender, RoutedEventArgs e)
     {
         _heldUsages.Clear();
+        SetKeyboardCapture(false);
         Vm?.Session.ReleaseAll();
     }
 

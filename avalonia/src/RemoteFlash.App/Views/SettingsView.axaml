@@ -250,8 +250,6 @@
             </Border>
           </StackPanel>
         </Border>
-        <TextBlock Text="{Binding Main.RemoteSession.Status}" Classes="muted" TextWrapping="Wrap"
-                   IsVisible="{Binding Main.RemoteSession.Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
       </StackPanel>
 
       <StackPanel Spacing="8">

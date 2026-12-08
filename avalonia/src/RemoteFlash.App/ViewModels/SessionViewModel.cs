@@ -50,6 +50,7 @@ public sealed partial class SessionViewModel : ObservableObject
     private bool _pendingFileTransfer;
 
     internal bool UsesAccountTicket => InSession && _accountTicketInUse;
+    internal bool CanCaptureKeyboard => InSession && SessionConnected && !WatchMode && !_closing;
     internal ConnectionProfile? ActiveProfile => _activeProfile;
 
     internal void SetConnectMode(DeviceConnectMode mode) => _pendingConnectMode = mode;
@@ -89,15 +90,37 @@ public sealed partial class SessionViewModel : ObservableObject
     [ObservableProperty] private string _deviceId = "";
     [ObservableProperty] private bool _forceRelay;
     [ObservableProperty] private bool _inSession;
-    [ObservableProperty] private bool _isBusy;
-    [ObservableProperty] private string _status = "未连接";
-    [ObservableProperty] private string _error = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowConnectionStatus))]
+    private bool _isBusy;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus))]
+    private string _status = "未连接";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus)),
+     NotifyPropertyChangedFor(nameof(ShowConnectionStatus))]
+    private string _error = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus))]
+    private string _latencyText = "";
     [ObservableProperty] private string _statsText = "";
     [ObservableProperty] private string _fileProgressText = "";
-    [ObservableProperty] private string _targetText = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus))]
+    private string _targetText = "";
     [ObservableProperty] private bool _promptVisible;
     [ObservableProperty] private string _promptTarget = "";
     [ObservableProperty] private string _promptFingerprint = "";
+
+    public bool ShowConnectionStatus => IsBusy || Error.Length > 0;
+
+    public ConnectionStatus RemoteConnectionStatus => new(
+        TargetText.Length > 0 ? TargetText : "远端连接",
+        Error.Length > 0 ? Error : SessionConnected && LatencyText.Length > 0
+            ? $"{Status} · {LatencyText}" : Status,
+        Error.Length > 0 ? ConnectionPhase.Error :
+        SessionConnected ? ConnectionPhase.Connected : ConnectionPhase.Pending);
+
+    partial void OnSessionConnectedChanged(bool value)
+    {
+        if (!value)
+            LatencyText = "";
+    }
 
     // Session presentation and quality.
     [ObservableProperty] private int _selectedQuality = 1;
@@ -139,7 +162,8 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
-    [ObservableProperty] private bool _sessionConnected;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RemoteConnectionStatus))]
+    private bool _sessionConnected;
 
     // Bitrate, fps, codec and chroma are client requirements: 0 / -1 mean "no
     // requirement" and the host resolves them against its hardware. 极速 uses
@@ -166,6 +190,7 @@ public sealed partial class SessionViewModel : ObservableObject
     {
         if (IsBusy || InSession)
             return;
+        TargetText = "";
         Error = "";
         ConnectionTarget target;
         if (ConnectByDeviceId)
@@ -204,6 +229,7 @@ public sealed partial class SessionViewModel : ObservableObject
             return;
         }
 
+        TargetText = target.IsDeviceId ? $"设备 {target.DeviceId}" : $"{target.Host}:{target.Port}";
         IsBusy = true;
         Status = "正在启动...";
         byte[]? accountTicket = null;
@@ -262,7 +288,6 @@ public sealed partial class SessionViewModel : ObservableObject
         _closing = false;
         _autoAcceptedFingerprint = null;
         _accountTicketInUse = accountTicket is not null;
-        TargetText = target.IsDeviceId ? $"设备 {target.DeviceId}" : $"{target.Host}:{target.Port}";
         Status = "正在连接…";
         _connectStartedUtc = DateTime.UtcNow;
         _deadline = _connectStartedUtc.AddSeconds(25);
@@ -581,6 +606,7 @@ public sealed partial class SessionViewModel : ObservableObject
             VideoAspect = (double)s.VideoWidth / s.VideoHeight;
         }
         var rtt = s.RttMs < 0 ? "-" : s.RttMs.ToString("F1", CultureInfo.InvariantCulture);
+        LatencyText = SessionConnected && s.RttMs >= 0 ? $"{rtt} ms" : "";
         var lossPercent = (s.PathLossPermille / 10.0).ToString("F1", CultureInfo.InvariantCulture);
         if (Environment.GetEnvironmentVariable("REMOTEFLASH_STATS_STDOUT") == "1")
         {
@@ -637,7 +663,6 @@ public sealed partial class SessionViewModel : ObservableObject
         Main.DismissDisconnectConfirmation();
         StopPolling();
         Main.Preferences.StopAccountRefresh();
-        InSession = false;
         IsBusy = false;
         PromptVisible = false;
         _connected = false;
@@ -650,7 +675,10 @@ public sealed partial class SessionViewModel : ObservableObject
         _pendingConnectMode = DeviceConnectMode.Control;
         Session.SetKeyboardCapture(false);
         Session.ReleaseAll();
+        // Leaving the session releases the video surface on the UI thread.
+        // Stop the decoder first so it can finish presenting while that thread pumps messages.
         await Session.StopAsync();
+        InSession = false;
         Status = keepError ? "已断开" : "未连接";
         if (!keepError)
             Error = "";

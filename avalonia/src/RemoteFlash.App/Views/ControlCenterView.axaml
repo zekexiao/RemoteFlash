@@ -72,11 +72,6 @@
                            TextTrimming="CharacterEllipsis" IsVisible="{Binding Preferences.AccountSignedIn}" />
                 <TextBlock Text="未登录账号" FontSize="12" FontWeight="SemiBold"
                            IsVisible="{Binding !Preferences.AccountSignedIn}" />
-                <TextBlock Text="{Binding RemoteSession.Status}" FontSize="11" TextTrimming="CharacterEllipsis"
-                           Foreground="{DynamicResource MutedTextBrush}"
-                           IsVisible="{Binding RemoteSession.Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                <TextBlock Text="未连接" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"
-                           IsVisible="{Binding RemoteSession.Status, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
               </StackPanel>
             </Grid>
           </Button>
@@ -95,6 +90,14 @@
         </Panel>
         <Panel IsVisible="{Binding IsSettingsTab}">
           <views:SettingsView DataContext="{Binding Preferences}" />
+        </Panel>
+        <Panel IsVisible="{Binding IsShareTab}" IsHitTestVisible="False"
+               HorizontalAlignment="Right" VerticalAlignment="Bottom" MaxWidth="280" Margin="16">
+          <views:ConnectionStatusView DataContext="{Binding Sharing.LocalConnectionStatus}" />
+        </Panel>
+        <Panel IsVisible="{Binding RemoteSession.ShowConnectionStatus}" IsHitTestVisible="False"
+               HorizontalAlignment="Left" VerticalAlignment="Bottom" MaxWidth="280" Margin="16">
+          <views:ConnectionStatusView DataContext="{Binding RemoteSession.RemoteConnectionStatus}" />
         </Panel>
       </Grid>
     </Border>
