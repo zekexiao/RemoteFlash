@@ -31,7 +31,7 @@ def session(port, tcp_only=False):
     handle = ffi.rf_create()
     assert handle
     try:
-        assert ffi.rf_start(handle, b"", 47800, b"test-only", loopback(port).encode(), b"",
+        assert ffi.rf_start(handle, b"", 0, b"test-only", loopback(port).encode(), b"",
                             DEVICE_ID, None, 0, 0, 0, tcp_only, None, 0, 0, None)
         yield handle
     finally:
