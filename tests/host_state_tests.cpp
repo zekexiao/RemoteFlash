@@ -1,0 +1,176 @@
+#include <cstdio>
+#include <initializer_list>
+#include <tuple>
+#include <vector>
+
+#include "clipboard_worker.h"
+#include "input_backend.h"
+
+using namespace remoteflash;
+
+namespace {
+
+int failures = 0;
+
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            ++failures;                                                 \
+        }                                                               \
+    } while (0)
+
+using Event = std::tuple<char, int, int>;
+std::vector<Event> events;
+std::string typed;
+
+}  // namespace
+
+namespace input_backend {
+
+bool available() {
+    return true;
+}
+void flush() {}
+int keyCodeFor(const HidScanMap& key) {
+    return key.scan;
+}
+void keyEvent(int code, bool down) {
+    events.emplace_back('k', code, down);
+}
+void moveAbsolute(uint16_t x, uint16_t y, const media::DisplayBounds&) {
+    events.emplace_back('m', x, y);
+}
+void sendMouseButton(uint8_t button, bool down) {
+    events.emplace_back('b', button, down);
+}
+void wheel(int x, int y) {
+    events.emplace_back('w', x, y);
+}
+void typeUnicode(const std::string& text, bool keysHeld) {
+    typed = text;
+    events.emplace_back('t', keysHeld, 0);
+}
+void editKey(uint8_t action) {
+    events.emplace_back('e', action, 0);
+}
+
+}  // namespace input_backend
+
+namespace {
+
+void expectEvents(std::initializer_list<Event> expected) {
+    CHECK(events == std::vector<Event>(expected));
+    events.clear();
+}
+
+void testInputSessions() {
+    InputOpMsg op;
+    op.page = kHidPageKeyboard;
+    op.usage = 0xE0;  // left Ctrl
+    op.down = 1;
+    injectInputOp(1, op, {});
+    injectInputOp(1, op, {});
+    injectInputOp(2, op, {});
+    expectEvents({{'k', 0x1D, 1}, {'k', 0x1D, 1}});
+
+    op.kind = InputOpKind::Button;
+    op.x = 10;
+    op.y = 20;
+    injectInputOp(1, op, {});
+    injectInputOp(2, op, {});
+    injectReleaseAllHeld(1);
+    expectEvents({{'m', 10, 20}, {'b', 0, 1}, {'m', 10, 20}});
+
+    const uint8_t text[] = {0xC3, 0xA9};
+    op.kind = InputOpKind::CommitText;
+    op.text = text;
+    injectInputOp(2, op, {});
+    CHECK(typed == "\xC3\xA9");
+    op.kind = InputOpKind::Edit;
+    op.action = static_cast<uint8_t>(EditAction::Tab);
+    injectInputOp(2, op, {});
+    op.kind = InputOpKind::Paste;
+    injectInputOp(2, op, {});
+    op.kind = InputOpKind::ReleaseAll;
+    injectInputOp(2, op, {});
+    expectEvents({{'t', 1, 0}, {'e', op.action, 0}, {'k', 0x2F, 1}, {'k', 0x2F, 0}, {'k', 0x1D, 0}, {'b', 0, 0}});
+
+    op.kind = InputOpKind::Wheel;
+    op.dx = 60;
+    op.dy = -70;
+    injectInputOp(1, op, {});
+    injectInputOp(2, op, {});
+    injectReleaseAllHeld(1);
+    injectInputOp(1, op, {});
+    injectInputOp(2, op, {});
+    expectEvents({{'m', 10, 20},
+                  {'w', 0, 0},
+                  {'m', 10, 20},
+                  {'w', 0, 0},
+                  {'m', 10, 20},
+                  {'w', 0, 0},
+                  {'m', 10, 20},
+                  {'w', 1, -1}});
+}
+
+struct Clipboard {
+    std::atomic<bool> run{true};
+    std::optional<std::string> local;
+    std::string contents;
+
+    bool write(const std::string& text) {
+        if (text == "unavailable")
+            return false;
+        contents = text;
+        return true;
+    }
+    bool clear() {
+        contents.clear();
+        return true;
+    }
+    void remoteHandled() {}
+    std::optional<std::string> pollLocalChange() { return std::move(local); }
+    void finishPoll() { run = false; }
+};
+
+void testClipboard() {
+    const auto text = static_cast<uint8_t>(ClipMode::Text);
+    const auto clear = static_cast<uint8_t>(ClipMode::Clear);
+    const auto applied = static_cast<uint8_t>(ClipStatus::Applied);
+    const auto failed = static_cast<uint8_t>(ClipStatus::Failed);
+    ClipboardState clip;
+    Clipboard board;
+    clip.incoming = {{5, 7, text, "copy"}, {6, 8, text, "unavailable"}, {6, 9, 0xff, ""}};
+    runClipboardWorker(clip, board, board.run, 2);
+    CHECK(clip.incoming.empty() && clip.results.size() == 2);
+    CHECK(clip.results[0].status == failed && clip.results[0].clock == 8 && clip.results[1].status == failed);
+    CHECK(board.contents == "copy" && clip.lastKnown == "copy" && clip.outgoing.empty());
+    CHECK(clip.appliedSessionId == 5 && clip.appliedClock == 7 && clip.appliedOrigin == ClipOrigin::Client);
+    CHECK(clip.localGen == clip.appliedLocalGen);
+
+    board.local = "copy";
+    board.run = true;
+    runClipboardWorker(clip, board, board.run, 2);
+    CHECK(clip.outgoing.empty() && clip.appliedLocalGen != clip.localGen);
+
+    clip.incoming = {{6, 10, clear, ""}};
+    board.local = "new local text";
+    board.run = true;
+    runClipboardWorker(clip, board, board.run, 2);
+    CHECK(board.contents.empty() && clip.results.back().status == applied && clip.appliedClock == 10);
+    CHECK(clip.outgoing.size() == 1 && clip.outgoing.front().mode == text && clip.lastKnown == "new local text");
+
+    board.local = "";
+    board.run = true;
+    runClipboardWorker(clip, board, board.run, 2);
+    CHECK(clip.outgoing.size() == 2 && clip.outgoing.back().mode == clear && clip.lastKnown.empty());
+}
+
+}  // namespace
+
+int main() {
+    testInputSessions();
+    testClipboard();
+    return failures ? 1 : 0;
+}
