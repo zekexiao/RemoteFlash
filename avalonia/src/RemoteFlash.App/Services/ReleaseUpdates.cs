@@ -13,11 +13,11 @@ internal static class ReleaseUpdates
 {
     private const string Repository = "https://github.com/zekexiao/remoteflash/releases";
     private const string Latest = "https://api.github.com/repos/zekexiao/remoteflash/releases/latest";
-    private static readonly HttpClient Http = new() { MaxResponseContentBufferSize = 1024 * 1024 };
-
-    static ReleaseUpdates()
+    private static HttpClient CreateClient(HttpProxyOptions proxy)
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("RemoteFlash");
+        var http = new HttpClient(proxy.CreateHandler()) { MaxResponseContentBufferSize = 1024 * 1024 };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("RemoteFlash");
+        return http;
     }
 
     internal static AvailableRelease? Select(string json, string currentVersion, bool windowsX64)
@@ -60,10 +60,11 @@ internal static class ReleaseUpdates
         return false;
     }
 
-    internal static async Task<AvailableRelease?> CheckAsync(string currentVersion, bool windowsX64,
+    internal static async Task<AvailableRelease?> CheckAsync(string currentVersion, bool windowsX64, HttpProxyOptions proxy,
         CancellationToken cancellation)
     {
-        using var response = await Http.GetAsync(Latest, cancellation).ConfigureAwait(false);
+        using var http = CreateClient(proxy);
+        using var response = await http.GetAsync(Latest, cancellation).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
         response.EnsureSuccessStatusCode();
@@ -71,11 +72,14 @@ internal static class ReleaseUpdates
         return Select(json, currentVersion, windowsX64);
     }
 
-    internal static Task LaunchInstallerAsync(AvailableRelease update) =>
-        LaunchInstallerAsync(update, Http, startInfo =>
+    internal static async Task LaunchInstallerAsync(AvailableRelease update, HttpProxyOptions proxy)
+    {
+        using var http = CreateClient(proxy);
+        await LaunchInstallerAsync(update, http, startInfo =>
         {
             using var setup = Process.Start(startInfo) ?? throw new InvalidOperationException();
-        });
+        }).ConfigureAwait(false);
+    }
 
     internal static async Task LaunchInstallerAsync(AvailableRelease update, HttpClient http,
         Action<ProcessStartInfo> launch)

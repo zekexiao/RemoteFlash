@@ -258,6 +258,13 @@
           <StackPanel Spacing="2">
             <TextBlock Text="{Binding Main.AppVersion, StringFormat='RemoteFlash {0}'}" FontSize="13" FontWeight="SemiBold" />
             <CheckBox Content="自动检查更新" IsChecked="{Binding Main.Updates.AutomaticChecks}" />
+            <CheckBox Content="更新使用代理" IsChecked="{Binding Main.Updates.UseUpdateProxy}" />
+            <TextBox PlaceholderText="代理地址（留空使用系统代理）"
+                     Text="{Binding Main.Updates.ProxyAddress, UpdateSourceTrigger=LostFocus}"
+                     IsEnabled="{Binding Main.Updates.UseUpdateProxy}" />
+            <TextBlock Text="支持 http://host:port 或 socks5://host:port，不支持在地址中填写凭据。"
+                       Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="代理地址格式无效。" Classes="error" IsVisible="{Binding Main.Updates.InvalidProxyAddress}" />
             <TextBlock Text="会话内容端到端加密，中继服务器只负责转发流量。" Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
         </Border>

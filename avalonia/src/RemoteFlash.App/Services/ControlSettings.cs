@@ -58,6 +58,8 @@ public sealed class ControlSettings
     public int DefaultQuality { get; set; } = 1;
     public bool RememberPasswords { get; set; } = true;
     public bool AutomaticUpdateChecks { get; set; } = true;
+    public string ProxyAddress { get; set; } = "";
+    public bool UseUpdateProxy { get; set; } = true;
 
     // 0 follows the system appearance, 1 pins light, 2 pins dark.
     public int Appearance { get; set; }
