@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
     <ProjectReference Include="..\RemoteFlash.App\RemoteFlash.App.csproj" />
   </ItemGroup>
 
