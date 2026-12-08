@@ -20,13 +20,26 @@ public sealed class InitialConnectionProbeTests
     }
 
     [Fact]
-    public void RelayAndHostProbesShareOneWindow()
+    public void SuccessfulRelayLookupAllowsTimeForTheSeparateForwarderDial()
     {
         var probe = new InitialConnectionProbe();
         var start = DateTime.UnixEpoch;
         Assert.Null(probe.Poll(ConnectStage.Rendezvous, start));
+        Assert.Null(probe.Poll(ConnectStage.Probing, start.AddSeconds(4.5)));
+        Assert.Null(probe.Poll(ConnectStage.Probing, start.AddSeconds(8.5)));
+        Assert.Equal(ConnectStage.Probing, probe.Poll(ConnectStage.Probing, start.AddSeconds(12.5)));
+    }
+
+    [Fact]
+    public void RacingRelayCandidatesDoNotExtendTheHostProbeWindowAgain()
+    {
+        var probe = new InitialConnectionProbe();
+        var start = DateTime.UnixEpoch;
+        Assert.Null(probe.Poll(ConnectStage.Rendezvous, start));
+        Assert.Null(probe.Poll(ConnectStage.Probing, start.AddSeconds(4)));
+        Assert.Null(probe.Poll(ConnectStage.Rendezvous, start.AddSeconds(5)));
         Assert.Null(probe.Poll(ConnectStage.Probing, start.AddSeconds(6)));
-        Assert.Equal(ConnectStage.Probing, probe.Poll(ConnectStage.Probing, start.AddSeconds(8)));
+        Assert.Equal(ConnectStage.Probing, probe.Poll(ConnectStage.Probing, start.AddSeconds(12)));
     }
 
     [Fact]
