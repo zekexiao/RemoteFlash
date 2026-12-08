@@ -193,8 +193,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (ReferenceEquals(source, RemoteSession))
             return;
-        RemoteSession.LoadQualityAndHud(Settings.DefaultQuality, Settings.CustomBitrateMbps, Settings.CustomFps,
-            Settings.CustomCodec, Settings.CustomChroma, Settings.ShowSessionHud);
+        RemoteSession.LoadDisplaySettings(Settings.DefaultQuality, Settings.CustomBitrateMbps, Settings.CustomFps,
+            Settings.CustomCodec, Settings.CustomChroma, Settings.ShowSessionHud, Settings.ShowRemoteCursor);
     }
 
     public bool ApplyShareLink(string link)
