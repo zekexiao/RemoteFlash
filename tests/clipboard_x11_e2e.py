@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 import ctypes as c
+from ctypes.util import find_library
 import os
 from pathlib import Path
 import random
@@ -39,6 +40,50 @@ def image(seed):
     raw = b"".join(b"\0" + rng.randbytes(width * 3) for _ in range(height))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def abandon_incremental_request():
+    x11 = c.CDLL(find_library("X11"))
+    ptr, atom, integer = c.c_void_p, c.c_ulong, c.c_int
+
+    def x(name, restype, *argtypes):
+        fn = getattr(x11, "X" + name)
+        fn.restype, fn.argtypes = restype, (ptr, *argtypes)
+        return fn
+
+    display = x("OpenDisplay", ptr)(None)
+    assert display
+    try:
+        root = x("DefaultRootWindow", atom)(display)
+        window = x("CreateSimpleWindow", atom, atom, integer, integer, c.c_uint, c.c_uint,
+                   c.c_uint, atom, atom)(display, root, 0, 0, 1, 1, 0, 0, 0)
+        intern = x("InternAtom", atom, c.c_char_p, integer)
+        selection, target, prop, incr = (intern(display, name, 0) for name in
+                                        (b"CLIPBOARD", b"image/png", b"RF_TEST_INCR", b"INCR"))
+        x("ConvertSelection", integer, atom, atom, atom, atom, atom)(display, selection, target, prop, window, 0)
+        get = x("GetWindowProperty", integer, atom, atom, c.c_long, c.c_long, integer, atom,
+                c.POINTER(atom), c.POINTER(integer), c.POINTER(atom), c.POINTER(atom), c.POINTER(ptr))
+        free = x11.XFree
+        free.argtypes = [ptr]
+
+        def incremental():
+            type_, format_, count, remaining, data = atom(), integer(), atom(), atom(), ptr()
+            assert get(display, window, prop, 0, 1, 0, 0, c.byref(type_), c.byref(format_),
+                       c.byref(count), c.byref(remaining), c.byref(data)) == 0
+            if data:
+                free(data)
+            return type_.value == incr
+
+        wait_for(incremental, "X11 INCR offer")
+        # Delete acknowledges the offer. Hold the server while destroying the
+        # window so the clipboard owner cannot send its next chunk in between.
+        x("GrabServer", integer)(display)
+        x("DeleteProperty", integer, atom, atom)(display, window, prop)
+        x("DestroyWindow", integer, atom)(display, window)
+        x("UngrabServer", integer)(display)
+        x("Sync", integer, integer)(display, 0)
+    finally:
+        x("CloseDisplay", integer)(display)
 
 
 def main(host, library, xclip):
@@ -128,6 +173,8 @@ def main(host, library, xclip):
             verify_client_to_host("UTF8_STRING", 1, "from client ✓".encode())
             verify_host_to_client("image/png", 3, image(123))
             verify_client_to_host("image/png", 3, image(321))
+            abandon_incremental_request()
+            verify_client_to_host("image/png", 3, image(322))
 
             enabled(handle, 0)
             config(handle, 8, 30, -1, -1)

@@ -12,6 +12,7 @@
 #include "remoteflash/clock.h"
 #include "remoteflash/clipboard_transfer.h"
 #include "remoteflash/log.h"
+#include "remoteflash/x11_error_trap.h"
 #include "shared_state.h"
 #include "x11_display.h"
 
@@ -211,6 +212,7 @@ private:
 
     void serve(const XSelectionRequestEvent& req) {
         Display* d = dpy_.get();
+        remoteflash::x11::ErrorTrap trap(d);
         XSelectionEvent reply{};
         reply.type = SelectionNotify;
         reply.display = d;
@@ -247,7 +249,8 @@ private:
             }
         }
         XSendEvent(d, req.requestor, False, NoEventMask, reinterpret_cast<XEvent*>(&reply));
-        XFlush(d);
+        if (trap.failed())
+            std::erase_if(sends_, [&](const auto& send) { return send.window == req.requestor; });
     }
 
     void advance(const XPropertyEvent& event) {
@@ -258,13 +261,13 @@ private:
         });
         if (it == sends_.end())
             return;
+        remoteflash::x11::ErrorTrap trap(dpy_.get());
         const size_t len = std::min(kPropertyChunk, it->data->size() - it->offset);
         XChangeProperty(dpy_.get(), it->window, it->property, it->type, 8, PropModeReplace,
                         reinterpret_cast<const unsigned char*>(it->data->data() + it->offset), static_cast<int>(len));
         it->offset += len;
-        if (len == 0)
+        if (trap.failed() || len == 0)
             sends_.erase(it);
-        XFlush(dpy_.get());
     }
 
     struct IncrementalSend {
