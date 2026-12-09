@@ -44,7 +44,7 @@ if(WIN32)
   set_source_files_properties(resources.rc PROPERTIES
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/appicon.ico")
   target_link_libraries(remoteflash_host PRIVATE remoteflash_core remoteflash_ffmpeg remoteflash_windows_media
-                        winmm ole32 wtsapi32)
+                        winmm ole32 wtsapi32 windowscodecs)
 else()
   # X11 backend: XShm capture, XTest input, CLIPBOARD selection, XFixes cursor.
   # Wayland sessions are not supported yet (see TODO.md).

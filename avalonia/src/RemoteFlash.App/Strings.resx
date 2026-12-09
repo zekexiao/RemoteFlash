@@ -1439,6 +1439,12 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   <data name="ShowRemoteCursor" xml:space="preserve">
     <value>Show remote cursor</value>
   </data>
+  <data name="SyncClipboard" xml:space="preserve">
+    <value>Sync clipboard</value>
+  </data>
+  <data name="SyncClipboardHelp" xml:space="preserve">
+    <value>Share clipboard text and images with the remote computer.</value>
+  </data>
   <data name="ShowRemoteCursorHelp" xml:space="preserve">
     <value>Show the remote computer’s mouse pointer in the session.</value>
   </data>

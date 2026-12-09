@@ -1,5 +1,8 @@
 using System.Collections;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -7,6 +10,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -19,6 +23,7 @@ namespace RemoteFlash.App.Views;
 
 public partial class SessionView : UserControl
 {
+    private const int ClipboardPngMaxBytes = 16 * 1024 * 1024;
     private readonly HashSet<int> _heldUsages = new();
     private readonly DispatcherTimer _clipboardTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly DispatcherTimer _imeTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
@@ -31,8 +36,7 @@ public partial class SessionView : UserControl
     private bool _fullScreen;
     private bool _chromeHidden;
     private bool _transparencyApplied;
-    private string _lastRemoteClipboard = "";
-    private string _lastSentClipboard = "";
+    private readonly ClipboardEchoFilter _clipboardEcho = new();
     private string _typedSoFar = "";
     private string _pendingImeText = "";
     private bool _suppressIme;
@@ -477,20 +481,18 @@ public partial class SessionView : UserControl
     {
         if (_clipboardBusy || OperatingSystem.IsAndroid())
             return;
-        if (Vm is not { InSession: true, WatchMode: false } vm)
+        if (Vm is not { InSession: true, WatchMode: false, SyncClipboard: true } vm)
         {
             if (_wasInSession)
             {
-                _lastRemoteClipboard = "";
-                _lastSentClipboard = "";
+                _clipboardEcho.Reset();
             }
             _wasInSession = false;
             return;
         }
         if (!_wasInSession)
         {
-            _lastRemoteClipboard = "";
-            _lastSentClipboard = "";
+            _clipboardEcho.Reset();
             _wasInSession = true;
         }
         if (!vm.IsActiveTab)
@@ -500,7 +502,7 @@ public partial class SessionView : UserControl
             // local clipboard with stale text; once selected, the local text
             // goes to this host.
             while (vm.TakeRemoteClipboard() is { } skipped)
-                _lastRemoteClipboard = skipped;
+                vm.ReportClipboardResult(skipped, false);
             return;
         }
 
@@ -511,20 +513,55 @@ public partial class SessionView : UserControl
         try
         {
             // Host -> local. Only the newest pending version matters.
-            string? remote = null;
+            ClipboardUpdate? remote = null;
             while (vm.TakeRemoteClipboard() is { } next)
-                remote = next;
-            if (remote is not null && remote != _lastSentClipboard)
             {
-                await clipboard.SetTextAsync(remote);
-                _lastRemoteClipboard = remote;
+                if (remote is not null)
+                    vm.ReportClipboardResult(remote, false);
+                remote = next;
+            }
+            if (remote is not null)
+            {
+                var applied = false;
+                try
+                {
+                    if (vm.SyncClipboard)
+                    {
+                        if (await _clipboardEcho.NeedsRemoteApplyAsync(ClipboardFingerprint(remote), async () =>
+                            await ReadClipboardAsync(clipboard, () => vm.SyncClipboard) is { } current
+                                ? ClipboardFingerprint(current) : null))
+                        {
+                            if (vm.SyncClipboard)
+                            {
+                                _clipboardEcho.Remember(await ApplyClipboardAsync(clipboard, remote));
+                                applied = true;
+                            }
+                        }
+                        else
+                            applied = vm.SyncClipboard;
+                    }
+                }
+                finally
+                {
+                    vm.ReportClipboardResult(remote, applied);
+                }
             }
 
             // Local -> host, excluding the version we just applied.
-            var local = await clipboard.TryGetTextAsync();
-            if (!string.IsNullOrEmpty(local) && local != _lastRemoteClipboard && local != _lastSentClipboard &&
-                vm.SendClipboard(local) == 1)
-                _lastSentClipboard = local;
+            if (vm.SyncClipboard && await ReadClipboardAsync(clipboard, () => vm.SyncClipboard) is { } local)
+            {
+                var fingerprint = ClipboardFingerprint(local);
+                if (_clipboardEcho.IsNew(fingerprint))
+                {
+                    if (local.Mode == ClipboardMode.Png && local.Data.Length > ClipboardPngMaxBytes)
+                    {
+                        Trace.TraceWarning("Clipboard PNG exceeds the 16 MiB transfer limit.");
+                        _clipboardEcho.Remember(fingerprint);
+                    }
+                    else if (vm.SendClipboard(local) == 1)
+                        _clipboardEcho.Remember(fingerprint);
+                }
+            }
         }
         catch (Exception)
         {
@@ -535,6 +572,65 @@ public partial class SessionView : UserControl
         {
             _clipboardBusy = false;
         }
+    }
+
+    internal sealed class ClipboardEchoFilter
+    {
+        private (ClipboardMode Mode, string Hash)? _last;
+
+        public bool IsNew((ClipboardMode Mode, string Hash) fingerprint) => fingerprint != _last;
+
+        public async Task<bool> NeedsRemoteApplyAsync((ClipboardMode Mode, string Hash) fingerprint,
+            Func<Task<(ClipboardMode Mode, string Hash)?>> readCurrent) =>
+            IsNew(fingerprint) || await readCurrent() != fingerprint;
+
+        public void Remember((ClipboardMode Mode, string Hash) fingerprint) => _last = fingerprint;
+        public void Reset() => _last = null;
+    }
+
+    private static (ClipboardMode Mode, string Hash) ClipboardFingerprint(ClipboardUpdate update) =>
+        (update.Mode, Convert.ToHexString(SHA256.HashData(update.Data)));
+
+    private static byte[] EncodeClipboardBitmap(Bitmap bitmap)
+    {
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, PngBitmapEncoderOptions.Default);
+        return stream.ToArray();
+    }
+
+    private static async Task<ClipboardUpdate?> ReadClipboardAsync(IClipboard clipboard, Func<bool> enabled)
+    {
+        var text = await clipboard.TryGetTextAsync();
+        if (!string.IsNullOrEmpty(text))
+            return new(ClipboardMode.Text, Encoding.UTF8.GetBytes(text));
+        if (!enabled() || OperatingSystem.IsAndroid() || await clipboard.TryGetBitmapAsync() is not { } bitmap)
+            return null;
+        return new(ClipboardMode.Png, EncodeClipboardBitmap(bitmap));
+    }
+
+    private static async Task<(ClipboardMode Mode, string Hash)> ApplyClipboardAsync(IClipboard clipboard,
+        ClipboardUpdate update)
+    {
+        switch (update.Mode)
+        {
+            case ClipboardMode.Clear:
+                await clipboard.ClearAsync();
+                break;
+            case ClipboardMode.Text:
+                await clipboard.SetTextAsync(Encoding.UTF8.GetString(update.Data));
+                break;
+            case ClipboardMode.Png when !OperatingSystem.IsAndroid():
+                using (var stream = new MemoryStream(update.Data, writable: false))
+                {
+                    var bitmap = new Bitmap(stream);
+                    var fingerprint = ClipboardFingerprint(new(ClipboardMode.Png, EncodeClipboardBitmap(bitmap)));
+                    await clipboard.SetBitmapAsync(bitmap);
+                    return fingerprint;
+                }
+            default:
+                throw new NotSupportedException();
+        }
+        return ClipboardFingerprint(update);
     }
 
     private void VideoArea_GotFocus(object? sender, FocusChangedEventArgs e) => UpdateKeyboardCapture();
@@ -868,6 +964,7 @@ public partial class SessionView : UserControl
         items.Add(hudItem);
 
         items.Add(CreateRemoteCursorMenuItem(vm.ShowRemoteCursor, visible => vm.ShowRemoteCursor = visible));
+        items.Add(CreateClipboardSyncMenuItem(vm.SyncClipboard, enabled => vm.SyncClipboard = enabled));
 
         if (vm.Main.IsAndroid)
         {
@@ -877,11 +974,11 @@ public partial class SessionView : UserControl
 
             items.Add(new Separator());
 
-            var readClip = new MenuItem { Header = Strings.ReadRemoteClipboard };
+            var readClip = new MenuItem { Header = Strings.ReadRemoteClipboard, IsEnabled = vm.SyncClipboard };
             readClip.Click += CopyClipboard_Click;
             items.Add(readClip);
 
-            var sendClip = new MenuItem { Header = Strings.SendLocalClipboard };
+            var sendClip = new MenuItem { Header = Strings.SendLocalClipboard, IsEnabled = vm.SyncClipboard };
             sendClip.Click += SendClipboard_Click;
             items.Add(sendClip);
         }
@@ -916,6 +1013,18 @@ public partial class SessionView : UserControl
             IsChecked = visible,
         };
         item.Click += (_, _) => setVisibility(!visible);
+        return item;
+    }
+
+    internal static MenuItem CreateClipboardSyncMenuItem(bool enabled, Action<bool> setEnabled)
+    {
+        var item = new MenuItem
+        {
+            Header = Strings.SyncClipboard,
+            ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = enabled,
+        };
+        item.Click += (_, _) => setEnabled(!enabled);
         return item;
     }
 
@@ -1172,10 +1281,10 @@ public partial class SessionView : UserControl
     private async void CopyClipboard_Click(object? sender, RoutedEventArgs e)
     {
         CloseMore();
-        if (Vm is not { } vm)
+        if (Vm is not { SyncClipboard: true } vm)
             return;
-        var text = vm.TakeRemoteClipboard();
-        if (text is null)
+        var update = vm.TakeRemoteClipboard();
+        if (update is null)
         {
             vm.ReportStatus(Strings.NoRemoteClipboardTextReceivedYet);
             return;
@@ -1186,14 +1295,27 @@ public partial class SessionView : UserControl
             vm.ReportStatus(Strings.ClipboardUnavailable);
             return;
         }
-        await clipboard.SetTextAsync(text);
-        vm.ReportStatus(text.Length == 0 ? Strings.ClipboardClearedFromRemote : Strings.CopiedRemoteClipboard);
+        var applied = false;
+        try
+        {
+            await ApplyClipboardAsync(clipboard, update);
+            applied = true;
+            vm.ReportStatus(update.Mode == ClipboardMode.Clear ? Strings.ClipboardClearedFromRemote : Strings.CopiedRemoteClipboard);
+        }
+        catch (Exception)
+        {
+            vm.ReportStatus(Strings.ClipboardUnavailable);
+        }
+        finally
+        {
+            vm.ReportClipboardResult(update, applied);
+        }
     }
 
     private async void SendClipboard_Click(object? sender, RoutedEventArgs e)
     {
         CloseMore();
-        if (Vm is not { } vm)
+        if (Vm is not { SyncClipboard: true } vm)
             return;
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null)
@@ -1201,13 +1323,13 @@ public partial class SessionView : UserControl
             vm.ReportStatus(Strings.ClipboardUnavailable);
             return;
         }
-        var text = await clipboard.TryGetTextAsync();
-        if (string.IsNullOrEmpty(text))
+        var update = await ReadClipboardAsync(clipboard, () => vm.SyncClipboard);
+        if (update is null)
         {
             vm.ReportStatus(Strings.NoTextOnTheLocalClipboard);
             return;
         }
-        vm.ReportStatus(vm.SendClipboard(text) switch
+        vm.ReportStatus(vm.SendClipboard(update) switch
         {
             1 => Strings.TextAddedToTheSendQueue,
             -1 => Strings.TextSizeLimit,

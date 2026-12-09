@@ -97,6 +97,9 @@ internal static class NativeMethods
     internal static extern void rf_set_config(IntPtr handle, int bitrateMbps, int fps, int codec, int chroma);
 
     [DllImport(Library)]
+    internal static extern void rf_set_clipboard_sync_enabled(IntPtr handle, int enabled);
+
+    [DllImport(Library)]
     internal static extern int rf_fill_media_info(IntPtr handle, [Out] long[] info);
 
     [DllImport(Library)]
@@ -115,10 +118,13 @@ internal static class NativeMethods
     internal static extern IntPtr rf_current_file_name(IntPtr handle);
 
     [DllImport(Library)]
-    internal static extern int rf_post_clipboard(IntPtr handle, [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
+    internal static extern int rf_post_clipboard(IntPtr handle, int mode, byte[] data, int size);
 
     [DllImport(Library)]
-    internal static extern IntPtr rf_fetch_clipboard(IntPtr handle);
+    internal static extern IntPtr rf_fetch_clipboard(IntPtr handle, out int mode, out int size, out ulong clock);
+
+    [DllImport(Library)]
+    internal static extern void rf_report_clipboard_result(IntPtr handle, ulong clock, int applied);
 
     [DllImport(Library)]
     internal static extern void rf_free_string(IntPtr text);

@@ -42,9 +42,11 @@ uint32_t StreamClient::NetSession::computeAllow() {
 void StreamClient::NetSession::updateEffective() {
     if (!active) {
         client.effectiveAllow_.store(0);
+        client.clipPngSupported_.store(false);
         return;
     }
     const AuthzSnapshot local{myCaps, localAllow, localAllowRev};
+    client.clipPngSupported_.store((myCaps & active->host.snapshot().caps & kCapClipPng) != 0);
     client.effectiveAllow_.store(remoteflash::effectiveAllow(local, active->host.snapshot()));
 }
 
@@ -179,6 +181,8 @@ void StreamClient::NetSession::activateSession(Candidate& c) {
         if (fileSend)
             fileSend->onPathSwitch(nowUs());
         old->ch.rtx.reset();  // abandoned app traffic; the path stays a standby
+        old->clipPngRx.reset();
+        old->clipPngTx.reset();
         remoteflash::log::info("client: session moved to the %s path\n",
                                c.kind == Xport::Tcp ? "tcp" : (c.direct ? "direct udp" : "relay udp"));
     }
@@ -622,6 +626,7 @@ void StreamClient::NetSession::run() {
     {
         std::lock_guard lk(client.cfgMutex_);
         clipboardOn = client.cfgClipboard_;
+        clipSeenGeneration = client.cfgClipGeneration_;
     }
     localAllow = computeAllow();
 

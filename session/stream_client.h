@@ -104,7 +104,7 @@ struct ClientStats {
 struct IncomingClip {
     uint64_t clock = 0;
     uint8_t mode = 0;
-    std::string utf8;  // empty for Clear
+    std::string data;
 };
 
 struct IncomingPaste {
@@ -246,7 +246,8 @@ public:
     // Clipboard sync, thread-safe. postClipboardText queues a ClipUpdate for
     // reliable delivery to the host; fetchClipboardUpdate drains one received
     // version awaiting UI application; reportClipboardResult answers it.
-    void postClipboardText(std::string text);
+    bool postClipboardText(std::string text);
+    int postClipboardPng(std::string png);
     std::optional<IncomingClip> fetchClipboardUpdate();
     void reportClipboardResult(uint64_t clock, ClipStatus status);
     // Paste results (per InputOp seq) for UI feedback.
@@ -362,7 +363,8 @@ private:
     std::atomic<uint64_t> clipPublishClock_{0};  // clock of the version last published by us
     std::mutex clipMutex_;
     std::deque<IncomingClip> clipIn_;  // written by the net thread
-    std::deque<std::string> clipOut_;  // written by the UI thread
+    std::deque<IncomingClip> clipOut_;  // written by the UI thread, clock assigned on publish
+    std::atomic<bool> clipPngSupported_{false};
     std::mutex resultMutex_;
     std::deque<IncomingPaste> pasteIn_;  // written by the net thread
     std::deque<ClipResultMsg> clipResults_;  // results for versions we published
@@ -373,6 +375,7 @@ private:
     uint8_t cfgCodec_ = kMediaCodecAuto;
     uint8_t cfgChroma_ = kMediaChromaAuto;
     bool cfgClipboard_ = false;
+    uint64_t cfgClipGeneration_ = 0;
     uint64_t cfgGeneration_ = 1;  // bumped on every change; net thread re-sends
 
     mutable std::mutex mediaMutex_;

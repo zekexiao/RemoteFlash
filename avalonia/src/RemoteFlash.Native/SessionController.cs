@@ -319,6 +319,9 @@ public sealed class SessionController : IDisposable
     public void SetConfig(int bitrateMbps, int fps, int codec = -1, int chroma = -1) =>
         Guard(h => NativeMethods.rf_set_config(h, bitrateMbps, fps, codec, chroma));
 
+    public void SetClipboardSyncEnabled(bool enabled) =>
+        Guard(h => NativeMethods.rf_set_clipboard_sync_enabled(h, enabled ? 1 : 0));
+
     // Host encoder/capture ceilings from MediaInfo. False until the host has
     // answered SessionOpen. codecCaps/chromaCaps are kCodecCap* / kChromaCap*.
     public bool TryGetMediaInfo(out int codecCaps, out int chromaCaps, out int maxFps, out int maxBitrateMbps)
@@ -382,29 +385,33 @@ public sealed class SessionController : IDisposable
         }
     }
 
-    public int PostClipboard(string text) => _handle == IntPtr.Zero || _disposed
+    public int PostClipboard(ClipboardMode mode, byte[] data) => _handle == IntPtr.Zero || _disposed
         ? 0
-        : NativeMethods.rf_post_clipboard(_handle, text);
+        : NativeMethods.rf_post_clipboard(_handle, (int)mode, data, data.Length);
 
-    // Null when no remote clipboard version is pending. An empty string means
-    // the host cleared its clipboard.
-    public string? FetchClipboard()
+    public ClipboardUpdate? FetchClipboard()
     {
         var handle = _handle;
         if (handle == IntPtr.Zero || _disposed)
             return null;
-        var p = NativeMethods.rf_fetch_clipboard(handle);
+        var p = NativeMethods.rf_fetch_clipboard(handle, out var mode, out var size, out var clock);
         if (p == IntPtr.Zero)
             return null;
         try
         {
-            return Marshal.PtrToStringUTF8(p) ?? "";
+            var data = new byte[size];
+            if (size > 0)
+                Marshal.Copy(p, data, 0, size);
+            return new((ClipboardMode)mode, data, clock);
         }
         finally
         {
             NativeMethods.rf_free_string(p);
         }
     }
+
+    public void ReportClipboardResult(ulong clock, bool applied) =>
+        Guard(h => NativeMethods.rf_report_clipboard_result(h, clock, applied ? 1 : 0));
 
     private void Guard(Action<IntPtr> action)
     {

@@ -7,6 +7,40 @@ namespace RemoteFlash.App.Tests;
 public sealed class ControlSettingsTests
 {
     [Fact]
+    public void ClipboardDefaultsToOnAndPersistsPerTargetOverride()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "control.json");
+            File.WriteAllText(path, """{"HostSessionOptions":{"123456789":{"ShowRemoteCursor":true}}}""");
+            var remembered = ConnectionTarget.ForDeviceId("123456789");
+            var newTarget = ConnectionTarget.ForAddress("host.test", 47800);
+            var settings = ControlSettings.Load(path);
+            Assert.True(settings.SyncClipboard);
+            Assert.True(settings.GetSessionOptions(remembered).SyncClipboard);
+            Assert.True(settings.GetSessionOptions(newTarget).SyncClipboard);
+
+            settings.SyncClipboard = false;
+            settings.Save(path);
+            settings = ControlSettings.Load(path);
+            Assert.False(settings.GetSessionOptions(newTarget).SyncClipboard);
+            Assert.True(settings.GetSessionOptions(remembered).SyncClipboard);
+
+            settings.RememberSessionOptions(remembered, settings.GetSessionOptions(remembered) with { SyncClipboard = false });
+            settings.SyncClipboard = true;
+            settings.Save(path);
+            settings = ControlSettings.Load(path);
+            Assert.True(settings.GetSessionOptions(newTarget).SyncClipboard);
+            Assert.False(settings.GetSessionOptions(remembered).SyncClipboard);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void LegacyFileLoadsAndSavesInTheSameFormat()
     {
         var directory = Directory.CreateTempSubdirectory();

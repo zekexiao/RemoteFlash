@@ -32,6 +32,7 @@
 #include "host_relay.h"
 #include "passwords.h"
 #include "remoteflash/auth_limiter.h"
+#include "remoteflash/clipboard_transfer.h"
 #include "remoteflash/packetizer.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/session_state.h"
@@ -65,7 +66,7 @@ constexpr uint64_t kPrincipalSwapIntervalUs = 10'000'000;
 // Every v3 host adapter supports all defined capabilities; local policy is
 // carried by Allow, which starts fully enabled except that the controlling
 // client's local switch still has to be on for its own bits.
-constexpr uint32_t kHostCaps = remoteflash::kCapsDefined;
+constexpr uint32_t kHostCaps = remoteflash::kCapsDefined | remoteflash::kCapClipPng;
 constexpr uint32_t kHostAllow = remoteflash::kCapsDefined;
 
 // Per-client session state. Multiple clients may be active concurrently; each
@@ -102,6 +103,8 @@ struct HostSession {
     uint64_t currentClipClock = 0;
     uint8_t currentClipOrigin = 0;
     uint8_t currentClipStatus = 0;
+    ClipPngRx clipPngRx;
+    ClipPngTx clipPngTx;
 
     bool cursorSent = false;
     uint64_t sentHostInfoRev = 0;
@@ -171,7 +174,7 @@ private:
     void pumpClipboard();
 
     // --- Ordered input pipeline (host_input.cpp) ---------------------------
-    void clearPendingInput(HostSession& s);
+    void onInputAuthorizationChanged(HostSession& s);
     void applyPendingMove(HostSession& s);
     void executeOp(HostSession& s, const std::vector<uint8_t>& msg);
     InputPipeline::Verdict gate(const HostSession& s, uint64_t seq, const std::vector<uint8_t>& msg) const;

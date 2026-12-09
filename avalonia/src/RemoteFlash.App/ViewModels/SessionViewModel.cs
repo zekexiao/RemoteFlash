@@ -351,6 +351,7 @@ public sealed partial class SessionViewModel : ObservableObject
     [ObservableProperty] private bool _cursorVisible;
     [ObservableProperty] private int _cursorShape;
     [ObservableProperty] private bool _showRemoteCursor;
+    [ObservableProperty] private bool _syncClipboard = true;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowMobileToolbar))]
     private bool _watchMode;
@@ -394,6 +395,7 @@ public sealed partial class SessionViewModel : ObservableObject
             SelectedQuality = Math.Clamp(options.Quality, 0, SessionQuality.CustomIndex);
             ShowHud = options.ShowHud;
             ShowRemoteCursor = options.ShowRemoteCursor;
+            SyncClipboard = options.SyncClipboard;
         }
         finally
         {
@@ -441,6 +443,12 @@ public sealed partial class SessionViewModel : ObservableObject
 
     partial void OnShowHudChanged(bool value) => SaveSessionOptions();
 
+    partial void OnSyncClipboardChanged(bool value)
+    {
+        Session.SetClipboardSyncEnabled(value);
+        SaveSessionOptions();
+    }
+
     partial void OnShowRemoteCursorChanged(bool value)
     {
         if (OperatingSystem.IsLinux())
@@ -466,7 +474,7 @@ public sealed partial class SessionViewModel : ObservableObject
         if (_suppressQualitySync || !_everConnected || _closing || _activeSessionTarget is not { } target)
             return;
         var options = new SessionOptions(SelectedQuality, _customQuality.BitrateMbps, _customQuality.Fps,
-            _customQuality.Codec, _customQuality.Chroma, ShowHud, ShowRemoteCursor);
+            _customQuality.Codec, _customQuality.Chroma, ShowHud, ShowRemoteCursor, SyncClipboard);
         if (Main.Settings.RememberSessionOptions(target, options))
             Main.Settings.Save();
     }
@@ -1122,9 +1130,13 @@ public sealed partial class SessionViewModel : ObservableObject
         _initialProbe = default;
     }
 
-    public string? TakeRemoteClipboard() => Session.FetchClipboard();
+    public ClipboardUpdate? TakeRemoteClipboard() => SyncClipboard ? Session.FetchClipboard() : null;
 
-    public int SendClipboard(string text) => Session.PostClipboard(text);
+    public int SendClipboard(ClipboardUpdate update) =>
+        SyncClipboard ? Session.PostClipboard(update.Mode, update.Data) : 0;
+
+    public void ReportClipboardResult(ClipboardUpdate update, bool applied) =>
+        Session.ReportClipboardResult(update.Clock, applied);
 
     public void ReportStatus(string message) => Status = message;
 

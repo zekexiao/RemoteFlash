@@ -109,6 +109,10 @@ public:
 
     size_t inFlight() const { return msgs_.size(); }
 
+    bool pending(uint32_t id) const {
+        return std::any_of(msgs_.begin(), msgs_.end(), [id](const Msg& m) { return m.id == id; });
+    }
+
     // Drops in-flight messages whose first payload byte matches tag, leaving
     // unrelated application traffic (for example file chunks) in flight.
     void discardPayloadTag(uint8_t tag) {

@@ -178,7 +178,10 @@ void HostNetwork::handleAllowUpdate(HostPath& p, std::vector<uint8_t>& msg) {
         return;
     }
     if (reset) {
-        clearPendingInput(*s);
+        onInputAuthorizationChanged(*s);
+        s->clipPngRx.reset();
+        s->clipPngTx.reset();
+        p.ch.rtx.discardPayloadTag(static_cast<uint8_t>(ReliableApp::ClipUpdate));
         {
             std::lock_guard lk(clip.m);
             const uint64_t sid = s->id;
@@ -366,10 +369,11 @@ void HostNetwork::handleClipUpdate(HostSession& s, std::vector<uint8_t>& msg) {
     }
     ClipStatus status = ClipStatus::Applied;
     bool apply = true;
-    if (update.auth.senderAllowRev < s.clientAuthz.revision() || update.auth.receiverAllowRev < s.hostAllowRev) {
+    const bool png = update.mode == static_cast<uint8_t>(ClipMode::Png);
+    if (update.auth.senderAllowRev < s.clientAuthz.revision() || update.auth.receiverAllowRev != s.hostAllowRev) {
         status = ClipStatus::Stale;
         apply = false;
-    } else if (!(effective(s) & kCapClipToHost)) {
+    } else if (!(effective(s) & kCapClipToHost) || (png && !(s.clientAuthz.snapshot().caps & kCapClipPng))) {
         status = ClipStatus::Denied;
         apply = false;
     }
@@ -383,13 +387,22 @@ void HostNetwork::handleClipUpdate(HostSession& s, std::vector<uint8_t>& msg) {
         }
     }
     if (apply) {
+        std::string data;
+        if (png) {
+            auto complete = s.clipPngRx.accept(update);
+            if (!complete)
+                return;
+            data = std::move(*complete);
+        } else {
+            s.clipPngRx.reset();
+            data.assign(reinterpret_cast<const char*>(update.data.data()), update.data.size());
+        }
         s.clipClock.observeRemote(update.clock);
         s.currentClipClock = update.clock;
         s.currentClipOrigin = ClipOrigin::Client;
         s.currentClipStatus = static_cast<uint8_t>(ClipStatus::Applied);
         std::lock_guard lk(clip.m);
-        clip.incoming.push_back({s.id, update.clock, update.mode,
-                                 std::string(reinterpret_cast<const char*>(update.data.data()), update.data.size())});
+        clip.incoming.push_back({s.id, update.clock, update.mode, std::move(data)});
         while (clip.incoming.size() > 8)
             clip.incoming.pop_front();
         remoteflash::log::info("clipboard: received from session %llu clock %llu mode %u (%zu bytes)\n",
@@ -409,17 +422,26 @@ void HostNetwork::queueClipResult(HostSession& s, uint64_t clock, ClipStatus sta
         s.activePath->ch.rtx.queue({m, n});
 }
 
-void HostNetwork::publishClipToSession(HostSession& s, uint8_t mode, const std::string& utf8) {
+void HostNetwork::publishClipToSession(HostSession& s, uint8_t mode, const std::string& data) {
     if (!s.activePath || !(effective(s) & kCapClipFromHost))
+        return;
+    const bool png = mode == static_cast<uint8_t>(ClipMode::Png);
+    if (png &&
+        (!(s.clientAuthz.snapshot().caps & kCapClipPng) || data.size() > kClipPngMaxBytes || !isClipboardPng(data)))
         return;
     const uint64_t clock = s.clipClock.publish();
     s.currentClipClock = clock;
     s.currentClipOrigin = ClipOrigin::Host;
     s.currentClipStatus = static_cast<uint8_t>(ClipStatus::Applied);
-    std::vector<uint8_t> m(1 + kAllowAuthSize + 8 + 1 + utf8.size());
     const AllowAuth auth{s.hostAllowRev, s.clientAuthz.revision()};
+    s.clipPngTx.reset();
+    if (png) {
+        s.clipPngTx.begin(clock, auth, data);
+        return;
+    }
+    std::vector<uint8_t> m(1 + kAllowAuthSize + 8 + 1 + data.size());
     const size_t n = buildClipUpdate(m, auth, clock, static_cast<ClipMode>(mode),
-                                     {reinterpret_cast<const uint8_t*>(utf8.data()), utf8.size()});
+                                     {reinterpret_cast<const uint8_t*>(data.data()), data.size()});
     if (n)
         s.activePath->ch.rtx.queue(std::span<const uint8_t>(m.data(), n));
 }
@@ -437,7 +459,7 @@ void HostNetwork::pumpClipboard() {
             clip.outgoing.pop_front();
         }
         for (auto& s : sessions)
-            publishClipToSession(*s, item.mode, item.utf8);
+            publishClipToSession(*s, item.mode, item.data);
     }
     for (;;) {
         ClipApplyResult result;
@@ -453,8 +475,12 @@ void HostNetwork::pumpClipboard() {
         if (result.status == static_cast<uint8_t>(ClipStatus::Applied)) {
             for (auto& other : sessions) {
                 if (other->id != result.sessionId)
-                    publishClipToSession(*other, result.mode, result.utf8);
+                    publishClipToSession(*other, result.mode, result.data);
             }
         }
+    }
+    for (auto& s : sessions) {
+        if (s->activePath && (effective(*s) & kCapClipFromHost))
+            s->clipPngTx.pump(s->activePath->ch.rtx, {s->hostAllowRev, s->clientAuthz.revision()});
     }
 }

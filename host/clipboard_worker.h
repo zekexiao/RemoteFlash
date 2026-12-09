@@ -21,34 +21,34 @@ void runClipboardWorker(ClipboardState& clip, Clipboard& board, const std::atomi
                 item = std::move(clip.incoming.front());
                 clip.incoming.pop_front();
             }
-            const bool isText = item.mode == static_cast<uint8_t>(ClipMode::Text);
             const bool applied =
-                isText ? board.write(item.utf8) : item.mode == static_cast<uint8_t>(ClipMode::Clear) && board.clear();
+                item.mode == static_cast<uint8_t>(ClipMode::Clear) ? board.clear() : board.write(item.mode, item.data);
             board.remoteHandled();
 
             std::lock_guard lk(clip.m);
             if (applied) {
-                clip.lastKnown = isText ? item.utf8 : std::string();
+                clip.lastKnown = {item.mode, item.data};
                 clip.appliedSessionId = item.sessionId;
                 clip.appliedClock = item.clock;
                 clip.appliedOrigin = ClipOrigin::Client;
                 clip.appliedLocalGen = clip.localGen;
             }
             const auto status = static_cast<uint8_t>(applied ? ClipStatus::Applied : ClipStatus::Failed);
-            clip.results.push_back({item.sessionId, item.clock, status, item.mode, std::move(item.utf8)});
+            clip.results.push_back({item.sessionId, item.clock, status, item.mode, std::move(item.data)});
             while (clip.results.size() > resultLimit)
                 clip.results.pop_front();
         }
 
-        if (auto text = board.pollLocalChange()) {
+        if (auto local = board.pollLocalChange()) {
             std::lock_guard lk(clip.m);
             // A local clipboard change invalidates the paste clock even
-            // when the text matches and there is nothing to send back.
+            // when the content matches and there is nothing to send back.
             ++clip.localGen;
-            if (*text != clip.lastKnown) {
-                clip.lastKnown = *text;
-                const auto mode = static_cast<uint8_t>(text->empty() ? ClipMode::Clear : ClipMode::Text);
-                clip.outgoing.push_back({mode, std::move(*text)});
+            if (local->mode != 0 && *local != clip.lastKnown) {
+                clip.lastKnown = *local;
+                std::erase_if(clip.outgoing,
+                              [](const auto& queued) { return queued.mode == static_cast<uint8_t>(ClipMode::Png); });
+                clip.outgoing.push_back(std::move(*local));
                 while (clip.outgoing.size() > 4)
                     clip.outgoing.pop_front();
             }

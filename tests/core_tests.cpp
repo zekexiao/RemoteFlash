@@ -13,6 +13,7 @@
 #include "remoteflash/adaptive.h"
 #include "remoteflash/auth_limiter.h"
 #include "remoteflash/clock.h"
+#include "remoteflash/clipboard_transfer.h"
 #include "remoteflash/crypto.h"
 #include "remoteflash/handshake.h"
 #include "remoteflash/hid_keyboard.h"
@@ -1649,6 +1650,31 @@ static void testV3AppMessages() {
     n = buildClipUpdate(msg, auth, 5, ClipMode::Clear, {});
     CHECK(parseClipUpdate({msg, n}, clip) && clip.data.empty());
 
+    std::vector<uint8_t> pngBuf(kReliableMaxMessage);
+    n = buildClipPngChunk(pngBuf, {1, 2}, 3, 3, 0, hello);
+    const uint8_t pngWire[] = {7, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0,   0,   3,  0,
+                               0, 0, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0, 0, 'a', 'b', 'c'};
+    CHECK(n == sizeof(pngWire) && std::memcmp(pngBuf.data(), pngWire, n) == 0);
+    CHECK(parseClipUpdate({pngBuf.data(), n}, clip) && clip.offset == 0 && clip.total == 3);
+    CHECK(!parseClipUpdate({pngBuf.data(), n - 1}, clip));
+    CHECK(buildClipPngChunk(msg, auth, 6, kClipPngMaxBytes + 1, 0, hello) == 0);
+    CHECK(buildClipPngChunk(msg, auth, 6, 4, 1, hello) == 0);
+    CHECK(allowWithinCaps(kCapsDefined | kCapClipPng, kCapsDefined));
+    CHECK(!allowWithinCaps(kCapsDefined | kCapClipPng, kCapsDefined | kCapClipPng));
+
+    std::string png("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\1\0\0\0\1", 24);
+    png.resize(kClipPngChunkBytes + 1, 'p');
+    auto pngBytes = std::span{reinterpret_cast<const uint8_t*>(png.data()), png.size()};
+    ClipPngRx rx;
+    n = buildClipPngChunk(pngBuf, auth, 6, png.size(), kClipPngChunkBytes, pngBytes.last(1));
+    CHECK(parseClipUpdate({pngBuf.data(), n}, clip) && !rx.accept(clip));
+    n = buildClipPngChunk(pngBuf, auth, 6, png.size(), 0, pngBytes.first(kClipPngChunkBytes));
+    CHECK(parseClipUpdate({pngBuf.data(), n}, clip) && !rx.accept(clip));
+    n = buildClipPngChunk(pngBuf, {99, 99}, 6, png.size(), kClipPngChunkBytes, pngBytes.last(1));
+    CHECK(parseClipUpdate({pngBuf.data(), n}, clip) && !rx.accept(clip));
+    n = buildClipPngChunk(pngBuf, auth, 6, png.size(), kClipPngChunkBytes, pngBytes.last(1));
+    CHECK(parseClipUpdate({pngBuf.data(), n}, clip) && rx.accept(clip) == png);
+
     // Oversized clip text rejected at build time.
     const auto huge = std::vector<uint8_t>(kClipTextMaxBytes + 1, 'x');
     auto hugeBuf = std::vector<uint8_t>(1 + 16 + 8 + 1 + huge.size());
@@ -1842,6 +1868,23 @@ static void testV3InputPipeline() {
         5, mk(55), 1500, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::ConsumeStale; },
         executed));
     CHECK(executed.size() == 4 && pipe.nextSeq() == 6);  // consumed without executing
+
+    // UDP can deliver a new-revision op before both an old-revision op and
+    // the AllowUpdate. The old op must consume its slot without executing.
+    InputPipeline reordered;
+    std::vector<std::vector<uint8_t>> confirmed;
+    uint8_t revision = 1;
+    const auto gate = [&](uint64_t, const std::vector<uint8_t>& msg) {
+        return msg.front() > revision   ? InputPipeline::Verdict::Wait
+               : msg.front() < revision ? InputPipeline::Verdict::ConsumeStale
+                                        : InputPipeline::Verdict::Execute;
+    };
+    CHECK(reordered.push(1, mk(2), 1500, gate, confirmed));
+    CHECK(reordered.push(2, mk(1), 1500, gate, confirmed));
+    CHECK(confirmed.empty() && reordered.buffered() == 2);
+    revision = 2;
+    reordered.tick(1501, gate, confirmed, fatal);
+    CHECK(!fatal && confirmed == std::vector<std::vector<uint8_t>>{{2}} && reordered.nextSeq() == 3);
 
     // 5 s stall is fatal.
     CHECK(pipe.push(

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "remoteflash/hid_keyboard.h"
+#include "remoteflash/log.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/rf_ffi.h"
 #include "rf_ffi_session.h"
@@ -56,7 +57,9 @@ extern "C" {
 RF_API void* rf_create() {
     std::lock_guard lock(sessionsMutex);
     void* handle = reinterpret_cast<void*>(nextHandle++);
-    sessions.emplace(handle, makeFfiSession());
+    auto session = makeFfiSession();
+    session->client.setClipboardSyncEnabled(true);
+    sessions.emplace(handle, std::move(session));
     return handle;
 }
 
@@ -251,8 +254,12 @@ RF_API void rf_set_config(void* h, int bitrate_mbps, int fps, int codec, int chr
         const uint8_t chromaPref = chroma < 0 ? remoteflash::kMediaChromaAuto : static_cast<uint8_t>(chroma + 1);
         s->client.setSessionConfig(bitrate_mbps > 0 ? static_cast<uint32_t>(bitrate_mbps) : 0, fps > 0 ? fps : 0,
                                    codecPref, chromaPref);
-        s->client.setClipboardSyncEnabled(true);
     }
+}
+
+RF_API void rf_set_clipboard_sync_enabled(void* h, int enabled) {
+    if (auto s = acquireSession(h))
+        s->client.setClipboardSyncEnabled(enabled != 0);
 }
 
 RF_API int rf_fill_media_info(void* h, int64_t* out) {
@@ -334,29 +341,44 @@ RF_API char* rf_current_file_name(void* h) {
     return copyString(s->client.currentFileName());
 }
 
-RF_API int rf_post_clipboard(void* h, const char* utf8) {
+RF_API int rf_post_clipboard(void* h, int mode, const void* data, int size) {
+    using namespace remoteflash;
     auto s = acquireSession(h);
-    if (!s || !utf8 || !*utf8)
+    if (!s || !data || size <= 0)
         return 0;
-    if (!s->client.stats.activated.load() || !(s->client.effectiveAllow() & remoteflash::kCapClipToHost))
+    if (!s->client.stats.activated.load() || !(s->client.effectiveAllow() & kCapClipToHost))
         return 0;
-    if (std::strlen(utf8) > remoteflash::kClipTextMaxBytes)
-        return -1;
-    s->client.postClipboardText(utf8);
-    return 1;
+    const auto bytes = static_cast<size_t>(size);
+    const auto* begin = static_cast<const char*>(data);
+    if (mode == static_cast<int>(ClipMode::Text))
+        return bytes > kClipTextMaxBytes ? -1 : s->client.postClipboardText(std::string(begin, bytes));
+    if (mode == static_cast<int>(ClipMode::Png)) {
+        if (bytes > kClipPngMaxBytes) {
+            log::warn("clipboard: PNG exceeds the 16 MiB transfer limit\n");
+            return -1;
+        }
+        return s->client.postClipboardPng(std::string(begin, bytes));
+    }
+    return 0;
 }
 
-RF_API char* rf_fetch_clipboard(void* h) {
+RF_API char* rf_fetch_clipboard(void* h, int* mode, int* size, uint64_t* clock) {
     auto s = acquireSession(h);
-    if (!s)
+    if (!s || !mode || !size || !clock)
         return nullptr;
     const auto update = s->client.fetchClipboardUpdate();
     if (!update)
         return nullptr;
-    const std::string text =
-        update->mode == static_cast<uint8_t>(remoteflash::ClipMode::Clear) ? std::string() : update->utf8;
-    s->client.reportClipboardResult(update->clock, remoteflash::ClipStatus::Applied);
-    return copyString(text);
+    *mode = update->mode;
+    *size = static_cast<int>(update->data.size());
+    *clock = update->clock;
+    return copyString(update->data);
+}
+
+RF_API void rf_report_clipboard_result(void* h, uint64_t clock, int applied) {
+    if (auto s = acquireSession(h))
+        s->client.reportClipboardResult(clock,
+                                        applied ? remoteflash::ClipStatus::Applied : remoteflash::ClipStatus::Failed);
 }
 
 RF_API void rf_free_string(char* p) {

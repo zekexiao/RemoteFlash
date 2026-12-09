@@ -118,11 +118,12 @@ void testInputSessions() {
 
 struct Clipboard {
     std::atomic<bool> run{true};
-    std::optional<std::string> local;
+    std::optional<LocalClip> local;
     std::string contents;
 
-    bool write(const std::string& text) {
-        if (text == "unavailable")
+    bool write(uint8_t mode, const std::string& text) {
+        if ((mode != static_cast<uint8_t>(ClipMode::Text) && mode != static_cast<uint8_t>(ClipMode::Png)) ||
+            text == "unavailable")
             return false;
         contents = text;
         return true;
@@ -132,7 +133,7 @@ struct Clipboard {
         return true;
     }
     void remoteHandled() {}
-    std::optional<std::string> pollLocalChange() { return std::move(local); }
+    std::optional<LocalClip> pollLocalChange() { return std::exchange(local, {}); }
     void finishPoll() { run = false; }
 };
 
@@ -147,26 +148,40 @@ void testClipboard() {
     runClipboardWorker(clip, board, board.run, 2);
     CHECK(clip.incoming.empty() && clip.results.size() == 2);
     CHECK(clip.results[0].status == failed && clip.results[0].clock == 8 && clip.results[1].status == failed);
-    CHECK(board.contents == "copy" && clip.lastKnown == "copy" && clip.outgoing.empty());
+    CHECK(board.contents == "copy" && clip.lastKnown.data == "copy" && clip.outgoing.empty());
     CHECK(clip.appliedSessionId == 5 && clip.appliedClock == 7 && clip.appliedOrigin == ClipOrigin::Client);
     CHECK(clip.localGen == clip.appliedLocalGen);
 
-    board.local = "copy";
+    board.local = LocalClip{text, "copy"};
     board.run = true;
     runClipboardWorker(clip, board, board.run, 2);
     CHECK(clip.outgoing.empty() && clip.appliedLocalGen != clip.localGen);
 
     clip.incoming = {{6, 10, clear, ""}};
-    board.local = "new local text";
+    board.local = LocalClip{text, "new local text"};
     board.run = true;
     runClipboardWorker(clip, board, board.run, 2);
     CHECK(board.contents.empty() && clip.results.back().status == applied && clip.appliedClock == 10);
-    CHECK(clip.outgoing.size() == 1 && clip.outgoing.front().mode == text && clip.lastKnown == "new local text");
+    CHECK(clip.outgoing.size() == 1 && clip.outgoing.front().mode == text && clip.lastKnown.data == "new local text");
 
-    board.local = "";
+    board.local = LocalClip{clear, ""};
     board.run = true;
     runClipboardWorker(clip, board, board.run, 2);
-    CHECK(clip.outgoing.size() == 2 && clip.outgoing.back().mode == clear && clip.lastKnown.empty());
+    CHECK(clip.outgoing.size() == 2 && clip.outgoing.back().mode == clear && clip.lastKnown.data.empty());
+
+    const auto png = static_cast<uint8_t>(ClipMode::Png);
+    const std::string binary("PNG\0data", 8);
+    clip.incoming = {{6, 11, png, binary}};
+    board.local = LocalClip{png, binary};
+    board.run = true;
+    runClipboardWorker(clip, board, board.run, 2);
+    CHECK(board.contents == binary && clip.lastKnown.mode == png && clip.outgoing.size() == 2);
+    CHECK(clip.results.back().data == binary && clip.results.back().status == applied);
+
+    board.local = LocalClip{png, binary + "new"};
+    board.run = true;
+    runClipboardWorker(clip, board, board.run, 2);
+    CHECK(clip.outgoing.back().mode == png && clip.outgoing.back().data == binary + "new");
 }
 
 void testCursorPosition() {
