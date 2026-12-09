@@ -77,6 +77,7 @@ struct ClientStats {
     std::atomic<int64_t> rttUs{-1};
     std::atomic<uint32_t> cursorX{0};
     std::atomic<uint32_t> cursorY{0};
+    std::atomic<bool> cursorReceived{false};
     std::atomic<bool> cursorVisible{false};
     std::atomic<uint32_t> cursorShape{0};
     std::atomic<int> videoWidth{0};

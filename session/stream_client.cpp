@@ -231,6 +231,8 @@ void StreamClient::stop() {
     fileFailReason = kFileFailNone;
     fileBytesDone = 0;
     fileBytesTotal = 0;
+    stats.cursorReceived = false;
+    stats.cursorVisible = false;
     stats.activated = false;
     stats.connectStage = kConnectIdle;
     clearHostKeyPrompt();

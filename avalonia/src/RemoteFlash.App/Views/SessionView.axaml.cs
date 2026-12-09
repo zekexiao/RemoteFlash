@@ -25,6 +25,7 @@ public partial class SessionView : UserControl
 {
     private const int ClipboardPngMaxBytes = 16 * 1024 * 1024;
     private readonly HashSet<int> _heldUsages = new();
+    private readonly Dictionary<StandardCursorType, Cursor> _pointerCursors = new();
     private readonly DispatcherTimer _clipboardTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly DispatcherTimer _imeTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     private Window? _window;
@@ -184,6 +185,10 @@ public partial class SessionView : UserControl
         }
         _cursorOverlay?.Dispose();
         _cursorOverlay = null;
+        VideoArea.Cursor = null;
+        foreach (var cursor in _pointerCursors.Values)
+            cursor.Dispose();
+        _pointerCursors.Clear();
         _hudOverlay?.Dispose();
         _hudOverlay = null;
         RemoteCursor.IsVisible = true;
@@ -276,8 +281,7 @@ public partial class SessionView : UserControl
             return;
         }
         if (e.PropertyName is nameof(SessionViewModel.ShowRemoteCursor) or
-            nameof(SessionViewModel.CursorX) or nameof(SessionViewModel.CursorY) or
-            nameof(SessionViewModel.CursorVisible) or nameof(SessionViewModel.CursorShape) or
+            nameof(SessionViewModel.RemotePointer) or
             nameof(SessionViewModel.VideoWidth) or nameof(SessionViewModel.VideoHeight))
             UpdateCursor();
     }
@@ -302,7 +306,7 @@ public partial class SessionView : UserControl
             PlatformFeatures.HideSoftKeyboard?.Invoke();
             SetKeyboardCapture(false);
             Vm?.Session.ReleaseAll();
-            _cursorOverlay?.Hide();
+            UpdateCursor();
             _hudOverlay?.Hide();
             FloatingHud.IsVisible = false;
             return;
@@ -378,15 +382,24 @@ public partial class SessionView : UserControl
 
     private void UpdateCursor()
     {
-        if (Vm is not { } vm)
-            return;
-        var visible = vm.ShowRemoteCursor && vm.CursorVisible;
+        var vm = Vm;
+        var pointer = vm is { SessionConnected: true, IsActiveTab: true, PromptVisible: false } &&
+            !vm.Main.SheetVisible &&
+            (_window is null || (_windowActive && _window.IsVisible && _window.WindowState != WindowState.Minimized))
+            ? vm.RemotePointer
+            : null;
+        var type = RemotePointerCursorType(pointer);
+        Cursor? cursor = null;
+        if (type is { } standard && !_pointerCursors.TryGetValue(standard, out cursor))
+            _pointerCursors.Add(standard, cursor = new Cursor(standard));
+        VideoArea.Cursor = cursor;
+
+        var visible = vm is { ShowRemoteCursor: true } && pointer is { Visible: true };
+        var snapshot = pointer.GetValueOrDefault();
         if (_cursorOverlay is not null)
         {
-            if (!visible || !_windowActive || _window is not { IsVisible: true } ||
-                _window.WindowState == WindowState.Minimized ||
-                !VideoArea.IsAttachedToVisualTree() || VideoArea.Bounds.Width < 1 || VideoArea.Bounds.Height < 1 ||
-                !vm.IsActiveTab || vm.Main.SheetVisible || vm.PromptVisible)
+            if (!visible || vm is null || !VideoArea.IsAttachedToVisualTree() ||
+                VideoArea.Bounds.Width < 1 || VideoArea.Bounds.Height < 1)
             {
                 _cursorOverlay.Hide();
                 return;
@@ -398,10 +411,10 @@ public partial class SessionView : UserControl
             var topLeft = VideoArea.PointToScreen(default);
             var bottomRight = VideoArea.PointToScreen(new Point(bounds.Width, bounds.Height));
             _cursorOverlay.Update(
-                vm.CursorX,
-                vm.CursorY,
+                snapshot.X,
+                snapshot.Y,
                 visible,
-                vm.CursorShape,
+                snapshot.Shape,
                 vm.VideoWidth > 0 ? vm.VideoWidth : vm.Session.Stats.VideoWidth,
                 vm.VideoHeight > 0 ? vm.VideoHeight : vm.Session.Stats.VideoHeight,
                 new Rect(topLeft.X, topLeft.Y, bottomRight.X - topLeft.X, bottomRight.Y - topLeft.Y),
@@ -409,9 +422,29 @@ public partial class SessionView : UserControl
             return;
         }
 
-        RemoteCursor.Update(vm.CursorX, vm.CursorY, visible, vm.CursorShape,
-            vm.VideoWidth, vm.VideoHeight);
+        RemoteCursor.Update(snapshot.X, snapshot.Y, visible, snapshot.Shape,
+            vm?.VideoWidth ?? 0, vm?.VideoHeight ?? 0);
     }
+
+    internal static StandardCursorType? RemotePointerCursorType(CursorSnapshot? pointer) => pointer switch
+    {
+        null => null,
+        { Visible: false } => StandardCursorType.None,
+        { Shape: 1 } => StandardCursorType.Ibeam,
+        { Shape: 2 } => StandardCursorType.Wait,
+        { Shape: 3 } => StandardCursorType.Cross,
+        { Shape: 4 } => StandardCursorType.Hand,
+        { Shape: 5 } => StandardCursorType.No,
+        { Shape: 6 } => StandardCursorType.SizeAll,
+        { Shape: 7 } => StandardCursorType.SizeNorthSouth,
+        { Shape: 8 } => StandardCursorType.SizeWestEast,
+        { Shape: 9 } => StandardCursorType.TopLeftCorner,
+        { Shape: 10 } => StandardCursorType.TopRightCorner,
+        { Shape: 11 } => StandardCursorType.AppStarting,
+        { Shape: 12 } => StandardCursorType.Help,
+        { Shape: 13 } => StandardCursorType.UpArrow,
+        _ => StandardCursorType.Arrow,
+    };
 
     // The top level paints two full-page layers behind the content: its own
     // themed background and the white transparency fallback. While a session
@@ -449,16 +482,11 @@ public partial class SessionView : UserControl
         if (e.Property != Visual.IsVisibleProperty && e.Property != Window.WindowStateProperty)
             return;
         UpdateKeyboardCapture();
+        UpdateCursor();
         if (_window is not { IsVisible: true } || _window.WindowState == WindowState.Minimized)
-        {
-            _cursorOverlay?.Hide();
             _hudOverlay?.Hide();
-        }
         else
-        {
-            UpdateCursor();
             UpdateHud();
-        }
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
@@ -467,7 +495,7 @@ public partial class SessionView : UserControl
         _heldUsages.Clear();
         SetKeyboardCapture(false);
         Vm?.Session.ReleaseAll();
-        _cursorOverlay?.Hide();
+        UpdateCursor();
     }
 
     private void OnWindowActivated(object? sender, EventArgs e)

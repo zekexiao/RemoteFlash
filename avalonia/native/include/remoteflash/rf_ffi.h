@@ -132,8 +132,8 @@ RF_API int rf_fill_stats(void* h, int64_t* out);
 
 // Remote cursor snapshot: x, y (0..65535 over the video), visible, shape.
 // Kept separate from rf_fill_stats so the UI can poll the cursor at display
-// rate without draining the per-second rate counters. Returns 0 for a null
-// handle and 1 when out was filled.
+// rate without draining the per-second rate counters. Returns 0 if no cursor
+// has been received or the handle is null, and 1 when out was filled.
 RF_API int rf_cursor(void* h, int64_t* out);
 RF_API void rf_set_remote_cursor_visible(void* h, int visible);
 
