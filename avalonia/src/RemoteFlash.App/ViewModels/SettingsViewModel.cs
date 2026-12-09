@@ -230,7 +230,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string ServiceConnectionLabel => IsEnterprise ? Strings.ConnectViaEnterpriseService : Strings.ConnectViaRelayService;
     public string SharingServerHeading => !UseServer ? Strings.JoinAServer
         : IsEnterprise ? Strings.ConnectionModeEnterprise : Strings.ConnectionModeForward;
-    public bool UseOidc => IsEnterprise && _capabilities?.Oidc == true;
+    public bool UseBrowserSignIn => IsEnterprise;
     internal ServerProfile Server => new(ConnectionMode, ControlSettings.NormalizeRelayAddress(RelayAddress),
                                          EnterpriseAccountOrigin);
     private ServerProfile ConfiguredServer => UseServer ? Server : Server with { Mode = _lastServerMode };
@@ -300,7 +300,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsLegacy));
         OnPropertyChanged(nameof(ServiceConnectionLabel));
         OnPropertyChanged(nameof(SharingServerHeading));
-        OnPropertyChanged(nameof(UseOidc));
+        OnPropertyChanged(nameof(UseBrowserSignIn));
         OnRelayAddressChanged(RelayAddress);
     }
 
@@ -364,7 +364,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CapabilityText));
         OnPropertyChanged(nameof(ShowAccountSection));
-        OnPropertyChanged(nameof(UseOidc));
+        OnPropertyChanged(nameof(UseBrowserSignIn));
         OnPropertyChanged(nameof(ShowRelayKey));
         OnPropertyChanged(nameof(ShowAccountDevices));
         OnPropertyChanged(nameof(ShowHostRegistration));
@@ -888,15 +888,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         () => _account.LoginAsync(AccountServer, AccountEmail, AccountPassword),
         Strings.SigningIn, Strings.SignedInWithPlan);
 
-    internal Task LoginOidcAsync(Func<Uri, Task<bool>> open) => AuthenticateAccountAsync(async () =>
+    internal Task LoginBrowserAsync(Func<Uri, Task<bool>> open) => AuthenticateAccountAsync(async () =>
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         try
         {
-            return await _account.LoginOidcAsync(AccountServer, (browser, confirmation) =>
+            return await _account.LoginBrowserAsync(AccountServer, (browser, confirmation) =>
                 Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(async () =>
                 {
-                    AccountStatus = Strings.Format(Strings.OidcConfirmation, confirmation);
+                    AccountStatus = Strings.Format(Strings.BrowserSignInConfirmation, confirmation);
                     return await open(browser);
                 }), timeout.Token);
         }

@@ -279,6 +279,7 @@ function renderStatus() {
     counts['forwarders' + kind] = forwarders.length;
   }
   counts.relaySummary = `${counts.hostsUdp + counts.hostsTcp} 台主机 · ${counts.forwarders} 个转发服务`;
+  $('createUserBtn').hidden = !data.createUsers;
   fill(counts);
   $$('[data-account]').forEach(el => { el.hidden = (el.dataset.account === 'off') === accountsOn(); });
   if (accountsOn()) renderStats();
@@ -390,6 +391,20 @@ function openUserModal(userId) {
   setTimeout(() => $('resetPassword').focus(), 0);
 }
 
+function openCreateUserModal() {
+  state.modalUser = null;
+  $('modalTitle').textContent = '添加账号';
+  $('modalBody').innerHTML = `
+    <label class="field"><span>邮箱</span><input id="createEmail" type="email" autocomplete="off" data-busy="create-user"></label>
+    <label class="field"><span>初始密码（至少 8 位）</span><input id="createPassword" type="password" minlength="8" autocomplete="new-password" data-busy="create-user"></label>
+    <label class="field"><span>角色</span><select id="createRole" data-busy="create-user"><option value="member">成员</option><option value="admin">管理员</option></select></label>
+    <p class="muted">账号会加入当前组织；首个账号会自动创建组织并成为管理员。</p>`;
+  $('modalFooter').innerHTML = button('创建账号', { action: 'user-create-submit' }, 'primary', ' data-busy="create-user"');
+  $('modal').hidden = false;
+  document.body.classList.add('modal-open');
+  setTimeout(() => $('createEmail').focus(), 0);
+}
+
 function closeModal() {
   $('modal').hidden = true;
   $('modalBody').innerHTML = $('modalFooter').innerHTML = '';
@@ -424,6 +439,20 @@ const actions = {
   'forget-id': d => act({ ask: `解除设备 ${d.id} 的身份绑定？主机下次注册时会重新绑定当前公钥。`,
     path: '/api/forget-id', body: { id: d.id }, ok: '已解除 ' + d.id, after: () => loadStatus(true) }),
   'user-detail': d => openUserModal(d.id),
+  'create-user': () => openCreateUserModal(),
+  'user-create-submit': () => {
+    const email = $('createEmail'), password = $('createPassword');
+    if (!email.value.trim()) {
+      toast('请输入邮箱', true);
+      return email.focus();
+    }
+    if (password.value.length < 8) {
+      toast('密码至少 8 位', true);
+      return password.focus();
+    }
+    act({ path: '/v1/admin/users', body: { email: email.value.trim(), password: password.value, role: $('createRole').value },
+      ok: '账号已创建', busy: 'create-user', after: async () => { closeModal(); await reloadAccountViews(); } });
+  },
   'user-plan': d => act({ path: user(d.id) + '/plan', body: { plan: d.plan }, ok: '套餐已更新为 ' + d.plan, busy: 'user' }),
   'user-status': d => {
     const text = d.status === 'disabled' ? '停用' : '启用';

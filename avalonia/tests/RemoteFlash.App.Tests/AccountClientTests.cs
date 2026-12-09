@@ -37,6 +37,80 @@ public sealed class AccountClientTests
     }
 
     [Fact]
+    public async Task BrowserSignInResolvesRelativeUrlAgainstServerOrigin()
+    {
+        var ((error, seen, expected), _) = await ExchangeAsync(async (api, url, ct) =>
+        {
+            Uri? seen = null;
+            var expected = new Uri(new Uri(url), "/v1/signin?state=test-state");
+            var error = await Assert.ThrowsAsync<AccountException>(() => api.LoginBrowserAsync(url, (uri, confirmation) =>
+            {
+                seen = uri;
+                Assert.Equal("ABCDEF012345", confirmation);
+                return Task.FromResult(false);
+            }, ct));
+            return (error, seen, expected);
+        }, "/v1/signin/start", SignInStartResponse("/v1/signin?state=test-state"));
+
+        Assert.Equal(Strings.BrowserSignInUnavailable, error.Message);
+        Assert.Equal(expected, seen);
+    }
+
+    [Fact]
+    public async Task BrowserSignInAcceptsAbsoluteHttpsUrl()
+    {
+        const string signinUrl = "https://idp.example.test/authorize?client_id=remoteflash";
+        var ((error, seen), _) = await ExchangeAsync(async (api, url, ct) =>
+        {
+            Uri? seen = null;
+            var error = await Assert.ThrowsAsync<AccountException>(() => api.LoginBrowserAsync(url, (uri, _) =>
+            {
+                seen = uri;
+                return Task.FromResult(false);
+            }, ct));
+            return (error, seen);
+        }, "/v1/signin/start", SignInStartResponse(signinUrl));
+
+        Assert.Equal(Strings.BrowserSignInUnavailable, error.Message);
+        Assert.Equal(new Uri(signinUrl), seen);
+    }
+
+    [Fact]
+    public void BrowserSignInRejectsSchemeRelativeUrlOnSecureOrigin()
+    {
+        var error = Assert.Throws<AccountException>(() => AccountApi.ResolveBrowserSignInUri(
+            "https://accounts.example.test", "//evil.example.test/signin"));
+        Assert.Equal(Strings.MissingLoginCredentials, error.Message);
+    }
+
+    [Theory]
+    [InlineData("http://evil.example.test/signin")]
+    [InlineData("//evil.example.test/signin")]
+    public async Task BrowserSignInRejectsUnsafeUrls(string signinUrl)
+    {
+        var ((error, launched), _) = await ExchangeAsync(async (api, url, ct) =>
+        {
+            var launched = false;
+            var error = await Assert.ThrowsAsync<AccountException>(() => api.LoginBrowserAsync(url, (_, _) =>
+            {
+                launched = true;
+                return Task.FromResult(false);
+            }, ct));
+            return (error, launched);
+        }, "/v1/signin/start", SignInStartResponse(signinUrl));
+
+        Assert.False(launched);
+        Assert.Equal(Strings.MissingLoginCredentials, error.Message);
+    }
+
+    private static string SignInStartResponse(string url) => JsonSerializer.Serialize(new
+    {
+        url,
+        poll = new string('a', 43),
+        confirmation = "ABCDEF012345",
+    });
+
+    [Fact]
     public async Task DevicesSkipInvalidEntriesWithoutDroppingValidOnes()
     {
         var (devices, _) = await ExchangeAsync((api, url, ct) => api.DevicesAsync(url, "test token", ct), "/v1/devices",

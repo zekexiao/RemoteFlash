@@ -1524,8 +1524,7 @@
   <data name="MigratedEnrollmentClearedLocally" xml:space="preserve"><value>仅清除了本机的登记。服务器上的旧登记未被删除。现在可以重新登记此主机。</value></data>
   <data name="ConfirmShareLinkAccountOrigin" xml:space="preserve"><value>确认账号服务器</value></data>
   <data name="ShareLinkAccountOriginHelp" xml:space="preserve"><value>此链接会将企业登录服务器设为 {0}。请仅在信任此账号服务器时继续。</value></data>
-  <data name="EnterpriseAccountOrigin" xml:space="preserve"><value>企业账号 HTTPS 源（可选，默认为服务器主机名）</value></data>
-  <data name="OidcSignIn" xml:space="preserve"><value>通过身份提供方登录</value></data>
-  <data name="OidcConfirmation" xml:space="preserve"><value>请在浏览器中输入此验证码以确认登录：{0}</value></data>
-  <data name="OidcBrowserUnavailable" xml:space="preserve"><value>无法打开登录页面。</value></data>
+  <data name="BrowserSignIn" xml:space="preserve"><value>在浏览器中登录</value></data>
+  <data name="BrowserSignInConfirmation" xml:space="preserve"><value>请在浏览器打开的登录页面中输入此验证码：{0}</value></data>
+  <data name="BrowserSignInUnavailable" xml:space="preserve"><value>无法打开登录页面。</value></data>
 </root>

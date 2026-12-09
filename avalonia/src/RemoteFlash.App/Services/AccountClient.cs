@@ -199,22 +199,52 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
         CancellationToken cancellationToken = default) =>
         AuthenticateAsync(server, "/v1/signup", email, password, cancellationToken);
 
-    internal async Task<AccountLogin> LoginOidcAsync(string server, Func<Uri, string, Task<bool>> launch,
+    internal static Uri ResolveBrowserSignInUri(string server, string? value)
+    {
+        if (value is not { Length: > 0 } || !Uri.TryCreate(value, UriKind.RelativeOrAbsolute, out var parsed))
+            throw new AccountException(Strings.MissingLoginCredentials);
+        Uri baseUri = Endpoint(server, "/");
+        Uri browser;
+        if (parsed.IsAbsoluteUri)
+        {
+            browser = parsed;
+        }
+        else
+        {
+            try
+            {
+                browser = new Uri(baseUri, parsed);
+            }
+            catch (UriFormatException)
+            {
+                throw new AccountException(Strings.MissingLoginCredentials);
+            }
+            if (!string.Equals(browser.Scheme, baseUri.Scheme, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(browser.Host, baseUri.Host, StringComparison.OrdinalIgnoreCase) ||
+                browser.Port != baseUri.Port)
+                throw new AccountException(Strings.MissingLoginCredentials);
+        }
+        if ((browser.Scheme != "https" && !(browser.Scheme == "http" && browser.IsLoopback)) ||
+            browser.UserInfo.Length != 0)
+            throw new AccountException(Strings.MissingLoginCredentials);
+        return browser;
+    }
+
+    internal async Task<AccountLogin> LoginBrowserAsync(string server, Func<Uri, string, Task<bool>> launch,
         CancellationToken cancellationToken)
     {
-        var start = await RequestAsync(AccountJson.Default.OidcStart, server, HttpMethod.Post, "/v1/oidc/start",
+        var start = await RequestAsync(AccountJson.Default.SignInStart, server, HttpMethod.Post, "/v1/signin/start",
             "{}", cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (!Uri.TryCreate(start.Url, UriKind.Absolute, out var browser) ||
-            (browser.Scheme != "https" && !(browser.Scheme == "http" && browser.IsLoopback)) ||
-            browser.UserInfo.Length != 0 || start.Poll is not { Length: 43 } || start.Confirmation is not { Length: 12 })
+        Uri browser = ResolveBrowserSignInUri(server, start.Url);
+        if (start.Poll is not { Length: 43 } || start.Confirmation is not { Length: 12 })
             throw new AccountException(Strings.MissingLoginCredentials);
         if (!await launch(browser, start.Confirmation).ConfigureAwait(false))
-            throw new AccountException(Strings.OidcBrowserUnavailable);
-        var body = JsonSerializer.Serialize(new OidcPoll(start.Poll), AccountJson.Default.OidcPoll);
+            throw new AccountException(Strings.BrowserSignInUnavailable);
+        var body = JsonSerializer.Serialize(new SignInPoll(start.Poll), AccountJson.Default.SignInPoll);
         while (true)
         {
             await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
-            string response = await RequestAsync(server, HttpMethod.Post, "/v1/oidc/poll", body,
+            string response = await RequestAsync(server, HttpMethod.Post, "/v1/signin/poll", body,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             if (response.Length == 0)
                 continue;
@@ -409,8 +439,8 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
 
     private sealed record Credentials(string Email, string Password);
     private sealed record EnrollmentRequest(string Name);
-    private sealed record OidcStart(string? Url, string? Poll, string? Confirmation);
-    private sealed record OidcPoll(string Poll);
+    private sealed record SignInStart(string? Url, string? Poll, string? Confirmation);
+    private sealed record SignInPoll(string Poll);
     private sealed record ClaimRequest(string Code, string HostKey, string DeviceId);
     private sealed record RefreshRequest(string DeviceId, string RefreshToken, string HostKey);
     private sealed record ShareRequest(string Email, string Permission);
@@ -503,8 +533,8 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
     [JsonSerializable(typeof(ErrorResponse))]
     [JsonSerializable(typeof(MasterCapabilities))]
     [JsonSerializable(typeof(LoginResponse))]
-    [JsonSerializable(typeof(OidcStart))]
-    [JsonSerializable(typeof(OidcPoll))]
+    [JsonSerializable(typeof(SignInStart))]
+    [JsonSerializable(typeof(SignInPoll))]
     [JsonSerializable(typeof(DevicesResponse))]
     [JsonSerializable(typeof(DeviceResponse))]
     [JsonSerializable(typeof(TicketResponse))]

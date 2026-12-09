@@ -46,6 +46,7 @@ public sealed class StatusResponse
     public List<ForwarderStatus> ForwardersUdp { get; set; } = [];
     public List<ForwarderStatus> ForwardersTcp { get; set; } = [];
     public bool AccountConfigured { get; set; }
+    public bool CreateUsers { get; set; }
 }
 
 public sealed class Master
@@ -1060,6 +1061,7 @@ public sealed class Master
                 Pairs = _pairs,
                 Bindings = _bindings.Count,
                 AccountConfigured = Account is not null,
+                CreateUsers = _config.Enterprise && _config.OidcIssuer.Length == 0,
                 HostsUdp = HostStatuses(_hostsUdp, nowMs),
                 HostsTcp = HostStatuses(_hostsTcp, nowMs),
                 ForwardersUdp = ForwarderStatuses(_fwdUdp, nowMs),

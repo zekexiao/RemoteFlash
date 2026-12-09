@@ -255,6 +255,32 @@ public sealed class AccountTests : IDisposable
     }
 
     [Fact]
+    public void VerifyCredentialsDoesNotIssueSession()
+    {
+        (AccountService service, Store store, _) = NewService();
+        try
+        {
+            (AccountUser owner, _) = service.Signup("verify@example.com", "password123");
+            int sessions = service.SessionCount;
+
+            AccountUser verified = service.VerifyCredentials(" verify@example.com ", "password123");
+            Assert.Equal(owner.Id, verified.Id);
+            Assert.Equal(sessions, service.SessionCount);
+            Assert.Throws<AccountException>(() => service.VerifyCredentials("verify@example.com", "wrong-password"));
+            Assert.Equal(sessions, service.SessionCount);
+
+            service.SetStatus(owner.Id, "disabled");
+            AccountException disabled = Assert.Throws<AccountException>(() =>
+                service.VerifyCredentials("verify@example.com", "password123"));
+            Assert.Equal(403, disabled.Status);
+        }
+        finally
+        {
+            store.Dispose();
+        }
+    }
+
+    [Fact]
     public void RejectsMalformedInput()
     {
         (AccountService service, Store store, _) = NewService();

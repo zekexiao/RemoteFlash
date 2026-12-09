@@ -118,6 +118,12 @@ public sealed class EnterpriseDirectory(Store store)
         WHERE m.member = @p0 AND u.status = 'active'
         """, r => new Organization(r.GetString(0), r.GetString(1)), actor).SingleOrDefault());
 
+    public List<Organization> Organizations() => store.EnterpriseTransaction(Organizations);
+
+    internal static List<Organization> Organizations(DbTransaction tx) => Query(tx,
+        "SELECT id, name FROM enterprise_organizations ORDER BY id",
+        r => new Organization(r.GetString(0), r.GetString(1)));
+
     public Organization Bootstrap(string name, string actor, string subject = "") =>
         store.EnterpriseTransaction(tx => Bootstrap(tx, name, actor, subject));
 
@@ -206,6 +212,25 @@ public sealed class EnterpriseDirectory(Store store)
         SetSubject(tx, org, actor, member, subject);
         Record(tx, org, actor, "member_add", member);
         return true;
+    }
+
+    internal static void AddPasswordMember(DbTransaction tx, string org, string member, string role)
+    {
+        if (role is not ("admin" or "member"))
+            throw new AccountException(400, "bad_role", "Invalid member role");
+        using (var exists = Command(tx, "SELECT EXISTS(SELECT 1 FROM enterprise_organizations WHERE id = @p0)", org))
+        {
+            if (exists.ExecuteScalar() is not true)
+                throw Missing();
+        }
+        if (Execute(tx, """
+            INSERT INTO enterprise_members(org, member, role)
+            SELECT o.id, u.id, @p2 FROM enterprise_organizations o CROSS JOIN account_users u
+            WHERE o.id = @p0 AND u.id = @p1 AND u.status = 'active'
+            ON CONFLICT DO NOTHING
+            """, org, member, role) != 1)
+            throw new AccountException(409, "cannot_assign_member", "Account missing or already assigned");
+        Record(tx, org, "bootstrap", "member_add", member);
     }
 
     public List<OrganizationGroup> Groups(string org, string actor, int limit, int offset) =>

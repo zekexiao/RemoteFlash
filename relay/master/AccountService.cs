@@ -258,6 +258,15 @@ public sealed partial class AccountService
         set => _iterations = value;
     }
 
+    internal int SessionCount
+    {
+        get
+        {
+            lock (_gate)
+                return _data.Sessions.Count;
+        }
+    }
+
     private static (Ed25519PrivateKeyParameters Private, byte[] Public) LoadAccountKey(string dir)
     {
         string seedPath = System.IO.Path.Combine(dir, KeyFilename);
@@ -430,9 +439,9 @@ public sealed partial class AccountService
         }
     }
 
-    internal T ProvisionOidcUser<T>(string email, Func<DbTransaction, AccountUser, T> provision)
+    internal T ProvisionUser<T>(string email, string password, Func<DbTransaction, AccountUser, T> provision)
     {
-        var user = CreateUser(email, Convert.ToHexString(RandomNumberGenerator.GetBytes(24)));
+        var user = CreateUser(email, password);
         lock (_gate)
         {
             if (FindUserByEmailLocked(user.Email) is not null)
@@ -447,7 +456,10 @@ public sealed partial class AccountService
         }
     }
 
-    public (AccountUser User, string Token) Login(string email, string password)
+    internal T ProvisionOidcUser<T>(string email, Func<DbTransaction, AccountUser, T> provision) =>
+        ProvisionUser(email, Convert.ToHexString(RandomNumberGenerator.GetBytes(24)), provision);
+
+    public AccountUser VerifyCredentials(string email, string password)
     {
         email = email.Trim().ToLowerInvariant();
         AccountUser? stored;
@@ -474,6 +486,19 @@ public sealed partial class AccountService
             throw new AccountException(403, "disabled", "账号已停用");
         }
 
+        lock (_gate)
+        {
+            if (!_data.Users.TryGetValue(stored.Id, out AccountUser? current) || current.Status != "active")
+            {
+                throw new AccountException(403, "disabled", "账号已停用");
+            }
+            return Clone(current);
+        }
+    }
+
+    public (AccountUser User, string Token) Login(string email, string password)
+    {
+        AccountUser stored = VerifyCredentials(email, password);
         lock (_gate)
         {
             if (!_data.Users.TryGetValue(stored.Id, out AccountUser? current) || current.Status != "active")

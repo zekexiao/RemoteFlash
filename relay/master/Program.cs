@@ -115,8 +115,9 @@ internal static class Program
 
             using var shutdown = new CancellationTokenSource();
             using var oidc = config.OidcIssuer.Length == 0 ? null : new OidcLogin(config);
-            var admin = new AdminServer(master, oidc: oidc);
-            var customer = new AdminServer(master, publicListener: true, oidc: oidc);
+            var password = config.Enterprise && config.OidcIssuer.Length == 0 ? new PasswordSignIn() : null;
+            var admin = new AdminServer(master, oidc: oidc, password: password);
+            var customer = new AdminServer(master, publicListener: true, oidc: oidc, password: password);
             try
             {
                 await admin.StartAsync(shutdown.Token).ConfigureAwait(false);

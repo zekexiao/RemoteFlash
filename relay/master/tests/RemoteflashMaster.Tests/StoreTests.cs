@@ -154,6 +154,39 @@ public sealed class StoreTests : IDisposable
     }
 
     [PostgresFact]
+    public void AdminCreatedPasswordUsersJoinEnterpriseOrganization()
+    {
+        WithPostgresSchema(options =>
+        {
+            string root = TempDirectory();
+            using Store store = Store.OpenPostgres(options.ConnectionString, "password-users-test");
+            var directory = new EnterpriseDirectory(store);
+            var account = new AccountService(root, 3600, store) { Iterations = 1000 };
+            var first = AdminServer.ProvisionEnterpriseUser(account, "password-users-test",
+                "first@example.com", "password123", "member", "", "");
+            Assert.Equal("admin", first.Role);
+            Assert.Single(directory.Organizations());
+            Assert.Equal(first.Org, directory.OrganizationFor(first.User.Id)?.Id);
+
+            var second = AdminServer.ProvisionEnterpriseUser(account, "password-users-test",
+                "second@example.com", "password123", "member", "", "");
+            Assert.Equal("member", second.Role);
+            Assert.Equal(first.Org, second.Org);
+            Assert.Equal(first.Org, directory.OrganizationFor(second.User.Id)?.Id);
+            var members = directory.Members(first.Org, first.User.Id, 10, 0)
+                .ToDictionary(member => member.Id, member => member.Role);
+            Assert.Equal("admin", members[first.User.Id]);
+            Assert.Equal("member", members[second.User.Id]);
+
+            var duplicate = Assert.Throws<AccountException>(() => AdminServer.ProvisionEnterpriseUser(account,
+                "password-users-test", "first@example.com", "password123", "member", "", ""));
+            Assert.Equal(409, duplicate.Status);
+            Assert.Equal(first.User.Id, account.VerifyCredentials("first@example.com", "password123").Id);
+            Assert.Equal(second.User.Id, account.VerifyCredentials("second@example.com", "password123").Id);
+        });
+    }
+
+    [PostgresFact]
     public void SqliteImportIsAtomicAndDoesNotMoveLoginSessionsOrEnrollments()
     {
         string root = TempDirectory();

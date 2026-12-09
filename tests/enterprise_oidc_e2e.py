@@ -238,7 +238,7 @@ def main():
             return http_json((private if admin else customer) + path, method, body, headers, accept_error=True)
 
         def begin(subject, browser=False, **overrides):
-            endpoint = "/admin/v1/session/start" if browser else "/v1/oidc/start"
+            endpoint = "/admin/v1/session/start" if browser else "/v1/signin/start"
             status, start = api(endpoint, "POST", {}, admin=browser, extra={"Origin": private})
             assert status == 200, start
             params = parse_qs(urlsplit(start["url"]).query)
@@ -257,14 +257,14 @@ def main():
 
         def login(subject):
             start, params, code = begin(subject)
-            pending = Request(customer + "/v1/oidc/poll", data=json.dumps({"poll": start["poll"]}).encode(),
+            pending = Request(customer + "/v1/signin/poll", data=json.dumps({"poll": start["poll"]}).encode(),
                               headers={"Content-Type": "application/json"})
             with urlopen(pending, timeout=5) as response:
                 assert response.status == 204
             approve(start, params, code)
-            status, user = api("/v1/oidc/poll", "POST", {"poll": start["poll"]}, admin=False)
+            status, user = api("/v1/signin/poll", "POST", {"poll": start["poll"]}, admin=False)
             assert status == 200, user
-            assert api("/v1/oidc/poll", "POST", {"poll": start["poll"]}, admin=False)[0] == 401
+            assert api("/v1/signin/poll", "POST", {"poll": start["poll"]}, admin=False)[0] == 401
             return user["token"]
 
         try:
@@ -281,6 +281,8 @@ def main():
             assert api("/enterprise.js", admin=False)[0] == 404
             assert api("/v1/meta", admin=False)[1]["oidc"] is True
             assert api("/v1/login", "POST", {}, admin=False)[0] == 404
+            assert api("/v1/oidc/start", "POST", {}, admin=False)[0] == 404
+            assert api("/v1/oidc/poll", "POST", {}, admin=False)[0] == 404
             suffix = str(time()).replace(".", "-")
             def org(subject):
                 status, result = api("/admin/v1/orgs", "POST",
@@ -358,11 +360,11 @@ def main():
                 assert status == 401
             assert api("/admin/v1/session/start", "POST", {}, extra={"Origin": customer})[0] == 403
             for _ in range(256):
-                assert api("/v1/oidc/start", "POST", {}, admin=False)[0] == 200
-            assert api("/v1/oidc/start", "POST", {}, admin=False)[0] == 429
+                assert api("/v1/signin/start", "POST", {}, admin=False)[0] == 200
+            assert api("/v1/signin/start", "POST", {}, admin=False)[0] == 429
             start, params, code = begin(alice, browser=True)
             approve(start, params, code)
-            assert api("/v1/oidc/poll", "POST", {"poll": start["poll"]}, admin=False)[0] == 401
+            assert api("/v1/signin/poll", "POST", {"poll": start["poll"]}, admin=False)[0] == 401
             body = json.dumps({"poll": start["poll"]}).encode()
             headers = {"Content-Type": "application/json", "Origin": private}
             with urlopen(Request(private + "/admin/v1/session/poll", data=body, headers=headers), timeout=5) as response:
