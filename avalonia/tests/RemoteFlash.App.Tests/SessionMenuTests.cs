@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using RemoteFlash.App.Views;
 using RemoteFlash.Native;
@@ -8,6 +9,42 @@ namespace RemoteFlash.App.Tests;
 
 public sealed class SessionMenuTests
 {
+    [Theory]
+    [InlineData(0, StandardCursorType.Arrow)]
+    [InlineData(1, StandardCursorType.Ibeam)]
+    [InlineData(2, StandardCursorType.Wait)]
+    [InlineData(3, StandardCursorType.Cross)]
+    [InlineData(4, StandardCursorType.Hand)]
+    [InlineData(5, StandardCursorType.No)]
+    [InlineData(6, StandardCursorType.SizeAll)]
+    [InlineData(7, StandardCursorType.SizeNorthSouth)]
+    [InlineData(8, StandardCursorType.SizeWestEast)]
+    [InlineData(9, StandardCursorType.TopLeftCorner)]
+    [InlineData(10, StandardCursorType.TopRightCorner)]
+    [InlineData(11, StandardCursorType.AppStarting)]
+    [InlineData(12, StandardCursorType.Help)]
+    [InlineData(13, StandardCursorType.UpArrow)]
+    [InlineData(255, StandardCursorType.Arrow)]
+    public void RemotePointerUsesTheHostShape(int shape, StandardCursorType expected)
+    {
+        Assert.Equal(expected, SessionView.RemotePointerCursorType(new CursorSnapshot(0.5, 0.5, true, shape), true));
+    }
+
+    [Fact]
+    public void RemotePointerDistinguishesHiddenFromNotYetReceived()
+    {
+        Assert.Equal(StandardCursorType.None,
+            SessionView.RemotePointerCursorType(new CursorSnapshot(0.5, 0.5, false, 4), true));
+        Assert.Null(SessionView.RemotePointerCursorType(null, true));
+    }
+
+    [Fact]
+    public void WatchModeKeepsAnArrowWhenTheHostPointerIsHidden()
+    {
+        Assert.Equal(StandardCursorType.Arrow,
+            SessionView.RemotePointerCursorType(new CursorSnapshot(1, 0.5, false, 4), false));
+    }
+
     [Fact]
     public async Task RepeatedRemoteTextIsAppliedIfLocalClipboardWasCleared()
     {

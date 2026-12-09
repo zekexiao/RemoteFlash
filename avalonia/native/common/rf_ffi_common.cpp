@@ -420,6 +420,8 @@ RF_API int rf_cursor(void* h, int64_t* out) {
     if (!s || !out)
         return 0;
     auto& st = s->client.stats;
+    if (!st.cursorReceived.load())
+        return 0;
     out[0] = st.cursorX.load();
     out[1] = st.cursorY.load();
     out[2] = st.cursorVisible.load() ? 1 : 0;

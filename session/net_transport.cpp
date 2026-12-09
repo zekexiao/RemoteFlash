@@ -542,6 +542,7 @@ void StreamClient::NetSession::dispatchControlRecord(Candidate& c, const uint8_t
         client.stats.cursorY = pos.y;
         client.stats.cursorVisible = pos.visible != 0;
         client.stats.cursorShape = pos.shape;
+        client.stats.cursorReceived = true;
         break;
     }
     case ControlType::ProbeSent: {

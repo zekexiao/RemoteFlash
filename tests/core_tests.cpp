@@ -553,12 +553,21 @@ static void testCursorRoundTrip() {
     ByteWriter w(msg);
     write(w, in);
     CHECK(w.ok() && w.size() == 7);
+    const uint8_t expected[] = {8, 0x39, 0x30, 0x31, 0xd4, 1, 1};
+    CHECK(std::memcmp(msg, expected, sizeof(expected)) == 0);
     ByteReader r({msg, w.size()});
     CHECK(r.get<uint8_t>() == static_cast<uint8_t>(ControlType::CursorPos));
     const CursorPos out = readCursorPos(r);
     CHECK(r.ok() && r.rest().empty());
     CHECK(out.x == 12345 && out.y == 54321 && out.visible == 1);
     CHECK(out.shape == static_cast<uint8_t>(CursorShape::IBeam));
+
+    const uint8_t hidden[] = {8, 0x39, 0x30, 0x31, 0xd4, 0, 4};
+    ByteReader hiddenReader(hidden);
+    CHECK(hiddenReader.get<uint8_t>() == static_cast<uint8_t>(ControlType::CursorPos));
+    const CursorPos hiddenOut = readCursorPos(hiddenReader);
+    CHECK(hiddenReader.ok() && hiddenReader.rest().empty());
+    CHECK(hiddenOut.visible == 0 && hiddenOut.shape == static_cast<uint8_t>(CursorShape::Hand));
 }
 
 static void testAdaptiveController() {

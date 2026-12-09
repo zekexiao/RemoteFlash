@@ -346,10 +346,7 @@ public sealed partial class SessionViewModel : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HudState))] private int _videoWidth;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HudState))] private int _videoHeight;
     [ObservableProperty] private double _videoAspect = 16.0 / 9.0;
-    [ObservableProperty] private double _cursorX = 0.5;
-    [ObservableProperty] private double _cursorY = 0.5;
-    [ObservableProperty] private bool _cursorVisible;
-    [ObservableProperty] private int _cursorShape;
+    [ObservableProperty] private CursorSnapshot? _remotePointer;
     [ObservableProperty] private bool _showRemoteCursor;
     [ObservableProperty] private bool _syncClipboard = true;
 
@@ -453,8 +450,6 @@ public sealed partial class SessionViewModel : ObservableObject
     {
         if (OperatingSystem.IsLinux())
             Session.SetRemoteCursorVisible(value);
-        if (!value)
-            CursorVisible = false;
         SaveSessionOptions();
     }
 
@@ -787,6 +782,7 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             _connected = false;
             SessionConnected = false;
+            RemotePointer = null;
             _dropDetectedUtc = DateTime.UtcNow;
             ScheduleRestart(DateTime.UtcNow + NativeRecoveryWindow, backoffFirst: false);
             Status = Strings.ConnectionLostReconnecting;
@@ -973,14 +969,8 @@ public sealed partial class SessionViewModel : ObservableObject
 
     private void PollCursor()
     {
-        if (!InSession || !ShowRemoteCursor)
-            return;
-        if (Session.RefreshCursor() is not { } cursor)
-            return;
-        CursorX = cursor.X;
-        CursorY = cursor.Y;
-        CursorVisible = cursor.Visible;
-        CursorShape = cursor.Shape;
+        if (SessionConnected)
+            RemotePointer = Session.RefreshCursor();
     }
 
     private void PollStats()
@@ -1085,7 +1075,7 @@ public sealed partial class SessionViewModel : ObservableObject
         _accountTicketInUse = false;
         _managedController = null;
         _managedGrant = null;
-        CursorVisible = false;
+        RemotePointer = null;
         StatsText = "";
         ResetHudMetrics();
         WatchMode = false;
