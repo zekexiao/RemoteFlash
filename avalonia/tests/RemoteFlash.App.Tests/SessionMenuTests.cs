@@ -1,12 +1,28 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using RemoteFlash.App.Views;
+using RemoteFlash.Native;
 using Xunit;
 
 namespace RemoteFlash.App.Tests;
 
 public sealed class SessionMenuTests
 {
+    [Fact]
+    public void RecopyingReceivedImageAfterSendingAnotherIsNotAnEcho()
+    {
+        var filter = new SessionView.ClipboardEchoFilter();
+        var a = (ClipboardMode.Png, "A");
+        var b = (ClipboardMode.Png, "B");
+
+        filter.Remember(a);
+        Assert.False(filter.IsNew(a));
+        Assert.True(filter.IsNew(b));
+        filter.Remember(b);
+        Assert.False(filter.IsNew(b));
+        Assert.True(filter.IsNew(a));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

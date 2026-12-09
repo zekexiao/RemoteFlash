@@ -36,8 +36,7 @@ public partial class SessionView : UserControl
     private bool _fullScreen;
     private bool _chromeHidden;
     private bool _transparencyApplied;
-    private (ClipboardMode Mode, string Hash)? _lastRemoteClipboard;
-    private (ClipboardMode Mode, string Hash)? _lastSentClipboard;
+    private readonly ClipboardEchoFilter _clipboardEcho = new();
     private string _typedSoFar = "";
     private string _pendingImeText = "";
     private bool _suppressIme;
@@ -486,16 +485,14 @@ public partial class SessionView : UserControl
         {
             if (_wasInSession)
             {
-                _lastRemoteClipboard = null;
-                _lastSentClipboard = null;
+                _clipboardEcho.Reset();
             }
             _wasInSession = false;
             return;
         }
         if (!_wasInSession)
         {
-            _lastRemoteClipboard = null;
-            _lastSentClipboard = null;
+            _clipboardEcho.Reset();
             _wasInSession = true;
         }
         if (!vm.IsActiveTab)
@@ -530,8 +527,8 @@ public partial class SessionView : UserControl
                 {
                     if (vm.SyncClipboard)
                     {
-                        if (ClipboardFingerprint(remote) != _lastSentClipboard)
-                            _lastRemoteClipboard = await ApplyClipboardAsync(clipboard, remote);
+                        if (_clipboardEcho.IsNew(ClipboardFingerprint(remote)))
+                            _clipboardEcho.Remember(await ApplyClipboardAsync(clipboard, remote));
                         applied = true;
                     }
                 }
@@ -545,15 +542,15 @@ public partial class SessionView : UserControl
             if (vm.SyncClipboard && await ReadClipboardAsync(clipboard, () => vm.SyncClipboard) is { } local)
             {
                 var fingerprint = ClipboardFingerprint(local);
-                if (fingerprint != _lastRemoteClipboard && fingerprint != _lastSentClipboard)
+                if (_clipboardEcho.IsNew(fingerprint))
                 {
                     if (local.Mode == ClipboardMode.Png && local.Data.Length > ClipboardPngMaxBytes)
                     {
                         Trace.TraceWarning("Clipboard PNG exceeds the 16 MiB transfer limit.");
-                        _lastSentClipboard = fingerprint;
+                        _clipboardEcho.Remember(fingerprint);
                     }
                     else if (vm.SendClipboard(local) == 1)
-                        _lastSentClipboard = fingerprint;
+                        _clipboardEcho.Remember(fingerprint);
                 }
             }
         }
@@ -566,6 +563,15 @@ public partial class SessionView : UserControl
         {
             _clipboardBusy = false;
         }
+    }
+
+    internal sealed class ClipboardEchoFilter
+    {
+        private (ClipboardMode Mode, string Hash)? _last;
+
+        public bool IsNew((ClipboardMode Mode, string Hash) fingerprint) => fingerprint != _last;
+        public void Remember((ClipboardMode Mode, string Hash) fingerprint) => _last = fingerprint;
+        public void Reset() => _last = null;
     }
 
     private static (ClipboardMode Mode, string Hash) ClipboardFingerprint(ClipboardUpdate update) =>
