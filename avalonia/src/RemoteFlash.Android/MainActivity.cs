@@ -16,8 +16,11 @@ namespace RemoteFlash.Android;
     Label = "remoteflash",
     MainLauncher = true,
     Theme = "@style/MyTheme.NoActionBar",
+    // Folding/unfolding changes smallest width, layout and density; handling
+    // them keeps the activity (and the video surface) alive instead of relaunching.
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode |
-                           ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden)]
+                           ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden |
+                           ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.Density)]
 public class MainActivity : AvaloniaMainActivity
 {
     private ConnectivityManager? _connectivity;
