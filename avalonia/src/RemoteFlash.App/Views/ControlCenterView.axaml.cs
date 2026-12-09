@@ -9,6 +9,10 @@ public partial class ControlCenterView : UserControl
     public ControlCenterView()
     {
         InitializeComponent();
+        // ExperimentalAcrylicBorder throws when its material resource goes null
+        // while Android recreates the activity; the sidebar is desktop-only.
+        if (OperatingSystem.IsAndroid() && SidebarAcrylic.Parent is Panel panel)
+            panel.Children.Remove(SidebarAcrylic);
     }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;

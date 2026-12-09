@@ -15,7 +15,7 @@
     <Grid Grid.Row="0" Grid.RowSpan="2" Grid.Column="0" Width="236"
           IsVisible="{Binding !IsAndroid}"
           TextOptions.TextRenderingMode="Antialias">
-      <ExperimentalAcrylicBorder Material="{DynamicResource SidebarAcrylicMaterial}" />
+      <ExperimentalAcrylicBorder x:Name="SidebarAcrylic" Material="{DynamicResource SidebarAcrylicMaterial}" />
       <Border BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,1,0" />
       <Grid RowDefinitions="Auto,*,Auto" Margin="10,14,10,12">
         <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10" Margin="8,6,8,14">
