@@ -1869,6 +1869,23 @@ static void testV3InputPipeline() {
         executed));
     CHECK(executed.size() == 4 && pipe.nextSeq() == 6);  // consumed without executing
 
+    // UDP can deliver a new-revision op before both an old-revision op and
+    // the AllowUpdate. The old op must consume its slot without executing.
+    InputPipeline reordered;
+    std::vector<std::vector<uint8_t>> confirmed;
+    uint8_t revision = 1;
+    const auto gate = [&](uint64_t, const std::vector<uint8_t>& msg) {
+        return msg.front() > revision   ? InputPipeline::Verdict::Wait
+               : msg.front() < revision ? InputPipeline::Verdict::ConsumeStale
+                                        : InputPipeline::Verdict::Execute;
+    };
+    CHECK(reordered.push(1, mk(2), 1500, gate, confirmed));
+    CHECK(reordered.push(2, mk(1), 1500, gate, confirmed));
+    CHECK(confirmed.empty() && reordered.buffered() == 2);
+    revision = 2;
+    reordered.tick(1501, gate, confirmed, fatal);
+    CHECK(!fatal && confirmed == std::vector<std::vector<uint8_t>>{{2}} && reordered.nextSeq() == 3);
+
     // 5 s stall is fatal.
     CHECK(pipe.push(
         7, mk(77), 2000, [](uint64_t, const std::vector<uint8_t>&) { return InputPipeline::Verdict::Wait; }, executed));

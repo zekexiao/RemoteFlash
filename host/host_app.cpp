@@ -178,7 +178,7 @@ void HostNetwork::handleAllowUpdate(HostPath& p, std::vector<uint8_t>& msg) {
         return;
     }
     if (reset) {
-        clearPendingInput(*s);
+        onInputAuthorizationChanged(*s);
         s->clipPngRx.reset();
         s->clipPngTx.reset();
         p.ch.rtx.discardPayloadTag(static_cast<uint8_t>(ReliableApp::ClipUpdate));

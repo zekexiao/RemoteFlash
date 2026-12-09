@@ -207,18 +207,12 @@ public:
     uint64_t nextSeq() const { return nextSeq_; }
     size_t buffered() const { return pending_.size(); }
 
-    // Authorization revision change: drop buffered work but keep the sequence
-    // space moving, so the sender's already-assigned seqs stay consumable.
-    void clearPending() {
-        pending_.clear();
-        gapStartUs_ = 0;
-        stallStartUs_ = 0;
-    }
-
     // New activation: sequences restart from 1.
     void reset() {
         nextSeq_ = 1;
-        clearPending();
+        pending_.clear();
+        gapStartUs_ = 0;
+        stallStartUs_ = 0;
     }
 
 private:

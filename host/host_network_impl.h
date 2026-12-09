@@ -174,7 +174,7 @@ private:
     void pumpClipboard();
 
     // --- Ordered input pipeline (host_input.cpp) ---------------------------
-    void clearPendingInput(HostSession& s);
+    void onInputAuthorizationChanged(HostSession& s);
     void applyPendingMove(HostSession& s);
     void executeOp(HostSession& s, const std::vector<uint8_t>& msg);
     InputPipeline::Verdict gate(const HostSession& s, uint64_t seq, const std::vector<uint8_t>& msg) const;

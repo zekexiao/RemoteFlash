@@ -9,11 +9,11 @@
 #include "input_inject.h"
 #include "remoteflash/clock.h"
 
-void HostNetwork::clearPendingInput(HostSession& s) {
-    s.inputPipe.clearPending();
+void HostNetwork::onInputAuthorizationChanged(HostSession& s) {
+    // Keep reliable ops: they may already be acknowledged and still need to
+    // consume their sequence numbers. The pipeline rechecks their revisions.
     s.pendingMove.reset();
     s.lastPointerSeq = 0;
-    s.lastConsumedSeq = 0;
     injectReleaseAllHeld(s.id);
 }
 
