@@ -10,9 +10,14 @@ public sealed class InitialConnectionProbeTests
     public void ForwardAccessKeyRejectionDoesNotReportAHostPasswordFailure()
     {
         Assert.Equal(Strings.ForwardAccessKeyRejected, SessionMessages.DescribeFailure(7));
-        Assert.Equal(Strings.AuthenticationFailed, SessionMessages.DescribeFailure((int)SessionFail.Auth));
         Assert.NotEqual(SessionFail.Auth, SessionFail.RelayAuth);
         Assert.Equal(Strings.AuthenticationFailed, SessionMessages.DescribeFailure((int)SessionFail.RelayAuth));
+    }
+
+    [Fact]
+    public void UnansweredEncryptedHandshakeReportsATimeoutNotAPasswordRejection()
+    {
+        Assert.Equal(Strings.HandshakeTimeout, SessionMessages.DescribeFailure((int)SessionFail.Auth));
     }
 
     [Theory]

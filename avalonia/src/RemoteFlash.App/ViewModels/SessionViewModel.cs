@@ -54,7 +54,6 @@ public sealed partial class SessionViewModel : ObservableObject
     private bool _cancelPending;
 
     internal bool UsesAccountTicket => InSession && _accountTicketInUse;
-    internal Action<ConnectionProfile, bool>? RememberedPasswordRejected { get; init; }
     private byte[]? _managedController;
     private AccountTicket? _managedGrant;
     private bool _renewingManagedGrant;
@@ -787,13 +786,12 @@ public sealed partial class SessionViewModel : ObservableObject
         }
 
         var reason = Session.FailReason;
-        // Auth, fingerprint and protocol failures cannot start working with the
-        // same input, and retrying them spends the host's auth budget. Only a
-        // socket failure is transient.
+        // Do not retry terminal failures: unanswered handshakes can also
+        // indicate bad credentials, and retries can spend the host's auth budget.
         if (reason != 0 && reason != (int)SessionFail.Socket)
         {
             Error = SessionMessages.DescribeFailure(reason);
-            _ = CloseSessionAsync(true, rejectedPassword: !_everConnected && reason == (int)SessionFail.Auth);
+            _ = CloseSessionAsync(true);
             return;
         }
 
@@ -1061,7 +1059,7 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
-    internal async Task CloseSessionAsync(bool keepError, bool rejectedPassword = false)
+    internal async Task CloseSessionAsync(bool keepError)
     {
         if (_closing)
             return;
@@ -1095,10 +1093,7 @@ public sealed partial class SessionViewModel : ObservableObject
             Error = "";
         ResetReconnectState();
         _closing = false;
-        var wasActive = ReferenceEquals(Main.ActiveSession, this);
         Main.RemoveSession(this, keepError);
-        if (rejectedPassword && _activeProfile is { } profile)
-            RememberedPasswordRejected?.Invoke(profile, wasActive);
     }
 
     private void ResetHudMetrics()
