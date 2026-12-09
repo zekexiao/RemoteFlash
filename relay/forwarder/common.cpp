@@ -229,8 +229,7 @@ bool startSocket(uv_udp_t& socket, uint16_t port, uv_udp_recv_cb cb) {
     int bufSize = 8 * 1024 * 1024;
     uv_recv_buffer_size(reinterpret_cast<uv_handle_t*>(&socket), &bufSize);
     uv_send_buffer_size(reinterpret_cast<uv_handle_t*>(&socket), &bufSize);
-    uv_udp_recv_start(&socket, onAlloc, cb);
-    return true;
+    return uv_udp_recv_start(&socket, onAlloc, cb) == 0;
 }
 
 bool resolveEndpoint(const char* spec, uint16_t defaultPort, sockaddr_in* out) {

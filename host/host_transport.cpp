@@ -25,11 +25,11 @@ void withTarget(ClientState& state, uint64_t sessionId, Update update) {
 // The reply that belongs to the Hello this path committed to. The ciphertext
 // and the key digest both come from the committed handshake, so resending it
 // after a lost datagram cannot hand the client a second, conflicting secret.
-remoteflash::KeyReply makeKeyReply(const HostPath& p, const remoteflash::IdentityKey& identity) {
+remoteflash::KeyReply makeKeyReply(const HostPath& p, const remoteflash::IdentityKey& identity, uint8_t version) {
     remoteflash::KeyReply reply;
     reply.ciphertext = p.ciphertext;
     reply.clientKeyHash = remoteflash::handshakeKeyHash(p.clientPublic);
-    reply.version = remoteflash::kProtocolVersion;
+    reply.version = version;
     remoteflash::signKeyReply(reply, p.clientPublic, identity);
     return reply;
 }
@@ -81,6 +81,7 @@ bool HostNetwork::allowPrincipalSwap(HostPath& p, uint64_t now) {
 
 void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h) {
     const uint64_t now = nowUs();
+    const uint8_t version = managed ? kManagedProtocolVersion : kProtocolVersion;
     // A plaintext Hello without the handshake key is not actionable: the client
     // only drops the key once it considers the channel up, and from then on its
     // Hello rides inside the channel. Ignoring the keyless form keeps an
@@ -91,24 +92,24 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         p.peerIp = from->ip;
         p.udp = *from;
     }
-    if (h.version != kProtocolVersion) {
+    if (h.version != version) {
         if (now - lastVersionWarnUs >= 5'000'000) {
             lastVersionWarnUs = now;
             remoteflash::log::warn("client protocol version %u unsupported, host speaks %u\n",
-                                   static_cast<unsigned>(h.version), kProtocolVersion);
+                                   static_cast<unsigned>(h.version), version);
         }
         // No ciphertext: the client only reads the version and reports the
         // mismatch instead of failing the decapsulation later.
         KeyReply reply;
         reply.clientKeyHash = handshakeKeyHash(h.publicKey);
-        reply.version = kProtocolVersion;
+        reply.version = version;
         sendKeyReply(p, reply);
         return;
     }
     if (!p.ch.encrypted && p.haveKeys && p.handshakeEstablished && p.clientPublic == h.publicKey) {
         // KeyReply may have been lost; the same handshake still deserves
         // an answer, and there is no new state to derive.
-        sendKeyReply(p, makeKeyReply(p, identity));
+        sendKeyReply(p, makeKeyReply(p, identity, version));
         updateHelloMeta(p, h);
         return;
     }
@@ -147,17 +148,19 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         p.altKeys.clear();
         p.sessionUsedTemp = false;
         p.tempKeyGen = tempKeyGen;
-        bool derived = false;
-        for (const auto& candidate : passwords.validPasswords()) {
-            SessionKeys ck;
-            if (!deriveServerSessionKeys(ck, shared, candidate.value))
-                continue;
-            if (!derived) {
-                p.ch.keys = ck;
-                p.sessionUsedTemp = candidate.isTemp;
-                derived = true;
-            } else {
-                p.altKeys.push_back({ck, candidate.isTemp});
+        bool derived = managed && deriveManagedSessionKeys(p.ch.keys, shared, true);
+        if (!managed) {
+            for (const auto& candidate : passwords.validPasswords()) {
+                SessionKeys ck;
+                if (!deriveServerSessionKeys(ck, shared, candidate.value))
+                    continue;
+                if (!derived) {
+                    p.ch.keys = ck;
+                    p.sessionUsedTemp = candidate.isTemp;
+                    derived = true;
+                } else {
+                    p.altKeys.push_back({ck, candidate.isTemp});
+                }
             }
         }
         if (!derived)
@@ -169,7 +172,7 @@ void HostNetwork::processHello(HostPath& p, const Endpoint* from, const Hello& h
         p.trialsLeft = 3;
         p.ch.resetStreams();
     }
-    sendKeyReply(p, makeKeyReply(p, identity));
+    sendKeyReply(p, makeKeyReply(p, identity, version));
     updateHelloMeta(p, h);
 }
 
@@ -227,6 +230,8 @@ void HostNetwork::handleEncrypted(HostPath& p, const Endpoint* from, size_t plai
         break;
     }
     case ControlType::SwitchPath: {
+        if (managed)
+            break;
         const SwitchPathMsg m = readSwitchPath(r);
         if (!r.ok())
             break;

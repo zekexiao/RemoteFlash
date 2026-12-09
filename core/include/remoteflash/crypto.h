@@ -64,6 +64,7 @@ CryptoKey handshakeKeyHash(const HandshakePublicKey& key);
 // afterwards, so guessing the key still leaves the password to break.
 bool deriveClientSessionKeys(SessionKeys& out, const CryptoKey& shared, std::string_view password);
 bool deriveServerSessionKeys(SessionKeys& out, const CryptoKey& shared, std::string_view password);
+bool deriveManagedSessionKeys(SessionKeys& out, const CryptoKey& shared, bool host);
 
 // Host long-term identity (ed25519). The secret key never leaves the host;
 // the public key is registered with the master alongside the device id and

@@ -445,7 +445,7 @@
     <value>IP 直连</value>
   </data>
   <data name="DirectIpModeHelp" xml:space="preserve">
-    <value>当前为局域网直连：未设置中继地址，在「设置 → 连接方式」里填写后才能使用设备 ID</value>
+    <value>如需通过设备 ID 连接，请在「设置 → 连接方式」中启用并配置服务器。IP 直连不需要服务器。</value>
   </data>
   <data name="DirectIpPort" xml:space="preserve">
     <value>局域网直连 · 端口 {0}</value>
@@ -1054,7 +1054,7 @@
     <value>中继连接、账号和这台电脑的共享参数。</value>
   </data>
   <data name="SettingsWithoutRelay" xml:space="preserve">
-    <value>连接方式和这台电脑的共享参数。当前为局域网直连模式。</value>
+    <value>这台电脑的连接和共享设置。</value>
   </data>
   <data name="Share" xml:space="preserve">
     <value>分享</value>
@@ -1484,4 +1484,24 @@
   <data name="YouAreUpToDate" xml:space="preserve">
     <value>已是最新版本。</value>
   </data>
+  <data name="OptionalServerHelp" xml:space="preserve"><value>连接时始终可以选择 IP 直连。启用服务器后，还可以通过设备 ID 连接。</value></data>
+  <data name="UseServerForDeviceId" xml:space="preserve"><value>使用服务器通过设备 ID 连接</value></data>
+  <data name="ServerType" xml:space="preserve"><value>服务器类型</value></data>
+  <data name="LegacyServerProfileHelp" xml:space="preserve"><value>当前仍在使用原有服务器。若要切换，请选择独立 Forward 或企业部署。</value></data>
+  <data name="ConnectionModeForward" xml:space="preserve"><value>独立 Forward</value></data>
+  <data name="ConnectionModeEnterprise" xml:space="preserve"><value>企业部署</value></data>
+  <data name="ForwardAccessKeyRequired" xml:space="preserve"><value>独立 Forward 需要服务器访问密钥。</value></data>
+  <data name="ForwardAccessKeyRejected" xml:space="preserve"><value>Forward 服务器拒绝了访问密钥。请检查服务器访问密钥后重试。</value></data>
+  <data name="EnterpriseSignInRequired" xml:space="preserve"><value>连接前请登录当前企业服务器。</value></data>
+  <data name="EnterpriseEnrollmentRequired" xml:space="preserve"><value>共享前请在当前企业部署中登记此主机。</value></data>
+  <data name="VerifyForwardHostFingerprint" xml:space="preserve"><value>请通过可信渠道与主机核对指纹。服务器访问密钥无法证明主机身份。</value></data>
+  <data name="ServerProfileMismatch" xml:space="preserve"><value>服务器与所选部署不匹配，或不支持此模式。</value></data>
+  <data name="HostEnrollmentServerMismatch" xml:space="preserve"><value>此主机的登记与所选服务器不匹配。请切换到登记此主机的服务器；如果登记已迁移，请联系管理员。</value></data>
+  <data name="MigratedEnrollmentClearedLocally" xml:space="preserve"><value>仅清除了本机的登记。服务器上的旧登记未被删除。现在可以重新登记此主机。</value></data>
+  <data name="ConfirmShareLinkAccountOrigin" xml:space="preserve"><value>确认账号服务器</value></data>
+  <data name="ShareLinkAccountOriginHelp" xml:space="preserve"><value>此链接会将企业登录服务器设为 {0}。请仅在信任此账号服务器时继续。</value></data>
+  <data name="EnterpriseAccountOrigin" xml:space="preserve"><value>企业账号 HTTPS 源（可选，默认为服务器主机名）</value></data>
+  <data name="OidcSignIn" xml:space="preserve"><value>通过身份提供方登录</value></data>
+  <data name="OidcConfirmation" xml:space="preserve"><value>请在浏览器中输入此验证码以确认登录：{0}</value></data>
+  <data name="OidcBrowserUnavailable" xml:space="preserve"><value>无法打开登录页面。</value></data>
 </root>

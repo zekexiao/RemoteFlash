@@ -1,8 +1,6 @@
-// SQLite persistence for the master. One database file holds the device id
-// bindings, the built-in account control plane and the admin audit trail, so a
-// deployment keeps a single volume and a single file to back up. The relay
-// data plane never queries the database while forwarding traffic: it only
-// reads the in-memory account snapshot and revocation cutoffs.
+// Master persistence for device bindings, accounts and audit. Legacy uses
+// SQLite and Enterprise uses PostgreSQL. The relay data plane reads the
+// in-memory account snapshot and revocation cutoffs.
 //
 // The account tables are small (a self-hosted relay has hundreds, not
 // millions, of rows), so AccountService keeps its in-memory maps as the
@@ -10,20 +8,23 @@
 // keeps every mutation all-or-nothing without teaching each account operation
 // its own SQL statements.
 
+using System.Data.Common;
 using Microsoft.Data.Sqlite;
+using Npgsql;
 
 namespace Remoteflash.Master;
 
 public sealed class Store : IDisposable
 {
     public const int SchemaVersion = 1;
+    private const int PostgresSchemaVersion = 6;
 
-    private readonly SqliteConnection _connection;
+    private readonly DbConnection _connection;
     private readonly object _gate = new();
 
     public string Path { get; }
 
-    private Store(SqliteConnection connection, string path)
+    private Store(DbConnection connection, string path)
     {
         _connection = connection;
         Path = path;
@@ -64,7 +65,7 @@ public sealed class Store : IDisposable
                          "PRAGMA foreign_keys = OFF",
                      })
             {
-                using SqliteCommand command = connection.CreateCommand();
+                using DbCommand command = connection.CreateCommand();
                 command.CommandText = pragma;
                 command.ExecuteNonQuery();
             }
@@ -81,6 +82,215 @@ public sealed class Store : IDisposable
             TryRestrictFile(sidecar, 0x180);
         }
         return store;
+    }
+
+    public static Store OpenPostgres(string connectionString, string deploymentId)
+    {
+        var options = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false, IncludeErrorDetail = false };
+        var connection = new NpgsqlConnection(options.ConnectionString);
+        try
+        {
+            connection.Open();
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = "SELECT pg_try_advisory_lock(1380338764, hashtext(current_schema()))";
+            if (command.ExecuteScalar() is not true)
+            {
+                throw new InvalidOperationException("another master holds the PostgreSQL deployment lock");
+            }
+            using DbTransaction transaction = connection.BeginTransaction();
+            command.Transaction = transaction;
+            command.CommandText = """
+                CREATE TABLE IF NOT EXISTS remoteflash_schema (
+                    singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+                    version INTEGER NOT NULL,
+                    deployment TEXT NOT NULL
+                )
+                """;
+            command.ExecuteNonQuery();
+            command.CommandText = "SELECT version, deployment FROM remoteflash_schema WHERE singleton";
+            int version = 0;
+            using (DbDataReader row = command.ExecuteReader())
+            {
+                if (row.Read())
+                {
+                    if (row.GetString(1) != deploymentId)
+                        throw new InvalidOperationException("PostgreSQL database belongs to a different deployment");
+                    version = row.GetInt32(0);
+                }
+            }
+            if (version == 0)
+            {
+                command.CommandText = Schema.Replace("INTEGER PRIMARY KEY AUTOINCREMENT",
+                    "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY", StringComparison.Ordinal)
+                    .Replace("BLOB", "BYTEA", StringComparison.Ordinal)
+                    .Replace("INTEGER NOT NULL", "BIGINT NOT NULL", StringComparison.Ordinal)
+                    .Replace("password_iterations BIGINT", "password_iterations INTEGER", StringComparison.Ordinal);
+                command.ExecuteNonQuery();
+                command.CommandText = "INSERT INTO remoteflash_schema VALUES (TRUE, @version, @deployment)";
+                AddParameter(command, "@version", 1);
+                AddParameter(command, "@deployment", deploymentId);
+                command.ExecuteNonQuery();
+                command.Parameters.Clear();
+                version = 1;
+            }
+            if (version == 1)
+            {
+                command.CommandText = """
+                    CREATE TABLE remoteflash_import (
+                        singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+                        imported_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    UPDATE remoteflash_schema SET version = 2 WHERE singleton;
+                    """;
+                command.ExecuteNonQuery();
+                version = 2;
+            }
+            if (version == 2)
+            {
+                command.CommandText = EnterpriseDirectory.Schema + "\n" +
+                    "UPDATE remoteflash_schema SET version = 3 WHERE singleton;";
+                command.ExecuteNonQuery();
+                version = 3;
+            }
+            if (version == 3)
+            {
+                command.CommandText = """
+                    ALTER TABLE enterprise_members ADD COLUMN oidc_subject TEXT,
+                        ADD CONSTRAINT enterprise_subject_unique UNIQUE(oidc_subject);
+                    UPDATE remoteflash_schema SET version = 4 WHERE singleton;
+                    """;
+                command.ExecuteNonQuery();
+                version = 4;
+            }
+            if (version == 4)
+            {
+                command.CommandText = """
+                    CREATE TABLE enterprise_identity_provider (
+                        singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+                        issuer TEXT NOT NULL,
+                        client TEXT NOT NULL
+                    );
+                    UPDATE remoteflash_schema SET version = 5 WHERE singleton;
+                    """;
+                command.ExecuteNonQuery();
+                version = 5;
+            }
+            if (version == 5)
+            {
+                command.CommandText = """
+                    CREATE TABLE enterprise_session_leases (
+                        id TEXT PRIMARY KEY,
+                        org TEXT NOT NULL REFERENCES enterprise_organizations(id),
+                        actor TEXT NOT NULL,
+                        device TEXT NOT NULL,
+                        host_key BYTEA NOT NULL,
+                        controller BYTEA NOT NULL,
+                        permissions INTEGER NOT NULL,
+                        expires BIGINT NOT NULL,
+                        revoked BOOLEAN NOT NULL DEFAULT FALSE
+                    );
+                    CREATE INDEX enterprise_session_leases_expiry ON enterprise_session_leases(expires);
+                    UPDATE remoteflash_schema SET version = 6 WHERE singleton;
+                    """;
+                command.ExecuteNonQuery();
+                version = 6;
+            }
+            if (version != PostgresSchemaVersion)
+            {
+                throw new InvalidOperationException($"unsupported PostgreSQL schema version {version}");
+            }
+            transaction.Commit();
+            return new Store(connection, "PostgreSQL");
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
+    internal T EnterpriseTransaction<T>(Func<DbTransaction, T> operation)
+    {
+        if (_connection is not NpgsqlConnection)
+            throw new InvalidOperationException("organization storage requires PostgreSQL");
+        lock (_gate)
+        {
+            using var transaction = _connection.BeginTransaction();
+            T result = operation(transaction);
+            transaction.Commit();
+            return result;
+        }
+    }
+
+    public void ImportLegacySqlite(string sqlitePath)
+    {
+        if (_connection is not NpgsqlConnection)
+            throw new InvalidOperationException("legacy import requires a PostgreSQL destination");
+
+        using var source = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = sqlitePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+        }.ConnectionString);
+        source.Open();
+        using var snapshot = source.BeginTransaction(deferred: true);
+        using var read = source.CreateCommand();
+        read.Transaction = snapshot;
+        read.CommandText = "PRAGMA user_version";
+        if (Convert.ToInt32(read.ExecuteScalar()) != SchemaVersion)
+            throw new InvalidOperationException("legacy SQLite source does not use the supported schema");
+
+        lock (_gate)
+        {
+            using var transaction = _connection.BeginTransaction();
+            using var check = _connection.CreateCommand();
+            check.Transaction = transaction;
+            foreach (string table in new[]
+            {
+                "remoteflash_import", "host_bindings", Users, Sessions, Devices, Enrollments, Shares, Revocations,
+                "audit_events",
+            })
+            {
+                check.CommandText = $"SELECT EXISTS(SELECT 1 FROM {table})";
+                if (check.ExecuteScalar() is true)
+                    throw new InvalidOperationException("legacy import requires an empty PostgreSQL destination");
+            }
+
+            void Copy(string table, string columns, string order = "")
+            {
+                read.CommandText = $"SELECT {columns} FROM {table}{order}";
+                using var rows = read.ExecuteReader();
+                IEnumerable<object[]> Values()
+                {
+                    while (rows.Read())
+                    {
+                        var values = new object[rows.FieldCount];
+                        rows.GetValues(values);
+                        yield return values;
+                    }
+                }
+                InsertRows(transaction, table, columns, Values());
+            }
+
+            Copy("host_bindings", "id, host_key");
+            Copy(Users, UserColumns);
+            Copy(Devices, DeviceColumns);
+            Copy(Revocations, RevocationColumns);
+            Copy("audit_events", "time, kind, actor, detail, remote", " ORDER BY id");
+            check.CommandText = "INSERT INTO remoteflash_import(singleton) VALUES (TRUE)";
+            check.ExecuteNonQuery();
+            transaction.Commit();
+        }
+    }
+
+    internal static DbParameter AddParameter(DbCommand command, string name, object value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
+        return parameter;
     }
 
     public void Dispose()
@@ -114,7 +324,7 @@ public sealed class Store : IDisposable
         int version;
         lock (_gate)
         {
-            using SqliteCommand command = _connection.CreateCommand();
+            using DbCommand command = _connection.CreateCommand();
             command.CommandText = "PRAGMA user_version";
             version = Convert.ToInt32(command.ExecuteScalar());
         }
@@ -129,14 +339,14 @@ public sealed class Store : IDisposable
         }
         lock (_gate)
         {
-            using SqliteTransaction transaction = _connection.BeginTransaction();
-            using (SqliteCommand command = _connection.CreateCommand())
+            using DbTransaction transaction = _connection.BeginTransaction();
+            using (DbCommand command = _connection.CreateCommand())
             {
                 command.Transaction = transaction;
                 command.CommandText = Schema;
                 command.ExecuteNonQuery();
             }
-            using (SqliteCommand command = _connection.CreateCommand())
+            using (DbCommand command = _connection.CreateCommand())
             {
                 command.Transaction = transaction;
                 command.CommandText = $"PRAGMA user_version = {SchemaVersion}";
@@ -153,9 +363,9 @@ public sealed class Store : IDisposable
         var output = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         lock (_gate)
         {
-            using SqliteCommand command = _connection.CreateCommand();
+            using DbCommand command = _connection.CreateCommand();
             command.CommandText = "SELECT id, host_key FROM host_bindings";
-            using SqliteDataReader reader = command.ExecuteReader();
+            using DbDataReader reader = command.ExecuteReader();
             while (reader.Read())
             {
                 string id = reader.GetString(0);
@@ -174,11 +384,11 @@ public sealed class Store : IDisposable
     {
         lock (_gate)
         {
-            using SqliteCommand command = _connection.CreateCommand();
-            command.CommandText = "INSERT INTO host_bindings (id, host_key) VALUES ($id, $key) " +
+            using DbCommand command = _connection.CreateCommand();
+            command.CommandText = "INSERT INTO host_bindings (id, host_key) VALUES (@id, @key) " +
                                   "ON CONFLICT(id) DO UPDATE SET host_key = excluded.host_key";
-            command.Parameters.AddWithValue("$id", id);
-            command.Parameters.AddWithValue("$key", key.ToArray());
+            AddParameter(command, "@id", id);
+            AddParameter(command, "@key", key.ToArray());
             command.ExecuteNonQuery();
         }
     }
@@ -187,9 +397,9 @@ public sealed class Store : IDisposable
     {
         lock (_gate)
         {
-            using SqliteCommand command = _connection.CreateCommand();
-            command.CommandText = "DELETE FROM host_bindings WHERE id = $id";
-            command.Parameters.AddWithValue("$id", id);
+            using DbCommand command = _connection.CreateCommand();
+            command.CommandText = "DELETE FROM host_bindings WHERE id = @id";
+            AddParameter(command, "@id", id);
             command.ExecuteNonQuery();
         }
     }
@@ -289,11 +499,11 @@ public sealed class Store : IDisposable
         }
     }
 
-    private bool ReadRows(string table, string columns, Action<SqliteDataReader> read)
+    private bool ReadRows(string table, string columns, Action<DbDataReader> read)
     {
-        using SqliteCommand command = _connection.CreateCommand();
+        using DbCommand command = _connection.CreateCommand();
         command.CommandText = $"SELECT {columns} FROM {table}";
-        using SqliteDataReader reader = command.ExecuteReader();
+        using DbDataReader reader = command.ExecuteReader();
         bool found = false;
         while (reader.Read())
         {
@@ -307,20 +517,16 @@ public sealed class Store : IDisposable
     {
         lock (_gate)
         {
-            using SqliteTransaction transaction = _connection.BeginTransaction();
+            using DbTransaction transaction = _connection.BeginTransaction();
             foreach (string table in new[] { Users, Sessions, Devices, Enrollments, Shares, Revocations })
             {
-                using SqliteCommand delete = _connection.CreateCommand();
+                using DbCommand delete = _connection.CreateCommand();
                 delete.Transaction = transaction;
                 delete.CommandText = $"DELETE FROM {table}";
                 delete.ExecuteNonQuery();
             }
 
-            InsertRows(transaction, Users, UserColumns, data.Users.Values.Select(user => new object[]
-            {
-                user.Id, user.Email, user.PasswordSalt, user.PasswordHash, user.PasswordIterations,
-                user.TenantId, user.Plan, user.CreatedAt, user.Status,
-            }));
+            InsertRows(transaction, Users, UserColumns, data.Users.Values.Select(UserRow));
             InsertRows(transaction, Sessions, SessionColumns, data.Sessions.Select(entry => new object[]
             {
                 entry.Key, entry.Value.UserId, entry.Value.CreatedAt, entry.Value.ExpiresAt,
@@ -344,6 +550,15 @@ public sealed class Store : IDisposable
         }
     }
 
+    internal void InsertAccountUser(DbTransaction tx, AccountUser user) =>
+        InsertRows(tx, Users, UserColumns, [UserRow(user)]);
+
+    private static object[] UserRow(AccountUser user) =>
+    [
+        user.Id, user.Email, user.PasswordSalt, user.PasswordHash, user.PasswordIterations,
+        user.TenantId, user.Plan, user.CreatedAt, user.Status,
+    ];
+
     private static IEnumerable<object[]> ShareRows(Dictionary<string, string> shares)
     {
         foreach (var (key, permission) in shares)
@@ -359,14 +574,14 @@ public sealed class Store : IDisposable
     private static IEnumerable<object[]> RevocationRows(string kind, Dictionary<string, long> entries) =>
         entries.Select(entry => new object[] { kind, entry.Key, entry.Value });
 
-    private void InsertRows(SqliteTransaction transaction, string table, string columns, IEnumerable<object[]> rows)
+    private void InsertRows(DbTransaction transaction, string table, string columns, IEnumerable<object[]> rows)
     {
-        using SqliteCommand command = _connection.CreateCommand();
+        using DbCommand command = _connection.CreateCommand();
         command.Transaction = transaction;
         int count = columns.Split(',').Length;
-        string[] placeholders = Enumerable.Range(0, count).Select(i => "$p" + i).ToArray();
+        string[] placeholders = Enumerable.Range(0, count).Select(i => "@p" + i).ToArray();
         command.CommandText = $"INSERT INTO {table} ({columns}) VALUES ({string.Join(", ", placeholders)})";
-        SqliteParameter[] parameters = placeholders.Select(name => command.Parameters.AddWithValue(name, DBNull.Value))
+        DbParameter[] parameters = placeholders.Select(name => AddParameter(command, name, DBNull.Value))
             .ToArray();
         foreach (object[] row in rows)
         {
@@ -384,16 +599,16 @@ public sealed class Store : IDisposable
     {
         lock (_gate)
         {
-            using SqliteCommand command = _connection.CreateCommand();
+            using DbCommand command = _connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO audit_events (time, kind, actor, detail, remote)
-                VALUES ($time, $kind, $actor, $detail, $remote)
+                VALUES (@time, @kind, @actor, @detail, @remote)
                 """;
-            command.Parameters.AddWithValue("$time", entry.Time);
-            command.Parameters.AddWithValue("$kind", entry.Kind);
-            command.Parameters.AddWithValue("$actor", entry.Actor);
-            command.Parameters.AddWithValue("$detail", entry.Detail);
-            command.Parameters.AddWithValue("$remote", entry.Remote);
+            AddParameter(command, "@time", entry.Time);
+            AddParameter(command, "@kind", entry.Kind);
+            AddParameter(command, "@actor", entry.Actor);
+            AddParameter(command, "@detail", entry.Detail);
+            AddParameter(command, "@remote", entry.Remote);
             command.ExecuteNonQuery();
         }
     }
@@ -402,7 +617,7 @@ public sealed class Store : IDisposable
     {
         lock (_gate)
         {
-            using SqliteCommand command = _connection.CreateCommand();
+            using DbCommand command = _connection.CreateCommand();
             command.CommandText = "SELECT COUNT(*) FROM audit_events";
             return Convert.ToInt32(command.ExecuteScalar());
         }
@@ -413,12 +628,12 @@ public sealed class Store : IDisposable
     {
         lock (_gate)
         {
-            using SqliteCommand command = _connection.CreateCommand();
+            using DbCommand command = _connection.CreateCommand();
             command.CommandText = """
                 DELETE FROM audit_events WHERE id <= (
-                  SELECT id FROM audit_events ORDER BY id DESC LIMIT 1 OFFSET $keep)
+                  SELECT id FROM audit_events ORDER BY id DESC LIMIT 1 OFFSET @keep)
                 """;
-            command.Parameters.AddWithValue("$keep", keep);
+            AddParameter(command, "@keep", keep);
             command.ExecuteNonQuery();
         }
     }
@@ -432,13 +647,13 @@ public sealed class Store : IDisposable
         var output = new List<AuditEvent>(limit);
         lock (_gate)
         {
-            using SqliteCommand command = _connection.CreateCommand();
+            using DbCommand command = _connection.CreateCommand();
             command.CommandText = """
                 SELECT time, kind, actor, detail, remote
-                FROM audit_events ORDER BY id DESC LIMIT $limit
+                FROM audit_events ORDER BY id DESC LIMIT @limit
                 """;
-            command.Parameters.AddWithValue("$limit", limit);
-            using SqliteDataReader reader = command.ExecuteReader();
+            AddParameter(command, "@limit", limit);
+            using DbDataReader reader = command.ExecuteReader();
             while (reader.Read())
             {
                 output.Add(new AuditEvent

@@ -10,6 +10,7 @@ public sealed class ManagedDevice
     // the relay) or by a LAN address (Host+Port, no master involved). Exactly
     // one of the two shapes is filled in.
     public string Id { get; set; } = "";
+    public string DeploymentScope { get; set; } = "";
     public string Name { get; set; } = "";
     public string Group { get; set; } = "";
     public string Host { get; set; } = "";
@@ -24,6 +25,7 @@ public sealed class ManagedDevice
 public sealed class RecentConnection
 {
     public string Target { get; set; } = "";
+    public string DeploymentScope { get; set; } = "";
     public string Host { get; set; } = "";
     public int Port { get; set; } = 47800;
     public string DeviceId { get; set; } = "";
@@ -50,6 +52,11 @@ public sealed class ControlSettings : IJsonOnDeserialized
     // on that host, so the control center stores this one address and derives
     // the account URL from it (AccountServer in MainViewModel).
     public string RelayAddress { get; set; } = "";
+    public ServerProfile? ServerProfile { get; set; }
+    public ServerMode LastServerMode { get; set; } = ServerMode.Forward;
+    public Dictionary<string, string> ServerKeyBlobs { get; set; } = [];
+    public string AccountDeploymentId { get; set; } = "";
+    public string HostEnrollmentDeploymentId { get; set; } = "";
     public bool ForceRelay { get; set; }
     public int TempPasswordMode { get; set; }
 
@@ -135,11 +142,15 @@ public sealed class ControlSettings : IJsonOnDeserialized
 
     void IJsonOnDeserialized.OnDeserialized()
     {
+        ServerKeyBlobs ??= [];
         PasswordBlobs ??= [];
         HostSessionOptions ??= [];
         Devices ??= [];
         Recents ??= [];
     }
+
+    internal ServerProfile EffectiveServer => ServerProfile ??
+        new(RelayAddress.Length == 0 ? ServerMode.DirectIp : ServerMode.Legacy, RelayAddress);
 
     internal SessionOptions GetSessionOptions(ConnectionTarget target) =>
         HostSessionOptions.TryGetValue(target.Key.ToLowerInvariant(), out var options) ? options

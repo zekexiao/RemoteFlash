@@ -445,7 +445,7 @@
     <value>Direct IP</value>
   </data>
   <data name="DirectIpModeHelp" xml:space="preserve">
-    <value>Direct IP only: no relay is configured. To use a device ID, set a relay in Settings → Connection method.</value>
+    <value>To connect by device ID, enable and configure a server in Settings → Connection method. You can connect by IP without a server.</value>
   </data>
   <data name="DirectIpPort" xml:space="preserve">
     <value>Direct IP · Port {0}</value>
@@ -1054,7 +1054,7 @@
     <value>Relay, account, and sharing settings for this computer.</value>
   </data>
   <data name="SettingsWithoutRelay" xml:space="preserve">
-    <value>Connection and sharing settings for this computer. Local direct IP is active.</value>
+    <value>Connection and sharing settings for this computer.</value>
   </data>
   <data name="Share" xml:space="preserve">
     <value>Share</value>
@@ -1484,4 +1484,24 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   <data name="YouAreUpToDate" xml:space="preserve">
     <value>You’re up to date.</value>
   </data>
+  <data name="OptionalServerHelp" xml:space="preserve"><value>You can always choose Direct IP when connecting. Enable a server to also connect by device ID.</value></data>
+  <data name="UseServerForDeviceId" xml:space="preserve"><value>Use a server for device ID connections</value></data>
+  <data name="ServerType" xml:space="preserve"><value>Server type</value></data>
+  <data name="LegacyServerProfileHelp" xml:space="preserve"><value>Your existing legacy server is still in use. Choose Standalone Forward or Enterprise to switch.</value></data>
+  <data name="ConnectionModeForward" xml:space="preserve"><value>Standalone Forward</value></data>
+  <data name="ConnectionModeEnterprise" xml:space="preserve"><value>Enterprise</value></data>
+  <data name="ForwardAccessKeyRequired" xml:space="preserve"><value>Standalone Forward requires a server access key.</value></data>
+  <data name="ForwardAccessKeyRejected" xml:space="preserve"><value>The Forward server rejected the access key. Check the server access key and try again.</value></data>
+  <data name="EnterpriseSignInRequired" xml:space="preserve"><value>Sign in to this enterprise server before connecting.</value></data>
+  <data name="EnterpriseEnrollmentRequired" xml:space="preserve"><value>Enroll this host with the current enterprise deployment before sharing.</value></data>
+  <data name="VerifyForwardHostFingerprint" xml:space="preserve"><value>Verify this fingerprint with the host through a trusted channel. The server access key does not prove the host’s identity.</value></data>
+  <data name="ServerProfileMismatch" xml:space="preserve"><value>The server does not match the selected deployment or does not support this mode.</value></data>
+  <data name="HostEnrollmentServerMismatch" xml:space="preserve"><value>This host enrollment does not match the selected server. Switch to the server that enrolled this host, or contact your administrator if it was migrated.</value></data>
+  <data name="MigratedEnrollmentClearedLocally" xml:space="preserve"><value>The enrollment was cleared on this computer only. The old registration was not deleted from the server. You can now enroll this host again.</value></data>
+  <data name="ConfirmShareLinkAccountOrigin" xml:space="preserve"><value>Confirm account server</value></data>
+  <data name="ShareLinkAccountOriginHelp" xml:space="preserve"><value>This link sets your Enterprise sign-in server to {0}. Continue only if you trust this account server.</value></data>
+  <data name="EnterpriseAccountOrigin" xml:space="preserve"><value>Enterprise account HTTPS origin (optional; defaults to the server host)</value></data>
+  <data name="OidcSignIn" xml:space="preserve"><value>Sign in with your identity provider</value></data>
+  <data name="OidcConfirmation" xml:space="preserve"><value>Enter this code in the browser to confirm sign-in: {0}</value></data>
+  <data name="OidcBrowserUnavailable" xml:space="preserve"><value>Could not open the sign-in page.</value></data>
 </root>

@@ -39,7 +39,9 @@ public sealed record AccountCertRefresh(string DeviceId, byte[] Cert, string Pla
 // Deployment capabilities reported by GET /v1/meta. The account listener and
 // the relay listener share one master; the client must not guess from the
 // presence of an address whether account login or an access key applies.
-public sealed record MasterCapabilities(bool Account, bool AccessKey, int TicketTtl, int EnrollmentTtl);
+public sealed record MasterCapabilities(bool Account, bool AccessKey, int TicketTtl, int EnrollmentTtl,
+                                        string? Mode = null, string? DeploymentId = null, bool AccountRequired = false,
+                                        string? IssuerKey = null, bool Oidc = false);
 
 // Minimal client for the master's account control plane. The same endpoints
 // are documented in relay/master/README.md; requests are intentionally plain
@@ -197,6 +199,32 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
         CancellationToken cancellationToken = default) =>
         AuthenticateAsync(server, "/v1/signup", email, password, cancellationToken);
 
+    internal async Task<AccountLogin> LoginOidcAsync(string server, Func<Uri, string, Task<bool>> launch,
+        CancellationToken cancellationToken)
+    {
+        var start = await RequestAsync(AccountJson.Default.OidcStart, server, HttpMethod.Post, "/v1/oidc/start",
+            "{}", cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!Uri.TryCreate(start.Url, UriKind.Absolute, out var browser) ||
+            (browser.Scheme != "https" && !(browser.Scheme == "http" && browser.IsLoopback)) ||
+            browser.UserInfo.Length != 0 || start.Poll is not { Length: 43 } || start.Confirmation is not { Length: 12 })
+            throw new AccountException(Strings.MissingLoginCredentials);
+        if (!await launch(browser, start.Confirmation).ConfigureAwait(false))
+            throw new AccountException(Strings.OidcBrowserUnavailable);
+        var body = JsonSerializer.Serialize(new OidcPoll(start.Poll), AccountJson.Default.OidcPoll);
+        while (true)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+            string response = await RequestAsync(server, HttpMethod.Post, "/v1/oidc/poll", body,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (response.Length == 0)
+                continue;
+            var login = ReadResponse(response, AccountJson.Default.LoginResponse);
+            if (login.Token is not { Length: > 0 } token || login.User is not { } user)
+                throw new AccountException(Strings.MissingLoginCredentials);
+            return new AccountLogin(token, user.Email ?? "", user.Plan ?? "");
+        }
+    }
+
     private async Task<AccountLogin> AuthenticateAsync(
         string server, string path, string email, string password, CancellationToken cancellationToken)
     {
@@ -235,6 +263,19 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
             .Select(device => new AccountDevice(
                 device!.DeviceId!, device.Name ?? "", device.Owner, device.Permission ?? "", device.Plan))
             .ToList() ?? [];
+    }
+
+    internal async Task<AccountTicket> SessionGrantAsync(string server, string token, string deviceId,
+        byte[] controller, string sessionId)
+    {
+        var body = JsonSerializer.Serialize(new GrantRequest(Convert.ToBase64String(controller), sessionId),
+            AccountJson.Default.GrantRequest);
+        var response = await RequestAsync(AccountJson.Default.GrantResponse, server, HttpMethod.Post,
+            $"/v2/devices/{Uri.EscapeDataString(deviceId)}/session-grants", body, token).ConfigureAwait(false);
+        byte[] bytes = Convert.FromBase64String(response.Grant ?? "");
+        if (bytes.Length != 271 || !bytes.AsSpan(0, 5).SequenceEqual("RFSG\u0006"u8))
+            throw new AccountException(Strings.MissingSessionTicket);
+        return new AccountTicket(bytes, BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(151)));
     }
 
     internal async Task<AccountTicket> TicketAsync(
@@ -368,6 +409,8 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
 
     private sealed record Credentials(string Email, string Password);
     private sealed record EnrollmentRequest(string Name);
+    private sealed record OidcStart(string? Url, string? Poll, string? Confirmation);
+    private sealed record OidcPoll(string Poll);
     private sealed record ClaimRequest(string Code, string HostKey, string DeviceId);
     private sealed record RefreshRequest(string DeviceId, string RefreshToken, string HostKey);
     private sealed record ShareRequest(string Email, string Permission);
@@ -382,6 +425,8 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
     private sealed record DevicesResponse(
         [property: JsonConverter(typeof(ContainerOrNull<DeviceEntry[]>))] DeviceEntry[]? Devices);
     private sealed record TicketResponse(string? Ticket, long ExpiresAt);
+    private sealed record GrantRequest(string ControllerKey, string SessionId);
+    private sealed record GrantResponse(string? Grant);
     private sealed record EnrollmentResponse(string? Code, int ExpiresIn);
     private sealed record CertificateResponse(string? DeviceId, string? Cert, string? RefreshToken, string? Plan);
 
@@ -458,9 +503,13 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
     [JsonSerializable(typeof(ErrorResponse))]
     [JsonSerializable(typeof(MasterCapabilities))]
     [JsonSerializable(typeof(LoginResponse))]
+    [JsonSerializable(typeof(OidcStart))]
+    [JsonSerializable(typeof(OidcPoll))]
     [JsonSerializable(typeof(DevicesResponse))]
     [JsonSerializable(typeof(DeviceResponse))]
     [JsonSerializable(typeof(TicketResponse))]
+    [JsonSerializable(typeof(GrantRequest))]
+    [JsonSerializable(typeof(GrantResponse))]
     [JsonSerializable(typeof(EnrollmentResponse))]
     [JsonSerializable(typeof(CertificateResponse))]
     private sealed partial class AccountJson : JsonSerializerContext;

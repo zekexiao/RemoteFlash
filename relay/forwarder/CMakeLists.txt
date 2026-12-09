@@ -34,6 +34,7 @@ if(REMOTEFLASH_BUILD_MASTER)
     ${CMAKE_SOURCE_DIR}/relay/master/*.cs
     ${CMAKE_SOURCE_DIR}/relay/master/*.js
     ${CMAKE_SOURCE_DIR}/relay/master/*.css
+    ${CMAKE_SOURCE_DIR}/relay/master/*.html
   )
   list(APPEND REMOTEFLASH_MASTER_SOURCES ${REMOTEFLASH_MASTER_CODE})
   set(REMOTEFLASH_MASTER_OUTPUT_DIR ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/master)
@@ -59,5 +60,8 @@ endif()
 
 # remoteflash_forwarder: pure data plane - token-bound forwarding of opaque datagrams.
 # Run as many as bandwidth requires.
-add_executable(remoteflash_forwarder forwarder_main.cpp)
+add_executable(remoteflash_forwarder forwarder_main.cpp standalone_rendezvous.cpp binding_store.cpp)
 target_link_libraries(remoteflash_forwarder PRIVATE remoteflash_relay_common)
+if(WIN32)
+  target_link_libraries(remoteflash_forwarder PRIVATE advapi32)
+endif()

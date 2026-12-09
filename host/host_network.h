@@ -15,6 +15,7 @@
 #include "remoteflash/clock.h"
 #include "remoteflash/crypto.h"
 #include "remoteflash/handshake.h"
+#include "remoteflash/session_grant.h"
 #include "remoteflash/packetizer.h"
 #include "remoteflash/protocol.h"
 #include "remoteflash/session_state.h"
@@ -154,4 +155,5 @@ using HostIdentity = IdentityKey;
 void networkThread(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
                    remoteflash::media::DisplayBounds monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
                    std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity,
-                   std::string relayKey = {}, std::vector<uint8_t> accountCert = {}, MediaInfoMsg mediaInfo = {});
+                   std::string relayKey = {}, std::vector<uint8_t> accountCert = {}, MediaInfoMsg mediaInfo = {},
+                   std::optional<GrantBinding> managed = {});

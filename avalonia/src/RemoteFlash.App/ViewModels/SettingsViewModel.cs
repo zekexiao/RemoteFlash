@@ -194,8 +194,43 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _relayProbeText = "";
     [ObservableProperty] private bool _relayProbeBusy;
 
-    // The same master provides device discovery and account services.
-    public string Relay => ControlSettings.NormalizeRelayAddress(RelayAddress);
+    [ObservableProperty] private ServerMode _connectionMode = ServerMode.DirectIp;
+    [ObservableProperty] private string _enterpriseAccountOrigin = "";
+    private string _relayKeyScope = "";
+    private ServerMode _lastServerMode = ServerMode.Forward;
+
+    public bool UseServer
+    {
+        get => ConnectionMode != ServerMode.DirectIp;
+        set
+        {
+            if (value != UseServer)
+                ConnectionMode = value ? _lastServerMode : ServerMode.DirectIp;
+        }
+    }
+
+    public int ServerTypeSelection
+    {
+        get => ConnectionMode switch { ServerMode.Forward => 0, ServerMode.Enterprise => 1, _ => -1 };
+        set
+        {
+            if (UseServer && value is 0 or 1)
+                ConnectionMode = value == 0 ? ServerMode.Forward : ServerMode.Enterprise;
+        }
+    }
+
+    public bool IsEnterprise => ConnectionMode == ServerMode.Enterprise;
+    public bool IsLegacy => ConnectionMode == ServerMode.Legacy;
+    public bool UseOidc => IsEnterprise && _capabilities?.Oidc == true;
+    internal ServerProfile Server => new(ConnectionMode, ControlSettings.NormalizeRelayAddress(RelayAddress),
+                                         EnterpriseAccountOrigin);
+    private ServerProfile ConfiguredServer => UseServer ? Server : Server with { Mode = _lastServerMode };
+    public string Relay => Server.Endpoint;
+    internal string DeploymentId => IsEnterprise && _capabilities is
+        { Mode: "enterprise", Account: true, AccountRequired: true, AccessKey: false, DeploymentId: { Length: > 0 } id }
+        ? id : "";
+    internal string EnterpriseIssuerKey => IsEnterprise && _capabilities?.IssuerKey is { Length: 64 } issuer &&
+        issuer.All(Uri.IsHexDigit) ? issuer : "";
 
     internal Uri? ResolveRelayProxy(HttpProxyOptions options)
     {
@@ -205,19 +240,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         return options.RelayProxy(master);
     }
 
-    public string AccountServer
-    {
-        get
-        {
-            var relay = Relay;
-            if (relay.Length == 0 || !TryParseEndpoint(relay, out var host, out _))
-                return "";
-            var authority = host.Contains(':') ? $"[{host}]" : host;
-            return host is "127.0.0.1" or "::1" or "localhost"
-                ? $"http://{authority}:8081"
-                : $"https://{authority}";
-        }
-    }
+    public string AccountServer => Server.AccountServer;
 
     public string AccountServerDisplay =>
         AccountServer.Length == 0 ? Strings.AccountServerFromRelay : Strings.Format(Strings.AccountServerAddress, AccountServer);
@@ -229,13 +252,21 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool RelayEnabled =>
         Relay.Length > 0 && RelayLinkFormat.Format(Relay, "").Length > 0;
 
-    public bool ShowAccountSection => RelayEnabled && (_capabilities is null || _capabilities.Account);
-    public bool ShowRelayKey => RelayEnabled && (_capabilities is null || _capabilities.AccessKey);
+    public bool ShowAccountSection => RelayEnabled &&
+        (IsEnterprise || IsLegacy && (_capabilities is null || _capabilities.Account));
+    public bool ShowRelayKey => UseServer &&
+        (ConnectionMode == ServerMode.Forward || IsLegacy && RelayEnabled && (_capabilities is null || _capabilities.AccessKey));
+    internal bool HasEnterpriseEnrollment => _hostEnrollment.Enrolled &&
+        _hostEnrollment.CertExpiresAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds() &&
+        DeploymentId.Length > 0 && EnterpriseIssuerKey.Length > 0 &&
+        Main.Settings.HostEnrollmentDeploymentId == DeploymentId;
     public bool ShowAccountDevices => ShowAccountSection && AccountSignedIn;
     public bool ShowForceRelay => Main.Sharing.CanShareHost && RelayEnabled;
 
     public string CapabilityText => !RelayEnabled
         ? Strings.NoRelayConfiguredLocalDirectIPOnly
+        : ConnectionMode == ServerMode.Forward ? Strings.ForwardAccessKeyRequired
+        : IsEnterprise && _capabilities is not null && DeploymentId.Length == 0 ? Strings.ServerProfileMismatch
         : _capabilities is null
             ? Strings.CheckingServerCapabilities
             : _capabilities.Account
@@ -250,8 +281,32 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public int ShareInfoColumnSpan => RelayEnabled ? 1 : 3;
 
+    partial void OnConnectionModeChanged(ServerMode value)
+    {
+        if (UseServer)
+            _lastServerMode = value;
+        OnPropertyChanged(nameof(UseServer));
+        OnPropertyChanged(nameof(ServerTypeSelection));
+        OnPropertyChanged(nameof(IsEnterprise));
+        OnPropertyChanged(nameof(IsLegacy));
+        OnPropertyChanged(nameof(UseOidc));
+        OnRelayAddressChanged(RelayAddress);
+    }
+
+    partial void OnEnterpriseAccountOriginChanged(string value) => OnRelayAddressChanged(RelayAddress);
+
     partial void OnRelayAddressChanged(string value)
     {
+        var configured = ConfiguredServer;
+        var newScope = configured.CredentialScope;
+        if (_relayKeyScope != newScope && _settingsLoaded)
+        {
+            SaveScopedRelayKey();
+            _relayKeyScope = newScope;
+            RelayKey = ReadScopedRelayKey(newScope);
+        }
+        ++_capabilityQuery;
+        _capabilities = null;
         OnPropertyChanged(nameof(Relay));
         OnPropertyChanged(nameof(AccountServer));
         OnPropertyChanged(nameof(AccountServerDisplay));
@@ -267,17 +322,15 @@ public sealed partial class SettingsViewModel : ObservableObject
             Main.DeviceList.NewDeviceByDeviceId = false;
             Main.RemoteSession.ConnectByDeviceId = false;
         }
-        // Keep the token when disabling relay, but not when switching masters.
-        if (_settingsLoaded && RelayEnabled && _accountToken.Length > 0 &&
-            !string.Equals(Main.Settings.AccountServerAddress, AccountServer, StringComparison.OrdinalIgnoreCase))
+        if (_settingsLoaded && _accountToken.Length > 0 && !AccountCredentialsMatch(configured))
         {
             ClearAccountCredentials();
-            AccountSignedIn = false;
             AccountPlan = "";
             Main.DeviceList.AccountDevices.Clear();
             AccountStatus = Strings.TheServerChangedSignInAgain;
             Main.Settings.AccountServerAddress = "";
         }
+        AccountSignedIn = UseServer && _accountToken.Length > 0;
         Main.DeviceList.RefreshDeviceEntries();
         if (!RelayEnabled && Main.Sharing.ShareLink.Length > 0)
         {
@@ -285,16 +338,22 @@ public sealed partial class SettingsViewModel : ObservableObject
             Main.Sharing.ShareQr?.Dispose();
             Main.Sharing.ShareQr = null;
         }
-        if (RelayEnabled)
+        if (AccountServer.Length > 0)
             _ = RefreshCapabilitiesAsync();
         else
             ApplyCapabilities(null);
     }
 
+    private bool AccountCredentialsMatch(ServerProfile profile) =>
+        profile.AccountServer is { Length: > 0 } origin &&
+        string.Equals(Main.Settings.AccountServerAddress, origin, StringComparison.OrdinalIgnoreCase) &&
+        (profile.Mode != ServerMode.Legacy || Main.Settings.AccountDeploymentId.Length == 0);
+
     private void NotifyCapabilityChanged()
     {
         OnPropertyChanged(nameof(CapabilityText));
         OnPropertyChanged(nameof(ShowAccountSection));
+        OnPropertyChanged(nameof(UseOidc));
         OnPropertyChanged(nameof(ShowRelayKey));
         OnPropertyChanged(nameof(ShowAccountDevices));
         OnPropertyChanged(nameof(ShowHostRegistration));
@@ -346,8 +405,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void ApplyCapabilities(MasterCapabilities? capabilities)
     {
         _capabilities = capabilities;
+        OnPropertyChanged(nameof(DeploymentId));
         NotifyCapabilityChanged();
-        if (capabilities is { Account: false } && AccountSignedIn)
+        if (AccountSignedIn &&
+            (capabilities is { Account: false } || IsEnterprise && capabilities is not null &&
+             (DeploymentId.Length == 0 || !string.Equals(Main.Settings.AccountDeploymentId, DeploymentId, StringComparison.Ordinal))))
         {
             ClearAccountCredentials();
             AccountSignedIn = false;
@@ -365,6 +427,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         var text = value.Trim();
         // Do not autofill while the user is typing a bare hostname.
         var complete = text.StartsWith(RelayLinkFormat.UriPrefix, StringComparison.OrdinalIgnoreCase) ||
+                       text.StartsWith(RelayLinkFormat.ForwardPrefix, StringComparison.OrdinalIgnoreCase) ||
+                       text.StartsWith(RelayLinkFormat.EnterprisePrefix, StringComparison.OrdinalIgnoreCase) ||
                        text.Contains('#') ||
                        text.Contains(':');
         if (complete)
@@ -372,7 +436,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     public string GetRelayLink() =>
-        RelayLinkFormat.Format(Relay, RelayKey.Trim());
+        RelayLinkFormat.Format(Server);
 
     public bool ApplyRelayLink(string text, bool report = true)
     {
@@ -383,8 +447,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             return false;
         }
 
+        ConnectionMode = link.Mode;
         RelayAddress = link.Address;
-        RelayKey = link.Key;
+        if (link.Key.Length > 0)
+            RelayKey = link.Key;
         RelayLinkStatus = link.Key.Length == 0
             ? Strings.Format(Strings.RelayAddressFilled, link.Address)
             : Strings.Format(Strings.RelayAddressAndKeyFilled, link.Address);
@@ -399,7 +465,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             RelayLinkStatus = Strings.PasteTheRelayConnectionStringFirst;
             return;
         }
-        ApplyRelayLink(RelayLinkInput);
+        if (ApplyRelayLink(RelayLinkInput))
+            RelayLinkInput = "";
     }
 
     internal void LoadSettingsIntoFields()
@@ -413,18 +480,17 @@ public sealed partial class SettingsViewModel : ObservableObject
         AccountEmail = settings.AccountEmail;
         AccountPlan = settings.AccountPlan;
         _accountToken = SecretStore.Unprotect(settings.AccountTokenBlob) ?? "";
-        if (_accountToken.Length > 0 &&
-            !string.Equals(settings.AccountServerAddress, AccountServer, StringComparison.OrdinalIgnoreCase))
+        if (_accountToken.Length > 0 && !AccountCredentialsMatch(ConfiguredServer))
         {
             ClearAccountCredentials();
             settings.AccountServerAddress = "";
             AccountStatus = Strings.TheServerChangedSignInAgain;
         }
-        AccountSignedIn = _accountToken.Length > 0;
+        AccountSignedIn = UseServer && _accountToken.Length > 0;
         var ticketText = SecretStore.Unprotect(settings.AccountTicketBlob);
         _tickets.Clear();
         _lastTicketDevice = "";
-        if (!string.IsNullOrEmpty(ticketText) && settings.AccountTicketDevice.Length > 0)
+        if (_accountToken.Length > 0 && !string.IsNullOrEmpty(ticketText) && settings.AccountTicketDevice.Length > 0)
         {
             try
             {
@@ -452,6 +518,19 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (string.IsNullOrEmpty(plaintext))
             return "";
         return SecretStore.Protect(plaintext) ?? existingBlob;
+    }
+
+    private string ReadScopedRelayKey(string scope) =>
+        SecretStore.Unprotect(Main.Settings.ServerKeyBlobs.GetValueOrDefault(scope)) ?? "";
+
+    private void SaveScopedRelayKey()
+    {
+        if (_relayKeyScope.Length == 0 || !SecretStore.Available)
+            return;
+        if (RelayKey.Trim().Length == 0)
+            Main.Settings.ServerKeyBlobs.Remove(_relayKeyScope);
+        else if (SecretStore.Protect(RelayKey.Trim()) is { } blob)
+            Main.Settings.ServerKeyBlobs[_relayKeyScope] = blob;
     }
 
     internal void SaveSettings()
@@ -484,6 +563,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         settings.AccountHostName = AccountHostName.Trim();
 
+        Main.DeviceList.ScopeLegacyRecords(settings.EffectiveServer);
         settings.Devices = Main.DeviceList.Devices.ToList();
         settings.Recents = Main.DeviceList.Recents.ToList();
         settings.Save();
@@ -495,11 +575,26 @@ public sealed partial class SettingsViewModel : ObservableObject
         MapNumber(settings.HostPort, v => sharing.HostPortText = v, sharing.HostPortText, v => settings.HostPort = v);
         MapNumber(settings.Monitor, v => sharing.HostMonitorText = v, sharing.HostMonitorText, v => settings.Monitor = v);
         Map(settings.Adaptive, v => sharing.HostAdaptive = v, sharing.HostAdaptive, v => settings.Adaptive = v);
-        Map(settings.RelayAddress, v => RelayAddress = v, RelayAddress.Trim(), v => settings.RelayAddress = v);
         if (load)
-            RelayKey = SecretStore.Unprotect(settings.RelayKeyBlob) ?? "";
-        else if (SecretStore.Available)
-            settings.RelayKeyBlob = ProtectSetting(RelayKey.Trim(), settings.RelayKeyBlob);
+        {
+            var profile = settings.EffectiveServer;
+            _lastServerMode = settings.LastServerMode is ServerMode.Enterprise or ServerMode.Legacy
+                ? settings.LastServerMode : ServerMode.Forward;
+            ConnectionMode = profile.Mode;
+            RelayAddress = profile.Address;
+            EnterpriseAccountOrigin = profile.AccountOrigin;
+            _relayKeyScope = ConfiguredServer.CredentialScope;
+            RelayKey = settings.ServerProfile is null && profile.Mode == ServerMode.Legacy
+                ? SecretStore.Unprotect(settings.RelayKeyBlob) ?? ""
+                : ReadScopedRelayKey(_relayKeyScope);
+        }
+        else
+        {
+            settings.ServerProfile = Server;
+            settings.LastServerMode = _lastServerMode;
+            if (_lastServerMode is ServerMode.Legacy or ServerMode.Forward)
+                SaveScopedRelayKey();
+        }
         Map(settings.ForceRelay, v => sharing.HostForceRelay = v, sharing.HostForceRelay, v => settings.ForceRelay = v);
         Map(settings.TempPasswordMode == 1, v => sharing.TempPasswordDaily = v, sharing.TempPasswordDaily,
             v => settings.TempPasswordMode = v ? 1 : 0);
@@ -626,27 +721,58 @@ public sealed partial class SettingsViewModel : ObservableObject
         _tickets.TryGetValue(deviceId, out var cached) && cached.Bytes.Length > 0 &&
         cached.ExpiresAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + marginSeconds;
 
+    internal async Task<AccountTicket?> GetManagedGrantAsync(string deviceId, byte[] controller, string sessionId)
+    {
+        var server = AccountServer;
+        var deployment = DeploymentId;
+        var principal = _accountToken;
+        if (!IsEnterprise || !AccountSignedIn || principal.Length == 0 || deployment.Length == 0 ||
+            Main.Settings.AccountDeploymentId != deployment)
+            return null;
+        try
+        {
+            var grant = await _account.SessionGrantAsync(server, principal, deviceId, controller, sessionId);
+            return server == AccountServer && deployment == DeploymentId && principal == _accountToken ? grant : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     internal async Task<byte[]?> GetAccountTicketAsync(string deviceId, bool force)
     {
         if (!AccountSignedIn || _accountToken.Length == 0 || AccountServer.Trim().Length == 0 ||
-            deviceId.Length != 9)
+            deviceId.Length != 9 || IsEnterprise &&
+            (DeploymentId.Length == 0 || Main.Settings.AccountDeploymentId != DeploymentId))
             return null;
         if (!force && CachedTicketValid(deviceId))
             return _tickets[deviceId].Bytes;
 
+        var server = AccountServer;
+        var deployment = DeploymentId;
+        var principal = _accountToken;
+        bool IsCurrent() => server == AccountServer && deployment == DeploymentId && principal == _accountToken;
         try
         {
-            var ticket = await _account.TicketAsync(AccountServer, _accountToken, deviceId);
+            var ticket = await _account.TicketAsync(server, principal, deviceId);
+            if (!IsCurrent())
+                return null;
             _tickets[deviceId] = (ticket.Bytes, ticket.ExpiresAt);
             _lastTicketDevice = deviceId;
             foreach (var session in Main.Sessions)
             {
                 if (session.UsesAccountTicket &&
-                    string.Equals(session.ActiveProfile?.DeviceId, deviceId, StringComparison.Ordinal))
+                    session.ActiveProfile is { } profile && profile.DeviceId == deviceId &&
+                    profile.ServerMode == ConnectionMode && profile.Relay == Relay && profile.DeploymentId == deployment)
                     session.Session.SetAccountTicket(ticket.Bytes);
             }
             SaveSettings();
             return ticket.Bytes;
+        }
+        catch (Exception) when (!IsCurrent())
+        {
+            return null;
         }
         catch (AccountException error) when (error.Status is 403 or 404)
         {
@@ -679,15 +805,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     // Warm the ticket cache from the connect sheet, before the user commits.
     internal async Task PrefetchTicketAsync(string deviceId)
     {
-        if (!AccountSignedIn || deviceId.Length != 9 || CachedTicketValid(deviceId))
+        if (IsEnterprise || !AccountSignedIn || deviceId.Length != 9 || CachedTicketValid(deviceId))
             return;
         await GetAccountTicketAsync(deviceId, false);
     }
 
     private async Task RefreshAccountTicketAsync()
     {
+        foreach (var session in Main.Sessions.ToArray())
+            await session.RenewManagedLeaseAsync();
         var devices = Main.Sessions
-            .Where(session => session.UsesAccountTicket && session.ActiveProfile is { DeviceId.Length: > 0 })
+            .Where(session => session.UsesAccountTicket &&
+                session.ActiveProfile is { DeviceId.Length: > 0, ServerMode: ServerMode.Legacy })
             .Select(session => session.ActiveProfile!.DeviceId)
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -748,6 +877,24 @@ public sealed partial class SettingsViewModel : ObservableObject
         () => _account.LoginAsync(AccountServer, AccountEmail, AccountPassword),
         Strings.SigningIn, Strings.SignedInWithPlan);
 
+    internal Task LoginOidcAsync(Func<Uri, Task<bool>> open) => AuthenticateAccountAsync(async () =>
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        try
+        {
+            return await _account.LoginOidcAsync(AccountServer, (browser, confirmation) =>
+                Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(async () =>
+                {
+                    AccountStatus = Strings.Format(Strings.OidcConfirmation, confirmation);
+                    return await open(browser);
+                }), timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new AccountException(Strings.AccountServerTimedOut);
+        }
+    }, Strings.SigningIn, Strings.SignedInWithPlan);
+
     [RelayCommand]
     private Task SignupAccountAsync() => AuthenticateAccountAsync(
         () => _account.SignupAsync(AccountServer, AccountEmail, AccountPassword),
@@ -757,17 +904,27 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (AccountBusy)
             return;
+        if (IsEnterprise && DeploymentId.Length == 0)
+        {
+            AccountStatus = Strings.ServerProfileMismatch;
+            return;
+        }
+        var origin = AccountServer;
+        var deployment = DeploymentId;
         AccountBusy = true;
         AccountStatus = pending;
         try
         {
             var login = await authenticate();
+            if (origin != AccountServer || deployment != DeploymentId)
+                return;
             _accountToken = login.Token;
             AccountEmail = login.Email;
             AccountPlan = login.Plan;
             AccountSignedIn = true;
             AccountStatus = Strings.Format(success, login.Email, AccountPlanLabel);
             Main.Settings.AccountServerAddress = AccountServer;
+            Main.Settings.AccountDeploymentId = deployment;
             SaveSettings();
             await RefreshAccountDevicesAsync();
         }
@@ -818,9 +975,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (!RelayEnabled || !AccountSignedIn)
             return;
+        var origin = AccountServer;
+        var token = _accountToken;
+        var scope = Main.DeviceList.CurrentDeviceScope;
+        bool IsCurrent() => origin == AccountServer && token == _accountToken && scope == Main.DeviceList.CurrentDeviceScope;
         try
         {
-            var devices = await _account.DevicesAsync(AccountServer, _accountToken);
+            var devices = await _account.DevicesAsync(origin, token);
+            if (!IsCurrent())
+                return;
+            Main.DeviceList.AccountDeviceScope = scope;
             Main.DeviceList.AccountDevices.Clear();
             foreach (var device in devices)
                 Main.DeviceList.AccountDevices.Add(device);
@@ -828,7 +992,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (AccountException error)
         {
-            await HandleAccountAuthFailureAsync(error);
+            if (IsCurrent())
+                await HandleAccountAuthFailureAsync(error);
         }
     }
 
@@ -847,10 +1012,10 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     // The host state directory (portable user dir or the SYSTEM service state)
     // is the source of truth for enrollment; this only mirrors it into the UI.
-    private async Task RefreshHostEnrollmentAsync()
+    private async Task<bool> RefreshHostEnrollmentAsync()
     {
         if (!Main.Sharing.CanShareHost)
-            return;
+            return false;
         var status = await Main.Sharing.Hosting.ReadAccountStatusAsync();
         var error = Main.Sharing.Hosting.LastError;
         await Dispatcher.UIThread.InvokeAsync(() =>
@@ -860,6 +1025,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (!status.Enrolled && !string.IsNullOrEmpty(error))
                 AccountHostRegistrationText = Strings.Format(Strings.ReadEnrollmentStatusFailed, error);
         });
+        return string.IsNullOrEmpty(error);
     }
 
     [RelayCommand]
@@ -883,25 +1049,54 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         }
         AccountStatus = Strings.ReadingHostIdentity;
-        var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync();
+        var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync(initialize: IsEnterprise);
         if (hostKey is null)
         {
             AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.ReadHostIdentityStartSharing;
             return;
         }
 
+        var origin = AccountServer;
+        var deployment = DeploymentId;
+        if (IsEnterprise && (deployment.Length == 0 || EnterpriseIssuerKey.Length == 0))
+        {
+            AccountStatus = Strings.ServerProfileMismatch;
+            return;
+        }
         AccountStatus = Strings.CreatingDeviceEnrollmentCode;
-        var enrollment = await _account.CreateEnrollmentAsync(AccountServer, _accountToken, name);
+        var enrollment = await _account.CreateEnrollmentAsync(origin, _accountToken, name);
         AccountStatus = Strings.RequestingDeviceCertificate;
-        var claim = await _account.ClaimAsync(AccountServer, enrollment.Code, hostKey, "");
+        var claim = await _account.ClaimAsync(origin, enrollment.Code, hostKey, "");
+        if (origin != AccountServer || deployment != DeploymentId)
+            return;
         if (!await WriteHostCertificateAsync(claim.Cert, claim.DeviceId, claim.RefreshToken))
             return;
 
+        Main.Settings.HostEnrollmentDeploymentId = deployment;
         SaveHostEnrollment(new(claim.DeviceId, claim.CertExpiresAt, claim.RefreshToken));
         await RefreshAccountDevicesAsync();
         AccountStatus = Strings.Format(Strings.ComputerEnrolled, claim.DeviceId);
         RestartSharingAfterEnrollment(Strings.CertificateUpdatedRestarting, Strings.CertificateWrittenPending);
     });
+
+    internal static bool EnrollmentMatchesServer(ServerMode mode, string enrolled, string current) => mode switch
+    {
+        ServerMode.Enterprise => current.Length > 0 && enrolled == current,
+        ServerMode.Legacy => enrolled.Length == 0,
+        _ => false,
+    };
+
+    internal enum EnrollmentUnlink { NotEnrolled, ServerAndLocal, MigratedLocalOnly, Mismatch }
+
+    internal static EnrollmentUnlink GetEnrollmentUnlink(bool enrolled, ServerMode mode, string binding, string current)
+    {
+        if (!enrolled)
+            return EnrollmentUnlink.NotEnrolled;
+        if (EnrollmentMatchesServer(mode, binding, current))
+            return EnrollmentUnlink.ServerAndLocal;
+        return mode == ServerMode.Enterprise && binding.Length == 0
+            ? EnrollmentUnlink.MigratedLocalOnly : EnrollmentUnlink.Mismatch;
+    }
 
     [RelayCommand]
     private Task RefreshHostCertificateAsync() => RunHostEnrollmentAsync(async () =>
@@ -912,9 +1107,18 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         }
         await RefreshHostEnrollmentAsync();
-        if (!_hostEnrollment.Enrolled || _hostEnrollment.RefreshToken.Length == 0)
+        var enrollment = _hostEnrollment;
+        var origin = AccountServer;
+        var deployment = DeploymentId;
+        var mode = ConnectionMode;
+        if (!enrollment.Enrolled || enrollment.RefreshToken.Length == 0)
         {
             AccountStatus = Strings.MissingEnrollmentOrRefreshCredential;
+            return;
+        }
+        if (!EnrollmentMatchesServer(mode, Main.Settings.HostEnrollmentDeploymentId, deployment))
+        {
+            AccountStatus = Strings.HostEnrollmentServerMismatch;
             return;
         }
         var hostKey = await Main.Sharing.Hosting.ReadHostPublicKeyAsync();
@@ -923,14 +1127,18 @@ public sealed partial class SettingsViewModel : ObservableObject
             AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotReadTheHostIdentity;
             return;
         }
+        if (origin != AccountServer || deployment != DeploymentId || mode != ConnectionMode)
+            return;
 
         AccountStatus = Strings.RefreshingDeviceCertificate;
         var refreshed = await _account.RefreshCertAsync(
-            AccountServer, _hostEnrollment.DeviceId, _hostEnrollment.RefreshToken, hostKey);
-        if (!await WriteHostCertificateAsync(refreshed.Cert, refreshed.DeviceId, _hostEnrollment.RefreshToken))
+            origin, enrollment.DeviceId, enrollment.RefreshToken, hostKey);
+        if (origin != AccountServer || deployment != DeploymentId || mode != ConnectionMode ||
+            !await WriteHostCertificateAsync(refreshed.Cert, refreshed.DeviceId, enrollment.RefreshToken))
             return;
 
-        SaveHostEnrollment(new(refreshed.DeviceId, refreshed.CertExpiresAt, _hostEnrollment.RefreshToken));
+        Main.Settings.HostEnrollmentDeploymentId = deployment;
+        SaveHostEnrollment(new(refreshed.DeviceId, refreshed.CertExpiresAt, enrollment.RefreshToken));
         AccountStatus = Strings.DeviceCertificateRefreshed;
         RestartSharingAfterEnrollment(Strings.CertificateRefreshedRestarting, Strings.CertificateRefreshedPending);
     });
@@ -938,8 +1146,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private Task ClearHostRegistrationAsync() => RunHostEnrollmentAsync(async () =>
     {
-        await RefreshHostEnrollmentAsync();
-        if (_hostEnrollment.Enrolled)
+        if (!await RefreshHostEnrollmentAsync())
+        {
+            AccountStatus = Main.Sharing.Hosting.LastError ?? Strings.CouldNotUnlinkTheAccount;
+            return;
+        }
+        var unlink = GetEnrollmentUnlink(_hostEnrollment.Enrolled, ConnectionMode,
+            Main.Settings.HostEnrollmentDeploymentId, DeploymentId);
+        if (unlink == EnrollmentUnlink.Mismatch)
+        {
+            AccountStatus = Strings.HostEnrollmentServerMismatch;
+            return;
+        }
+        if (unlink == EnrollmentUnlink.ServerAndLocal)
         {
             if (!AccountSignedIn || _accountToken.Length == 0)
             {
@@ -971,9 +1190,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         }
 
+        Main.Settings.HostEnrollmentDeploymentId = "";
         SaveHostEnrollment(HostEnrollmentStatus.None);
-        await RefreshAccountDevicesAsync();
-        AccountStatus = Strings.ThisComputerHasBeenUnlinked;
+        if (unlink != EnrollmentUnlink.MigratedLocalOnly)
+            await RefreshAccountDevicesAsync();
+        AccountStatus = unlink == EnrollmentUnlink.MigratedLocalOnly
+            ? Strings.MigratedEnrollmentClearedLocally : Strings.ThisComputerHasBeenUnlinked;
         RestartSharingAfterEnrollment(Strings.AccountUnlinkedRestarting, Strings.AccountUnlinkedPending);
     }, reportAccountErrors: false);
 
@@ -1022,6 +1244,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public async Task ShareAccountDeviceAsync(AccountDevice device, string email, string permission)
     {
+        if (!IsLegacy)
+            return;
         if (!AccountSignedIn)
         {
             AccountStatus = Strings.SignInToYourAccountFirst;

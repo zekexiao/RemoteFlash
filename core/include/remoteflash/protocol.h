@@ -11,7 +11,8 @@
 
 #include "remoteflash/crypto.h"
 
-// Wire format v5. All integers are little-endian.
+// Wire format v5 (managed v6 authorization records in session_grant.h).
+// All integers are little-endian.
 //
 // UDP datagram = PacketHeader (12 bytes, plaintext; AEAD associated data and
 // nonce) + channel payload (+ 16 byte AEAD tag once encrypted), total cap
@@ -62,6 +63,7 @@ enum class ReliableApp : uint8_t {
     MediaInfo = 11,  // host -> client: what the capture/encoder hardware can actually do
     FileResume = 12, // host -> client: which chunks of an upload it already holds
     HostInfo = 13,   // host -> client: runtime info (version, capture, encoder, local IP)
+    ManagedOpen = 14, // controller -> managed host only
 };
 // clang-format on
 

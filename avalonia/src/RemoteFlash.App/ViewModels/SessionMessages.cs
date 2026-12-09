@@ -37,6 +37,7 @@ internal static class SessionMessages
         SessionFail.Socket => Strings.CouldNotOpenTheNetworkSocket,
         SessionFail.Auth => Strings.AuthenticationFailed,
         SessionFail.HostKeyRejected => Strings.HostFingerprintRejected,
+        SessionFail.ForwardAccessKeyRejected => Strings.ForwardAccessKeyRejected,
         _ => Strings.HostTimeout,
     };
 }

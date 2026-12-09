@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RemoteFlash organization console</title>
+<link rel="stylesheet" href="/admin.css">
+<script src="/enterprise.js" defer></script>
+</head>
+<body>
+<main class="page">
+  <h1>RemoteFlash organization console</h1>
+  <p id="status" role="status"></p>
+  <button id="start" class="btn primary">Sign in with your identity provider</button>
+  <a id="identity" hidden target="_blank" rel="noopener noreferrer">Open the identity provider</a>
+  <section id="console" hidden>
+    <header><h2 id="organization"></h2><button id="refresh" class="btn">Refresh</button>
+      <button id="logout" class="btn">Sign out</button></header>
+    <section class="panel"><h3>Members</h3><ul id="members"></ul>
+      <button id="members-previous" class="btn">Previous members</button><span id="members-page"></span>
+      <button id="members-next" class="btn">Next members</button>
+      <form id="invite"><label>Email <input name="email" type="email" required></label>
+        <label>Identity provider subject <input name="subject" maxlength="256" required></label>
+        <button class="btn">Add member</button></form>
+      <form id="role"><label>Member <select name="member" required></select></label>
+        <label>Role <select name="role"><option>member</option><option>admin</option></select></label>
+        <button class="btn">Set role</button></form></section>
+    <section class="panel"><h3>Groups</h3><ul id="groups"></ul>
+      <button id="groups-previous" class="btn">Previous groups</button><span id="groups-page"></span>
+      <button id="groups-next" class="btn">Next groups</button>
+      <form id="group"><input name="name" aria-label="Group name" maxlength="64" required>
+        <button class="btn">Create group</button></form>
+      <form id="membership"><label>Group <select name="group" required></select></label>
+        <label>Member <select name="member" required></select></label>
+        <label>Action <select name="state"><option>add</option><option>remove</option></select></label>
+        <button class="btn">Update membership</button></form></section>
+    <section class="panel"><h3>Devices</h3><ul id="devices"></ul>
+      <button id="devices-previous" class="btn">Previous devices</button><span id="devices-page"></span>
+      <button id="devices-next" class="btn">Next devices</button>
+      <form id="policy"><label>Device <select name="device" required></select></label>
+        <label>Group <select name="group" required></select></label>
+        <label>Permission <select name="permission"><option>view</option><option>control</option><option>none</option></select></label>
+        <button class="btn">Set access</button></form>
+      <form id="revoke"><label>Device <select name="device" required></select></label>
+        <button class="btn">Revoke device</button></form></section>
+    <section class="panel"><h3>Organization audit</h3><ul id="audit"></ul>
+      <form id="revoke-session"><label>Session ID from the grant audit entry
+        <input name="session" pattern="[0-9a-f]{32}" required></label>
+        <button class="btn">Revoke session</button></form>
+      <button id="newer" class="btn">Newer</button><button id="older" class="btn">Older</button>
+      <button id="export" class="btn">Export this page</button></section>
+  </section>
+</main>
+</body>
+</html>

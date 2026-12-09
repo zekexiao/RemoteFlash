@@ -18,6 +18,7 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -74,6 +75,8 @@ constexpr uint32_t kHostAllow = remoteflash::kCapsDefined;
 struct HostSession {
     uint64_t id = 0;
     uint64_t nonce = 0;  // client-chosen, from the accepted SessionOpen
+    std::optional<SessionGrant> grant;
+    uint64_t leaseDeadlineUs = 0;
     HostPath* activePath = nullptr;
 
     // Session authorization mirrored from SessionOpen/AllowUpdate, plus the
@@ -113,7 +116,8 @@ public:
     HostNetwork(UvSocket& sock, uint16_t hostPort, ClientState& state, SendStore& store, uint16_t session,
                 remoteflash::media::DisplayBounds monRect, Passwords& passwords, std::optional<Endpoint> relayEp,
                 std::string deviceId, bool forceRelay, ClipboardState& clip, const HostIdentity& identity,
-                std::string relayKey, std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo);
+                std::string relayKey, std::vector<uint8_t> accountCert, MediaInfoMsg mediaInfo,
+                std::optional<GrantBinding> managed);
 
     // Binds the session socket and runs until g_shared.run goes false.
     void run();
@@ -194,6 +198,8 @@ private:
     Passwords& passwords;
     ClipboardState& clip;
     const HostIdentity& identity;
+    const std::optional<GrantBinding> managed;
+    std::map<std::array<uint8_t, 16>, uint64_t> grantReplay;
 
     // Transport candidates (active paths plus handshaking/standby paths).
     std::vector<std::shared_ptr<HostPath>> paths;

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using RemoteFlash.Native;
 
 namespace RemoteFlash.App.Services;
 
@@ -18,7 +19,19 @@ public sealed record HostConfig(
     string Relay,
     string RelayKey,
     bool ForceRelay,
-    int TempPasswordMode);
+    int TempPasswordMode,
+    ServerMode ServerMode = ServerMode.Legacy,
+    string IssuerKey = "",
+    string DeploymentId = "")
+{
+    internal string ModeArgument => ServerMode switch
+    {
+        ServerMode.DirectIp => "direct-ip",
+        ServerMode.Forward => "forward",
+        ServerMode.Enterprise => "enterprise",
+        _ => "legacy",
+    };
+}
 
 // The host state directory, not control.json, owns enrollment.
 public sealed record HostEnrollmentStatus(string DeviceId, long CertExpiresAt, string RefreshToken)
@@ -271,8 +284,9 @@ public sealed class HostManager : IDisposable
     }
 
     // Returns the host ed25519 public key (32 bytes), or null with LastError.
-    public Task<byte[]?> ReadHostPublicKeyAsync() => RunAccountCommandAsync<byte[]?>(
-        () => "account-pubkey", value => value.StartsWith("account-pubkey ", StringComparison.Ordinal),
+    public Task<byte[]?> ReadHostPublicKeyAsync(bool initialize = false) => RunAccountCommandAsync<byte[]?>(
+        () => initialize ? "account-init-identity" : "account-pubkey",
+        value => value.StartsWith("account-pubkey ", StringComparison.Ordinal),
         value =>
         {
             try
@@ -286,7 +300,7 @@ public sealed class HostManager : IDisposable
             LastError = Strings.InvalidHostPublicKey;
             return null;
         },
-        ReadPortablePublicKey, null, Strings.CannotReadServiceState);
+        () => ReadPortablePublicKey(initialize), null, Strings.CannotReadServiceState);
 
     public async Task<bool> WriteAccountCertificateAsync(byte[] cert, string deviceId, string refreshToken)
     {
@@ -405,17 +419,60 @@ public sealed class HostManager : IDisposable
         }
     }
 
-    private byte[]? ReadPortablePublicKey()
+    private byte[]? ReadPortablePublicKey(bool initialize)
     {
         var path = Path.Combine(PortableStateDirectory, "identity.key");
         return WithPortableState<byte[]?>(() =>
         {
+            if (initialize && !File.Exists(path) && !InitializePortableIdentity())
+                return null;
             var bytes = File.ReadAllBytes(path);
             if (bytes.Length == 96)
                 return bytes.AsSpan(0, 32).ToArray();
             LastError = Strings.InvalidHostIdentityFileFormat;
             return null;
         }, null, missing: Strings.MissingHostIdentity);
+    }
+
+    private bool InitializePortableIdentity()
+    {
+        lock (_gate)
+        {
+            if (File.Exists(Path.Combine(PortableStateDirectory, "identity.key")))
+                return true;
+            var exe = ResolveExecutable();
+            if (exe is null || _process is not null || _disposed)
+            {
+                LastError = Strings.MissingHostIdentity;
+                return false;
+            }
+            var start = new ProcessStartInfo { FileName = exe, UseShellExecute = false, CreateNoWindow = true };
+            start.ArgumentList.Add("--init-identity");
+            start.ArgumentList.Add("--state-dir");
+            start.ArgumentList.Add(PortableStateDirectory);
+            start.ArgumentList.Add("--no-harden-state");
+            try
+            {
+                using var process = Process.Start(start);
+                if (process is not null)
+                {
+                    if (process.WaitForExit(5000))
+                    {
+                        if (process.ExitCode == 0)
+                            return true;
+                    }
+                    else
+                        process.Kill();
+                }
+            }
+            catch (Exception error) when (error is Win32Exception or InvalidOperationException)
+            {
+                LastError = error.Message;
+                return false;
+            }
+            LastError = Strings.MissingHostIdentity;
+            return false;
+        }
     }
 
     private bool WritePortableAccountCertificate(byte[] cert, string deviceId, string refreshToken) =>
@@ -843,6 +900,12 @@ public sealed class HostManager : IDisposable
             if (_config.ForceRelay)
                 args.Add("--force-relay");
         }
+        if (_config.ServerMode != ServerMode.Legacy)
+            Add("--server-mode", _config.ModeArgument);
+        if (_config.IssuerKey.Length > 0)
+            Add("--issuer-key", _config.IssuerKey);
+        if (_config.DeploymentId.Length > 0)
+            Add("--deployment-id", _config.DeploymentId);
         Add("--temp-password-mode", _config.TempPasswordMode == 1 ? "daily" : "after-use");
 
         var psi = new ProcessStartInfo

@@ -29,6 +29,7 @@
 #include "remoteflash/reliable.h"
 #include "remoteflash/replay_window.h"
 #include "remoteflash/secure_channel.h"
+#include "remoteflash/session_grant.h"
 #include "remoteflash/session_state.h"
 #include "remoteflash/udp_socket.h"
 #include "remoteflash/uv_socket.h"
@@ -2275,6 +2276,95 @@ static void testTcpProxy(bool socks5, const char* proxyHost = "127.0.0.1") {
     CHECK(uv_loop_close(&loop) == 0);
 }
 
+static void testSessionGrantWire() {
+    static_assert(kGrantSize == 271);
+    constexpr std::string_view golden =
+        "524653470666687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925b7bd55c11b781b"
+        "0ccc43aa6e57f9dadf0660e9d1d4e27e0979ee43a407d454ae000102030405060708090a0b0c0d0e0f313233"
+        "343536373839630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd101112131415"
+        "161718191a1b1c1d1e1f0508070605040302011807060504030201202122232425262728292a2b2c2d2e2f30"
+        "3132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f";
+    SessionGrantBytes bytes{};
+    const auto digit = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+    for (size_t i = 0; i < golden.size() / 2; ++i)
+        bytes[i] = static_cast<uint8_t>((digit(golden[2 * i]) << 4) | digit(golden[2 * i + 1]));
+    SessionGrant grant;
+    CHECK(parseSessionGrant(bytes, grant));
+    CHECK(grant.issued == 0x0102030405060708ull && grant.expires == 0x0102030405060718ull);
+    CHECK(std::memcmp(grant.device.data(), "123456789", 9) == 0);
+    CHECK(grant.organization.front() == 0 && grant.organization.back() == 15);
+    CHECK(grant.actor.front() == 16 && grant.actor.back() == 31);
+    CHECK(grant.jti.front() == 32 && grant.jti.back() == 47);
+    CHECK(grant.controller.front() == 48 && grant.controller.back() == 79);
+    CHECK(grant.permissions == (kGrantView | kGrantClipboard));
+    CHECK(grantAllow(grant.permissions) == (kCapClipToHost | kCapClipFromHost));
+    CHECK(!parseSessionGrant(std::span(bytes).first(kGrantSignedSize), grant));
+    bytes[142] = kGrantInput;
+    CHECK(!parseSessionGrant(bytes, grant));
+    bytes[142] = kGrantView;
+    bytes[4] = kProtocolVersion;
+    CHECK(!parseSessionGrant(bytes, grant));
+}
+
+static void testManagedOpenProof() {
+    IdentityKey issuer, controller;
+    CHECK(generateIdentityKeyPair(issuer.pk, issuer.sk));
+    CHECK(generateIdentityKeyPair(controller.pk, controller.sk));
+    GrantBinding binding;
+    std::copy_n(issuer.pk, kIdentityPublicKeySize, binding.issuerKey.begin());
+    binding.organization[0] = 42;
+    std::memcpy(binding.device.data(), "123456789", binding.device.size());
+    SessionGrantBytes bytes{};
+    ByteWriter w(bytes);
+    const std::array<uint8_t, 16> id{};
+    w.put(kGrantHeader, grantHash(binding.issuerKey), binding.deployment, binding.organization, binding.device,
+          binding.host, id, kGrantView, uint64_t{10}, uint64_t{30}, id);
+    w.putBytes(controller.pk);
+    CHECK(w.size() == kGrantSignedSize);
+    CHECK(identitySign(bytes.data() + kGrantSignedSize, std::span(bytes).first(kGrantSignedSize), issuer.sk));
+    SessionGrant grant;
+    CHECK(validateSessionGrant(bytes, binding, 15, grant));
+    CHECK(!validateSessionGrant(bytes, binding, 9, grant));
+    CHECK(!validateSessionGrant(bytes, binding, 30, grant));
+    auto wrong = binding;
+    wrong.organization[0] ^= 1;
+    CHECK(!validateSessionGrant(bytes, wrong, 15, grant));
+    wrong = binding;
+    wrong.device[0] = '9';
+    CHECK(!validateSessionGrant(bytes, wrong, 15, grant));
+
+    HandshakePublicKey clientKey{};
+    KeyReply reply;
+    reply.version = kManagedProtocolVersion;
+    const auto handshake = grantHandshakeHash(clientKey, reply);
+    SessionOpenMsg open{kCapsDefined, kCapsDefined, 73};
+    GrantProof proof{};
+    CHECK(signGrantProof(proof, bytes, open, handshake, controller.sk));
+    std::array<uint8_t, kManagedOpenSize> wire{};
+    CHECK(buildManagedOpen(wire, open, bytes, proof) == wire.size());
+    SessionOpenMsg decoded;
+    GrantProof decodedProof{};
+    SessionGrantBytes decodedGrant{};
+    CHECK(parseManagedOpen(wire, decoded, decodedGrant, decodedProof));
+    CHECK(!parseSessionOpen(wire, decoded));
+    CHECK(verifyGrantProof(decodedProof, decodedGrant, decoded, handshake, controller.pk));
+    decoded.nonce++;
+    CHECK(!verifyGrantProof(decodedProof, decodedGrant, decoded, handshake, controller.pk));
+    reply.ciphertext[0] ^= 1;
+    CHECK(!verifyGrantProof(proof, bytes, open, grantHandshakeHash(clientKey, reply), controller.pk));
+    CHECK(!verifyGrantProof(proof, bytes, open, handshake, issuer.pk));
+    bytes.back() ^= 1;
+    CHECK(!validateSessionGrant(bytes, binding, 15, grant));
+
+    CryptoKey shared{};
+    SessionKeys client, host, legacy;
+    CHECK(deriveManagedSessionKeys(client, shared, false));
+    CHECK(deriveManagedSessionKeys(host, shared, true));
+    CHECK(deriveClientSessionKeys(legacy, shared, "legacy"));
+    CHECK(client.rx == host.tx && client.tx == host.rx && client.rx != client.tx);
+    CHECK(client.rx != legacy.rx && client.tx != legacy.tx);
+}
+
 int main() {
     testHeaderRoundTrip();
     testPacketizeSizes();
@@ -2317,6 +2407,8 @@ int main() {
     testTcpProxy(true);
     testTcpProxy(false, "localhost");
     testTfr3Wire();
+    testSessionGrantWire();
+    testManagedOpenProof();
     testV3AppMessages();
     testV3PointerAndProbe();
     testV3AuthzLedger();

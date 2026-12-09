@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -8,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using QRCoder;
 using RemoteFlash.App.Services;
+using RemoteFlash.Native;
 
 namespace RemoteFlash.App.ViewModels;
 
@@ -144,21 +144,18 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void BuildShareLink()
     {
-        var query = new List<string>();
-        if (Main.Preferences.RelayEnabled && !string.IsNullOrWhiteSpace(HostDeviceId))
-            query.Add("device_id=" + Uri.EscapeDataString(HostDeviceId.Trim()));
-        if (Main.Preferences.RelayEnabled)
-            query.Add("relay=" + Uri.EscapeDataString(Main.Preferences.Relay));
+        var relay = Main.Preferences.Relay;
+        var mode = relay.Length > 0 ? Main.Preferences.ConnectionMode : ServerMode.DirectIp;
+        var host = "";
         if (!int.TryParse(HostPortText, out var port) || port is < 1 or > 65535)
             port = 47800;
-        query.Add("port=" + port.ToString(CultureInfo.InvariantCulture));
 
-        if (query.Count == 1)
+        if (mode == ServerMode.DirectIp)
         {
             // No device ID or relay: share the LAN address so the other side
             // can connect by IP. The first address is the same one the host
             // card shows.
-            var host = LocalAddresses.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+            host = LocalAddresses.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
             if (host.Length == 0)
             {
                 ShareLink = "";
@@ -167,10 +164,10 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
                 HostStatus = Strings.NoLocalAddressForLink;
                 return;
             }
-            query.Insert(0, "host=" + Uri.EscapeDataString(host));
         }
 
-        ShareLink = "remoteflash://connect?" + string.Join("&", query);
+        var id = relay.Length > 0 && ConnectionTarget.ValidDeviceId(HostDeviceId.Trim()) ? HostDeviceId.Trim() : "";
+        ShareLink = new ShareLink(mode, host, port, id, relay, Main.Preferences.Server.AccountOrigin).Format();
         ShareQr?.Dispose();
         ShareQr = CreateQr(ShareLink);
         HostStatus = Strings.ShareLinkGenerated;
@@ -247,13 +244,24 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         }
         var preferences = Main.Preferences;
         var relayEnabled = preferences.RelayEnabled;
-        if (preferences.RelayAddress.Trim().Length > 0 && !relayEnabled)
+        if (preferences.UseServer && !relayEnabled)
         {
             error = Strings.CheckRelayAddress;
             return false;
         }
         var relay = relayEnabled ? preferences.Relay : "";
-        var relayKey = relayEnabled ? preferences.RelayKey.Trim() : "";
+        var relayKey = preferences.ConnectionMode is ServerMode.Legacy or ServerMode.Forward
+            ? preferences.RelayKey.Trim() : "";
+        if (preferences.ConnectionMode == ServerMode.Forward && relayKey.Length == 0)
+        {
+            error = Strings.ForwardAccessKeyRequired;
+            return false;
+        }
+        if (preferences.IsEnterprise && !preferences.HasEnterpriseEnrollment)
+        {
+            error = Strings.EnterpriseEnrollmentRequired;
+            return false;
+        }
         if (relayKey.Any(char.IsWhiteSpace))
         {
             error = Strings.RelayKeySpacesInServiceMode;
@@ -262,7 +270,9 @@ public sealed partial class SharingViewModel : ObservableObject, IDisposable
         // 0 / "auto" mean "no host override": the host follows the display and
         // its encoder, while each client sends its own media requirement.
         config = new HostConfig(port, 0, 0, "auto", "auto", monitor, HostAdaptive, relay,
-                                relayKey, relayEnabled && HostForceRelay, TempPasswordDaily ? 1 : 0);
+                                relayKey, relayEnabled && HostForceRelay, TempPasswordDaily ? 1 : 0,
+                                preferences.ConnectionMode, preferences.EnterpriseIssuerKey,
+                                preferences.IsEnterprise ? preferences.DeploymentId : "");
         return true;
     }
 

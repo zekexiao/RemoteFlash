@@ -6,6 +6,13 @@ namespace RemoteFlash.App.Tests;
 
 public sealed class InitialConnectionProbeTests
 {
+    [Fact]
+    public void ForwardAccessKeyRejectionDoesNotReportAHostPasswordFailure()
+    {
+        Assert.Equal(Strings.ForwardAccessKeyRejected, SessionMessages.DescribeFailure(7));
+        Assert.Equal(Strings.AuthenticationFailed, SessionMessages.DescribeFailure((int)SessionFail.Auth));
+    }
+
     [Theory]
     [InlineData(ConnectStage.Rendezvous)]
     [InlineData(ConnectStage.Probing)]

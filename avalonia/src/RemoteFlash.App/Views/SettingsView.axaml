@@ -154,7 +154,7 @@
                 <TextBlock Text="{x:Static loc:Strings.AccountDeviceSyncHelp}"
                            Classes="muted" TextWrapping="Wrap" />
                 <TextBlock Text="{Binding AccountServerDisplay}" Classes="muted" TextWrapping="Wrap" />
-                <Grid ColumnDefinitions="*,12,*">
+                <Grid ColumnDefinitions="*,12,*" IsVisible="{Binding !UseOidc}">
                   <StackPanel Grid.Column="0" Spacing="6">
                     <TextBlock Text="{x:Static loc:Strings.Email}" Classes="section" />
                     <TextBox Text="{Binding AccountEmail}" PlaceholderText="you@example.com" />
@@ -166,9 +166,11 @@
                 </Grid>
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Content="{x:Static loc:Strings.SignIn}" Classes="primary" Command="{Binding LoginAccountCommand}"
-                          IsEnabled="{Binding !AccountBusy}" />
+                          IsEnabled="{Binding !AccountBusy}" IsVisible="{Binding !UseOidc}" />
+                  <Button Content="{x:Static loc:Strings.OidcSignIn}" Classes="primary" Click="OidcSignIn_Click"
+                          IsEnabled="{Binding !AccountBusy}" IsVisible="{Binding UseOidc}" />
                   <Button Content="{x:Static loc:Strings.CreateAccount}" Command="{Binding SignupAccountCommand}"
-                          IsEnabled="{Binding !AccountBusy}" />
+                          IsEnabled="{Binding !AccountBusy}" IsVisible="{Binding IsLegacy}" />
                 </StackPanel>
               </StackPanel>
             </Border>
@@ -201,9 +203,22 @@
         <TextBlock Text="{x:Static loc:Strings.ConnectionMethod}" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="14">
-            <TextBlock Text="{x:Static loc:Strings.RelaySetupHelp}"
-                       Classes="muted" TextWrapping="Wrap" />
-            <TextBlock Text="{Binding CapabilityText}" Classes="secondary" TextWrapping="Wrap" />
+            <TextBlock Text="{x:Static loc:Strings.OptionalServerHelp}" Classes="secondary" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+              <TextBlock Text="{x:Static loc:Strings.UseServerForDeviceId}" Classes="subtitle"
+                         VerticalAlignment="Center" TextWrapping="Wrap" />
+              <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                            Margin="0,0,-12,0" IsChecked="{Binding UseServer}"
+                            AutomationProperties.Name="{x:Static loc:Strings.UseServerForDeviceId}" />
+            </Grid>
+            <TextBlock IsVisible="{Binding IsLegacy}" Text="{x:Static loc:Strings.LegacyServerProfileHelp}"
+                       Classes="secondary" TextWrapping="Wrap" />
+            <ComboBox IsVisible="{Binding UseServer}" SelectedIndex="{Binding ServerTypeSelection}"
+                      PlaceholderText="{x:Static loc:Strings.ServerType}">
+              <ComboBoxItem Content="{x:Static loc:Strings.ConnectionModeForward}" />
+              <ComboBoxItem Content="{x:Static loc:Strings.ConnectionModeEnterprise}" />
+            </ComboBox>
+            <TextBlock IsVisible="{Binding UseServer}" Text="{Binding CapabilityText}" Classes="secondary" TextWrapping="Wrap" />
 
             <StackPanel Spacing="6">
               <TextBlock Text="{x:Static loc:Strings.RelayConnectionStringHelp}" Classes="section" />
@@ -216,16 +231,20 @@
               <TextBlock Text="{Binding RelayLinkStatus}" Classes="muted" TextWrapping="Wrap" />
             </StackPanel>
 
-            <StackPanel Spacing="6">
+            <StackPanel Spacing="6" IsVisible="{Binding UseServer}">
               <TextBlock Text="{x:Static loc:Strings.RelayAddress}" Classes="section" />
-              <TextBox Text="{Binding RelayAddress}" PlaceholderText="relay.example.com:47810" />
+              <TextBox Text="{Binding RelayAddress}" PlaceholderText="relay.example.com" />
+            </StackPanel>
+            <StackPanel Spacing="6" IsVisible="{Binding IsEnterprise}">
+              <TextBlock Text="{x:Static loc:Strings.EnterpriseAccountOrigin}" Classes="section" />
+              <TextBox Text="{Binding EnterpriseAccountOrigin}" PlaceholderText="https://accounts.example.com" />
             </StackPanel>
             <StackPanel Spacing="6" IsVisible="{Binding ShowRelayKey}">
               <TextBlock Text="{x:Static loc:Strings.RelayAccessKeyHelp}" Classes="section" />
               <TextBox Text="{Binding RelayKey}" PasswordChar="●" />
             </StackPanel>
 
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding UseServer}">
               <Button Content="{x:Static loc:Strings.TestRelay}" Command="{Binding ProbeMasterRelayCommand}"
                       IsEnabled="{Binding !RelayProbeBusy}" />
               <Button Content="{x:Static loc:Strings.CopyRelayConnectionString}" Classes="ghost" Click="CopyRelayLink_Click" />

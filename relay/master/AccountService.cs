@@ -9,6 +9,7 @@
 // Users, sessions, devices, enrollments and shares live in the master SQLite
 // database.
 
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -377,7 +378,7 @@ public sealed partial class AccountService
         return token;
     }
 
-    public (AccountUser User, string Token) Signup(string email, string password)
+    private AccountUser CreateUser(string email, string password)
     {
         email = email.Trim().ToLowerInvariant();
         if (email.Length > MaxEmailLength || !EmailPattern().IsMatch(email))
@@ -390,28 +391,29 @@ public sealed partial class AccountService
             throw new AccountException(400, "weak_password", "密码至少 8 位");
         }
         byte[] salt = RandomNumberGenerator.GetBytes(16);
-        byte[] digest = Pbkdf2Sha256(Encoding.UTF8.GetBytes(password), salt, _iterations);
-        string userId = RandomHex(16);
-        byte[] tenant = RandomNumberGenerator.GetBytes(16);
+        return new AccountUser
+        {
+            Id = RandomHex(16),
+            Email = email,
+            PasswordSalt = salt,
+            PasswordHash = Pbkdf2Sha256(Encoding.UTF8.GetBytes(password), salt, _iterations),
+            PasswordIterations = _iterations,
+            TenantId = RandomNumberGenerator.GetBytes(16),
+            Plan = "free",
+            CreatedAt = Now(),
+            Status = "active",
+        };
+    }
 
+    public (AccountUser User, string Token) Signup(string email, string password)
+    {
+        var user = CreateUser(email, password);
         lock (_gate)
         {
-            if (FindUserByEmailLocked(email) is not null)
+            if (FindUserByEmailLocked(user.Email) is not null)
             {
                 throw new AccountException(409, "email_taken", "该邮箱已注册");
             }
-            var user = new AccountUser
-            {
-                Id = userId,
-                Email = email,
-                PasswordSalt = salt,
-                PasswordHash = digest,
-                PasswordIterations = _iterations,
-                TenantId = tenant,
-                Plan = "free",
-                CreatedAt = Now(),
-                Status = "active",
-            };
             _data.Users[user.Id] = user;
             string token = IssueSessionLocked(user.Id);
             try
@@ -425,6 +427,23 @@ public sealed partial class AccountService
                 throw;
             }
             return (Clone(user), token);
+        }
+    }
+
+    internal T ProvisionOidcUser<T>(string email, Func<DbTransaction, AccountUser, T> provision)
+    {
+        var user = CreateUser(email, Convert.ToHexString(RandomNumberGenerator.GetBytes(24)));
+        lock (_gate)
+        {
+            if (FindUserByEmailLocked(user.Email) is not null)
+                throw new AccountException(409, "email_taken", "该邮箱已注册");
+            var result = _store!.EnterpriseTransaction(tx =>
+            {
+                _store.InsertAccountUser(tx, user);
+                return provision(tx, user);
+            });
+            _data.Users.Add(user.Id, user);
+            return result;
         }
     }
 
@@ -497,6 +516,26 @@ public sealed partial class AccountService
         }
     }
 
+    public (AccountUser User, string Token) SignInVerifiedMember(string userId)
+    {
+        lock (_gate)
+        {
+            if (!_data.Users.TryGetValue(userId, out var user) || user.Status != "active")
+                throw new AccountException(403, "forbidden", "No active organization membership");
+            string token = IssueSessionLocked(user.Id);
+            try
+            {
+                SaveLocked();
+            }
+            catch
+            {
+                _data.Sessions.Remove(Sha256Hex(token));
+                throw;
+            }
+            return (Clone(user), token);
+        }
+    }
+
     public void Logout(string token)
     {
         lock (_gate)
@@ -559,7 +598,7 @@ public sealed partial class AccountService
         throw new AccountException(503, "id_space_exhausted", "设备 ID 空间已满");
     }
 
-    public AccountClaim Claim(string code, byte[] hostKey, string wantedId)
+    public AccountClaim Claim(string code, byte[] hostKey, string wantedId, EnterpriseDirectory? organizations = null)
     {
         if (hostKey.Length != Wire.IdentityKeySize)
         {
@@ -596,6 +635,7 @@ public sealed partial class AccountService
             {
                 throw new AccountException(402, "device_limit", "当前套餐的设备数已用完");
             }
+            byte[] tenantId = DeviceTenant(user, organizations);
             deviceId = "";
             if (Protocol.ValidId(wantedId) && !_data.Devices.ContainsKey(wantedId))
             {
@@ -627,10 +667,10 @@ public sealed partial class AccountService
                 enrollment.Used = false;
                 throw;
             }
-            tenant = Convert.ToBase64String(user.TenantId);
+            tenant = Convert.ToBase64String(tenantId);
             plan = user.Plan;
             userId = user.Id;
-            byte[] cert = MakeDeviceCert(deviceId, hostKey, user.TenantId, MaxBitrateForPlan(plan));
+            byte[] cert = MakeDeviceCert(deviceId, hostKey, tenantId, MaxBitrateForPlan(plan));
             return new AccountClaim
             {
                 DeviceId = deviceId,
@@ -643,7 +683,12 @@ public sealed partial class AccountService
         }
     }
 
-    public AccountRefreshResult RefreshCert(string deviceId, string refresh, byte[] hostKey)
+    private static byte[] DeviceTenant(AccountUser user, EnterpriseDirectory? organizations) =>
+        organizations is null ? user.TenantId : Convert.FromHexString(organizations.OrganizationFor(user.Id)?.Id ??
+            throw new AccountException(403, "forbidden", "Device owner has no organization membership"));
+
+    public AccountRefreshResult RefreshCert(string deviceId, string refresh, byte[] hostKey,
+        EnterpriseDirectory? organizations = null)
     {
         lock (_gate)
         {
@@ -662,8 +707,8 @@ public sealed partial class AccountService
             {
                 throw new AccountException(403, "disabled", "账号已停用");
             }
+            byte[] tenant = DeviceTenant(user, organizations);
             device.LastSeen = Now();
-            byte[] tenant = (byte[])user.TenantId.Clone();
             string plan = user.Plan;
             SaveLocked();
             byte[] cert = MakeDeviceCert(deviceId, hostKey, tenant, MaxBitrateForPlan(plan));
@@ -764,7 +809,7 @@ public sealed partial class AccountService
         }
     }
 
-    public AccountTicketResult TicketFor(string userId, string deviceId)
+    public AccountTicketResult TicketFor(string userId, string deviceId, bool enterpriseAcl = false)
     {
         byte[] tenant;
         ushort bitrate;
@@ -776,7 +821,7 @@ public sealed partial class AccountService
                 throw new AccountException(404, "not_found", "设备不存在");
             }
             bool shared = _data.Shares.ContainsKey(ShareKey(deviceId, userId));
-            if (device.UserId != userId && !shared)
+            if (device.UserId != userId && !shared && !enterpriseAcl)
             {
                 throw new AccountException(403, "forbidden", "没有该设备的访问权限");
             }
@@ -1065,6 +1110,17 @@ public sealed partial class AccountService
         RandomNumberGenerator.Fill(output.AsSpan(offset + 22, 16));
         Sign(output.AsSpan(0, Wire.SessionTicketSignedSize)).CopyTo(output.AsSpan(Wire.SessionTicketSignedSize));
         return output;
+    }
+
+    internal byte[] MakeSessionGrant(string deployment, ManagedTarget target, string device, string actor, ulong issued,
+        byte[] jti, byte[] controller)
+    {
+        byte[] unsigned = SessionGrant.EncodeUnsigned(PublicKey, deployment, target.Organization, device, target.HostKey,
+            actor, target.Permissions, issued, issued + SessionGrant.MaxLeaseSeconds, jti, controller);
+        byte[] result = new byte[SessionGrant.Size];
+        unsigned.CopyTo(result, 0);
+        Sign(unsigned).CopyTo(result, SessionGrant.SignedSize);
+        return result;
     }
 
     private byte[] Sign(ReadOnlySpan<byte> data)

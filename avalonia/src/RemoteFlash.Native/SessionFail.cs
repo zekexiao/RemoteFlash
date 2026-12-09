@@ -10,4 +10,5 @@ public enum SessionFail
     Socket = 4,
     Auth = 5,
     HostKeyRejected = 6,
+    ForwardAccessKeyRejected = 7,
 }
