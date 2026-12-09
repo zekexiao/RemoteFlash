@@ -27,15 +27,22 @@ public sealed class SessionMenuTests
     [InlineData(255, StandardCursorType.Arrow)]
     public void RemotePointerUsesTheHostShape(int shape, StandardCursorType expected)
     {
-        Assert.Equal(expected, SessionView.RemotePointerCursorType(new CursorSnapshot(0.5, 0.5, true, shape)));
+        Assert.Equal(expected, SessionView.RemotePointerCursorType(new CursorSnapshot(0.5, 0.5, true, shape), true));
     }
 
     [Fact]
     public void RemotePointerDistinguishesHiddenFromNotYetReceived()
     {
         Assert.Equal(StandardCursorType.None,
-            SessionView.RemotePointerCursorType(new CursorSnapshot(0.5, 0.5, false, 4)));
-        Assert.Null(SessionView.RemotePointerCursorType(null));
+            SessionView.RemotePointerCursorType(new CursorSnapshot(0.5, 0.5, false, 4), true));
+        Assert.Null(SessionView.RemotePointerCursorType(null, true));
+    }
+
+    [Fact]
+    public void WatchModeKeepsAnArrowWhenTheHostPointerIsHidden()
+    {
+        Assert.Equal(StandardCursorType.Arrow,
+            SessionView.RemotePointerCursorType(new CursorSnapshot(1, 0.5, false, 4), false));
     }
 
     [Fact]

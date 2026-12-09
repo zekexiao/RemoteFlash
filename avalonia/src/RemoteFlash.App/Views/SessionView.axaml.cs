@@ -261,6 +261,7 @@ public partial class SessionView : UserControl
             {
                 VideoArea.Focus();
             }
+            UpdateCursor();
             return;
         }
         if (e.PropertyName == nameof(SessionViewModel.InSession))
@@ -388,7 +389,7 @@ public partial class SessionView : UserControl
             (_window is null || (_windowActive && _window.IsVisible && _window.WindowState != WindowState.Minimized))
             ? vm.RemotePointer
             : null;
-        var type = RemotePointerCursorType(pointer);
+        var type = RemotePointerCursorType(pointer, vm is { WatchMode: false });
         Cursor? cursor = null;
         if (type is { } standard && !_pointerCursors.TryGetValue(standard, out cursor))
             _pointerCursors.Add(standard, cursor = new Cursor(standard));
@@ -426,10 +427,10 @@ public partial class SessionView : UserControl
             vm?.VideoWidth ?? 0, vm?.VideoHeight ?? 0);
     }
 
-    internal static StandardCursorType? RemotePointerCursorType(CursorSnapshot? pointer) => pointer switch
+    internal static StandardCursorType? RemotePointerCursorType(CursorSnapshot? pointer, bool forwardsPointer) => pointer switch
     {
         null => null,
-        { Visible: false } => StandardCursorType.None,
+        { Visible: false } => forwardsPointer ? StandardCursorType.None : StandardCursorType.Arrow,
         { Shape: 1 } => StandardCursorType.Ibeam,
         { Shape: 2 } => StandardCursorType.Wait,
         { Shape: 3 } => StandardCursorType.Cross,
