@@ -82,7 +82,7 @@
       </Border>
 
       <StackPanel Spacing="8">
-        <TextBlock Text="{x:Static loc:Strings.ConnectAcrossNetworks}" Classes="grp" />
+        <TextBlock Text="{Binding Main.Preferences.SharingServerHeading}" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="12">
             <TextBlock Text="{x:Static loc:Strings.RelaySharingHelp}"

@@ -30,7 +30,7 @@
             <TextBlock Text="{x:Static loc:Strings.AddDevice}" Classes="subtitle" />
             <TextBlock Text="{x:Static loc:Strings.DeviceConnectionHelp}" Classes="muted" TextWrapping="Wrap" />
             <StackPanel Orientation="Horizontal" Spacing="16">
-              <RadioButton GroupName="NewDeviceTarget" Content="{x:Static loc:Strings.CrossNetworkDeviceId}"
+              <RadioButton GroupName="NewDeviceTarget" Content="{Binding Main.Preferences.ServiceConnectionLabel}"
                            IsChecked="{Binding NewDeviceByDeviceId}" IsVisible="{Binding Main.Preferences.RelayEnabled}" />
               <RadioButton GroupName="NewDeviceTarget" Content="{x:Static loc:Strings.LocalDirectIp}"
                            IsChecked="{Binding NewDeviceByAddress}" />

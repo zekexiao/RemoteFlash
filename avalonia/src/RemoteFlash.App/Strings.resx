@@ -76,7 +76,7 @@
     <value>Add device</value>
   </data>
   <data name="AddDeviceHelp" xml:space="preserve">
-    <value>Add a computer by device ID for cross-network access or by IP for local access. Computers also appear here after you connect to them.</value>
+    <value>Add a computer for LAN access or access through your server. Computers also appear here after you connect to them.</value>
   </data>
   <data name="AddedDevice" xml:space="preserve">
     <value>Added device {0}</value>
@@ -97,7 +97,7 @@
     <value>This computer is already enrolled. Refresh the device certificate or unlink it first.</value>
   </data>
   <data name="AppProxyHelp" xml:space="preserve">
-    <value>The app proxy applies to account requests, service discovery, and new device ID connections. Device ID connections use TCP relay; direct IP connections still use UDP and bypass the proxy.</value>
+    <value>The app proxy applies to account requests, service discovery, and new connections through a server. Those connections use a TCP relay; LAN connections still use UDP and bypass the proxy.</value>
   </data>
   <data name="Appearance" xml:space="preserve">
     <value>Appearance</value>
@@ -184,7 +184,7 @@
     <value>Check for updates automatically</value>
   </data>
   <data name="CheckRelayAddress" xml:space="preserve">
-    <value>Invalid relay address. Check Settings → Connection method.</value>
+    <value>Invalid server address. Check Settings → Join a server.</value>
   </data>
   <data name="CheckingForUpdates" xml:space="preserve">
     <value>Checking for updates…</value>
@@ -247,7 +247,7 @@
     <value>This computer is enrolled as device {0}</value>
   </data>
   <data name="ConfigureRelayInSettings" xml:space="preserve">
-    <value>Configure relay in Settings</value>
+    <value>Join a server in Settings</value>
   </data>
   <data name="Confirm" xml:space="preserve">
     <value>Confirm</value>
@@ -328,7 +328,7 @@
     <value>Copy link</value>
   </data>
   <data name="CopyRelayConnectionString" xml:space="preserve">
-    <value>Copy relay connection string</value>
+    <value>Copy server connection string</value>
   </data>
   <data name="CouldNotClearKnownHosts" xml:space="preserve">
     <value>Could not clear known_hosts</value>
@@ -403,7 +403,7 @@
     <value>Device certificate refreshed</value>
   </data>
   <data name="DeviceConnectionHelp" xml:space="preserve">
-    <value>Device ID connections across networks require a relay configured in Settings → Connection method. Direct IP connections work only on the local network.</value>
+    <value>LAN connections do not need a server. To connect through a service, first join a server in Settings.</value>
   </data>
   <data name="DeviceDetails" xml:space="preserve">
     <value>Device details</value>
@@ -421,7 +421,7 @@
     <value>Give the device ID and access password to anyone who needs to connect.</value>
   </data>
   <data name="DeviceIdWithoutRelay" xml:space="preserve">
-    <value>Device IDs require a relay. Connect by IP instead.</value>
+    <value>No server is configured. Use a LAN connection instead.</value>
   </data>
   <data name="DeviceLabel" xml:space="preserve">
     <value>Device {0}</value>
@@ -442,13 +442,13 @@
     <value>No diagnostic log file was found.</value>
   </data>
   <data name="DirectIP" xml:space="preserve">
-    <value>Direct IP</value>
+    <value>LAN connection</value>
   </data>
   <data name="DirectIpModeHelp" xml:space="preserve">
-    <value>To connect by device ID, enable and configure a server in Settings → Connection method. You can connect by IP without a server.</value>
+    <value>No server is configured. LAN connections are still available.</value>
   </data>
   <data name="DirectIpPort" xml:space="preserve">
-    <value>Direct IP · Port {0}</value>
+    <value>LAN connection · Port {0}</value>
   </data>
   <data name="Disconnect" xml:space="preserve">
     <value>Disconnect</value>
@@ -547,13 +547,13 @@
     <value>Fill in</value>
   </data>
   <data name="FingerprintCheckHint" xml:space="preserve">
-    <value>Verify on the first direct IP connection</value>
+    <value>Verify on the first LAN connection</value>
   </data>
   <data name="FingerprintSharingHelp" xml:space="preserve">
-    <value>The other person will see this fingerprint on their first direct IP connection. The encrypted connection is established only after they verify it matches.</value>
+    <value>The other person will see this fingerprint on their first LAN connection. The encrypted connection is established only after they verify it matches.</value>
   </data>
   <data name="FirstDirectIpVerification" xml:space="preserve">
-    <value>On your first direct IP connection, verify the remote computer's identity. Compare this fingerprint with Share this computer → Host fingerprint on the remote computer. Continue only if they match. No encrypted data is sent before you confirm.</value>
+    <value>On your first LAN connection, verify the remote computer's identity. Compare this fingerprint with Share this computer → Host fingerprint on the remote computer. Continue only if they match. No encrypted data is sent before you confirm.</value>
   </data>
   <data name="FollowSystem" xml:space="preserve">
     <value>System</value>
@@ -691,10 +691,10 @@
     <value>Local address unknown</value>
   </data>
   <data name="LocalDirectIpHeading" xml:space="preserve">
-    <value>Local direct IP</value>
+    <value>LAN connection</value>
   </data>
   <data name="LocalDirectIp" xml:space="preserve">
-    <value>Direct IP (local network)</value>
+    <value>LAN connection</value>
   </data>
   <data name="LocalHostAddress" xml:space="preserve">
     <value>Host address (local network)</value>
@@ -754,7 +754,7 @@
     <value>No matching devices</value>
   </data>
   <data name="NoRelayConfiguredLocalDirectIPOnly" xml:space="preserve">
-    <value>No relay configured: local direct IP only</value>
+    <value>No server address configured. LAN connections are still available.</value>
   </data>
   <data name="NoRemoteClipboardTextReceivedYet" xml:space="preserve">
     <value>No remote clipboard text received yet</value>
@@ -853,7 +853,7 @@
     <value>Quick connect</value>
   </data>
   <data name="QuickConnectHelp" xml:space="preserve">
-    <value>Connect without saving the computer to your device list. Use a device ID across networks or an IP address on the local network.</value>
+    <value>Connect without saving this computer to your device list. Use a LAN connection or connect through the server you joined.</value>
   </data>
   <data name="Quit" xml:space="preserve">
     <value>Quit</value>
@@ -901,7 +901,7 @@
     <value>Relay access key (if required by the server)</value>
   </data>
   <data name="RelayAddress" xml:space="preserve">
-    <value>Relay address</value>
+    <value>Server address</value>
   </data>
   <data name="RelayAddressAndKeyFilled" xml:space="preserve">
     <value>Relay address set to {0} and access key filled in</value>
@@ -913,7 +913,7 @@
     <value>relay.example.com:47810#access-key</value>
   </data>
   <data name="RelayConnectionStringHelp" xml:space="preserve">
-    <value>Relay connection string (paste to fill in the address and key)</value>
+    <value>Server connection string (paste to fill in the address and key)</value>
   </data>
   <data name="RelayKeySpacesInServiceMode" xml:space="preserve">
     <value>The relay access key cannot contain spaces because service mode uses them to separate arguments</value>
@@ -931,13 +931,13 @@
     <value>The relay rejected the credentials. Check the access key or sign in again.</value>
   </data>
   <data name="RelayRequiredForDeviceId" xml:space="preserve">
-    <value>Device IDs require a relay. Connect by IP instead, or configure a relay in Settings → Connection method.</value>
+    <value>Use a LAN connection, or go to Settings → Join a server.</value>
   </data>
   <data name="RelaySetupHelp" xml:space="preserve">
-    <value>Direct IP connections on the same local network need no setup. To connect across networks with a device ID, enter the same relay (master) address on both devices.</value>
+    <value>LAN connections do not require a server. To connect across networks, join the same server on both devices.</value>
   </data>
   <data name="RelaySharingHelp" xml:space="preserve">
-    <value>Device ID connections use a relay to help the two computers find each other. Direct IP connections on the same local network do not need a relay.</value>
+    <value>Join a relay service or an enterprise service to share across networks. LAN connections do not require a server.</value>
   </data>
   <data name="RelayStringCopied" xml:space="preserve">
     <value>Relay connection string copied to the local clipboard</value>
@@ -1051,7 +1051,7 @@
     <value>Settings saved</value>
   </data>
   <data name="SettingsWithRelay" xml:space="preserve">
-    <value>Relay, account, and sharing settings for this computer.</value>
+    <value>Server, account, and sharing settings for this computer.</value>
   </data>
   <data name="SettingsWithoutRelay" xml:space="preserve">
     <value>Connection and sharing settings for this computer.</value>
@@ -1183,7 +1183,7 @@
     <value>The temporary password rotates automatically after its first use.</value>
   </data>
   <data name="TestRelay" xml:space="preserve">
-    <value>Test relay</value>
+    <value>Test server</value>
   </data>
   <data name="TestingRelayEndpoint" xml:space="preserve">
     <value>Testing {0}:{1}…</value>
@@ -1484,16 +1484,19 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   <data name="YouAreUpToDate" xml:space="preserve">
     <value>You’re up to date.</value>
   </data>
-  <data name="OptionalServerHelp" xml:space="preserve"><value>You can always choose Direct IP when connecting. Enable a server to also connect by device ID.</value></data>
-  <data name="UseServerForDeviceId" xml:space="preserve"><value>Use a server for device ID connections</value></data>
+  <data name="OptionalServerHelp" xml:space="preserve"><value>LAN connections are always available. Joining a server is optional.</value></data>
+  <data name="JoinAServer" xml:space="preserve"><value>Join a server</value></data>
+  <data name="ConnectViaRelayService" xml:space="preserve"><value>Connect via relay service</value></data>
+  <data name="ConnectViaEnterpriseService" xml:space="preserve"><value>Connect via enterprise service</value></data>
+  <data name="UseServerForDeviceId" xml:space="preserve"><value>Enable server</value></data>
   <data name="ServerType" xml:space="preserve"><value>Server type</value></data>
-  <data name="LegacyServerProfileHelp" xml:space="preserve"><value>Your existing legacy server is still in use. Choose Standalone Forward or Enterprise to switch.</value></data>
-  <data name="ConnectionModeForward" xml:space="preserve"><value>Standalone Forward</value></data>
-  <data name="ConnectionModeEnterprise" xml:space="preserve"><value>Enterprise</value></data>
-  <data name="ForwardAccessKeyRequired" xml:space="preserve"><value>Standalone Forward requires a server access key.</value></data>
-  <data name="ForwardAccessKeyRejected" xml:space="preserve"><value>The Forward server rejected the access key. Check the server access key and try again.</value></data>
+  <data name="LegacyServerProfileHelp" xml:space="preserve"><value>Your existing legacy server is still in use. Choose Relay service or Enterprise service to switch.</value></data>
+  <data name="ConnectionModeForward" xml:space="preserve"><value>Relay service</value></data>
+  <data name="ConnectionModeEnterprise" xml:space="preserve"><value>Enterprise service</value></data>
+  <data name="ForwardAccessKeyRequired" xml:space="preserve"><value>The relay service requires a server access key.</value></data>
+  <data name="ForwardAccessKeyRejected" xml:space="preserve"><value>The relay service rejected the access key. Check the key and try again.</value></data>
   <data name="EnterpriseSignInRequired" xml:space="preserve"><value>Sign in to this enterprise server before connecting.</value></data>
-  <data name="EnterpriseEnrollmentRequired" xml:space="preserve"><value>Enroll this host with the current enterprise deployment before sharing.</value></data>
+  <data name="EnterpriseEnrollmentRequired" xml:space="preserve"><value>Enroll this host with the current enterprise service before sharing.</value></data>
   <data name="VerifyForwardHostFingerprint" xml:space="preserve"><value>Verify this fingerprint with the host through a trusted channel. The server access key does not prove the host’s identity.</value></data>
   <data name="ServerProfileMismatch" xml:space="preserve"><value>The server does not match the selected deployment or does not support this mode.</value></data>
   <data name="HostEnrollmentServerMismatch" xml:space="preserve"><value>This host enrollment does not match the selected server. Switch to the server that enrolled this host, or contact your administrator if it was migrated.</value></data>

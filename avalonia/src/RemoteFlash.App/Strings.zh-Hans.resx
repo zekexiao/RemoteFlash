@@ -76,7 +76,7 @@
     <value>添加设备</value>
   </data>
   <data name="AddDeviceHelp" xml:space="preserve">
-    <value>添加一台被控电脑：跨网络选设备 ID，局域网选 IP 直连；也可以先连一次，之后它会出现在这里。</value>
+    <value>添加一台可通过局域网或服务器访问的电脑；也可以先连接一次，之后它会出现在这里。</value>
   </data>
   <data name="AddedDevice" xml:space="preserve">
     <value>已添加设备 {0}</value>
@@ -97,7 +97,7 @@
     <value>本机已登记到账号，请使用「刷新设备证书」或先解除绑定</value>
   </data>
   <data name="AppProxyHelp" xml:space="preserve">
-    <value>软件代理用于账号、服务发现和新的设备 ID 连接；设备 ID 使用 TCP 中继，IP 直连仍使用 UDP，不经过代理。</value>
+    <value>软件代理用于账号请求、服务发现和新建的服务器连接。通过服务器连接使用 TCP 中继；局域网连接仍使用 UDP，不经过代理。</value>
   </data>
   <data name="Appearance" xml:space="preserve">
     <value>外观</value>
@@ -184,7 +184,7 @@
     <value>自动检查更新</value>
   </data>
   <data name="CheckRelayAddress" xml:space="preserve">
-    <value>中继地址格式无效，请检查「设置 → 连接方式」</value>
+    <value>服务器地址格式无效，请检查「设置 → 加入服务器」。</value>
   </data>
   <data name="CheckingForUpdates" xml:space="preserve">
     <value>正在检查更新…</value>
@@ -247,7 +247,7 @@
     <value>本机已登记为设备 {0}</value>
   </data>
   <data name="ConfigureRelayInSettings" xml:space="preserve">
-    <value>在设置里配置中继</value>
+    <value>在设置中加入服务器</value>
   </data>
   <data name="Confirm" xml:space="preserve">
     <value>确认</value>
@@ -328,7 +328,7 @@
     <value>复制链接</value>
   </data>
   <data name="CopyRelayConnectionString" xml:space="preserve">
-    <value>复制中继连接串</value>
+    <value>复制服务器连接串</value>
   </data>
   <data name="CouldNotClearKnownHosts" xml:space="preserve">
     <value>无法清除 known_hosts</value>
@@ -403,7 +403,7 @@
     <value>设备证书已刷新</value>
   </data>
   <data name="DeviceConnectionHelp" xml:space="preserve">
-    <value>设备 ID 走中继（跨网络），需要先在「设置 → 连接方式」配置中继；IP 直连只在本局域网内使用。</value>
+    <value>局域网连接不需要服务器。若要通过服务连接，请先在设置中加入服务器。</value>
   </data>
   <data name="DeviceDetails" xml:space="preserve">
     <value>设备详情</value>
@@ -421,7 +421,7 @@
     <value>把设备 ID 和访问密码发给要连接的人。</value>
   </data>
   <data name="DeviceIdWithoutRelay" xml:space="preserve">
-    <value>未配置中继，不能使用设备 ID；请改用 IP 直连</value>
+    <value>未配置服务器，请改用局域网连接。</value>
   </data>
   <data name="DeviceLabel" xml:space="preserve">
     <value>设备 {0}</value>
@@ -442,13 +442,13 @@
     <value>未找到诊断日志文件。</value>
   </data>
   <data name="DirectIP" xml:space="preserve">
-    <value>IP 直连</value>
+    <value>局域网连接</value>
   </data>
   <data name="DirectIpModeHelp" xml:space="preserve">
-    <value>如需通过设备 ID 连接，请在「设置 → 连接方式」中启用并配置服务器。IP 直连不需要服务器。</value>
+    <value>尚未配置服务器，仍可使用局域网连接。</value>
   </data>
   <data name="DirectIpPort" xml:space="preserve">
-    <value>局域网直连 · 端口 {0}</value>
+    <value>局域网连接 · 端口 {0}</value>
   </data>
   <data name="Disconnect" xml:space="preserve">
     <value>断开</value>
@@ -547,13 +547,13 @@
     <value>填入</value>
   </data>
   <data name="FingerprintCheckHint" xml:space="preserve">
-    <value>对方首次按 IP 直连时要核对</value>
+    <value>对方首次使用局域网连接时要核对</value>
   </data>
   <data name="FingerprintSharingHelp" xml:space="preserve">
-    <value>对方首次按 IP 直连时会看到这串指纹，核对一致后才会建立加密连接。</value>
+    <value>对方首次使用局域网连接时会看到这串指纹，核对一致后才会建立加密连接。</value>
   </data>
   <data name="FirstDirectIpVerification" xml:space="preserve">
-    <value>第一次按 IP 直连需要确认对方身份。在被控电脑的「共享本机 → 主机指纹」里核对下面这串指纹：一致才继续，不一致就拒绝。确认之前不会发送任何加密数据。</value>
+    <value>首次使用局域网连接时，请确认对方身份。在被控电脑的「共享本机 → 主机指纹」里核对下面这串指纹：一致才继续，不一致就拒绝。确认之前不会发送任何加密数据。</value>
   </data>
   <data name="FollowSystem" xml:space="preserve">
     <value>跟随系统</value>
@@ -691,10 +691,10 @@
     <value>本机地址未知</value>
   </data>
   <data name="LocalDirectIpHeading" xml:space="preserve">
-    <value>局域网直连</value>
+    <value>局域网连接</value>
   </data>
   <data name="LocalDirectIp" xml:space="preserve">
-    <value>IP 直连（局域网）</value>
+    <value>局域网连接</value>
   </data>
   <data name="LocalHostAddress" xml:space="preserve">
     <value>主机地址（局域网）</value>
@@ -754,7 +754,7 @@
     <value>没有匹配的设备</value>
   </data>
   <data name="NoRelayConfiguredLocalDirectIPOnly" xml:space="preserve">
-    <value>未配置中继：仅局域网直连</value>
+    <value>尚未配置服务器地址，仍可使用局域网连接。</value>
   </data>
   <data name="NoRemoteClipboardTextReceivedYet" xml:space="preserve">
     <value>尚未收到远端剪贴板文本</value>
@@ -853,7 +853,7 @@
     <value>快速连接</value>
   </data>
   <data name="QuickConnectHelp" xml:space="preserve">
-    <value>临时连接一台电脑，不保存到设备列表。选择设备 ID（跨网络）或 IP 直连（局域网）。</value>
+    <value>临时连接一台电脑，不保存到设备列表。可以使用局域网连接，也可以通过已加入的服务器连接。</value>
   </data>
   <data name="Quit" xml:space="preserve">
     <value>退出</value>
@@ -901,7 +901,7 @@
     <value>中继访问密钥（服务器要求访问密钥时填写）</value>
   </data>
   <data name="RelayAddress" xml:space="preserve">
-    <value>中继地址</value>
+    <value>服务器地址</value>
   </data>
   <data name="RelayAddressAndKeyFilled" xml:space="preserve">
     <value>已填入中继地址 {0} 和访问密钥</value>
@@ -913,7 +913,7 @@
     <value>relay.example.com:47810#访问密钥</value>
   </data>
   <data name="RelayConnectionStringHelp" xml:space="preserve">
-    <value>中继连接串（粘贴后自动填入地址和密钥）</value>
+    <value>服务器连接串（粘贴后填入地址和密钥）</value>
   </data>
   <data name="RelayKeySpacesInServiceMode" xml:space="preserve">
     <value>中继访问密钥不能包含空格（服务模式按空格分隔参数）</value>
@@ -931,13 +931,13 @@
     <value>中继拒绝了凭据：检查中继密钥或账号登录</value>
   </data>
   <data name="RelayRequiredForDeviceId" xml:space="preserve">
-    <value>未配置中继，不能使用设备 ID；请改用 IP 直连，或先在「设置 → 连接方式」配置中继</value>
+    <value>请使用局域网连接，或前往「设置 → 加入服务器」。</value>
   </data>
   <data name="RelaySetupHelp" xml:space="preserve">
-    <value>同一局域网内按 IP 直连不需要任何设置。要用设备 ID 跨网络连接，控制端和被控电脑都要填同一台中继服务器（master）的地址。</value>
+    <value>局域网连接不需要服务器。若要跨网络连接，请在两台设备上加入同一服务器。</value>
   </data>
   <data name="RelaySharingHelp" xml:space="preserve">
-    <value>用设备 ID 连接时，需要一台中继服务器帮两台电脑找到对方。同一局域网内按 IP 直连不需要中继。</value>
+    <value>若要跨网络共享，请加入中继服务或企业服务。局域网连接不需要服务器。</value>
   </data>
   <data name="RelayStringCopied" xml:space="preserve">
     <value>中继连接串已复制到本机剪贴板</value>
@@ -1051,7 +1051,7 @@
     <value>设置已保存</value>
   </data>
   <data name="SettingsWithRelay" xml:space="preserve">
-    <value>中继连接、账号和这台电脑的共享参数。</value>
+    <value>服务器、账号和这台电脑的共享设置。</value>
   </data>
   <data name="SettingsWithoutRelay" xml:space="preserve">
     <value>这台电脑的连接和共享设置。</value>
@@ -1183,7 +1183,7 @@
     <value>临时密码在第一次被使用后自动轮换。</value>
   </data>
   <data name="TestRelay" xml:space="preserve">
-    <value>测试中继</value>
+    <value>测试服务器</value>
   </data>
   <data name="TestingRelayEndpoint" xml:space="preserve">
     <value>正在测试 {0}:{1}...</value>
@@ -1484,16 +1484,19 @@
   <data name="YouAreUpToDate" xml:space="preserve">
     <value>已是最新版本。</value>
   </data>
-  <data name="OptionalServerHelp" xml:space="preserve"><value>连接时始终可以选择 IP 直连。启用服务器后，还可以通过设备 ID 连接。</value></data>
-  <data name="UseServerForDeviceId" xml:space="preserve"><value>使用服务器通过设备 ID 连接</value></data>
+  <data name="OptionalServerHelp" xml:space="preserve"><value>始终可以使用局域网连接，也可以选择加入服务器。</value></data>
+  <data name="JoinAServer" xml:space="preserve"><value>加入服务器</value></data>
+  <data name="ConnectViaRelayService" xml:space="preserve"><value>通过中继服务连接</value></data>
+  <data name="ConnectViaEnterpriseService" xml:space="preserve"><value>通过企业服务连接</value></data>
+  <data name="UseServerForDeviceId" xml:space="preserve"><value>启用服务器</value></data>
   <data name="ServerType" xml:space="preserve"><value>服务器类型</value></data>
-  <data name="LegacyServerProfileHelp" xml:space="preserve"><value>当前仍在使用原有服务器。若要切换，请选择独立 Forward 或企业部署。</value></data>
-  <data name="ConnectionModeForward" xml:space="preserve"><value>独立 Forward</value></data>
-  <data name="ConnectionModeEnterprise" xml:space="preserve"><value>企业部署</value></data>
-  <data name="ForwardAccessKeyRequired" xml:space="preserve"><value>独立 Forward 需要服务器访问密钥。</value></data>
-  <data name="ForwardAccessKeyRejected" xml:space="preserve"><value>Forward 服务器拒绝了访问密钥。请检查服务器访问密钥后重试。</value></data>
+  <data name="LegacyServerProfileHelp" xml:space="preserve"><value>当前仍在使用原有服务器。若要切换，请选择中继服务或企业服务。</value></data>
+  <data name="ConnectionModeForward" xml:space="preserve"><value>中继服务</value></data>
+  <data name="ConnectionModeEnterprise" xml:space="preserve"><value>企业服务</value></data>
+  <data name="ForwardAccessKeyRequired" xml:space="preserve"><value>中继服务需要服务器访问密钥。</value></data>
+  <data name="ForwardAccessKeyRejected" xml:space="preserve"><value>中继服务拒绝了访问密钥。请检查密钥后重试。</value></data>
   <data name="EnterpriseSignInRequired" xml:space="preserve"><value>连接前请登录当前企业服务器。</value></data>
-  <data name="EnterpriseEnrollmentRequired" xml:space="preserve"><value>共享前请在当前企业部署中登记此主机。</value></data>
+  <data name="EnterpriseEnrollmentRequired" xml:space="preserve"><value>共享前请在当前企业服务中登记此主机。</value></data>
   <data name="VerifyForwardHostFingerprint" xml:space="preserve"><value>请通过可信渠道与主机核对指纹。服务器访问密钥无法证明主机身份。</value></data>
   <data name="ServerProfileMismatch" xml:space="preserve"><value>服务器与所选部署不匹配，或不支持此模式。</value></data>
   <data name="HostEnrollmentServerMismatch" xml:space="preserve"><value>此主机的登记与所选服务器不匹配。请切换到登记此主机的服务器；如果登记已迁移，请联系管理员。</value></data>

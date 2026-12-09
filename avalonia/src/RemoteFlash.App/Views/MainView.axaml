@@ -131,7 +131,7 @@
 
             <StackPanel Spacing="12" IsVisible="{Binding SheetIsQuick}">
               <StackPanel Orientation="Horizontal" Spacing="16">
-                <RadioButton GroupName="QuickTarget" Content="{x:Static loc:Strings.CrossNetworkDeviceId}"
+                <RadioButton GroupName="QuickTarget" Content="{Binding Preferences.ServiceConnectionLabel}"
                              IsChecked="{Binding RemoteSession.ConnectByDeviceId}" IsVisible="{Binding Preferences.RelayEnabled}" />
                 <RadioButton GroupName="QuickTarget" Content="{x:Static loc:Strings.LocalDirectIp}"
                              IsChecked="{Binding RemoteSession.ConnectByAddress}" />
