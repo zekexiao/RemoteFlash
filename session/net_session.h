@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "remoteflash/clock.h"
+#include "remoteflash/clipboard_transfer.h"
 #include "remoteflash/handshake.h"
 #include "remoteflash/known_hosts.h"
 #include "remoteflash/nat_probe.h"
@@ -105,6 +106,8 @@ private:
         uint64_t cooldownUntilUs = 0;  // no switch onto this path before then
         bool validSinceKeys = false;
         RemoteAuthz host;  // the host's caps/allow/revision as we know them
+        ClipPngRx clipPngRx;
+        ClipPngTx clipPngTx;
         std::optional<AllowUpdateMsg> stagedAllow;  // updates before activation
         // Bind always targets the relay forwarder; c.udp then points there too
         // for a relay candidate, or at the punched endpoint for a direct one.
@@ -234,9 +237,13 @@ private:
     // ------------------------------------------------------------------
     // Local authorization / sequencing state
     // ------------------------------------------------------------------
-    const uint32_t myCaps = kCapKeyPhysical | kCapTextEdit | kCapPointer | kCapClipToHost | kCapClipFromHost |
-                            kCapPasteVersioned | kCapFileUpload;
+#ifdef __ANDROID__
+    const uint32_t myCaps = kCapsDefined;
+#else
+    const uint32_t myCaps = kCapsDefined | kCapClipPng;
+#endif
     bool clipboardOn = true;
+    uint64_t clipSeenGeneration = 0;
     uint64_t localAllowRev = 1;
     uint32_t localAllow = 0;
     ClipClock clipClock{ClipOrigin::Client};

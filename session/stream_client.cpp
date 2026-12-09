@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 
+#include "remoteflash/clipboard_transfer.h"
 #include "remoteflash/log.h"
 #include "remoteflash/crypto.h"
 #include "remoteflash/protocol.h"
@@ -346,22 +347,42 @@ void StreamClient::postPasteClock(uint64_t clock) {
 // Clipboard sync over the reliable layer.
 // ----------------------------------------------------------------------
 
-void StreamClient::postClipboardText(std::string text) {
+bool StreamClient::postClipboardText(std::string text) {
     if (text.empty() || text.size() > kClipTextMaxBytes)
-        return;
-    {
-        std::lock_guard lk(cfgMutex_);
-        if (!cfgClipboard_)
-            return;  // local authorization off: the version never leaves
-    }
+        return false;
+    std::lock_guard cfgLock(cfgMutex_);
+    if (!cfgClipboard_)
+        return false;
     std::lock_guard lk(clipMutex_);
-    if (clipOut_.empty() || clipOut_.back() != text)
-        clipOut_.push_back(std::move(text));
+    const auto mode = static_cast<uint8_t>(ClipMode::Text);
+    if (clipOut_.empty() || clipOut_.back().mode != mode || clipOut_.back().data != text)
+        clipOut_.push_back({0, mode, std::move(text)});
     while (clipOut_.size() > 4)
         clipOut_.pop_front();
+    return true;
+}
+
+int StreamClient::postClipboardPng(std::string png) {
+    if (!clipPngSupported_.load())
+        return 0;
+    if (png.size() > kClipPngMaxBytes || !isClipboardPng(png))
+        return -1;
+    std::lock_guard cfgLock(cfgMutex_);
+    if (!cfgClipboard_)
+        return 0;
+    std::lock_guard lk(clipMutex_);
+    const auto mode = static_cast<uint8_t>(ClipMode::Png);
+    std::erase_if(clipOut_, [mode](const auto& item) { return item.mode == mode; });
+    clipOut_.push_back({0, mode, std::move(png)});
+    while (clipOut_.size() > 4)
+        clipOut_.pop_front();
+    return 1;
 }
 
 std::optional<IncomingClip> StreamClient::fetchClipboardUpdate() {
+    std::lock_guard cfgLock(cfgMutex_);
+    if (!cfgClipboard_)
+        return std::nullopt;
     std::lock_guard lk(clipMutex_);
     if (clipIn_.empty())
         return std::nullopt;
@@ -374,6 +395,9 @@ void StreamClient::reportClipboardResult(uint64_t clock, ClipStatus status) {
     uint8_t m[32];
     const size_t n = buildClipResult(m, clock, status);
     if (!n)
+        return;
+    std::lock_guard cfgLock(cfgMutex_);
+    if (!cfgClipboard_)
         return;
     std::lock_guard lk(resultMutex_);
     clipResultOut_.emplace_back(m, m + n);
@@ -433,10 +457,13 @@ void StreamClient::setClipboardSyncEnabled(bool enabled) {
     if (cfgClipboard_ == enabled)
         return;
     cfgClipboard_ = enabled;
-    ++cfgGeneration_;  // the net thread publishes the AllowUpdate revision bump
+    ++cfgClipGeneration_;
     if (!enabled) {
         std::lock_guard clipLock(clipMutex_);
+        clipIn_.clear();
         clipOut_.clear();
+        std::lock_guard resultLock(resultMutex_);
+        clipResultOut_.clear();
     }
 }
 

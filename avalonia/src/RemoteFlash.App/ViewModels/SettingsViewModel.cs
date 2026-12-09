@@ -96,6 +96,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         set => SetSessionDefault(Main.Settings.ShowRemoteCursor, value, v => Main.Settings.ShowRemoteCursor = v);
     }
 
+    public bool DefaultSyncClipboard
+    {
+        get => Main.Settings.SyncClipboard;
+        set => SetSessionDefault(Main.Settings.SyncClipboard, value, v => Main.Settings.SyncClipboard = v);
+    }
+
     private bool SetSessionDefault<T>(T previous, T value, Action<T> assign, [CallerMemberName] string? name = null)
     {
         if (!SetProperty(previous, value, assign, name))

@@ -217,6 +217,8 @@ bool HostNetwork::activatePath(HostSession& s, HostPath& p, const SessionOpenMsg
     s.lastPointerSeq = 0;
     s.pendingMove.reset();
     s.clipClock.reset();
+    s.clipPngRx.reset();
+    s.clipPngTx.reset();
     s.cursorSent = false;
     syncVideoTarget(s, /*requestKey=*/true);
     const uint32_t eff = effective(s);

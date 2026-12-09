@@ -10,6 +10,21 @@ public sealed class SessionMenuTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void ClipboardSyncMenuItemShowsCurrentStateAndChangesItOnClick(bool enabled)
+    {
+        var preference = enabled;
+        var item = SessionView.CreateClipboardSyncMenuItem(preference, value => preference = value);
+
+        Assert.Equal(Strings.SyncClipboard, item.Header);
+        Assert.Equal(MenuItemToggleType.CheckBox, item.ToggleType);
+        Assert.Equal(enabled, item.IsChecked);
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal(!enabled, preference);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void RemoteCursorMenuItemShowsCurrentStateAndChangesItOnClick(bool visible)
     {
         var currentVisibility = visible;

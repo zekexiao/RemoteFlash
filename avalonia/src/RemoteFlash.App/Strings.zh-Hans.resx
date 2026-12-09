@@ -1433,6 +1433,12 @@
   <data name="ShowRemoteCursor" xml:space="preserve">
     <value>显示远端鼠标</value>
   </data>
+  <data name="SyncClipboard" xml:space="preserve">
+    <value>同步剪贴板</value>
+  </data>
+  <data name="SyncClipboardHelp" xml:space="preserve">
+    <value>与远程电脑共享剪贴板中的文字和图片。</value>
+  </data>
   <data name="ShowRemoteCursorHelp" xml:space="preserve">
     <value>在会话中显示远程电脑的鼠标指针。</value>
   </data>

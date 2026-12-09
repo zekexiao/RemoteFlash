@@ -32,8 +32,10 @@ public sealed class RecentConnection
     public DateTime LastSeen { get; set; } = DateTime.Now;
 }
 
+[method: JsonConstructor]
 public readonly record struct SessionOptions(
-    int Quality, int CustomBitrateMbps, int CustomFps, int CustomCodec, int CustomChroma, bool ShowHud, bool ShowRemoteCursor);
+    int Quality, int CustomBitrateMbps, int CustomFps, int CustomCodec, int CustomChroma, bool ShowHud, bool ShowRemoteCursor,
+    bool SyncClipboard = true);
 
 // Control-center state persisted next to known_hosts. Passwords are never
 // written here: the access password is entered per connection, and the
@@ -72,6 +74,7 @@ public sealed class ControlSettings : IJsonOnDeserialized
     public int CustomChroma { get; set; } = -1;
     public bool ShowSessionHud { get; set; } = true;
     public bool ShowRemoteCursor { get; set; }
+    public bool SyncClipboard { get; set; } = true;
     public Dictionary<string, SessionOptions> HostSessionOptions { get; set; } = [];
     public bool RememberPasswords { get; set; } = true;
     public bool AutomaticUpdateChecks { get; set; } = true;
@@ -154,7 +157,8 @@ public sealed class ControlSettings : IJsonOnDeserialized
 
     internal SessionOptions GetSessionOptions(ConnectionTarget target) =>
         HostSessionOptions.TryGetValue(target.Key.ToLowerInvariant(), out var options) ? options
-            : new(DefaultQuality, CustomBitrateMbps, CustomFps, CustomCodec, CustomChroma, ShowSessionHud, ShowRemoteCursor);
+            : new(DefaultQuality, CustomBitrateMbps, CustomFps, CustomCodec, CustomChroma, ShowSessionHud, ShowRemoteCursor,
+                SyncClipboard);
 
     internal bool RememberSessionOptions(ConnectionTarget target, SessionOptions options)
     {

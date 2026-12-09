@@ -13,6 +13,7 @@
 #include "remoteflash/adaptive.h"
 #include "remoteflash/auth_limiter.h"
 #include "remoteflash/clock.h"
+#include "remoteflash/clipboard_transfer.h"
 #include "remoteflash/crypto.h"
 #include "remoteflash/handshake.h"
 #include "remoteflash/hid_keyboard.h"
@@ -1648,6 +1649,31 @@ static void testV3AppMessages() {
     CHECK(buildClipUpdate(msg, auth, 5, ClipMode::Clear, hello) == 0);  // clear must be empty
     n = buildClipUpdate(msg, auth, 5, ClipMode::Clear, {});
     CHECK(parseClipUpdate({msg, n}, clip) && clip.data.empty());
+
+    std::vector<uint8_t> pngBuf(kReliableMaxMessage);
+    n = buildClipPngChunk(pngBuf, {1, 2}, 3, 3, 0, hello);
+    const uint8_t pngWire[] = {7, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0,   0,   3,  0,
+                               0, 0, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0, 0, 'a', 'b', 'c'};
+    CHECK(n == sizeof(pngWire) && std::memcmp(pngBuf.data(), pngWire, n) == 0);
+    CHECK(parseClipUpdate({pngBuf.data(), n}, clip) && clip.offset == 0 && clip.total == 3);
+    CHECK(!parseClipUpdate({pngBuf.data(), n - 1}, clip));
+    CHECK(buildClipPngChunk(msg, auth, 6, kClipPngMaxBytes + 1, 0, hello) == 0);
+    CHECK(buildClipPngChunk(msg, auth, 6, 4, 1, hello) == 0);
+    CHECK(allowWithinCaps(kCapsDefined | kCapClipPng, kCapsDefined));
+    CHECK(!allowWithinCaps(kCapsDefined | kCapClipPng, kCapsDefined | kCapClipPng));
+
+    std::string png("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\1\0\0\0\1", 24);
+    png.resize(kClipPngChunkBytes + 1, 'p');
+    auto pngBytes = std::span{reinterpret_cast<const uint8_t*>(png.data()), png.size()};
+    ClipPngRx rx;
+    n = buildClipPngChunk(pngBuf, auth, 6, png.size(), kClipPngChunkBytes, pngBytes.last(1));
+    CHECK(parseClipUpdate({pngBuf.data(), n}, clip) && !rx.accept(clip));
+    n = buildClipPngChunk(pngBuf, auth, 6, png.size(), 0, pngBytes.first(kClipPngChunkBytes));
+    CHECK(parseClipUpdate({pngBuf.data(), n}, clip) && !rx.accept(clip));
+    n = buildClipPngChunk(pngBuf, {99, 99}, 6, png.size(), kClipPngChunkBytes, pngBytes.last(1));
+    CHECK(parseClipUpdate({pngBuf.data(), n}, clip) && !rx.accept(clip));
+    n = buildClipPngChunk(pngBuf, auth, 6, png.size(), kClipPngChunkBytes, pngBytes.last(1));
+    CHECK(parseClipUpdate({pngBuf.data(), n}, clip) && rx.accept(clip) == png);
 
     // Oversized clip text rejected at build time.
     const auto huge = std::vector<uint8_t>(kClipTextMaxBytes + 1, 'x');

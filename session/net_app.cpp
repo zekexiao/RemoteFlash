@@ -103,6 +103,9 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
                 break;
             }
             if (reset) {
+                c.clipPngRx.reset();
+                c.clipPngTx.reset();
+                c.ch.rtx.discardPayloadTag(static_cast<uint8_t>(ReliableApp::ClipUpdate));
                 std::lock_guard lk(client.inputMutex_);
                 client.opIn_.clear();
             }
@@ -118,6 +121,7 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
         if (!parseClipUpdate(msg, clip))
             break;
         const uint32_t eff = client.effectiveAllow_.load();
+        const bool png = clip.mode == static_cast<uint8_t>(ClipMode::Png);
         bool apply = true;
         uint8_t status = static_cast<uint8_t>(ClipStatus::Applied);
         if (clip.auth.senderAllowRev > c.host.revision() || clip.auth.receiverAllowRev > localAllowRev)
@@ -125,7 +129,7 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
         if (clip.auth.senderAllowRev < c.host.revision() || clip.auth.receiverAllowRev < localAllowRev) {
             status = static_cast<uint8_t>(ClipStatus::Stale);
             apply = false;
-        } else if (!(eff & kCapClipFromHost)) {
+        } else if (!(eff & kCapClipFromHost) || (png && !(myCaps & c.host.snapshot().caps & kCapClipPng))) {
             status = static_cast<uint8_t>(ClipStatus::Denied);
             apply = false;
         }
@@ -135,29 +139,34 @@ void StreamClient::NetSession::dispatchReliable(Candidate& c, std::vector<uint8_
             if (appliedClock != 0 && !ClipClock::newer(clip.clock, origin, appliedClock, appliedOrigin)) {
                 status = appliedStatus;  // already-applied version: repeat its result
                 apply = false;
-            } else if (clip.data.size() > kClipTextMaxBytes) {
-                status = static_cast<uint8_t>(ClipStatus::Failed);
-                apply = false;
             } else {
+                std::lock_guard cfgLock(client.cfgMutex_);
+                if (!client.cfgClipboard_)
+                    break;
+                std::string data;
+                if (png) {
+                    auto complete = c.clipPngRx.accept(clip);
+                    if (!complete)
+                        break;
+                    data = std::move(*complete);
+                } else {
+                    c.clipPngRx.reset();
+                    data.assign(reinterpret_cast<const char*>(clip.data.data()), clip.data.size());
+                }
                 appliedClock = clip.clock;
                 appliedOrigin = origin;
                 appliedStatus = static_cast<uint8_t>(ClipStatus::Applied);
                 std::lock_guard lk(client.clipMutex_);
-                client.clipIn_.push_back(
-                    {clip.clock, clip.mode,
-                     std::string(reinterpret_cast<const char*>(clip.data.data()), clip.data.size())});
+                if (png)
+                    std::erase_if(client.clipIn_, [](const auto& update) {
+                        return update.mode == static_cast<uint8_t>(ClipMode::Png);
+                    });
+                client.clipIn_.push_back({clip.clock, clip.mode, std::move(data)});
                 while (client.clipIn_.size() > 4)
                     client.clipIn_.pop_front();
                 remoteflash::log::info("client: clipboard update clock %llu mode %u (%zu bytes)\n",
                                        static_cast<unsigned long long>(clip.clock), clip.mode, clip.data.size());
-                if (clip.mode == static_cast<uint8_t>(ClipMode::Clear)) {
-                    // Nothing for the UI to attempt: the result is now.
-                    uint8_t m[32];
-                    const size_t n = buildClipResult(m, clip.clock, ClipStatus::Applied);
-                    if (n)
-                        c.ch.rtx.queue({m, n});
-                }
-                // Text results come back after the UI applies the content.
+                // Results come back after the UI applies the content.
                 break;
             }
         }
@@ -301,25 +310,28 @@ void StreamClient::NetSession::pumpActiveSession(uint64_t now) {
 
     // Local clipboard authorization toggle: publish an AllowUpdate.
     bool clipNow = false;
+    uint64_t clipGeneration;
     {
         std::lock_guard lk(client.cfgMutex_);
         clipNow = client.cfgClipboard_;
+        clipGeneration = client.cfgClipGeneration_;
     }
-    if (clipNow != clipboardOn) {
+    if (clipGeneration != clipSeenGeneration) {
+        clipSeenGeneration = clipGeneration;
         clipboardOn = clipNow;
-        const uint32_t next = computeAllow();
-        if (next != localAllow) {
-            ++localAllowRev;
-            localAllow = next;
-            uint8_t m[24];
-            const size_t n = buildAllowUpdate(m, localAllowRev, localAllow);
-            if (n)
-                allowPending = std::vector<uint8_t>(m, m + n);
-            // ANY revision change resets held input state on both sides.
-            std::lock_guard lk(client.inputMutex_);
-            client.opIn_.clear();
-            updateEffective();
-        }
+        c.clipPngTx.reset();
+        c.clipPngRx.reset();
+        c.ch.rtx.discardPayloadTag(static_cast<uint8_t>(ReliableApp::ClipUpdate));
+        ++localAllowRev;
+        localAllow = computeAllow();
+        uint8_t m[24];
+        const size_t n = buildAllowUpdate(m, localAllowRev, localAllow);
+        if (n)
+            allowPending = std::vector<uint8_t>(m, m + n);
+        // ANY revision change resets held input state on both sides.
+        std::lock_guard lk(client.inputMutex_);
+        client.opIn_.clear();
+        updateEffective();
     }
 
     // Media config on change.
@@ -366,32 +378,30 @@ void StreamClient::NetSession::pumpActiveSession(uint64_t now) {
 
     // Clipboard publishes and UI-confirmed results.
     {
-        std::string text;
-        bool have = false;
-        {
-            std::lock_guard lk(client.clipMutex_);
-            if (!client.clipOut_.empty()) {
-                text = std::move(client.clipOut_.front());
-                client.clipOut_.pop_front();
-                have = true;
-            }
-        }
-        if (have && clipboardOn) {
-            const uint64_t clock = clipClock.publish();
-            client.clipPublishClock_.store(clock);
-            AllowAuth auth{localAllowRev, c.host.revision()};
-            std::vector<uint8_t> m(1 + kAllowAuthSize + 8 + 1 + text.size());
-            const size_t n = buildClipUpdate(m, auth, clock, ClipMode::Text,
-                                             {reinterpret_cast<const uint8_t*>(text.data()), text.size()});
-            if (!n || !c.ch.rtx.queue(std::span<const uint8_t>(m.data(), n))) {
+        const AllowAuth auth{localAllowRev, c.host.revision()};
+        if (clipboardOn && (client.effectiveAllow_.load() & kCapClipToHost)) {
+            {
                 std::lock_guard lk(client.clipMutex_);
-                client.clipOut_.push_front(std::move(text));  // keep order for the next tick
-                if (!c.ch.rtx.queue(std::span<const uint8_t>(m.data(), m.size())))
-                    client.clipOut_.clear();  // oversized: drop rather than stall
+                if (!client.clipOut_.empty() && c.ch.rtx.inFlight() < 6) {
+                    auto item = std::move(client.clipOut_.front());
+                    client.clipOut_.pop_front();
+                    const uint64_t clock = clipClock.publish();
+                    client.clipPublishClock_.store(clock);
+                    c.clipPngTx.reset();
+                    if (item.mode == static_cast<uint8_t>(ClipMode::Png)) {
+                        if (c.host.snapshot().caps & kCapClipPng)
+                            c.clipPngTx.begin(clock, auth, std::move(item.data));
+                    } else {
+                        std::vector<uint8_t> m(1 + kAllowAuthSize + 8 + 1 + item.data.size());
+                        const size_t n =
+                            buildClipUpdate(m, auth, clock, static_cast<ClipMode>(item.mode),
+                                            {reinterpret_cast<const uint8_t*>(item.data.data()), item.data.size()});
+                        if (n)
+                            c.ch.rtx.queue({m.data(), n});
+                    }
+                }
             }
-        } else if (have) {
-            std::lock_guard lk(client.clipMutex_);
-            client.clipOut_.clear();  // clipboard off: drop pending publishes
+            c.clipPngTx.pump(c.ch.rtx, auth);
         }
         std::vector<uint8_t> res;
         bool haveRes = false;

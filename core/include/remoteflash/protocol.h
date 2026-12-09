@@ -79,6 +79,9 @@ inline constexpr uint32_t kCapClipFromHost = 1u << 4;  // host -> client clipboa
 inline constexpr uint32_t kCapPasteVersioned = 1u << 5; // Paste of a named clipboard version
 inline constexpr uint32_t kCapFileUpload = 1u << 6;    // client -> host file transfer
 inline constexpr uint32_t kCapsDefined = (1u << 7) - 1;
+// Capability only: never put this bit in Allow. Image transfer also requires
+// the existing directional clipboard permission, including on managed hosts.
+inline constexpr uint32_t kCapClipPng = 1u << 7;
 
 // The auth prefix carried by every permission-gated reliable message: the
 // sender's own allow revision and the receiver revision the sender believes
@@ -226,17 +229,23 @@ inline constexpr size_t kPointerMoveBodySize = kAllowAuthSize + 8 + 2 + 2 + 8;
 // Clipboard
 // ---------------------------------------------------------------------------
 
-enum class ClipMode : uint8_t { Text = 1, Clear = 2 };
+enum class ClipMode : uint8_t { Text = 1, Clear = 2, Png = 3 };
 enum class ClipStatus : uint8_t { Applied = 0, Stale = 1, Denied = 2, Failed = 3 };
 // Text payload cap for a single ClipUpdate (message total stays inside the
 // reliable layer's 61440-byte limit).
 inline constexpr size_t kClipTextMaxBytes = 57344;
+inline constexpr size_t kClipPngMaxBytes = 16 * 1024 * 1024;
+inline constexpr size_t kClipPngChunkBytes = 57344;
 
 struct ClipUpdateMsg {
     AllowAuth auth;
     uint64_t clock = 0;
     uint8_t mode = 0;
-    std::span<const uint8_t> data;  // UTF-8 text, empty for Clear
+    // PNG adds total(u32), offset(u32) before a contiguous fragment of data.
+    // All fragments carry the same clock and authorization revisions.
+    uint32_t total = 0;
+    uint32_t offset = 0;
+    std::span<const uint8_t> data;
 };
 
 struct ClipResultMsg {
@@ -1116,6 +1125,8 @@ inline bool parseInputOp(std::span<const uint8_t> msg, InputOpMsg& out) {
 
 inline size_t buildClipUpdate(std::span<uint8_t> out, const AllowAuth& auth, uint64_t clock, ClipMode mode,
                               std::span<const uint8_t> text) {
+    if (mode != ClipMode::Text && mode != ClipMode::Clear)
+        return 0;
     if (mode == ClipMode::Text && text.size() > kClipTextMaxBytes)
         return 0;
     if (mode == ClipMode::Clear && !text.empty())
@@ -1124,6 +1135,22 @@ inline size_t buildClipUpdate(std::span<uint8_t> out, const AllowAuth& auth, uin
     w.put(ReliableApp::ClipUpdate);
     write(w, auth);
     w.put(clock, mode, text);
+    return w.ok() ? w.size() : 0;
+}
+
+inline bool validClipPngChunk(uint32_t total, uint32_t offset, size_t size) {
+    return total != 0 && total <= kClipPngMaxBytes && offset < total && offset % kClipPngChunkBytes == 0 &&
+           size == std::min<size_t>(kClipPngChunkBytes, total - offset);
+}
+
+inline size_t buildClipPngChunk(std::span<uint8_t> out, const AllowAuth& auth, uint64_t clock, uint32_t total,
+                                uint32_t offset, std::span<const uint8_t> data) {
+    if (!validClipPngChunk(total, offset, data.size()))
+        return 0;
+    ByteWriter w(out);
+    w.put(ReliableApp::ClipUpdate);
+    write(w, auth);
+    w.put(clock, ClipMode::Png, total, offset, data);
     return w.ok() ? w.size() : 0;
 }
 
@@ -1136,6 +1163,14 @@ inline bool parseClipUpdate(std::span<const uint8_t> msg, ClipUpdateMsg& out) {
     if (!read(r, out.auth))
         return false;
     r.get(out.clock, out.mode);
+    if (!r.ok())
+        return false;
+    out.total = out.offset = 0;
+    if (out.mode == static_cast<uint8_t>(ClipMode::Png)) {
+        r.get(out.total, out.offset);
+        out.data = r.rest();
+        return r.ok() && validClipPngChunk(out.total, out.offset, out.data.size());
+    }
     out.data = r.rest();
     if (!r.ok() ||
         (out.mode != static_cast<uint8_t>(ClipMode::Text) && out.mode != static_cast<uint8_t>(ClipMode::Clear)))

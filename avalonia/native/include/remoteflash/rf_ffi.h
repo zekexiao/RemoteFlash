@@ -89,6 +89,7 @@ RF_API void rf_post_text(void* h, const char* utf8);
 // chroma 0 = 4:2:0, 1 = 4:4:4, 2 = gray (low-latency mode). The host clamps
 // these against the capabilities it reports in rf_fill_media_info.
 RF_API void rf_set_config(void* h, int bitrate_mbps, int fps, int codec, int chroma);
+RF_API void rf_set_clipboard_sync_enabled(void* h, int enabled);
 
 // Host media ceilings, filled once the host's MediaInfo arrives. out[0..3]:
 //   0 codecCaps (kCodecCap* bits)  1 chromaCaps (kChromaCap* bits)
@@ -109,12 +110,13 @@ RF_API void rf_send_file(void* h, const char* path);
 RF_API int rf_file_progress(void* h, int64_t* out);
 RF_API char* rf_current_file_name(void* h);
 
-// Clipboard. Both calls require an active session.
-// Returns 1 queued, -1 over the size limit, 0 unavailable.
-RF_API int rf_post_clipboard(void* h, const char* utf8);
-// Returns a malloc'ed UTF-8 string (empty for a clear) or NULL when nothing
-// is pending. The preview is marked applied when a non-NULL string is returned.
-RF_API char* rf_fetch_clipboard(void* h);
+// Clipboard modes: 1 = UTF-8, 2 = clear (receive only), 3 = PNG.
+// Returns 1 queued, -1 invalid data or over the size limit, 0 unavailable.
+RF_API int rf_post_clipboard(void* h, int mode, const void* data, int size);
+// Returns malloc'ed bytes or NULL if no version is pending. Release with
+// rf_free_string; report the OS write result using the returned clock.
+RF_API char* rf_fetch_clipboard(void* h, int* mode, int* size, uint64_t* clock);
+RF_API void rf_report_clipboard_result(void* h, uint64_t clock, int applied);
 
 RF_API void rf_free_string(char* p);
 
