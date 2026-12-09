@@ -1,4 +1,4 @@
-# RemoteFlash
+# remoteflash
 
 用 Windows、Mac、Linux 或 Android 设备查看和操作另一台 Windows 或 Linux（X11）电脑。你可以在笔记本上继续操作家里的电脑，也可以只看对方的画面，或者把文件发到远端。同一局域网内可直接连接，不用注册账号，也不用搭中继。
 
@@ -13,13 +13,13 @@
 | Linux（X11，x64） | `*-linux-x64.tar.gz` |
 | Android 9.0 或更高版本（ARM64） | `*-arm64.apk` |
 
-Mac 上解压后打开 `RemoteFlash.app`；如果系统阻止打开，可到「系统设置 → 隐私与安全性」允许。Linux 压缩包在 Ubuntu 24.04 上构建，解压后运行 `app/remoteflash`；需在 X11 会话下使用，运行库见[构建参考](docs/build-and-deploy.md#构建-linux-端x11)。
+Mac 上解压后打开 `remoteflash.app`；如果系统阻止打开，可到「系统设置 → 隐私与安全性」允许。Linux 压缩包在 Ubuntu 24.04 上构建，解压后运行 `app/remoteflash`；需在 X11 会话下使用，运行库见[构建参考](docs/build-and-deploy.md#构建-linux-端x11)。
 
 客户端会自动检查正式版本，但不会在未确认时安装更新。可在「设置 → 关于」关闭自动检查。
 
 ## 第一次连接
 
-1. **在要被控制的 Windows 电脑上开启共享。** 打开 RemoteFlash，进入「共享本机」→「开始共享」。在这里可以看到访问密码和局域网地址；共享端口在「设置 → 本机共享」中查看，默认是 `47800`。
+1. **在要被控制的 Windows 电脑上开启共享。** 打开 remoteflash，进入「共享本机」→「开始共享」。在这里可以看到访问密码和局域网地址；共享端口在「设置 → 本机共享」中查看，默认是 `47800`。
 2. **在手边设备上发起连接。** 打开「设备」→「快速连接」，按下表选择连接方式，再输入被控电脑上的访问密码。经常用的电脑可以通过「添加设备」保存，下次从设备列表连接。
 
    | 两台设备在哪里？ | 怎么连？ |
@@ -30,13 +30,13 @@ Mac 上解压后打开 `RemoteFlash.app`；如果系统阻止打开，可到「�
 
    局域网连接独立于服务器设置。加入服务器是可选的；中继服务与企业服务二选一。企业受管主机仍要求企业会话授权。
 
-![RemoteFlash 的快速连接窗口，可输入局域网主机地址、端口和访问密码](docs/screenshots/quick-connect.png)
+![remoteflash 的快速连接窗口，可输入局域网主机地址、端口和访问密码](docs/screenshots/quick-connect.png)
 
 默认临时密码在第一次成功使用后自动轮换。下次连接时，请以被控电脑当前显示的密码为准。
 
 ## 连上以后
 
-![RemoteFlash 中已连接的远程桌面，窗口顶部显示画质、全屏和断开等控件](docs/screenshots/remote-session.png)
+![remoteflash 中已连接的远程桌面，窗口顶部显示画质、全屏和断开等控件](docs/screenshots/remote-session.png)
 
 *会话界面截图取自本地测试环境；连接时请填写实际被控电脑的地址和端口。*
 

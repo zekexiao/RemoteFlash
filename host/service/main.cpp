@@ -201,7 +201,7 @@ int installService() {
 
     SERVICE_DESCRIPTIONW description{};
     description.lpDescription = const_cast<LPWSTR>(
-        L"Runs the RemoteFlash host in the active console session so remote control works "
+        L"Runs the remoteflash host in the active console session so remote control works "
         L"before logon and on the secure desktop.");
     ChangeServiceConfig2W(service, SERVICE_CONFIG_DESCRIPTION, &description);
     configureFailureActions(service);

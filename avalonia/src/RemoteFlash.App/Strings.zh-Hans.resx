@@ -232,7 +232,7 @@
     <value>已按远端清空剪贴板</value>
   </data>
   <data name="ClipboardLinkInvalid" xml:space="preserve">
-    <value>剪贴板不是 RemoteFlash 分享链接</value>
+    <value>剪贴板不是 remoteflash 分享链接</value>
   </data>
   <data name="ClipboardUnavailable" xml:space="preserve">
     <value>当前平台没有剪贴板</value>
@@ -679,7 +679,7 @@
     <value>语言</value>
   </data>
   <data name="LanguageRestartRequired" xml:space="preserve">
-    <value>重启 RemoteFlash 后应用语言设置。</value>
+    <value>重启 remoteflash 后应用语言设置。</value>
   </data>
   <data name="LastConnected" xml:space="preserve">
     <value>最近</value>
@@ -1039,7 +1039,7 @@
     <value>发送本机剪贴板</value>
   </data>
   <data name="ServiceAndPortableHostUnavailable" xml:space="preserve">
-    <value>后台服务未运行，且未找到便携主机；请以管理员身份启动 RemoteFlash 服务</value>
+    <value>后台服务未运行，且未找到便携主机；请以管理员身份启动 remoteflash 服务</value>
   </data>
   <data name="ServiceElevationRequired" xml:space="preserve">
     <value>需要管理员授权才能启动系统服务，请在 UAC 提示中允许</value>

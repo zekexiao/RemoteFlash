@@ -129,7 +129,7 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
-          flags=(--target "$GITHUB_SHA" --title "RemoteFlash $VERSION" --generate-notes)
+          flags=(--target "$GITHUB_SHA" --title "remoteflash $VERSION" --generate-notes)
           if [ "$PRERELEASE" = "true" ]; then
             flags+=(--prerelease --latest=false)
           else

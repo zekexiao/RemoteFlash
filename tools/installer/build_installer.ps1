@@ -1,4 +1,4 @@
-# Builds a RemoteFlash installer with Inno Setup.
+# Builds a remoteflash installer with Inno Setup.
 # Expects the Avalonia client to be published to build/win-release/app and the
 # native service to exist in build/win-release/bin. Assembles a clean
 # build/win-release/stage directory first so a previous build cannot leak old

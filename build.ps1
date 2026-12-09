@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Builds, tests and publishes RemoteFlash for Windows x64.
+    Builds, tests and publishes remoteflash for Windows x64.
 
 .DESCRIPTION
     Runs the win-release CMake preset inside the MSVC x64 environment, runs
@@ -436,7 +436,7 @@ function Invoke-InstallerBuild {
 Push-Location -LiteralPath $script:Root
 try {
     Initialize-Log
-    Write-Log ('RemoteFlash build started {0}' -f $script:StartedAt.ToString('yyyy-MM-dd HH:mm:ss'))
+    Write-Log ('remoteflash build started {0}' -f $script:StartedAt.ToString('yyyy-MM-dd HH:mm:ss'))
     Write-Log ("root: {0}" -f $script:Root)
 
     if ($Installer -and $SkipAvalonia) {

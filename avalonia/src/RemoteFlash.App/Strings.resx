@@ -232,7 +232,7 @@
     <value>Cleared the local clipboard to match the remote clipboard</value>
   </data>
   <data name="ClipboardLinkInvalid" xml:space="preserve">
-    <value>The clipboard does not contain a RemoteFlash share link</value>
+    <value>The clipboard does not contain a remoteflash share link</value>
   </data>
   <data name="ClipboardUnavailable" xml:space="preserve">
     <value>Clipboard is unavailable on this platform</value>
@@ -679,7 +679,7 @@
     <value>Language</value>
   </data>
   <data name="LanguageRestartRequired" xml:space="preserve">
-    <value>Restart RemoteFlash to apply the language change.</value>
+    <value>Restart remoteflash to apply the language change.</value>
   </data>
   <data name="LastConnected" xml:space="preserve">
     <value>Last connected</value>
@@ -790,7 +790,7 @@
     <value>Open diagnostic log file</value>
   </data>
   <data name="OpenRemoteFlash" xml:space="preserve">
-    <value>Open RemoteFlash</value>
+    <value>Open remoteflash</value>
   </data>
   <data name="Original" xml:space="preserve">
     <value>Original</value>
@@ -1039,7 +1039,7 @@
     <value>Send local clipboard</value>
   </data>
   <data name="ServiceAndPortableHostUnavailable" xml:space="preserve">
-    <value>The background service is not running and the portable host was not found. Start the RemoteFlash service as administrator.</value>
+    <value>The background service is not running and the portable host was not found. Start the remoteflash service as administrator.</value>
   </data>
   <data name="ServiceElevationRequired" xml:space="preserve">
     <value>Administrator approval is required to start the system service. Approve the UAC prompt.</value>

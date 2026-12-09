@@ -379,7 +379,7 @@
         <TextBlock Text="{x:Static loc:Strings.About}" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="2">
-            <TextBlock Text="{Binding Main.AppVersion, StringFormat='RemoteFlash {0}'}" FontSize="13" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Main.AppVersion, StringFormat='remoteflash {0}'}" FontSize="13" FontWeight="SemiBold" />
             <WrapPanel>
               <CheckBox Content="{x:Static loc:Strings.CheckForUpdatesAutomatically}"
                         IsChecked="{Binding Main.Updates.AutomaticChecks}" Margin="0,0,12,0" />

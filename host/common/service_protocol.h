@@ -63,7 +63,7 @@ void consumeLines(std::string& pending, std::string_view bytes, HandleLine handl
 }
 
 inline constexpr wchar_t kServiceName[] = L"remoteflash";
-inline constexpr wchar_t kServiceDisplayName[] = L"RemoteFlash Host Service";
+inline constexpr wchar_t kServiceDisplayName[] = L"remoteflash Host Service";
 inline constexpr const char* kPipeName = "remoteflash-service";
 inline constexpr wchar_t kPipePath[] = L"\\\\.\\pipe\\remoteflash-service";
 inline constexpr const char* kDefaultStateDir = "C:\\ProgramData\\remoteflash";

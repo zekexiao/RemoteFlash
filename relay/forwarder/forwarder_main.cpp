@@ -5,7 +5,7 @@
 // subsequent non-control traffic is forwarded between them verbatim. The
 // token is minted by remoteflash_master per pairing and reaches the endpoints
 // through it in worker mode. In standalone mode discovery mints tokens here.
-// Remoteflash session traffic is end-to-end encrypted before it reaches here.
+// remoteflash session traffic is end-to-end encrypted before it reaches here.
 //
 // v3 adds the TCP plane: endpoints that cannot use UDP dial two outbound TCP
 // connections to us (one per side), present their Bind as the first framed

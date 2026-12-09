@@ -211,12 +211,12 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
                         c.Request.Query["code"].ToString(), c.RequestAborted).ConfigureAwait(false);
                     c.Response.ContentType = "text/html; charset=utf-8";
                     await c.Response.WriteAsync($"""
-                        <!doctype html><html lang="en"><meta charset="utf-8"><title>Confirm RemoteFlash sign-in</title>
-                        <h1>Confirm RemoteFlash sign-in</h1>
+                        <!doctype html><html lang="en"><meta charset="utf-8"><title>Confirm remoteflash sign-in</title>
+                        <h1>Confirm remoteflash sign-in</h1>
                         <p>Continue only if you just started sign-in yourself. Never use a code another person sent you.</p>
                         <form method="post" action="/v1/oidc/callback">
                           <input type="hidden" name="approval" value="{approval}">
-                          <label>Code displayed by RemoteFlash <input name="confirmation" required maxlength="12" autocomplete="off"></label>
+                          <label>Code displayed by remoteflash <input name="confirmation" required maxlength="12" autocomplete="off"></label>
                           <button>Confirm</button>
                         </form></html>
                         """, c.RequestAborted).ConfigureAwait(false);
@@ -225,7 +225,7 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
                 {
                     var form = await c.Request.ReadFormAsync(c.RequestAborted).ConfigureAwait(false);
                     oidc.Approve(form["approval"].ToString(), form["confirmation"].ToString());
-                    await Text(c, 200, "Sign-in verified. Return to RemoteFlash.\n").ConfigureAwait(false);
+                    await Text(c, 200, "Sign-in verified. Return to remoteflash.\n").ConfigureAwait(false);
                 }
                 else
                 {

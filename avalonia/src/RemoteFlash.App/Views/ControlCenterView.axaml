@@ -23,7 +23,7 @@
             <Image Source="avares://RemoteFlash.App/Assets/appicon.png" Stretch="UniformToFill" />
           </Border>
           <StackPanel VerticalAlignment="Center">
-            <TextBlock Text="RemoteFlash" FontSize="13" FontWeight="SemiBold" />
+            <TextBlock Text="remoteflash" FontSize="13" FontWeight="SemiBold" />
             <TextBlock Text="{x:Static loc:Strings.RemoteDesktop}" Classes="muted" FontSize="11" />
           </StackPanel>
         </StackPanel>

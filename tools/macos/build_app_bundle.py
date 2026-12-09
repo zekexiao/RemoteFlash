@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble an unsigned/ad-hoc-signed macOS RemoteFlash.app zip.
+"""Assemble an unsigned/ad-hoc-signed macOS remoteflash.app zip.
 
 The publish directory must already be a complete self-contained layout containing
 remoteflash and libremoteflash_ffi.dylib. Distribution signing/notarization is
@@ -60,7 +60,7 @@ def main(argv: list[str]) -> int:
         output_zip.unlink()
 
     with tempfile.TemporaryDirectory() as temp:
-        app = Path(temp) / "RemoteFlash.app"
+        app = Path(temp) / "remoteflash.app"
         contents = app / "Contents"
         macos = contents / "MacOS"
         resources = contents / "Resources"
@@ -70,8 +70,8 @@ def main(argv: list[str]) -> int:
         exe_in_app.chmod(0o755)
         write_icon(resources)
         plist = {
-            "CFBundleName": "RemoteFlash",
-            "CFBundleDisplayName": "RemoteFlash",
+            "CFBundleName": "remoteflash",
+            "CFBundleDisplayName": "remoteflash",
             "CFBundleIdentifier": "com.remoteflash.avalonia",
             "CFBundleExecutable": "remoteflash",
             "CFBundleIconFile": "appicon",

@@ -1,4 +1,4 @@
-; RemoteFlash Inno Setup installer script.
+; remoteflash Inno Setup installer script.
 ; Packages build/win-release/stage, the clean layout assembled by
 ; tools/installer/build_installer.ps1 from the published Avalonia client
 ; (build/win-release/app) plus the service binary.
@@ -8,7 +8,7 @@
 ;
 ; CI drives these defines through tools/installer/build_installer.ps1.
 
-#define AppName "RemoteFlash"
+#define AppName "remoteflash"
 #ifndef AppVersion
   #define AppVersion "0.3.0"
 #endif
@@ -27,7 +27,7 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 VersionInfoVersion={#AppVersion}.0
 VersionInfoDescription={#AppName} build {#BuildHash}
-AppPublisher=RemoteFlash
+AppPublisher=remoteflash
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -76,7 +76,7 @@ Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; S
 ; Must run before the service is started: the service launches the host as
 ; SYSTEM with state in %ProgramData%, and preserves the installing user's
 ; device id / identity key / temporary password if they exist.
-Filename: "{app}\remoteflash_service.exe"; Parameters: "--install"; StatusMsg: "Installing RemoteFlash service..."; Flags: runhidden waituntilterminated; Tasks: installservice
+Filename: "{app}\remoteflash_service.exe"; Parameters: "--install"; StatusMsg: "Installing remoteflash service..."; Flags: runhidden waituntilterminated; Tasks: installservice
 Filename: "{app}\remoteflash.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

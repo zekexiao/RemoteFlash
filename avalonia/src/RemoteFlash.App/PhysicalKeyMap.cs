@@ -2,7 +2,7 @@ using Avalonia.Input;
 
 namespace RemoteFlash.App;
 
-// W3C PhysicalKey -> USB HID keyboard usage. Remoteflash's host consumes HID
+// W3C PhysicalKey -> USB HID keyboard usage. remoteflash's host consumes HID
 // usages, so the shared UI never depends on Windows scan codes or the user's
 // layout. Returns 0 for keys the host does not need.
 public static class PhysicalKeyMap

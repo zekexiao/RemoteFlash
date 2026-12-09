@@ -16,7 +16,7 @@ internal static class ReleaseUpdates
     private static HttpClient CreateClient(HttpProxyOptions proxy)
     {
         var http = new HttpClient(proxy.CreateHandler()) { MaxResponseContentBufferSize = 1024 * 1024 };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("RemoteFlash");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("remoteflash");
         return http;
     }
 
