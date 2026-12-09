@@ -152,7 +152,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     $"{form.Host.Trim()}:{form.PortText.Trim()}", StringComparison.OrdinalIgnoreCase)));
     }
 
-    internal async Task ConnectNewSessionAsync(string displayName = "")
+    internal async Task ConnectNewSessionAsync(string displayName = "",
+        Action<ConnectionProfile, bool>? rememberedPasswordRejected = null)
     {
         var form = RemoteSession;
         if (FindSession(form) is { } existing)
@@ -164,7 +165,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 existing.RequestSendFile();
             return;
         }
-        var session = new SessionViewModel(this);
+        var session = new SessionViewModel(this) { RememberedPasswordRejected = rememberedPasswordRejected };
         session.CopyConnectForm(form);
         session.DisplayName = displayName;
         form.ResetConnectMode();
@@ -273,15 +274,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (DeviceList.SelectedDevice is not { } entry)
             return;
-        // Keep the pane in place while the password prompt is open, so
-        // cancelling returns to the same detail instead of a collapsed list.
-        OpenConnectSheetFor(entry, mode);
+        ConnectDevice(entry, mode);
     }
 
     [RelayCommand]
-    private void OpenConnectSheet(DeviceEntry? entry) => OpenConnectSheetFor(entry, DeviceConnectMode.Control);
+    private void ConnectDevice(DeviceEntry? entry) => ConnectDevice(entry, DeviceConnectMode.Control);
 
-    private void OpenConnectSheetFor(DeviceEntry? entry, DeviceConnectMode mode)
+    private void ConnectDevice(DeviceEntry? entry, DeviceConnectMode mode, bool retryPassword = false)
     {
         if (entry is null || !DeviceList.IsCurrent(entry))
             return;
@@ -305,13 +304,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RemoteSession.PortText = entry.PortText;
         RemoteSession.DeviceId = entry.DeviceId;
         RemoteSession.ConnectByDeviceId = entry.IsDeviceId;
-        RemoteSession.Password = DeviceList.CachedPassword(entry.Key) ?? "";
+        RemoteSession.Password = !retryPassword && Preferences.RememberPasswords
+            ? DeviceList.CachedPassword(entry.Key) ?? "" : "";
         RemoteSession.ForceRelay = Preferences.RelayEnabled && Settings.ConnectForceRelay;
+        var needsPassword = SheetNeedsPassword;
+        if (!retryPassword && CanSkipPasswordSheet(needsPassword, RemoteSession.Password) && ValidateConnectForm())
+        {
+            StartPreparedConnection(needsPassword ? (profile, wasActive) =>
+            {
+                DeviceList.ForgetRejectedPassword(profile);
+                if (wasActive && ActiveSession is null && !SheetVisible)
+                    ConnectDevice(entry, mode, retryPassword: true);
+            } : null);
+            return;
+        }
         ShowSheet(SheetKind.Connect, ConnectFromSheetAsync);
+        if (retryPassword)
+            SheetError = Strings.AuthenticationFailed;
         // Fetch the account ticket while the user is typing the password, so
         // the first connect does not wait for an extra round trip.
         _ = Preferences.PrefetchTicketAsync(entry.DeviceId);
     }
+
+    internal static bool CanSkipPasswordSheet(bool needsPassword, string password) =>
+        !needsPassword || password.Length is >= 4 and <= 32;
 
     [RelayCommand]
     private void OpenQuickConnect()
@@ -415,33 +431,44 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private Task ConnectFromSheetAsync()
     {
+        if (ValidateConnectForm())
+            StartPreparedConnection();
+        return Task.CompletedTask;
+    }
+
+    private bool ValidateConnectForm()
+    {
         if (_pendingDeviceEntry is { } entry && !DeviceList.IsCurrent(entry))
         {
             SheetError = Strings.ServerProfileMismatch;
-            return Task.CompletedTask;
+            return false;
         }
         if (RemoteSession.Host.Trim().Length == 0 && (!Preferences.RelayEnabled || RemoteSession.DeviceId.Trim().Length == 0))
         {
             SheetError = Preferences.RelayEnabled ? Strings.EnterADeviceIDOrHostAddress : Strings.EnterAHostAddress;
-            return Task.CompletedTask;
+            return false;
         }
         if (!int.TryParse(RemoteSession.PortText, out var port) || port is < 1 or > 65535)
         {
             SheetError = Strings.InvalidPort;
-            return Task.CompletedTask;
+            return false;
         }
-        if (SheetNeedsPassword && (RemoteSession.Password.Length is < 4 or > 32))
+        if (!CanSkipPasswordSheet(SheetNeedsPassword, RemoteSession.Password))
         {
             SheetError = Strings.AccessPasswordLength;
-            return Task.CompletedTask;
+            return false;
         }
+        return true;
+    }
+
+    private void StartPreparedConnection(Action<ConnectionProfile, bool>? rememberedPasswordRejected = null)
+    {
         SheetVisible = false;
         DeviceList.Notice = "";
         RemoteSession.Error = "";
         // Do not hold the sheet command for the whole connect: another tab's
         // disconnect confirmation must stay usable meanwhile.
-        _ = ConnectNewSessionAsync(_pendingDisplayName);
-        return Task.CompletedTask;
+        _ = ConnectNewSessionAsync(_pendingDisplayName, rememberedPasswordRejected);
     }
 
     private async Task ShareFromSheetAsync()

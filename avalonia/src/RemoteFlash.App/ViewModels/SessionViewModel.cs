@@ -54,6 +54,7 @@ public sealed partial class SessionViewModel : ObservableObject
     private bool _cancelPending;
 
     internal bool UsesAccountTicket => InSession && _accountTicketInUse;
+    internal Action<ConnectionProfile, bool>? RememberedPasswordRejected { get; init; }
     private byte[]? _managedController;
     private AccountTicket? _managedGrant;
     private bool _renewingManagedGrant;
@@ -657,8 +658,6 @@ public sealed partial class SessionViewModel : ObservableObject
         Status = Strings.Connecting;
         _connectStartedUtc = DateTime.UtcNow;
         _deadline = _connectStartedUtc.AddSeconds(25);
-        if (serverMode != ServerMode.Enterprise)
-            Main.DeviceList.CachePassword(profile, Password);
         Main.Preferences.SaveSettings();
         _stateTimer.Start();
         _statsTimer.Start();
@@ -746,13 +745,18 @@ public sealed partial class SessionViewModel : ObservableObject
                 SessionConnected = true;
                 Status = Strings.Connected;
                 Error = "";
+                var firstConnection = !_everConnected;
                 _everConnected = true;
                 SaveSessionOptions();
                 _reconnectAttempts = 0;
                 _dropDetectedUtc = DateTime.MinValue;
                 _nextRestartUtc = DateTime.MaxValue;
                 if (_activeProfile is { } profile)
+                {
+                    if (firstConnection && profile.ServerMode != ServerMode.Enterprise)
+                        Main.DeviceList.CachePassword(profile, profile.Password);
                     Main.DeviceList.RecordRecent(profile);
+                }
                 if (_pendingFileTransfer)
                 {
                     _pendingFileTransfer = false;
@@ -789,7 +793,7 @@ public sealed partial class SessionViewModel : ObservableObject
         if (reason != 0 && reason != (int)SessionFail.Socket)
         {
             Error = SessionMessages.DescribeFailure(reason);
-            _ = CloseSessionAsync(true);
+            _ = CloseSessionAsync(true, rejectedPassword: !_everConnected && reason == (int)SessionFail.Auth);
             return;
         }
 
@@ -1057,7 +1061,7 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
-    internal async Task CloseSessionAsync(bool keepError)
+    internal async Task CloseSessionAsync(bool keepError, bool rejectedPassword = false)
     {
         if (_closing)
             return;
@@ -1091,7 +1095,10 @@ public sealed partial class SessionViewModel : ObservableObject
             Error = "";
         ResetReconnectState();
         _closing = false;
+        var wasActive = ReferenceEquals(Main.ActiveSession, this);
         Main.RemoveSession(this, keepError);
+        if (rejectedPassword && _activeProfile is { } profile)
+            RememberedPasswordRejected?.Invoke(profile, wasActive);
     }
 
     private void ResetHudMetrics()

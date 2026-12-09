@@ -11,6 +11,8 @@ public sealed class InitialConnectionProbeTests
     {
         Assert.Equal(Strings.ForwardAccessKeyRejected, SessionMessages.DescribeFailure(7));
         Assert.Equal(Strings.AuthenticationFailed, SessionMessages.DescribeFailure((int)SessionFail.Auth));
+        Assert.NotEqual(SessionFail.Auth, SessionFail.RelayAuth);
+        Assert.Equal(Strings.AuthenticationFailed, SessionMessages.DescribeFailure((int)SessionFail.RelayAuth));
     }
 
     [Theory]

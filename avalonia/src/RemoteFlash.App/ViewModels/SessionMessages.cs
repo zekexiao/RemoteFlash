@@ -35,7 +35,7 @@ internal static class SessionMessages
         SessionFail.VersionMismatch => Strings.ProtocolVersionMismatch,
         SessionFail.BadSignature => Strings.InvalidHostSignature,
         SessionFail.Socket => Strings.CouldNotOpenTheNetworkSocket,
-        SessionFail.Auth => Strings.AuthenticationFailed,
+        SessionFail.Auth or SessionFail.RelayAuth => Strings.AuthenticationFailed,
         SessionFail.HostKeyRejected => Strings.HostFingerprintRejected,
         SessionFail.ForwardAccessKeyRejected => Strings.ForwardAccessKeyRejected,
         _ => Strings.HostTimeout,

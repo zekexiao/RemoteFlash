@@ -79,6 +79,49 @@ public sealed class ServerToggleTests
         }
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void SavedDeviceConnectOnlyUsesPasswordsFromTheSelectedServer(bool matchingScope, bool showsSheet)
+    {
+        var previousStore = SecretStore.Current;
+        try
+        {
+            SecretStore.Current = new TestSecretStore();
+            const string deviceId = "123456789";
+            var selected = new ServerProfile(ServerMode.Forward, "127.0.0.1:47810");
+            var other = selected with { Address = "127.0.0.1:47820" };
+            var settings = new ControlSettings
+            {
+                ServerProfile = selected,
+                AutomaticUpdateChecks = false,
+                Devices = [new ManagedDevice { Id = deviceId, DeploymentScope = selected.DeviceScope("") }],
+            };
+            settings.PasswordBlobs[(matchingScope ? selected : other).PasswordScope(deviceId, "")] =
+                "test:sample-password";
+            using var app = new MainViewModel(settings);
+            app.ConnectDeviceCommand.Execute(Assert.Single(app.DeviceList.DeviceEntries));
+
+            Assert.Equal(showsSheet, app.SheetVisible);
+            if (matchingScope)
+                Assert.Equal(Strings.ForwardAccessKeyRequired, app.RemoteSession.Error);
+            else
+                Assert.Empty(app.RemoteSession.Password);
+        }
+        finally
+        {
+            SecretStore.Current = previousStore;
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "", true)]
+    [InlineData(true, "", false)]
+    [InlineData(true, "bad", false)]
+    [InlineData(true, "sample-password", true)]
+    public void OnlyPasswordlessOrUsablePasswordsSkipThePasswordSheet(bool needsPassword, string password, bool skips) =>
+        Assert.Equal(skips, MainViewModel.CanSkipPasswordSheet(needsPassword, password));
+
     private sealed class TestSecretStore : ISecretStore
     {
         public string Protect(string plaintext) => "test:" + plaintext;

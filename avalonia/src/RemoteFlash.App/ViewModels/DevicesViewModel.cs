@@ -123,8 +123,7 @@ public sealed partial class DevicesViewModel : ObservableObject
 
     internal void CachePassword(ConnectionProfile profile, string password)
     {
-        var target = profile.DeviceId.Length == 0 ? TargetKey(profile) :
-            new ServerProfile(profile.ServerMode, profile.Relay).PasswordScope(profile.DeviceId, profile.DeploymentId);
+        var target = PasswordKey(profile);
         if (target.Length == 0)
             return;
         if (!Main.Preferences.RememberPasswords || string.IsNullOrEmpty(password))
@@ -142,6 +141,21 @@ public sealed partial class DevicesViewModel : ObservableObject
             Main.Settings.PasswordBlobs[target] = blob;
         RefreshDeviceEntries();
     }
+
+    internal void ForgetRejectedPassword(ConnectionProfile profile)
+    {
+        var key = PasswordKey(profile);
+        var saved = Main.Settings.PasswordBlobs.GetValueOrDefault(key);
+        if (key.Length == 0 || SecretStore.Unprotect(saved) != profile.Password)
+            return;
+        Main.Settings.PasswordBlobs.Remove(key);
+        Main.Preferences.SaveSettings();
+        RefreshDeviceEntries();
+    }
+
+    private static string PasswordKey(ConnectionProfile profile) =>
+        profile.DeviceId.Length == 0 ? TargetKey(profile) :
+            new ServerProfile(profile.ServerMode, profile.Relay).PasswordScope(profile.DeviceId, profile.DeploymentId);
 
     internal void RefreshDeviceEntries()
     {

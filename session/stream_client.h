@@ -32,7 +32,8 @@ enum SessionFail : int {
     kSessionFailAuth = 5,
     // First-contact direct connection: the user refused the host fingerprint.
     kSessionFailHostKeyRejected = 6,
-    kSessionFailForwardAccessKeyRejected = 7
+    kSessionFailForwardAccessKeyRejected = 7,
+    kSessionFailRelayAuth = 8
 };
 
 // Why the last file upload stopped. Cleared when the next file starts, so a
