@@ -279,7 +279,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ConnectDevice(DeviceEntry? entry) => ConnectDevice(entry, DeviceConnectMode.Control);
 
-    private void ConnectDevice(DeviceEntry? entry, DeviceConnectMode mode)
+    [RelayCommand]
+    private void OpenConnectOptions(DeviceEntry? entry) => ConnectDevice(entry, DeviceConnectMode.Control, showOptions: true);
+
+    private void ConnectDevice(DeviceEntry? entry, DeviceConnectMode mode, bool showOptions = false)
     {
         if (entry is null || !DeviceList.IsCurrent(entry))
             return;
@@ -306,7 +309,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RemoteSession.Password = Preferences.RememberPasswords
             ? DeviceList.CachedPassword(entry.Key) ?? "" : "";
         RemoteSession.ForceRelay = Preferences.RelayEnabled && Settings.ConnectForceRelay;
-        if (CanSkipPasswordSheet(SheetNeedsPassword, RemoteSession.Password) && ValidateConnectForm())
+        if (!showOptions && CanSkipPasswordSheet(SheetNeedsPassword, RemoteSession.Password) && ValidateConnectForm())
         {
             StartPreparedConnection();
             return;

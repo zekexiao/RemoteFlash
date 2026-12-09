@@ -80,9 +80,10 @@ public sealed class ServerToggleTests
     }
 
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public void SavedDeviceConnectOnlyUsesPasswordsFromTheSelectedServer(bool matchingScope, bool showsSheet)
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public void SavedDeviceConnectUsesScopedPasswordsAndCanOpenOptions(bool matchingScope, bool openOptions, bool showsSheet)
     {
         var previousStore = SecretStore.Current;
         try
@@ -100,13 +101,20 @@ public sealed class ServerToggleTests
             settings.PasswordBlobs[(matchingScope ? selected : other).PasswordScope(deviceId, "")] =
                 "test:sample-password";
             using var app = new MainViewModel(settings);
-            app.ConnectDeviceCommand.Execute(Assert.Single(app.DeviceList.DeviceEntries));
+            var entry = Assert.Single(app.DeviceList.DeviceEntries);
+            if (openOptions)
+                app.OpenConnectOptionsCommand.Execute(entry);
+            else
+                app.ConnectDeviceCommand.Execute(entry);
 
             Assert.Equal(showsSheet, app.SheetVisible);
-            if (matchingScope)
+            if (!showsSheet)
                 Assert.Equal(Strings.ForwardAccessKeyRequired, app.RemoteSession.Error);
             else
-                Assert.Empty(app.RemoteSession.Password);
+            {
+                Assert.True(app.RemoteSession.ConnectByDeviceId);
+                Assert.Equal(matchingScope ? "sample-password" : "", app.RemoteSession.Password);
+            }
         }
         finally
         {

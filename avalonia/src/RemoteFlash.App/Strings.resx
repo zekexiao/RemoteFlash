@@ -264,6 +264,9 @@
   <data name="ConnectAcrossNetworks" xml:space="preserve">
     <value>Connect across networks</value>
   </data>
+  <data name="ConnectOptions" xml:space="preserve">
+    <value>Connect options…</value>
+  </data>
   <data name="Connected" xml:space="preserve">
     <value>Connected</value>
   </data>

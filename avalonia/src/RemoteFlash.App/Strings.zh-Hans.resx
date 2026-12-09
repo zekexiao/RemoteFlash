@@ -264,6 +264,9 @@
   <data name="ConnectAcrossNetworks" xml:space="preserve">
     <value>跨网络连接</value>
   </data>
+  <data name="ConnectOptions" xml:space="preserve">
+    <value>连接选项…</value>
+  </data>
   <data name="Connected" xml:space="preserve">
     <value>已连接</value>
   </data>
