@@ -527,9 +527,18 @@ public partial class SessionView : UserControl
                 {
                     if (vm.SyncClipboard)
                     {
-                        if (_clipboardEcho.IsNew(ClipboardFingerprint(remote)))
-                            _clipboardEcho.Remember(await ApplyClipboardAsync(clipboard, remote));
-                        applied = true;
+                        if (await _clipboardEcho.NeedsRemoteApplyAsync(ClipboardFingerprint(remote), async () =>
+                            await ReadClipboardAsync(clipboard, () => vm.SyncClipboard) is { } current
+                                ? ClipboardFingerprint(current) : null))
+                        {
+                            if (vm.SyncClipboard)
+                            {
+                                _clipboardEcho.Remember(await ApplyClipboardAsync(clipboard, remote));
+                                applied = true;
+                            }
+                        }
+                        else
+                            applied = vm.SyncClipboard;
                     }
                 }
                 finally
@@ -570,6 +579,11 @@ public partial class SessionView : UserControl
         private (ClipboardMode Mode, string Hash)? _last;
 
         public bool IsNew((ClipboardMode Mode, string Hash) fingerprint) => fingerprint != _last;
+
+        public async Task<bool> NeedsRemoteApplyAsync((ClipboardMode Mode, string Hash) fingerprint,
+            Func<Task<(ClipboardMode Mode, string Hash)?>> readCurrent) =>
+            IsNew(fingerprint) || await readCurrent() != fingerprint;
+
         public void Remember((ClipboardMode Mode, string Hash) fingerprint) => _last = fingerprint;
         public void Reset() => _last = null;
     }
