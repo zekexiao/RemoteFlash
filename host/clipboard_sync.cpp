@@ -77,6 +77,7 @@ public:
             return std::nullopt;
         lastSeq_ = seq;
         auto text = copy(CF_UNICODETEXT, kClipTextMaxBytes * sizeof(wchar_t));
+        const bool unreadableText = text.empty() && IsClipboardFormatAvailable(CF_UNICODETEXT);
         auto png = text.empty() && png_ ? copy(png_, kClipPngMaxBytes) : std::string();
         const bool image = (png_ && IsClipboardFormatAvailable(png_)) || IsClipboardFormatAvailable(CF_DIBV5) ||
                            IsClipboardFormatAvailable(CF_DIB);
@@ -98,7 +99,7 @@ public:
             png = encodeDib(dib);
         if (isClipboardPng(png))
             return LocalClip{static_cast<uint8_t>(ClipMode::Png), std::move(png)};
-        return image ? LocalClip{} : LocalClip{static_cast<uint8_t>(ClipMode::Clear), {}};
+        return image || unreadableText ? LocalClip{} : LocalClip{static_cast<uint8_t>(ClipMode::Clear), {}};
     }
 
     void finishPoll() {
