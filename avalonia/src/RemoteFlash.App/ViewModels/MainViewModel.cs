@@ -42,10 +42,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool HasSessions => Sessions.Count > 0;
 
     // The selected session hid its chrome (full screen or on request).
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowTabStrip))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowTabStrip), nameof(ShowTopBar))]
     private bool _tabStripHidden;
 
     public bool ShowTabStrip => HasSessions && !(TabStripHidden && ActiveSession is not null);
+    public bool ShowTopBar => !IsAndroid || ShowTabStrip;
 
     private SessionViewModel? _sheetSession;
     private string _pendingDisplayName = "";
@@ -95,6 +96,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             OnPropertyChanged(nameof(HasSessions));
             OnPropertyChanged(nameof(ShowTabStrip));
+            OnPropertyChanged(nameof(ShowTopBar));
         };
     }
 
@@ -129,6 +131,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         else
             TabStripHidden = false;
         OnPropertyChanged(nameof(ShowTabStrip));
+        OnPropertyChanged(nameof(ShowTopBar));
     }
 
     [RelayCommand]

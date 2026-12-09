@@ -3,6 +3,7 @@
              xmlns:loc="using:RemoteFlash.App"
              xmlns:vm="using:RemoteFlash.App.ViewModels"
              xmlns:views="using:RemoteFlash.App.Views"
+             xmlns:ic="using:FluentIcons.Avalonia"
              x:Class="RemoteFlash.App.Views.MainView"
              x:DataType="vm:MainViewModel"
              Foreground="{DynamicResource TextBrush}">
@@ -12,47 +13,64 @@
        session picture (and every other page) above the keyboard. -->
   <InputPaneAwareDecorator Behavior="Resize">
     <Grid RowDefinitions="Auto,*">
-      <!-- One window, many sessions: the control center is the first tab and
-           every connection keeps its own tab while it runs. -->
-      <Border Grid.Row="0" IsVisible="{Binding ShowTabStrip}" Background="{DynamicResource SidebarBrush}"
-              BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,0,1" Padding="6,4">
-        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-          <StackPanel Orientation="Horizontal" Spacing="4">
-            <Button Name="ControlCenterTab" Classes="sessionTab" Classes.active="{Binding IsControlCenterActive}"
-                    Command="{Binding ShowControlCenterCommand}">
-              <StackPanel Orientation="Horizontal" Spacing="7">
-                <Path Classes="icon" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center"
-                      StrokeJoin="Round" Data="M3 10 12 3l9 7 M5 9v11h14V9 M10 20v-6h4v6" />
-                <TextBlock Text="{x:Static loc:Strings.ControlCenter}" VerticalAlignment="Center" />
+      <Border Name="TitleBarContainer" Grid.Row="0">
+        <Border IsVisible="{Binding ShowTopBar}" Background="{DynamicResource SidebarBrush}"
+                MinHeight="38"
+                WindowDecorationProperties.ElementRole="TitleBar">
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" Margin="10,0,4,0"
+                        VerticalAlignment="Center" IsVisible="{Binding !IsAndroid}">
+              <Image Source="avares://RemoteFlash.App/Assets/appicon.png" Width="16" Height="16" />
+              <TextBlock Text="remoteflash" Classes="windowTitle" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <ScrollViewer Grid.Column="1" IsVisible="{Binding ShowTabStrip}" Margin="4"
+                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <Button Name="ControlCenterTab" Classes="sessionTab" Classes.active="{Binding IsControlCenterActive}"
+                        Command="{Binding ShowControlCenterCommand}"
+                        WindowDecorationProperties.ElementRole="User">
+                  <StackPanel Orientation="Horizontal" Spacing="7">
+                    <Path Classes="icon" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center"
+                          StrokeJoin="Round" Data="M3 10 12 3l9 7 M5 9v11h14V9 M10 20v-6h4v6" />
+                    <TextBlock Text="{x:Static loc:Strings.ControlCenter}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <ItemsControl ItemsSource="{Binding Sessions}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Orientation="Horizontal" Spacing="4" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SessionViewModel">
+                      <Border Classes="sessionTab" Classes.active="{Binding IsActiveTab}"
+                              PointerPressed="SessionTab_PointerPressed" ToolTip.Tip="{Binding HudState.StatusText}"
+                              WindowDecorationProperties.ElementRole="User">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                          <Ellipse Classes="connectionDot"
+                                   Classes.pending="{Binding HudState.IsPending}"
+                                   Classes.connected="{Binding HudState.IsConnected}"
+                                   Classes.failed="{Binding HudState.IsError}"
+                                   Width="7" Height="7" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding TabTitle}" MaxWidth="180" TextTrimming="CharacterEllipsis"
+                                     VerticalAlignment="Center" />
+                          <Button Classes="tabClose" Click="SessionTabClose_Click"
+                                  ToolTip.Tip="{x:Static loc:Strings.CloseTab}" VerticalAlignment="Center"
+                                  WindowDecorationProperties.ElementRole="User">
+                            <ic:FluentIcon Icon="Dismiss" IconSize="Size16" FontSize="11" Width="14" Height="14" />
+                          </Button>
+                        </StackPanel>
+                      </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
               </StackPanel>
-            </Button>
-            <ItemsControl ItemsSource="{Binding Sessions}">
-              <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <StackPanel Orientation="Horizontal" Spacing="4" />
-                </ItemsPanelTemplate>
-              </ItemsControl.ItemsPanel>
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:SessionViewModel">
-                  <Border Classes="sessionTab" Classes.active="{Binding IsActiveTab}"
-                          PointerPressed="SessionTab_PointerPressed" ToolTip.Tip="{Binding HudState.StatusText}">
-                    <StackPanel Orientation="Horizontal" Spacing="7">
-                      <Ellipse Classes="connectionDot"
-                               Classes.pending="{Binding HudState.IsPending}"
-                               Classes.connected="{Binding HudState.IsConnected}"
-                               Classes.failed="{Binding HudState.IsError}"
-                               Width="7" Height="7" VerticalAlignment="Center" />
-                      <TextBlock Text="{Binding TabTitle}" MaxWidth="180" TextTrimming="CharacterEllipsis"
-                                 VerticalAlignment="Center" />
-                      <Button Classes="tabClose" Content="✕" Click="SessionTabClose_Click"
-                              ToolTip.Tip="{x:Static loc:Strings.CloseTab}" VerticalAlignment="Center" />
-                    </StackPanel>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </StackPanel>
-        </ScrollViewer>
+            </ScrollViewer>
+
+            <Border Grid.Column="2" Width="138" IsVisible="{Binding !IsAndroid}" />
+          </Grid>
+        </Border>
       </Border>
 
       <views:ControlCenterView Grid.Row="1" IsVisible="{Binding IsControlCenterActive}" />
@@ -180,6 +198,28 @@
           </StackPanel>
         </Border>
       </Border>
+
+      <StackPanel Name="CaptionButtons" Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Right"
+                  VerticalAlignment="Top" Height="38" IsVisible="False">
+        <Button Classes="captionButton" Click="CaptionMinimize_Click"
+                ToolTip.Tip="{x:Static loc:Strings.Minimize}" AutomationProperties.Name="{x:Static loc:Strings.Minimize}"
+                WindowDecorationProperties.ElementRole="MinimizeButton">
+          <ic:FluentIcon Classes="captionIcon" Icon="Subtract" IconSize="Size16" FontSize="14" Width="16" Height="16" />
+        </Button>
+        <Button Name="CaptionMaximizeButton" Classes="captionButton" Click="CaptionMaximize_Click"
+                ToolTip.Tip="{x:Static loc:Strings.Maximize}" AutomationProperties.Name="{x:Static loc:Strings.Maximize}"
+                WindowDecorationProperties.ElementRole="MaximizeButton">
+          <Grid Width="16" Height="16">
+            <ic:FluentIcon Name="MaximizeIcon" Classes="captionIcon" Icon="Square" IconSize="Size16" FontSize="13" Width="16" Height="16" />
+            <ic:FluentIcon Name="RestoreIcon" Classes="captionIcon" Icon="SquareMultiple" IconSize="Size16" FontSize="13" Width="16" Height="16" IsVisible="False" />
+          </Grid>
+        </Button>
+        <Button Classes="captionButton captionClose" Click="CaptionClose_Click"
+                ToolTip.Tip="{x:Static loc:Strings.Close}" AutomationProperties.Name="{x:Static loc:Strings.Close}"
+                WindowDecorationProperties.ElementRole="CloseButton">
+          <ic:FluentIcon Classes="captionIcon" Icon="Dismiss" IconSize="Size16" FontSize="14" Width="16" Height="16" />
+        </Button>
+      </StackPanel>
     </Grid>
   </InputPaneAwareDecorator>
 </UserControl>

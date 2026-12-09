@@ -708,6 +708,12 @@
   <data name="LocalSharing" xml:space="preserve">
     <value>本机共享</value>
   </data>
+  <data name="Maximize" xml:space="preserve">
+    <value>最大化</value>
+  </data>
+  <data name="Minimize" xml:space="preserve">
+    <value>最小化</value>
+  </data>
   <data name="MissingDeviceCertificate" xml:space="preserve">
     <value>账号服务器没有返回设备证书</value>
   </data>
@@ -998,6 +1004,9 @@
   </data>
   <data name="ResolvingAddress" xml:space="preserve">
     <value>解析地址</value>
+  </data>
+  <data name="Restore" xml:space="preserve">
+    <value>还原</value>
   </data>
   <data name="Retrying" xml:space="preserve">
     <value>重试中</value>

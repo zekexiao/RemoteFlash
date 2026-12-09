@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -40,12 +41,16 @@ public partial class MainView : UserControl
     {
         base.OnAttachedToVisualTree(e);
         _window = TopLevel.GetTopLevel(this) as Window;
+        if (_window is not null)
+            _window.PropertyChanged += OnMainWindowPropertyChanged;
         ApplyWindowChrome();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        if (_window is not null)
+            _window.PropertyChanged -= OnMainWindowPropertyChanged;
         _window = null;
     }
 
@@ -55,12 +60,33 @@ public partial class MainView : UserControl
     // session tab turns it off.
     private void ApplyWindowChrome()
     {
+        UpdateWindowChromeVisibility();
         if (_window is null)
             return;
         var translucent = _vm?.ActiveSession is null;
         _window.TransparencyLevelHint = translucent
             ? [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None]
             : [WindowTransparencyLevel.None];
+    }
+
+    private void OnMainWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == Window.WindowStateProperty)
+            UpdateWindowChromeVisibility();
+    }
+
+    private void UpdateWindowChromeVisibility()
+    {
+        var desktopWindow = _window is not null && !OperatingSystem.IsAndroid();
+        var fullScreen = _window?.WindowState == WindowState.FullScreen;
+        var maximized = _window?.WindowState == WindowState.Maximized;
+        TitleBarContainer.IsVisible = !desktopWindow || !fullScreen;
+        CaptionButtons.IsVisible = desktopWindow && !fullScreen;
+        MaximizeIcon.IsVisible = !maximized;
+        RestoreIcon.IsVisible = maximized;
+        var maximizeText = maximized ? Strings.Restore : Strings.Maximize;
+        ToolTip.SetTip(CaptionMaximizeButton, maximizeText);
+        AutomationProperties.SetName(CaptionMaximizeButton, maximizeText);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -85,6 +111,30 @@ public partial class MainView : UserControl
             else if (sheet.SheetIsShare)
                 SheetEmail.Focus();
         }, DispatcherPriority.Input);
+    }
+
+    private void CaptionMinimize_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_window is not null)
+            _window.WindowState = WindowState.Minimized;
+        e.Handled = true;
+    }
+
+    private void CaptionMaximize_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_window is not null)
+        {
+            _window.WindowState = _window.WindowState == WindowState.Maximized
+                ? WindowState.Normal
+                : WindowState.Maximized;
+        }
+        e.Handled = true;
+    }
+
+    private void CaptionClose_Click(object? sender, RoutedEventArgs e)
+    {
+        _window?.Close();
+        e.Handled = true;
     }
 
     private void SessionTab_PointerPressed(object? sender, PointerPressedEventArgs e)

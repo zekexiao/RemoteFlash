@@ -1,11 +1,12 @@
 <Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ic="using:FluentIcons.Avalonia">
   <!-- Component styles only. Colours come from the semantic brushes in App.axaml
        (DynamicResource, so they follow the theme variant) and the built-in
        controls keep Fluent's own templates: text boxes, combo boxes, check boxes
        and switches are shaped by the setters and Fluent resource overrides, not
-       by hand-written templates. The window keeps the platform's own title bar;
-       nothing here restyles window chrome. -->
+       by hand-written templates. The desktop window uses a custom merged title
+       bar; only its caption buttons and window title are styled here. -->
 
   <Style Selector="Ellipse.connectionDot">
     <Setter Property="Fill" Value="{DynamicResource MutedTextBrush}" />
@@ -35,6 +36,12 @@
   <Style Selector="TextBlock.subtitle">
     <Setter Property="FontSize" Value="13" />
     <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="TextBlock.windowTitle">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
   </Style>
 
   <Style Selector="TextBlock.section">
@@ -529,6 +536,42 @@
 
   <Style Selector="Button.tabClose:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+  </Style>
+
+  <Style Selector="Button.captionButton">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Width" Value="46" />
+    <Setter Property="Height" Value="38" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button.captionButton:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+  </Style>
+
+  <Style Selector="Button.captionButton:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource NavSelectedBrush}" />
+  </Style>
+
+  <Style Selector="Button.captionClose:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#FFE81123" />
+  </Style>
+
+  <Style Selector="Button.captionClose:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="#FFC42B1C" />
+  </Style>
+
+  <Style Selector="ic|FluentIcon.captionIcon">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+
+  <Style Selector="Button.captionClose:pointerover ic|FluentIcon.captionIcon">
+    <Setter Property="Foreground" Value="White" />
   </Style>
 
   <!-- Collapsible rows (share links, fingerprint): a full-width row with a

@@ -708,6 +708,12 @@
   <data name="LocalSharing" xml:space="preserve">
     <value>Local sharing</value>
   </data>
+  <data name="Maximize" xml:space="preserve">
+    <value>Maximize</value>
+  </data>
+  <data name="Minimize" xml:space="preserve">
+    <value>Minimize</value>
+  </data>
   <data name="MissingDeviceCertificate" xml:space="preserve">
     <value>The account server did not return a device certificate</value>
   </data>
@@ -998,6 +1004,9 @@
   </data>
   <data name="ResolvingAddress" xml:space="preserve">
     <value>Resolving address</value>
+  </data>
+  <data name="Restore" xml:space="preserve">
+    <value>Restore</value>
   </data>
   <data name="Retrying" xml:space="preserve">
     <value>Retrying</value>

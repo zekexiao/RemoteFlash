@@ -8,10 +8,13 @@
         MinWidth="900" MinHeight="560"
         Background="Transparent"
         TransparencyLevelHint="AcrylicBlur, Blur, None"
+        WindowDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="38"
         WindowStartupLocation="CenterScreen">
-  <!-- The window keeps the platform's own title bar, frame and resize grips: each
-       system keeps its own window conventions. Only the client area is restyled,
-       and its transparent root lets the sidebar's acrylic sample what is behind
-       the window. MainView turns transparency off while a session is running. -->
+  <!-- The platform title bar is hidden so MainView can merge it with the session
+       tab strip. Elements inside the merged bar use WindowDecorationProperties
+       hit-test roles for dragging and caption buttons. MainView turns
+       transparency off while a session is running. -->
   <views:MainView />
 </Window>

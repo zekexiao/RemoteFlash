@@ -14,6 +14,7 @@
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="FluentIcons.Avalonia" />
     <PackageReference Include="QRCoder" />
     <ProjectReference Include="..\RemoteFlash.Native\RemoteFlash.Native.csproj" />
   </ItemGroup>
