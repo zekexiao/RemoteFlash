@@ -54,6 +54,7 @@ public sealed partial class SessionViewModel : ObservableObject
     private bool _cancelPending;
 
     internal bool UsesAccountTicket => InSession && _accountTicketInUse;
+    internal (DeviceEntry Entry, DeviceConnectMode Mode)? RememberedDevice { get; init; }
     private byte[]? _managedController;
     private AccountTicket? _managedGrant;
     private bool _renewingManagedGrant;
@@ -138,7 +139,7 @@ public sealed partial class SessionViewModel : ObservableObject
     partial void OnIsActiveTabChanged(bool value)
     {
         if (!value)
-            Session.ReleaseAll();
+            _session?.ReleaseAll();
         if (!InSession)
             return;
         ApplyQuality();
@@ -791,7 +792,7 @@ public sealed partial class SessionViewModel : ObservableObject
         if (reason != 0 && reason != (int)SessionFail.Socket)
         {
             Error = SessionMessages.DescribeFailure(reason);
-            _ = CloseSessionAsync(true);
+            _ = CloseSessionAsync(true, _everConnected ? SessionFail.None : (SessionFail)reason);
             return;
         }
 
@@ -1059,7 +1060,7 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
-    internal async Task CloseSessionAsync(bool keepError)
+    internal async Task CloseSessionAsync(bool keepError, SessionFail initialFailure = SessionFail.None)
     {
         if (_closing)
             return;
@@ -1093,7 +1094,7 @@ public sealed partial class SessionViewModel : ObservableObject
             Error = "";
         ResetReconnectState();
         _closing = false;
-        Main.RemoveSession(this, keepError);
+        Main.RemoveSession(this, keepError, initialFailure);
     }
 
     private void ResetHudMetrics()

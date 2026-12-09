@@ -795,6 +795,9 @@
   <data name="PasswordLength" xml:space="preserve">
     <value>密码需为 4–32 个字符</value>
   </data>
+  <data name="PasswordMayHaveChanged" xml:space="preserve">
+    <value>主机未完成身份验证。请重试；如果密码已更改，请输入新密码。</value>
+  </data>
   <data name="PasswordNotSaved" xml:space="preserve">
     <value>不保存，连接时输入</value>
   </data>

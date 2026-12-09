@@ -795,6 +795,9 @@
   <data name="PasswordLength" xml:space="preserve">
     <value>The password must be 4–32 characters</value>
   </data>
+  <data name="PasswordMayHaveChanged" xml:space="preserve">
+    <value>The host did not complete authentication. Retry or enter a new password if it has changed.</value>
+  </data>
   <data name="PasswordNotSaved" xml:space="preserve">
     <value>Not saved; enter when connecting</value>
   </data>
