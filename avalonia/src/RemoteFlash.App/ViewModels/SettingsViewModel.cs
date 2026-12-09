@@ -221,6 +221,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public bool IsEnterprise => ConnectionMode == ServerMode.Enterprise;
     public bool IsLegacy => ConnectionMode == ServerMode.Legacy;
+    public string ServiceConnectionLabel => IsEnterprise ? Strings.ConnectViaEnterpriseService : Strings.ConnectViaRelayService;
+    public string SharingServerHeading => !UseServer ? Strings.JoinAServer
+        : IsEnterprise ? Strings.ConnectionModeEnterprise : Strings.ConnectionModeForward;
     public bool UseOidc => IsEnterprise && _capabilities?.Oidc == true;
     internal ServerProfile Server => new(ConnectionMode, ControlSettings.NormalizeRelayAddress(RelayAddress),
                                          EnterpriseAccountOrigin);
@@ -289,6 +292,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ServerTypeSelection));
         OnPropertyChanged(nameof(IsEnterprise));
         OnPropertyChanged(nameof(IsLegacy));
+        OnPropertyChanged(nameof(ServiceConnectionLabel));
+        OnPropertyChanged(nameof(SharingServerHeading));
         OnPropertyChanged(nameof(UseOidc));
         OnRelayAddressChanged(RelayAddress);
     }

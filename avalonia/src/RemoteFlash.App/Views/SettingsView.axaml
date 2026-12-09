@@ -200,7 +200,7 @@
 
       <!-- How computers find each other across networks. -->
       <StackPanel Spacing="8">
-        <TextBlock Text="{x:Static loc:Strings.ConnectionMethod}" Classes="grp" />
+        <TextBlock Text="{x:Static loc:Strings.JoinAServer}" Classes="grp" />
         <Border Classes="card pad">
           <StackPanel Spacing="14">
             <TextBlock Text="{x:Static loc:Strings.OptionalServerHelp}" Classes="secondary" TextWrapping="Wrap" />

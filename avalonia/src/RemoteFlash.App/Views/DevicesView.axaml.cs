@@ -28,7 +28,7 @@ public partial class DevicesView : UserControl
     private void Connect_Click(object? sender, RoutedEventArgs e)
     {
         if (Entry(sender) is { } entry)
-            Vm?.Main.OpenConnectSheetCommand.Execute(entry);
+            Vm?.Main.ConnectDeviceCommand.Execute(entry);
     }
 
     private void Detail_Click(object? sender, RoutedEventArgs e)

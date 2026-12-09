@@ -58,6 +58,27 @@ public sealed class LocalizationTests
     }
 
     [Fact]
+    public void ConnectionLabelsNameTheLanAndTheTwoServicesInBothLanguages()
+    {
+        var manager = new ResourceManager(typeof(Strings));
+        var chinese = CultureInfo.GetCultureInfo("zh-Hans");
+        var labels = new (string Key, string English, string Chinese)[]
+        {
+            (nameof(Strings.JoinAServer), "Join a server", "加入服务器"),
+            (nameof(Strings.LocalDirectIp), "LAN connection", "局域网连接"),
+            (nameof(Strings.ConnectionModeForward), "Relay service", "中继服务"),
+            (nameof(Strings.ConnectionModeEnterprise), "Enterprise service", "企业服务"),
+            (nameof(Strings.ConnectViaRelayService), "Connect via relay service", "通过中继服务连接"),
+            (nameof(Strings.ConnectViaEnterpriseService), "Connect via enterprise service", "通过企业服务连接"),
+        };
+        foreach (var (key, english, zh) in labels)
+        {
+            Assert.Equal(english, manager.GetString(key, CultureInfo.InvariantCulture));
+            Assert.Equal(zh, manager.GetString(key, chinese));
+        }
+    }
+
+    [Fact]
     public void KnownAccountErrorsUseLocalStringsAndUnknownMessagesPassThrough()
     {
         Assert.Equal(Strings.AccountBadCredentials, AccountApi.ErrorMessage("bad_credentials", "server text", 401));

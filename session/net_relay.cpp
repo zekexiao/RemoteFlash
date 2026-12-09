@@ -99,7 +99,7 @@ bool StreamClient::NetSession::decodeLookup(const uint8_t* buf, size_t n, Lookup
         remoteflash::log::error(
             "client: master rejected the relay credential for id %s; check the relay key or sign in again\n",
             client.deviceId_.c_str());
-        client.stats.failReason = forwardTofu() ? kSessionFailForwardAccessKeyRejected : kSessionFailAuth;
+        client.stats.failReason = forwardTofu() ? kSessionFailForwardAccessKeyRejected : kSessionFailRelayAuth;
         client.run_ = false;
         return false;
     }

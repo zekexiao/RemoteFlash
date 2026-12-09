@@ -54,6 +54,7 @@ public sealed partial class SessionViewModel : ObservableObject
     private bool _cancelPending;
 
     internal bool UsesAccountTicket => InSession && _accountTicketInUse;
+    internal (DeviceEntry Entry, DeviceConnectMode Mode)? RememberedDevice { get; init; }
     private byte[]? _managedController;
     private AccountTicket? _managedGrant;
     private bool _renewingManagedGrant;
@@ -138,7 +139,7 @@ public sealed partial class SessionViewModel : ObservableObject
     partial void OnIsActiveTabChanged(bool value)
     {
         if (!value)
-            Session.ReleaseAll();
+            _session?.ReleaseAll();
         if (!InSession)
             return;
         ApplyQuality();
@@ -657,8 +658,6 @@ public sealed partial class SessionViewModel : ObservableObject
         Status = Strings.Connecting;
         _connectStartedUtc = DateTime.UtcNow;
         _deadline = _connectStartedUtc.AddSeconds(25);
-        if (serverMode != ServerMode.Enterprise)
-            Main.DeviceList.CachePassword(profile, Password);
         Main.Preferences.SaveSettings();
         _stateTimer.Start();
         _statsTimer.Start();
@@ -746,13 +745,18 @@ public sealed partial class SessionViewModel : ObservableObject
                 SessionConnected = true;
                 Status = Strings.Connected;
                 Error = "";
+                var firstConnection = !_everConnected;
                 _everConnected = true;
                 SaveSessionOptions();
                 _reconnectAttempts = 0;
                 _dropDetectedUtc = DateTime.MinValue;
                 _nextRestartUtc = DateTime.MaxValue;
                 if (_activeProfile is { } profile)
+                {
+                    if (firstConnection && profile.ServerMode != ServerMode.Enterprise)
+                        Main.DeviceList.CachePassword(profile, profile.Password);
                     Main.DeviceList.RecordRecent(profile);
+                }
                 if (_pendingFileTransfer)
                 {
                     _pendingFileTransfer = false;
@@ -783,13 +787,12 @@ public sealed partial class SessionViewModel : ObservableObject
         }
 
         var reason = Session.FailReason;
-        // Auth, fingerprint and protocol failures cannot start working with the
-        // same input, and retrying them spends the host's auth budget. Only a
-        // socket failure is transient.
+        // Do not retry terminal failures: unanswered handshakes can also
+        // indicate bad credentials, and retries can spend the host's auth budget.
         if (reason != 0 && reason != (int)SessionFail.Socket)
         {
             Error = SessionMessages.DescribeFailure(reason);
-            _ = CloseSessionAsync(true);
+            _ = CloseSessionAsync(true, _everConnected ? SessionFail.None : (SessionFail)reason);
             return;
         }
 
@@ -1057,7 +1060,7 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
-    internal async Task CloseSessionAsync(bool keepError)
+    internal async Task CloseSessionAsync(bool keepError, SessionFail initialFailure = SessionFail.None)
     {
         if (_closing)
             return;
@@ -1091,7 +1094,7 @@ public sealed partial class SessionViewModel : ObservableObject
             Error = "";
         ResetReconnectState();
         _closing = false;
-        Main.RemoveSession(this, keepError);
+        Main.RemoveSession(this, keepError, initialFailure);
     }
 
     private void ResetHudMetrics()
