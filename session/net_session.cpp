@@ -142,6 +142,8 @@ void StreamClient::NetSession::deactivateSession(const char* why) {
     udpLookupSentUs = 0;
     udpPairedAtUs = 0;
     tcpLookupNextUs = 0;
+    udpNoForwarder = false;
+    tcpNoForwarder = false;
     if (udpPathDead) {
         tcpRaceTriggered = true;
         firstLookupUs = nowUs();
@@ -471,12 +473,15 @@ void StreamClient::NetSession::publishPathStats() {
 // a rejected password must read as failed, not as a handshake still running.
 void StreamClient::NetSession::publishConnectStage() {
     int stage = kConnectProbing;
+    const bool noForwarder = tcpNoForwarder || (!udpPathDead && udpNoForwarder);
     if (client.stats.failReason.load() != kSessionFailNone) {
         stage = kConnectFailed;
     } else if (active) {
         stage = kConnectActive;
     } else if (reconnecting) {
-        stage = client.idMode_ && client.relayEnabled_ ? kConnectRendezvous : kConnectProbing;
+        stage = noForwarder                              ? kConnectNoForwarder
+                : client.idMode_ && client.relayEnabled_ ? kConnectRendezvous
+                                                         : kConnectProbing;
     } else if (pending && pending->ch.encrypted) {
         stage = kConnectActivating;
     } else {
@@ -498,6 +503,8 @@ void StreamClient::NetSession::publishConnectStage() {
         // A miss on just one plane must not preempt discovery on the other.
         else if (tcpLookupMiss && (udpPathDead || udpLookupMiss))
             stage = kConnectHostUnavailable;
+        else if (noForwarder)
+            stage = kConnectNoForwarder;
         else
             stage = kConnectRendezvous;  // device-id mode before the first pairing reply
     }

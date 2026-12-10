@@ -55,8 +55,13 @@ public sealed partial class SessionViewModel : ObservableObject
 
     internal bool UsesAccountTicket => InSession && _accountTicketInUse;
     internal (DeviceEntry Entry, DeviceConnectMode Mode)? RememberedDevice { get; init; }
+    internal sealed record EnterpriseAttempt(ServerProfile Server, string Deployment, string DeviceId,
+        string DisplayName, DeviceConnectMode Mode, bool ForceRelay);
+
+    internal EnterpriseAttempt? ManagedAttempt { get; private set; }
+    internal EnterpriseFailure ManagedFailure { get; set; }
     private byte[]? _managedController;
-    private AccountTicket? _managedGrant;
+    private ManagedSessionGrant? _managedGrant;
     private bool _renewingManagedGrant;
 
     internal async Task RenewManagedLeaseAsync()
@@ -64,18 +69,24 @@ public sealed partial class SessionViewModel : ObservableObject
         if (_renewingManagedGrant || !SessionConnected || _closing || _managedController is not { } controller ||
             _managedGrant is not { } grant || _activeProfile is not { ServerMode: ServerMode.Enterprise } profile ||
             profile.DeploymentId != Main.Preferences.DeploymentId ||
-            grant.ExpiresAt - DateTimeOffset.UtcNow.ToUnixTimeSeconds() > 23)
+            grant.Remaining > TimeSpan.FromSeconds(23))
             return;
         _renewingManagedGrant = true;
         try
         {
             var id = Convert.ToHexStringLower(grant.Bytes.AsSpan(159, 16));
-            var renewed = await Main.Preferences.GetManagedGrantAsync(profile.DeviceId, controller, id);
-            if (renewed is not null && renewed.ExpiresAt > grant.ExpiresAt &&
-                !_closing && ReferenceEquals(_managedGrant, grant))
+            var (renewed, failure) = await Main.Preferences.GetManagedGrantAsync(profile.DeviceId, controller, id);
+            if (_closing || !ReferenceEquals(_managedGrant, grant))
+                return;
+            if (renewed is not null && renewed.ExpiresAt > grant.ExpiresAt)
             {
                 _managedGrant = renewed;
                 Session.SetAccountTicket(renewed.Bytes);
+            }
+            else if (failure is EnterpriseFailure.LeaseEnded or EnterpriseFailure.SignInRequired)
+            {
+                ShowManagedFailure(failure);
+                await CloseSessionAsync(true);
             }
         }
         finally
@@ -83,6 +94,14 @@ public sealed partial class SessionViewModel : ObservableObject
             _renewingManagedGrant = false;
         }
     }
+
+    private void ShowManagedFailure(EnterpriseFailure failure)
+    {
+        ManagedFailure = failure;
+        Error = EnterpriseErrors.Describe(failure);
+    }
+
+    private string DescribeSessionTimeout(int stage) => SessionMessages.DescribeTimeout(stage, ManagedAttempt is not null);
     internal bool CanCaptureKeyboard => InSession && SessionConnected && !WatchMode && !_closing && IsActiveTab;
     internal ConnectionProfile? ActiveProfile => _activeProfile;
 
@@ -531,10 +550,15 @@ public sealed partial class SessionViewModel : ObservableObject
             Error = Strings.ForwardAccessKeyRequired;
             return;
         }
-        if (serverMode == ServerMode.Enterprise && (deploymentId.Length == 0 || !Main.Preferences.AccountSignedIn))
+        if (serverMode == ServerMode.Enterprise)
         {
-            Error = deploymentId.Length == 0 ? Strings.ServerProfileMismatch : Strings.EnterpriseSignInRequired;
-            return;
+            TargetText = Strings.Format(Strings.DeviceLabel, target.DeviceId);
+            ManagedAttempt = new(server, deploymentId, target.DeviceId, DisplayName, _pendingConnectMode, ForceRelay);
+            if (Main.Preferences.EnterpriseConnectionFailure is var failure && failure != EnterpriseFailure.None)
+            {
+                ShowManagedFailure(failure);
+                return;
+            }
         }
         if (serverMode != ServerMode.Enterprise && (Password.Length is < 4 or > 32))
         {
@@ -548,7 +572,8 @@ public sealed partial class SessionViewModel : ObservableObject
         Status = Strings.Starting;
         byte[]? accountTicket = null;
         byte[]? managedController = null;
-        AccountTicket? managedGrant = null;
+        ManagedSessionGrant? managedGrant = null;
+        var grantFailure = EnterpriseFailure.RequestFailed;
         if (serverMode == ServerMode.Enterprise ||
             serverMode == ServerMode.Legacy && Main.Preferences.AccountSignedIn && target.IsDeviceId)
         {
@@ -557,7 +582,7 @@ public sealed partial class SessionViewModel : ObservableObject
             {
                 managedController = await Session.PrepareManagedControllerAsync();
                 if (managedController is not null)
-                    managedGrant = await Main.Preferences.GetManagedGrantAsync(target.DeviceId, managedController, "");
+                    (managedGrant, grantFailure) = await Main.Preferences.GetManagedGrantAsync(target.DeviceId, managedController, "");
                 accountTicket = managedGrant?.Bytes;
             }
             else
@@ -582,7 +607,10 @@ public sealed partial class SessionViewModel : ObservableObject
             {
                 IsBusy = false;
                 Status = Strings.NotConnected;
-                Error = Strings.CannotGetSessionTicket;
+                if (serverMode == ServerMode.Enterprise)
+                    ShowManagedFailure(grantFailure);
+                else
+                    Error = Strings.CannotGetSessionTicket;
                 return;
             }
         }
@@ -711,6 +739,13 @@ public sealed partial class SessionViewModel : ObservableObject
         if (!InSession || _closing)
             return;
 
+        if (_managedGrant is { } grant && grant.Remaining <= TimeSpan.Zero)
+        {
+            ShowManagedFailure(EnterpriseFailure.LeaseEnded);
+            _ = CloseSessionAsync(true);
+            return;
+        }
+
         var prompt = Session.ReadHostKeyPrompt();
         if (prompt is not null)
         {
@@ -795,7 +830,10 @@ public sealed partial class SessionViewModel : ObservableObject
         // indicate bad credentials, and retries can spend the host's auth budget.
         if (reason != 0 && reason != (int)SessionFail.Socket)
         {
-            Error = SessionMessages.DescribeFailure(reason);
+            if (ManagedAttempt is not null && reason == (int)SessionFail.RelayAuth)
+                ShowManagedFailure(EnterpriseFailure.LeaseEnded);
+            else
+                Error = SessionMessages.DescribeFailure(reason);
             _ = CloseSessionAsync(true, _everConnected ? SessionFail.None : (SessionFail)reason);
             return;
         }
@@ -803,7 +841,7 @@ public sealed partial class SessionViewModel : ObservableObject
         if (!_everConnected && !_restartInFlight && reason == 0 &&
             _initialProbe.Poll((ConnectStage)Session.ReadConnectStage(), DateTime.UtcNow) is { } failedStage)
         {
-            Error = SessionMessages.DescribeTimeout((int)failedStage);
+            Error = DescribeSessionTimeout((int)failedStage);
             _ = CloseSessionAsync(true);
             return;
         }
@@ -817,7 +855,7 @@ public sealed partial class SessionViewModel : ObservableObject
                 if (!ScheduleRestart(DateTime.UtcNow, backoffFirst: true))
                 {
                     Error = socketFailed ? SessionMessages.DescribeFailure(reason)
-                        : SessionMessages.DescribeTimeout(Session.ReadConnectStage());
+                        : DescribeSessionTimeout(Session.ReadConnectStage());
                     _ = CloseSessionAsync(true);
                     return;
                 }
@@ -864,14 +902,14 @@ public sealed partial class SessionViewModel : ObservableObject
             return;
         if (!_everConnected && _reconnectAttempts >= InitialRetryLimit)
         {
-            Error = SessionMessages.DescribeTimeout(Session.ReadConnectStage());
+            Error = DescribeSessionTimeout(Session.ReadConnectStage());
             await CloseSessionAsync(true);
             return;
         }
         var profile = _activeProfile;
         if (profile.ServerMode == ServerMode.Enterprise)
         {
-            Error = Strings.Disconnected;
+            Error = DescribeSessionTimeout(Session.ReadConnectStage());
             await CloseSessionAsync(true);
             return;
         }

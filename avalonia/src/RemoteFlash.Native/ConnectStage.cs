@@ -12,4 +12,5 @@ public enum ConnectStage
     Active = 6,
     Failed = 7,
     HostUnavailable = 8,
+    NoForwarder = 9,
 }

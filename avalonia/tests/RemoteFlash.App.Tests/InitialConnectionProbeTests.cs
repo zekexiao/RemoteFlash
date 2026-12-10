@@ -45,6 +45,19 @@ public sealed class InitialConnectionProbeTests
     }
 
     [Fact]
+    public void EnterpriseNoForwarderReplyAllowsOtherTransportsToAnswerBeforeReportingNoNode()
+    {
+        var probe = new InitialConnectionProbe();
+        var start = DateTime.UnixEpoch;
+        Assert.Null(probe.Poll(ConnectStage.Rendezvous, start));
+        Assert.Null(probe.Poll(ConnectStage.NoForwarder, start.AddSeconds(1)));
+        Assert.Equal(ConnectStage.NoForwarder, probe.Poll(ConnectStage.NoForwarder, start.AddSeconds(8)));
+        Assert.Equal(Strings.EnterpriseNoNode, SessionMessages.DescribeTimeout((int)ConnectStage.NoForwarder, true));
+        Assert.Equal(Strings.EnterpriseRendezvousUnavailable, SessionMessages.DescribeTimeout((int)ConnectStage.Rendezvous, true));
+        Assert.Equal(Strings.RelayTimeout, SessionMessages.DescribeTimeout((int)ConnectStage.Rendezvous));
+    }
+
+    [Fact]
     public void RacingRelayCandidatesDoNotExtendTheHostProbeWindowAgain()
     {
         var probe = new InitialConnectionProbe();

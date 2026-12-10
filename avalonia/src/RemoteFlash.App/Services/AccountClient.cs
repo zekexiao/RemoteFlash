@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Numerics;
 using System.Text;
@@ -29,6 +30,49 @@ public sealed record AccountLogin(string Token, string Email, string Plan);
 public sealed record AccountDevice(string DeviceId, string Name, bool Owner, string Permission, string? Plan);
 
 public sealed record AccountTicket(byte[] Bytes, long ExpiresAt);
+
+internal sealed record ManagedSessionGrant(byte[] Bytes, ulong ExpiresAt, TimeSpan Lifetime)
+{
+    private readonly long _receivedAt = Stopwatch.GetTimestamp();
+
+    internal TimeSpan Remaining => Lifetime - Stopwatch.GetElapsedTime(_receivedAt);
+}
+
+internal enum EnterpriseFailure
+{
+    None,
+    SignInRequired,
+    SignInExpired,
+    PermissionDenied,
+    LeaseEnded,
+    ServerUnavailable,
+    SetupRequired,
+    RequestFailed,
+}
+
+internal static class EnterpriseErrors
+{
+    internal static EnterpriseFailure Classify(AccountException error, bool renewing = false) => error switch
+    {
+        { Status: 401 } => EnterpriseFailure.SignInExpired,
+        { Status: 403 } when renewing => EnterpriseFailure.LeaseEnded,
+        { Status: 403 } => EnterpriseFailure.PermissionDenied,
+        { Status: >= 500 and <= 599 } or { Code: "server_unreachable" or "invalid_response" } =>
+            EnterpriseFailure.ServerUnavailable,
+        _ => EnterpriseFailure.RequestFailed,
+    };
+
+    internal static string Describe(EnterpriseFailure failure) => failure switch
+    {
+        EnterpriseFailure.SignInRequired => Strings.EnterpriseSignInRequired,
+        EnterpriseFailure.SignInExpired => Strings.EnterpriseSignInExpired,
+        EnterpriseFailure.PermissionDenied => Strings.EnterprisePermissionDenied,
+        EnterpriseFailure.LeaseEnded => Strings.EnterpriseLeaseEnded,
+        EnterpriseFailure.ServerUnavailable => Strings.EnterpriseServerUnavailable,
+        EnterpriseFailure.SetupRequired => Strings.EnterpriseSetupRequired,
+        _ => Strings.CannotGetSessionTicket,
+    };
+}
 
 public sealed record AccountEnrollment(string Code, int ExpiresIn);
 
@@ -95,21 +139,29 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
         HttpResponseMessage response;
         try
         {
-            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            response = await http.SendAsync(request, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new AccountException(Strings.AccountServerTimedOut);
+            throw new AccountException(Strings.AccountServerTimedOut, code: "server_unreachable");
         }
         catch (HttpRequestException)
         {
-            throw new AccountException(Strings.CouldNotConnectToTheAccountServer);
+            throw new AccountException(Strings.CouldNotConnectToTheAccountServer, code: "server_unreachable");
         }
 
         using (response)
         {
-            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            string text;
+            try
+            {
+                text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException)
+            {
+                throw new AccountException(Strings.AccountServerInvalidResponse, (int)response.StatusCode, "invalid_response");
+            }
             if ((int)response.StatusCode is < 200 or >= 300)
             {
                 var error = ReadResponse(text, AccountJson.Default.ErrorResponse, requireObject: false);
@@ -295,17 +347,30 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
             .ToList() ?? [];
     }
 
-    internal async Task<AccountTicket> SessionGrantAsync(string server, string token, string deviceId,
+    internal async Task<ManagedSessionGrant> SessionGrantAsync(string server, string token, string deviceId,
         byte[] controller, string sessionId)
     {
         var body = JsonSerializer.Serialize(new GrantRequest(Convert.ToBase64String(controller), sessionId),
             AccountJson.Default.GrantRequest);
-        var response = await RequestAsync(AccountJson.Default.GrantResponse, server, HttpMethod.Post,
+        var text = await RequestAsync(server, HttpMethod.Post,
             $"/v2/devices/{Uri.EscapeDataString(deviceId)}/session-grants", body, token).ConfigureAwait(false);
-        byte[] bytes = Convert.FromBase64String(response.Grant ?? "");
+        var response = ReadResponse(text, AccountJson.Default.GrantResponse, requireObject: false);
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(response.Grant ?? "");
+        }
+        catch (FormatException)
+        {
+            throw new AccountException(Strings.InvalidSessionTicket);
+        }
         if (bytes.Length != 271 || !bytes.AsSpan(0, 5).SequenceEqual("RFSG\u0006"u8))
             throw new AccountException(Strings.MissingSessionTicket);
-        return new AccountTicket(bytes, BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(151)));
+        var issuedAt = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(143));
+        var expiresAt = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(151));
+        if (expiresAt <= issuedAt || expiresAt - issuedAt > 30)
+            throw new AccountException(Strings.InvalidSessionTicket);
+        return new ManagedSessionGrant(bytes, expiresAt, TimeSpan.FromSeconds(expiresAt - issuedAt));
     }
 
     internal async Task<AccountTicket> TicketAsync(

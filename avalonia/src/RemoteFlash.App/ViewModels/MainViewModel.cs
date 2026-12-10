@@ -33,6 +33,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool IsShareTab => SelectedTabIndex == 1;
     public bool IsSettingsTab => SelectedTabIndex == 2;
 
+    [ObservableProperty] private bool _showEnterpriseRetry;
+    [ObservableProperty] private bool _showEnterpriseSettings;
+    private SessionViewModel.EnterpriseAttempt? _enterpriseRetry;
+
     // The selected window tab: null is the control center, otherwise one of
     // Sessions. Every session keeps running whichever tab is selected.
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsControlCenterActive))]
@@ -173,6 +177,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         session.DisplayName = displayName;
         form.ResetConnectMode();
         form.Error = "";
+        ClearEnterpriseRecovery();
         Sessions.Add(session);
         ActiveSession = session;
         await session.ConnectAsync();
@@ -189,7 +194,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         var failed = keepError && session.Error.Length > 0;
         if (failed)
+        {
             RemoteSession.ShowEndedSession(session);
+            _enterpriseRetry = session.ManagedAttempt;
+            ShowEnterpriseRetry = _enterpriseRetry is not null;
+            ShowEnterpriseSettings = session.ManagedFailure is EnterpriseFailure.SignInRequired
+                or EnterpriseFailure.SignInExpired or EnterpriseFailure.SetupRequired or EnterpriseFailure.ServerUnavailable;
+        }
         var wasActive = ReferenceEquals(ActiveSession, session);
         if (wasActive)
             ActiveSession = failed || Sessions.Count == 1 ? null : Sessions[index > 0 ? index - 1 : 1];
@@ -207,6 +218,45 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ConnectDevice(device.Entry, device.Mode, showOptions: true);
             SheetError = Strings.PasswordMayHaveChanged;
         }
+    }
+
+    private void ClearEnterpriseRecovery()
+    {
+        _enterpriseRetry = null;
+        ShowEnterpriseRetry = false;
+        ShowEnterpriseSettings = false;
+    }
+
+    [RelayCommand]
+    private void OpenEnterpriseSettings()
+    {
+        ActiveSession = null;
+        SelectedTabIndex = 2;
+        DeviceList.CloseDeviceDetail();
+    }
+
+    [RelayCommand]
+    private async Task RetryEnterpriseConnectionAsync()
+    {
+        if (_enterpriseRetry is not { } attempt)
+            return;
+        if (attempt.Server == Preferences.Server && Preferences.DeploymentId.Length == 0)
+            await Preferences.RefreshCapabilitiesAsync();
+        if (!ReferenceEquals(_enterpriseRetry, attempt))
+            return;
+        if (attempt.Server != Preferences.Server ||
+            (attempt.Deployment.Length > 0 && Preferences.DeploymentId.Length > 0 &&
+             attempt.Deployment != Preferences.DeploymentId))
+        {
+            ClearEnterpriseRecovery();
+            RemoteSession.Error = Strings.ServerProfileMismatch;
+            return;
+        }
+        RemoteSession.ConnectByDeviceId = true;
+        RemoteSession.DeviceId = attempt.DeviceId;
+        RemoteSession.ForceRelay = attempt.ForceRelay;
+        RemoteSession.SetConnectMode(attempt.Mode);
+        await ConnectNewSessionAsync(attempt.DisplayName);
     }
 
     public bool ApplyShareLink(string link)

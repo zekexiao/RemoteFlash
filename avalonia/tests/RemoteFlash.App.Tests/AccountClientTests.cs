@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -131,8 +132,62 @@ public sealed class AccountClientTests
         Assert.Equal(AccountApi.ErrorMessage(code, message, 503), error.Message);
     }
 
+    [Theory]
+    [InlineData(401, """{"error":"unauthorized","message":"请先登录"}""", "", "sign-in")]
+    [InlineData(403, """{"error":"forbidden","message":"No organization access"}""", "", "permission")]
+    [InlineData(403, """{"error":"forbidden","message":"No organization access"}""", "existing session", "lease")]
+    [InlineData(503, "Service Unavailable", "", "server")]
+    public async Task EnterpriseGrantsClassifyMasterResponses(int status, string body, string renewal, string expected)
+    {
+        var error = await Assert.ThrowsAsync<AccountException>(() =>
+            ExchangeAsync((api, url, _) => api.SessionGrantAsync(url, "test token", "123456789", new byte[32], renewal),
+                "/v2/devices/123456789/session-grants", body, status));
+        var failure = EnterpriseErrors.Classify(error, renewing: renewal.Length > 0);
+        Assert.Equal(expected switch
+        {
+            "sign-in" => Strings.EnterpriseSignInExpired,
+            "permission" => Strings.EnterprisePermissionDenied,
+            "lease" => Strings.EnterpriseLeaseEnded,
+            _ => Strings.EnterpriseServerUnavailable,
+        }, EnterpriseErrors.Describe(failure));
+    }
+
+    [Fact]
+    public void EnterpriseTransportFailureDoesNotLookLikeAnExpiredSignInOrLease()
+    {
+        var error = new AccountException(Strings.AccountServerTimedOut, code: "server_unreachable");
+        Assert.Equal(EnterpriseFailure.ServerUnavailable, EnterpriseErrors.Classify(error, renewing: true));
+    }
+
+    [Fact]
+    public async Task EnterpriseGrantLifetimeDoesNotDependOnClientWallClock()
+    {
+        var issuedAt = (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 30;
+        var grantBytes = new byte[271];
+        "RFSG\u0006"u8.CopyTo(grantBytes);
+        BinaryPrimitives.WriteUInt64LittleEndian(grantBytes.AsSpan(143), issuedAt);
+        BinaryPrimitives.WriteUInt64LittleEndian(grantBytes.AsSpan(151), issuedAt + 30);
+        var (grant, _) = await ExchangeAsync(
+            (api, url, _) => api.SessionGrantAsync(url, "test token", "123456789", new byte[32], ""),
+            "/v2/devices/123456789/session-grants", $$"""{"grant":"{{Convert.ToBase64String(grantBytes)}}"}""", 201);
+
+        Assert.True(grant.ExpiresAt <= (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        Assert.InRange(grant.Remaining, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public async Task EnterpriseGrantWithUnknownResponseCharsetReportsAnInvalidResponse()
+    {
+        var error = await Assert.ThrowsAsync<AccountException>(() =>
+            ExchangeAsync((api, url, _) => api.SessionGrantAsync(url, "test token", "123456789", new byte[32], ""),
+                "/v2/devices/123456789/session-grants", """{"grant":"invalid"}""", 201,
+                "application/json; charset=not-an-encoding"));
+        Assert.Equal(EnterpriseFailure.ServerUnavailable, EnterpriseErrors.Classify(error));
+    }
+
     private static async Task<(T Result, string Body)> ExchangeAsync<T>(
-        Func<AccountApi, string, CancellationToken, Task<T>> send, string path, string response, int status = 200)
+        Func<AccountApi, string, CancellationToken, Task<T>> send, string path, string response, int status = 200,
+        string contentType = "application/json")
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -153,7 +208,7 @@ public sealed class AccountClientTests
             Assert.Equal(length, await reader.ReadBlockAsync(body, ct));
 
         await stream.WriteAsync(Encoding.UTF8.GetBytes(
-            $"HTTP/1.1 {status} Result\r\nContent-Length: {Encoding.UTF8.GetByteCount(response)}\r\n\r\n{response}"), ct);
+            $"HTTP/1.1 {status} Result\r\nContent-Type: {contentType}\r\nContent-Length: {Encoding.UTF8.GetByteCount(response)}\r\n\r\n{response}"), ct);
         return (await result, new string(body));
     }
 }

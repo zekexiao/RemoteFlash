@@ -19,7 +19,7 @@ internal struct InitialConnectionProbe
             return null;
         if (stage == ConnectStage.HostUnavailable)
             return stage;
-        if (stage is not (ConnectStage.Rendezvous or ConnectStage.Probing))
+        if (stage is not (ConnectStage.Rendezvous or ConnectStage.Probing or ConnectStage.NoForwarder))
             return null;
 
         if (stage == ConnectStage.Probing && !_hostProbeStarted)
