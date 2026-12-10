@@ -867,6 +867,28 @@ struct NatProbeHarness {
     }
 };
 
+static void testForwarderHelloExtension() {
+    namespace relay = remoteflash::relay;
+    CHECK(relay::kForwarderHelloExtMinSize == 87);
+    CHECK(relay::kForwarderHelloExtMaxSize == 119);
+    uint8_t msg[relay::kForwarderHelloExtMaxSize];
+    std::memset(msg, 0xee, sizeof(msg));
+    const uint8_t port[2] = {0xba, 0xc3};
+    const uint8_t ip[4] = {203, 0, 113, 9};
+    CHECK(relay::writeForwarderHello(msg, port, ip) == relay::kForwarderHelloSize);
+    CHECK(relay::writeForwarderHelloExt(msg, 0x0102, "sh-1") == 91);
+    const uint8_t expected[] = {'T', 'F', 'R', '3', 8, 0xba, 0xc3, 203, 0, 113, 9};
+    CHECK(std::memcmp(msg, expected, sizeof(expected)) == 0);
+    const uint8_t extension[] = {1, 0x01, 0x02, 4, 's', 'h', '-', '1'};
+    CHECK(std::memcmp(msg + relay::kForwarderHelloSize, extension, sizeof(extension)) == 0);
+    for (size_t i = 59; i < 91; ++i)
+        CHECK(msg[i] == 0);
+    CHECK(relay::writeForwarderHelloExt(msg, 7, "bad region") == relay::kForwarderHelloExtMinSize);
+    CHECK(msg[54] == 0);
+    CHECK(relay::validRegion("") && relay::validRegion("cn-east_1.a"));
+    CHECK(!relay::validRegion(std::string(33, 'a')) && !relay::validRegion("é"));
+}
+
 static void testNatProbeClassification() {
     constexpr uint64_t t0 = 10'000'000;
 
@@ -2450,6 +2472,7 @@ int main() {
     testNackParsing();
     testIdentitySignVerify();
     testNatProbeClassification();
+    testForwarderHelloExtension();
     testKeyReplySignatureRoundTrip();
     testHelloRoundTrip();
     testKnownHosts();

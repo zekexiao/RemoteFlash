@@ -50,6 +50,9 @@ bool randomBytes(uint8_t* out, size_t size);
 // timestamp and an HMAC-SHA256 over the whole hello body, so a leaked secret
 // is the only way in and replays expire after five minutes.
 void signForwarderHello(uint8_t* msg, const std::string& secret);
+// Signs the extension written by writeForwarderHelloExt after
+// signForwarderHello filled the base HMAC; `size` is the total hello size.
+void signForwarderHelloExt(uint8_t* msg, size_t size, const std::string& secret);
 bool verifyForwarderHello(const uint8_t* msg, size_t size, const std::string& secret);
 
 // ---------------------------------------------------------------------------

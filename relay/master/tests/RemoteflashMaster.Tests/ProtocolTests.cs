@@ -194,6 +194,44 @@ public sealed class ProtocolTests
     }
 
     [Fact]
+    public void ForwarderHelloExtensionLayout()
+    {
+        Assert.Equal(87, Wire.ForwarderHelloExtMinSize);
+        Assert.Equal(119, Wire.ForwarderHelloExtMaxSize);
+        Assert.True(Wire.ForwarderHelloExtMaxSize < 1200);
+
+        // Same bytes as testForwarderHelloExtension in tests/core_tests.cpp.
+        byte[] hello = new byte[91];
+        Encoding.ASCII.GetBytes(Wire.Magic, hello);
+        hello[4] = (byte)MessageType.ForwarderHello;
+        BinaryPrimitives.WriteUInt16BigEndian(hello.AsSpan(5), 0xBAC3);
+        new byte[] { 203, 0, 113, 9 }.CopyTo(hello.AsSpan(7));
+        BinaryPrimitives.WriteUInt64LittleEndian(hello.AsSpan(Wire.ForwarderHelloTimestampOffset),
+            Protocol.NowSeconds());
+        Protocol.ForwarderHelloMac(hello.AsSpan(0, Wire.ForwarderHelloSize), "forwarder")
+            .CopyTo(hello.AsSpan(Wire.ForwarderHelloMacOffset));
+        new byte[] { 1, 0x01, 0x02, 4, (byte)'s', (byte)'h', (byte)'-', (byte)'1' }
+            .CopyTo(hello.AsSpan(Wire.ForwarderHelloSize));
+        Protocol.ForwarderHelloExtMac(hello, "forwarder").CopyTo(hello.AsSpan(59));
+
+        // Old masters read only the first 51 bytes, which still verify.
+        Assert.True(Protocol.VerifyForwarderHello(hello, "forwarder"));
+        Assert.True(Protocol.TryReadForwarderHelloExt(hello, "forwarder", out ushort pairs, out string region));
+        Assert.Equal(0x0102, pairs);
+        Assert.Equal("sh-1", region);
+
+        Assert.False(Protocol.TryReadForwarderHelloExt(hello, "other", out _, out _));
+        Assert.False(Protocol.TryReadForwarderHelloExt(hello.AsSpan(0, 90), "forwarder", out _, out _));
+        Assert.False(Protocol.TryReadForwarderHelloExt(hello.AsSpan(0, Wire.ForwarderHelloSize), "forwarder",
+            out _, out _));
+        hello[Wire.ForwarderHelloSize + 4] = (byte)' ';
+        Protocol.ForwarderHelloExtMac(hello, "forwarder").CopyTo(hello.AsSpan(59));
+        Assert.False(Protocol.TryReadForwarderHelloExt(hello, "forwarder", out _, out _));
+        hello[Wire.ForwarderHelloSize] = 2;
+        Assert.False(Protocol.TryReadForwarderHelloExt(hello, "forwarder", out _, out _));
+    }
+
+    [Fact]
     public void LookupReplyLayout()
     {
         byte[] token = new byte[Wire.TokenSize];

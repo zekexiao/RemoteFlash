@@ -7,6 +7,13 @@ const parts = { members: 'member', groups: 'group', devices: 'device' };
 const rows = Array.from({ length: 101 }, (_, i) => ({
   id: String(i), name: 'name ' + i, email: 'user' + i + '@example.com', role: 'member',
 }));
+const sessions = [
+  { id: 'a'.repeat(32), email: 'user1@example.com', device: '123456789', deviceName: 'lab', permission: 'control',
+    expires: 1, revoked: false },
+  { id: 'b'.repeat(32), email: 'user2@example.com', device: '223456789', deviceName: '', permission: 'view',
+    expires: 1, revoked: true },
+];
+const posts = [];
 const nodes = new Map();
 function node(id) {
   if (!nodes.has(id)) nodes.set(id, { replaceChildren(...children) { this.children = children; } });
@@ -16,12 +23,18 @@ function node(id) {
 const context = vm.createContext({
   document: {
     getElementById: node,
-    createElement: () => ({}),
+    createElement: () => ({ children: [], append(...items) { this.children.push(...items); } }),
     querySelectorAll: selector => [node(selector)],
   },
   Option: class { constructor(text, value) { Object.assign(this, { text, value }); } },
-  fetch: async path => {
+  window: { confirm: () => true },
+  fetch: async (path, options = {}) => {
     const url = new URL(path, 'http://test');
+    if (options.method === 'POST') {
+      posts.push(url.pathname);
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    if (url.pathname.endsWith('/sessions')) return { ok: true, json: async () => sessions };
     const part = url.pathname.split('/').at(-1);
     const offset = Number(url.searchParams.get('offset'));
     const limit = Number(url.searchParams.get('limit'));
@@ -44,5 +57,11 @@ const context = vm.createContext({
     await node(part + '-previous').onclick();
     assert.equal(node(part + '-page').textContent, 'Page 2');
   }
+  const [active, revoked] = node('sessions').children;
+  assert.match(active.textContent, /user1@example\.com → 123456789 lab — control/);
+  assert.equal(revoked.children.length, 0);
+  await active.children[1].onclick();
+  assert.deepEqual(posts, ['/admin/v1/orgs/org/sessions/' + 'a'.repeat(32) + '/revoke']);
   console.log('Enterprise console lists and selectors reach row 101 for members, groups and devices');
+  console.log('Enterprise console lists active sessions and revokes one with a click');
 })().catch(error => { console.error(error); process.exitCode = 1; });

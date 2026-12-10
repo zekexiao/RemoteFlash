@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <string_view>
 
 // Control protocol v3 between remoteflash endpoints and the rendezvous/
 // forwarding infrastructure. All integers little-endian except endpoint bytes,
@@ -27,7 +28,7 @@
 //
 // Flow (UDP and TCP are structurally identical; TCP replaces the hole-punch
 // machinery with the connection itself):
-//   forwarder -> master: ForwarderHello{port, advertiseIp, ts, hmac} (every 5 s)
+//   forwarder -> master: ForwarderHello{port, advertiseIp, ts, hmac[, load, region, hmac]} (every 5 s)
 //   host      -> master: Register{id, identityKey}                  (every 10 s)
 //   master    -> host:   RegisterAck{status}      (TCP: on the same connection)
 //   client    -> master: LookupId{id}
@@ -439,6 +440,46 @@ inline size_t writeForwarderHello(uint8_t* out, const uint8_t listenPortNbo[2], 
     std::memcpy(out + 7, advertiseIpNbo, 4);
     std::memset(out + kForwarderHelloTsOffset, 0, 8 + 32);
     return kForwarderHelloSize;
+}
+
+// Optional ForwarderHello extension appended after the signed base hello.
+// Masters that predate it read only the first kForwarderHelloSize bytes.
+//   [51] u8 kForwarderHelloExtVersion
+//   [52] u16 BE active relay pairings (saturating)
+//   [54] u8 region length (0..kMaxRegionSize), then the region [A-Za-z0-9._-]
+//   [..] HMAC-SHA256 over everything after the type byte up to this field
+//        (base HMAC included), keyed like the base hello; zeroed without a
+//        secret.
+inline constexpr uint8_t kForwarderHelloExtVersion = 1;
+inline constexpr size_t kMaxRegionSize = 32;
+inline constexpr size_t kForwarderHelloExtMinSize = kForwarderHelloSize + 4 + 32;  // 87
+inline constexpr size_t kForwarderHelloExtMaxSize = kForwarderHelloExtMinSize + kMaxRegionSize;  // 119
+
+inline bool validRegion(std::string_view region) {
+    if (region.size() > kMaxRegionSize)
+        return false;
+    for (const char c : region)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+              c == '-'))
+            return false;
+    return true;
+}
+
+// Writes the extension after a base hello in `out` (which must hold
+// kForwarderHelloExtMaxSize bytes) and returns the total size. The caller signs
+// the base hello first, then fills the trailing 32-byte HMAC.
+inline size_t writeForwarderHelloExt(uint8_t* out, uint16_t activePairs, std::string_view region) {
+    if (!validRegion(region))
+        region = {};
+    uint8_t* p = out + kForwarderHelloSize;
+    p[0] = kForwarderHelloExtVersion;
+    p[1] = static_cast<uint8_t>(activePairs >> 8);
+    p[2] = static_cast<uint8_t>(activePairs & 0xff);
+    p[3] = static_cast<uint8_t>(region.size());
+    if (!region.empty())
+        std::memcpy(p + 4, region.data(), region.size());
+    std::memset(p + 4 + region.size(), 0, 32);
+    return kForwarderHelloExtMinSize + region.size();
 }
 
 // NAT behavior probing (STUN-lite, UDP only). The master listens on a second

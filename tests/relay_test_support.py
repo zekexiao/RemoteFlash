@@ -128,14 +128,14 @@ def start_master(stack, bin_dir, temp, *options, port=None, admin_port=None, **p
     return master
 
 
-def start_forwarder(stack, bin_dir, *, port=None, master_port=None, secret=None, **process_options):
+def start_forwarder(stack, bin_dir, *, port=None, master_port=None, secret=None, extra=(), **process_options):
     args = [os.path.join(bin_dir, "remoteflash_forwarder" + EXE), "--advertise-ip", "127.0.0.1",
             "--master", "127.0.0.1" if master_port is None else loopback(master_port)]
     if port is not None:
         args += ["--port", str(port)]
     if secret is not None:
         args += ["--master-secret", secret]
-    return start_process(stack, args, **process_options)
+    return start_process(stack, args + list(extra), **process_options)
 
 
 def loopback(port):

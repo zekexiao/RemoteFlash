@@ -8,6 +8,7 @@
 // keeps every mutation all-or-nothing without teaching each account operation
 // its own SQL statements.
 
+using System.Data;
 using System.Data.Common;
 using Microsoft.Data.Sqlite;
 using Npgsql;
@@ -16,8 +17,9 @@ namespace Remoteflash.Master;
 
 public sealed class Store : IDisposable
 {
-    public const int SchemaVersion = 1;
-    private const int PostgresSchemaVersion = 6;
+    public const int SchemaVersion = 2;
+    private const int PostgresSchemaVersion = 7;
+    private const string PostgresLockSql = "SELECT pg_try_advisory_lock(1380338764, hashtext(current_schema()))";
 
     private readonly DbConnection _connection;
     private readonly object _gate = new();
@@ -92,7 +94,7 @@ public sealed class Store : IDisposable
         {
             connection.Open();
             using DbCommand command = connection.CreateCommand();
-            command.CommandText = "SELECT pg_try_advisory_lock(1380338764, hashtext(current_schema()))";
+            command.CommandText = PostgresLockSql;
             if (command.ExecuteScalar() is not true)
             {
                 throw new InvalidOperationException("another master holds the PostgreSQL deployment lock");
@@ -195,6 +197,16 @@ public sealed class Store : IDisposable
                 command.ExecuteNonQuery();
                 version = 6;
             }
+            if (version == 6)
+            {
+                command.CommandText = """
+                    ALTER TABLE enterprise_session_leases ADD COLUMN issued BIGINT NOT NULL DEFAULT 0;
+                    CREATE TABLE IF NOT EXISTS forwarder_drains (endpoint TEXT PRIMARY KEY);
+                    UPDATE remoteflash_schema SET version = 7 WHERE singleton;
+                    """;
+                command.ExecuteNonQuery();
+                version = 7;
+            }
             if (version != PostgresSchemaVersion)
             {
                 throw new InvalidOperationException($"unsupported PostgreSQL schema version {version}");
@@ -238,7 +250,7 @@ public sealed class Store : IDisposable
         using var read = source.CreateCommand();
         read.Transaction = snapshot;
         read.CommandText = "PRAGMA user_version";
-        if (Convert.ToInt32(read.ExecuteScalar()) != SchemaVersion)
+        if (Convert.ToInt32(read.ExecuteScalar()) is not (1 or SchemaVersion))
             throw new InvalidOperationException("legacy SQLite source does not use the supported schema");
 
         lock (_gate)
@@ -332,7 +344,9 @@ public sealed class Store : IDisposable
         {
             return;
         }
-        if (version != 0)
+        // Every table in Schema is CREATE IF NOT EXISTS, so version 1 upgrades by
+        // running it again (version 2 added forwarder_drains).
+        if (version is not (0 or 1))
         {
             throw new InvalidOperationException(
                 $"database {Path} uses schema version {version}, expected {SchemaVersion}");
@@ -401,6 +415,83 @@ public sealed class Store : IDisposable
             command.CommandText = "DELETE FROM host_bindings WHERE id = @id";
             AddParameter(command, "@id", id);
             command.ExecuteNonQuery();
+        }
+    }
+
+    // -------------------------------------------------------- forwarder drains
+
+    public HashSet<string> LoadForwarderDrains()
+    {
+        var output = new HashSet<string>(StringComparer.Ordinal);
+        lock (_gate)
+        {
+            using DbCommand command = _connection.CreateCommand();
+            command.CommandText = "SELECT endpoint FROM forwarder_drains";
+            using DbDataReader reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                output.Add(reader.GetString(0));
+            }
+        }
+        return output;
+    }
+
+    public void SetForwarderDrain(string endpoint, bool draining)
+    {
+        lock (_gate)
+        {
+            using DbCommand command = _connection.CreateCommand();
+            command.CommandText = draining
+                ? "INSERT INTO forwarder_drains (endpoint) VALUES (@endpoint) ON CONFLICT(endpoint) DO NOTHING"
+                : "DELETE FROM forwarder_drains WHERE endpoint = @endpoint";
+            AddParameter(command, "@endpoint", endpoint);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    // ------------------------------------------------------------------ health
+
+    /// <summary>
+    /// Runs a trivial query and returns null when the database answers, else
+    /// the reason. A PostgreSQL connection that broke (server restart, network
+    /// drop) is reopened and re-takes the deployment lock, so the master
+    /// recovers by itself once the database is back.
+    /// </summary>
+    public string? CheckHealth()
+    {
+        if (!Monitor.TryEnter(_gate, TimeSpan.FromSeconds(5)))
+        {
+            return "database is busy";
+        }
+        try
+        {
+            if (_connection is NpgsqlConnection postgres && postgres.FullState != ConnectionState.Open)
+            {
+                postgres.Close();
+                postgres.Open();
+                using DbCommand relock = postgres.CreateCommand();
+                relock.CommandText = PostgresLockSql;
+                relock.CommandTimeout = 5;
+                if (relock.ExecuteScalar() is not true)
+                {
+                    postgres.Close();
+                    return "another master holds the PostgreSQL deployment lock";
+                }
+            }
+            using DbCommand command = _connection.CreateCommand();
+            command.CommandText = "SELECT 1";
+            command.CommandTimeout = 5;
+            command.ExecuteScalar();
+            return null;
+        }
+        catch (Exception error) when (error is DbException or InvalidOperationException or TimeoutException
+                                          or IOException or System.Net.Sockets.SocketException)
+        {
+            return error.Message;
+        }
+        finally
+        {
+            Monitor.Exit(_gate);
         }
     }
 
@@ -727,6 +818,10 @@ public sealed class Store : IDisposable
             key    TEXT NOT NULL,
             cutoff INTEGER NOT NULL,
             PRIMARY KEY (kind, key)
+        );
+
+        CREATE TABLE IF NOT EXISTS forwarder_drains (
+            endpoint TEXT PRIMARY KEY
         );
 
         CREATE TABLE IF NOT EXISTS audit_events (

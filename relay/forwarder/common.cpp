@@ -275,6 +275,16 @@ void signForwarderHello(uint8_t* msg, const std::string& secret) {
     crypto_auth_hmacsha256_final(&st, msg + remoteflash::relay::kForwarderHelloHmacOffset);
 }
 
+void signForwarderHelloExt(uint8_t* msg, size_t size, const std::string& secret) {
+    if (secret.empty() || size < remoteflash::relay::kForwarderHelloExtMinSize)
+        return;
+    crypto_auth_hmacsha256_state st;
+    crypto_auth_hmacsha256_init(&st, reinterpret_cast<const unsigned char*>(secret.data()), secret.size());
+    crypto_auth_hmacsha256_update(&st, msg + remoteflash::relay::kHeaderSize,
+                                  size - 32 - remoteflash::relay::kHeaderSize);
+    crypto_auth_hmacsha256_final(&st, msg + size - 32);
+}
+
 bool verifyForwarderHello(const uint8_t* msg, size_t size, const std::string& secret) {
     if (secret.empty())
         return true;  // open infrastructure: registration is unauthenticated by choice

@@ -46,6 +46,29 @@ async function refreshAudit() {
   byId('export').disabled = auditPage.length === 0;
 }
 
+async function refreshSessions() {
+  const origin = root;
+  const sessions = await request(origin + '/sessions?limit=100');
+  if (root !== origin) return;
+  byId('sessions').replaceChildren(...sessions.map(session => {
+    const item = document.createElement('li');
+    item.textContent = `${session.email} → ${session.device} ${session.deviceName} — ${session.permission} — ` +
+      (session.revoked ? 'revoked' : 'lease until ' + new Date(session.expires * 1000).toLocaleTimeString());
+    if (!session.revoked) {
+      const revoke = document.createElement('button');
+      revoke.className = 'btn';
+      revoke.textContent = 'Revoke';
+      revoke.onclick = () => run(async () => {
+        if (!window.confirm('Revoke this session? The host disconnects within 30 seconds.')) return;
+        await request(origin + '/sessions/' + encodeURIComponent(session.id) + '/revoke', 'POST', {});
+        await Promise.all([refreshSessions(), refreshAudit()]);
+      });
+      item.append(' ', revoke);
+    }
+    return item;
+  }));
+}
+
 async function refreshDirectory(part, offset = directories[part].offset || 0) {
   const directory = directories[part];
   const origin = root;
@@ -70,7 +93,7 @@ async function refresh() {
     auditOffset = 0;
     for (const directory of Object.values(directories)) directory.offset = 0;
   }
-  await Promise.all([refreshAudit(), ...Object.keys(directories).map(part => refreshDirectory(part))]);
+  await Promise.all([refreshAudit(), refreshSessions(), ...Object.keys(directories).map(part => refreshDirectory(part))]);
   byId('organization').textContent = org.name;
   byId('console').hidden = false;
   byId('start').hidden = true;
@@ -131,10 +154,6 @@ form('policy', ({ device, ...policy }) => request(root + '/devices/' + device + 
 form('revoke', async ({ device }) => {
   if (window.confirm('Revoke device ' + device + '?'))
     await request(root + '/devices/' + device + '/revoke', 'POST', {});
-});
-form('revoke-session', async ({ session }) => {
-  if (confirm('Revoke this session?'))
-    await request(root + '/sessions/' + encodeURIComponent(session) + '/revoke', 'POST', {});
 });
 byId('newer').onclick = () => run(async () => {
   auditOffset = Math.max(0, auditOffset - pageSize);
