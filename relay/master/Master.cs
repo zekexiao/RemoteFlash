@@ -128,6 +128,7 @@ public sealed class Master
 
     private readonly Config _config;
     private readonly object _mu = new();
+    private readonly object _drainMu = new();
     private readonly Dictionary<string, Registration> _hostsUdp = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Registration> _hostsTcp = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Forwarder> _fwdUdp = new(StringComparer.Ordinal);
@@ -212,16 +213,20 @@ public sealed class Master
             return false;
         }
         string key = parsed.ToString();
-        Store?.SetForwarderDrain(key, draining);
-        lock (_mu)
+        // Serialized so the stored flag and the scheduler always end in the same state.
+        lock (_drainMu)
         {
-            if (draining)
+            Store?.SetForwarderDrain(key, draining);
+            lock (_mu)
             {
-                _drainingForwarders.Add(key);
-            }
-            else
-            {
-                _drainingForwarders.Remove(key);
+                if (draining)
+                {
+                    _drainingForwarders.Add(key);
+                }
+                else
+                {
+                    _drainingForwarders.Remove(key);
+                }
             }
         }
         Log.Info(draining ? "forwarder draining" : "forwarder enabled", ("endpoint", key));
