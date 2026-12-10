@@ -199,7 +199,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _enterpriseRetry = session.ManagedAttempt;
             ShowEnterpriseRetry = _enterpriseRetry is not null;
             ShowEnterpriseSettings = session.ManagedFailure is EnterpriseFailure.SignInRequired
-                or EnterpriseFailure.SignInExpired or EnterpriseFailure.SetupRequired;
+                or EnterpriseFailure.SignInExpired or EnterpriseFailure.SetupRequired or EnterpriseFailure.ServerUnavailable;
         }
         var wasActive = ReferenceEquals(ActiveSession, session);
         if (wasActive)
@@ -232,12 +232,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         ActiveSession = null;
         SelectedTabIndex = 2;
+        DeviceList.CloseDeviceDetail();
     }
 
     [RelayCommand]
     private async Task RetryEnterpriseConnectionAsync()
     {
         if (_enterpriseRetry is not { } attempt)
+            return;
+        if (attempt.Server == Preferences.Server && Preferences.DeploymentId.Length == 0)
+            await Preferences.RefreshCapabilitiesAsync();
+        if (!ReferenceEquals(_enterpriseRetry, attempt))
             return;
         if (attempt.Server != Preferences.Server ||
             (attempt.Deployment.Length > 0 && Preferences.DeploymentId.Length > 0 &&

@@ -396,7 +396,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     internal void StopAccountRefresh() => _accountTimer.Stop();
 
     [RelayCommand]
-    private async Task RefreshCapabilitiesAsync()
+    internal async Task RefreshCapabilitiesAsync()
     {
         var version = ++_capabilityQuery;
         await Task.Delay(300);
