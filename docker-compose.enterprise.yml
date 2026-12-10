@@ -1,0 +1,99 @@
+name: remoteflash-enterprise
+
+x-relay: &relay
+  build:
+    context: .
+    dockerfile: relay/forwarder/Dockerfile
+    target: relay
+  restart: unless-stopped
+
+x-forwarder: &forwarder
+  <<: *relay
+  depends_on:
+    master:
+      condition: service_started
+      restart: true
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: remoteflash
+      POSTGRES_USER: remoteflash
+      POSTGRES_PASSWORD: ${REMOTEFLASH_POSTGRES_PASSWORD:?set REMOTEFLASH_POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "remoteflash", "-d", "remoteflash"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  master:
+    <<: *relay
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      REMOTEFLASH_POSTGRES: "Host=postgres;Database=remoteflash;Username=remoteflash;Password=${REMOTEFLASH_POSTGRES_PASSWORD:?set REMOTEFLASH_POSTGRES_PASSWORD}"
+    command:
+      - remoteflash_master
+      - --mode
+      - enterprise
+      - --deployment-id
+      - ${REMOTEFLASH_DEPLOYMENT_ID:?set REMOTEFLASH_DEPLOYMENT_ID}
+      - --account-dir
+      - /data/account
+      - --forwarder-secret
+      - ${REMOTEFLASH_FORWARDER_SECRET:?set REMOTEFLASH_FORWARDER_SECRET}
+      - --public-addr
+      - 0.0.0.0:8080
+      - --admin-addr
+      - 0.0.0.0:8081
+      - --admin-key
+      - ${REMOTEFLASH_ADMIN_KEY:?set REMOTEFLASH_ADMIN_KEY}
+    volumes:
+      - master-data:/data
+    ports:
+      - "47810:47810/udp"
+      - "47810:47810/tcp"
+      - "47812:47812/udp"
+      - "127.0.0.1:8080:8080" # Customer API; upstream for the HTTPS proxy.
+      - "127.0.0.1:8081:8081" # Private admin console.
+
+  forwarder1:
+    <<: *forwarder
+    command:
+      - remoteflash_forwarder
+      - --master
+      - master:47810
+      - --master-secret
+      - ${REMOTEFLASH_FORWARDER_SECRET:?set REMOTEFLASH_FORWARDER_SECRET}
+      - --advertise-ip
+      - ${REMOTEFLASH_PUBLIC_IP:?set the relay server IPv4 address}
+      - --advertise-port
+      - "47811"
+    ports:
+      - "47811:47811/udp"
+      - "47811:47811/tcp"
+
+  forwarder2:
+    <<: *forwarder
+    command:
+      - remoteflash_forwarder
+      - --master
+      - master:47810
+      - --master-secret
+      - ${REMOTEFLASH_FORWARDER_SECRET:?set REMOTEFLASH_FORWARDER_SECRET}
+      - --advertise-ip
+      - ${REMOTEFLASH_PUBLIC_IP:?set the relay server IPv4 address}
+      - --advertise-port
+      - "47813"
+    ports:
+      - "47813:47811/udp"
+      - "47813:47811/tcp"
+
+volumes:
+  postgres-data:
+  master-data:
