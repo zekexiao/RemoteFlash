@@ -34,7 +34,7 @@ docker compose -f docker-compose.forward.yml up -d --build
 
 ```sh
 umask 077
-cp .env.enterprise.example "$HOME/.remoteflash-enterprise.env"
+cp -n .env.enterprise.example "$HOME/.remoteflash-enterprise.env"
 chmod 600 "$HOME/.remoteflash-enterprise.env"
 # 编辑此文件：设置部署 ID、实际 IPv4，以及三个独立的随机值（各运行一次 openssl rand -hex 32）。
 docker compose --env-file "$HOME/.remoteflash-enterprise.env" -f docker-compose.enterprise.yml config --quiet
