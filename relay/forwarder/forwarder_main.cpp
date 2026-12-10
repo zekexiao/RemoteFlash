@@ -21,6 +21,7 @@
 
 #include <uv.h>
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cstdint>
@@ -107,6 +108,7 @@ struct Server {
     uint16_t listenPort = remoteflash::relay::kDefaultForwarderPort;
     uint16_t advertisePort = 0;  // 0 = advertise the listen port; override when published/NATed elsewhere
     uint32_t advertiseNbo = 0;  // 0 = master uses the source address of the hello
+    std::string region;         // reported to the master for region-aware scheduling
     std::map<std::string, Binding> bindings;        // token hex -> UDP endpoints
     std::map<std::string, std::string> tokenByEndpoint;  // endpoint key -> token hex
     std::map<std::string, std::pair<int, Clock::time_point>> newBindingsByIp;  // ip key -> (count, window start)
@@ -216,14 +218,31 @@ bool validateBind(Server& srv, const uint8_t* data, size_t size, const Rendezvou
                                   srv.masterSecret)));
 }
 
-void sendHello(Server& srv, TcpStream& stream) {
-    uint8_t msg[64];  // kForwarderHelloSize is 51 with the timestamp and HMAC
+// Relays with both sides attached, reported to the master as this node's load.
+uint16_t activePairs(const Server& srv) {
+    size_t count = 0;
+    for (const auto& [token, binding] : srv.bindings)
+        count += binding.hasA && binding.hasB;
+    for (const auto& [token, pair] : srv.tcpPairs)
+        count += pair.a && pair.b;
+    return static_cast<uint16_t>(std::min<size_t>(count, 0xffff));
+}
+
+size_t writeHello(const Server& srv, uint8_t* msg) {
     const uint16_t port = srv.advertisePort ? srv.advertisePort : srv.listenPort;
     uint8_t portNbo[2] = {static_cast<uint8_t>(port >> 8), static_cast<uint8_t>(port & 0xff)};
     uint8_t adv[4];
     std::memcpy(adv, &srv.advertiseNbo, 4);
-    const size_t n = remoteflash::relay::writeForwarderHello(msg, portNbo, adv);
+    remoteflash::relay::writeForwarderHello(msg, portNbo, adv);
     relayd::signForwarderHello(msg, srv.masterSecret);
+    const size_t n = remoteflash::relay::writeForwarderHelloExt(msg, activePairs(srv), srv.region);
+    relayd::signForwarderHelloExt(msg, n, srv.masterSecret);
+    return n;
+}
+
+void sendHello(Server& srv, TcpStream& stream) {
+    uint8_t msg[remoteflash::relay::kForwarderHelloExtMaxSize];
+    const size_t n = writeHello(srv, msg);
     relayd::tcpSend(stream, msg, n);
 }
 
@@ -250,13 +269,8 @@ void heartbeat(uv_timer_t* timer) {
     auto& srv = *static_cast<Server*>(timer->data);
     if (!srv.hasMaster)
         return;
-    uint8_t msg[64];
-    const uint16_t port = srv.advertisePort ? srv.advertisePort : srv.listenPort;
-    uint8_t portNbo[2] = {static_cast<uint8_t>(port >> 8), static_cast<uint8_t>(port & 0xff)};
-    uint8_t adv[4];
-    std::memcpy(adv, &srv.advertiseNbo, 4);
-    const size_t n = remoteflash::relay::writeForwarderHello(msg, portNbo, adv);
-    relayd::signForwarderHello(msg, srv.masterSecret);
+    uint8_t msg[remoteflash::relay::kForwarderHelloExtMaxSize];
+    const size_t n = writeHello(srv, msg);
     relayd::sendTo(srv.socket, msg, n, reinterpret_cast<const sockaddr*>(&srv.master));
     // The TCP registration only exists while our TCP listener works: never
     // advertise a plane we cannot serve.
@@ -617,7 +631,7 @@ bool readAccessKey(const std::string& path, std::string& key) {
 int usage() {
     std::fprintf(stderr,
                  "usage: remoteflash_forwarder --master HOST[:PORT] [--master-secret SECRET] "
-                 "[--port N] [--advertise-ip IPv4] [--advertise-port N]\n"
+                 "[--port N] [--advertise-ip IPv4] [--advertise-port N] [--region NAME]\n"
                  "       remoteflash_forwarder --standalone --access-key-file FILE --state-file FILE "
                  "--advertise-ip IPv4 [--port N] [--advertise-port N] [--relay-only]\n"
                  "       remoteflash_forwarder --standalone --state-file FILE --forget-id ID\n");
@@ -659,6 +673,11 @@ int main(int argc, char** argv) {
         } else if (option == "--advertise-port") {
             if (!parsePort(value, srv.advertisePort))
                 return usage();
+        } else if (option == "--region") {
+            srv.region = value;
+            if (srv.region.empty() || !remoteflash::relay::validRegion(srv.region))
+                return usage();
+            masterOption = true;
         } else if (option == "--master-secret") {
             srv.masterSecret = value;
             masterOption = true;

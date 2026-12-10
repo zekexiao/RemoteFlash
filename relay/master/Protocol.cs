@@ -53,6 +53,12 @@ public static class Wire
     public const int ForwarderHelloSize = HeaderSize + 2 + 4 + 8 + 32; // 51
     public const int ForwarderHelloTimestampOffset = HeaderSize + 6;   // 11
     public const int ForwarderHelloMacOffset = ForwarderHelloTimestampOffset + 8; // 19
+    // Optional extension after the base hello: version, u16 BE load, region
+    // length, region, HMAC over everything after the type byte before it.
+    public const byte ForwarderHelloExtVersion = 1;
+    public const int MaxRegionSize = 32;
+    public const int ForwarderHelloExtMinSize = ForwarderHelloSize + 4 + 32; // 87
+    public const int ForwarderHelloExtMaxSize = ForwarderHelloExtMinSize + MaxRegionSize; // 119
 
     public const int NatProbeSize = HeaderSize + 4;         // 9
     public const int NatReplySize = HeaderSize + 4 + 4 + 2; // 15
@@ -209,6 +215,48 @@ public static class Protocol
         return CryptographicOperations.FixedTimeEquals(
             expected,
             message.Slice(Wire.ForwarderHelloMacOffset, 32));
+    }
+
+    public static bool ValidRegion(string region) =>
+        region.Length <= Wire.MaxRegionSize && region.All(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z')
+            or (>= '0' and <= '9') or '.' or '_' or '-');
+
+    public static byte[] ForwarderHelloExtMac(ReadOnlySpan<byte> message, string secret) =>
+        HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), message[Wire.HeaderSize..^32]);
+
+    /// <summary>
+    /// Reads the load/region extension of an already verified ForwarderHello.
+    /// Returns false for a base-only hello or a malformed or unauthenticated
+    /// extension, which the caller treats as a hello without metadata.
+    /// </summary>
+    public static bool TryReadForwarderHelloExt(ReadOnlySpan<byte> message, string secret,
+        out ushort activePairs, out string region)
+    {
+        activePairs = 0;
+        region = "";
+        if (message.Length < Wire.ForwarderHelloExtMinSize ||
+            message[Wire.ForwarderHelloSize] != Wire.ForwarderHelloExtVersion)
+        {
+            return false;
+        }
+        int regionLength = message[Wire.ForwarderHelloSize + 3];
+        if (regionLength > Wire.MaxRegionSize || message.Length != Wire.ForwarderHelloExtMinSize + regionLength)
+        {
+            return false;
+        }
+        if (secret.Length > 0 && !CryptographicOperations.FixedTimeEquals(
+                ForwarderHelloExtMac(message, secret), message[^32..]))
+        {
+            return false;
+        }
+        string text = Encoding.ASCII.GetString(message.Slice(Wire.ForwarderHelloSize + 4, regionLength));
+        if (!ValidRegion(text))
+        {
+            return false;
+        }
+        activePairs = BinaryPrimitives.ReadUInt16BigEndian(message[(Wire.ForwarderHelloSize + 1)..]);
+        region = text;
+        return true;
     }
 
     public static byte[] AppendAccessKeyAuth(ReadOnlySpan<byte> message, int baseLength, string key, ulong timestamp)

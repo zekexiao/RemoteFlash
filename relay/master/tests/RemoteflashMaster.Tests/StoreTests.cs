@@ -63,6 +63,30 @@ public sealed class StoreTests : IDisposable
     }
 
     [Fact]
+    public void ForwarderDrainsSurviveRestartAndVersionOneUpgrades()
+    {
+        string path = Path.Combine(TempDirectory(), "relay.db");
+        Store.Open(path)!.Dispose();
+        using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            connection.Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "DROP TABLE forwarder_drains; PRAGMA user_version = 1";
+            command.ExecuteNonQuery();
+        }
+        using (Store store = Store.Open(path)!)
+        {
+            Assert.Null(store.CheckHealth());
+            store.SetForwarderDrain("10.0.0.1:47811", true);
+            store.SetForwarderDrain("10.0.0.1:47811", true);
+            store.SetForwarderDrain("10.0.0.2:47811", true);
+            store.SetForwarderDrain("10.0.0.2:47811", false);
+        }
+        using Store reopened = Store.Open(path)!;
+        Assert.Equal(["10.0.0.1:47811"], reopened.LoadForwarderDrains());
+    }
+
+    [Fact]
     public void NewDatabaseUsesCurrentSchemaAndRejectsOthers()
     {
         string path = Path.Combine(TempDirectory(), "relay.db");
@@ -107,6 +131,35 @@ public sealed class StoreTests : IDisposable
     {
         string path = Path.Combine(TempDirectory(), "relay.db");
         CheckAccountTablesRoundTrip(() => Store.Open(path)!);
+    }
+
+    [PostgresFact]
+    public void PostgresHealthReportsAndRecoversFromDroppedConnection()
+    {
+        WithPostgresSchema(options =>
+        {
+            options.ApplicationName = "rf-health-" + Guid.NewGuid().ToString("N")[..12];
+            options.Pooling = false;
+            using Store store = Store.OpenPostgres(options.ConnectionString, "test-deployment");
+            Assert.Null(store.CheckHealth());
+            store.SetForwarderDrain("10.0.0.1:47811", true);
+
+            using (var admin = new NpgsqlConnection(Environment.GetEnvironmentVariable("REMOTEFLASH_TEST_POSTGRES")))
+            {
+                admin.Open();
+                using var kill = admin.CreateCommand();
+                kill.CommandText = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = @name";
+                kill.Parameters.AddWithValue("name", options.ApplicationName);
+                kill.ExecuteNonQuery();
+            }
+
+            Assert.NotNull(store.CheckHealth());
+            Assert.Null(store.CheckHealth());
+            Assert.Equal(["10.0.0.1:47811"], store.LoadForwarderDrains());
+            // The reconnect took the deployment lock back.
+            Assert.Throws<InvalidOperationException>(() =>
+                Store.OpenPostgres(options.ConnectionString, "test-deployment"));
+        });
     }
 
     [PostgresFact]

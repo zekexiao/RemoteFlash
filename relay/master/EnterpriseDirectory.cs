@@ -8,6 +8,8 @@ public sealed record OrganizationMember(string Id, string Email, string Role);
 public sealed record OrganizationGroup(string Id, string Name);
 public sealed record OrganizationDevice(string Id, string Name, string Owner, string Permission);
 public sealed record OrganizationAudit(long Id, long Time, string Actor, string Action, string Target);
+public sealed record SessionLease(string Id, string Organization, string Email, string Device, string DeviceName,
+    string Permission, long Issued, long Expires, bool Revoked);
 internal sealed record ManagedTarget(string Organization, byte[] HostKey, GrantPermission Permissions);
 
 public sealed class EnterpriseDirectory(Store store)
@@ -351,9 +353,10 @@ public sealed class EnterpriseDirectory(Store store)
             if (renewal.Length == 0)
             {
                 Execute(tx, """
-                    INSERT INTO enterprise_session_leases(id, org, actor, device, host_key, controller, permissions, expires)
-                    VALUES (@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)
-                    """, id, target.Organization, actor, device, target.HostKey, controller, (int)target.Permissions, expires);
+                    INSERT INTO enterprise_session_leases(id, org, actor, device, host_key, controller, permissions, expires, issued)
+                    VALUES (@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8)
+                    """, id, target.Organization, actor, device, target.HostKey, controller, (int)target.Permissions, expires,
+                    now);
                 Record(tx, target.Organization, actor, "session_grant_issue", $"{device}/{id}");
             }
             else if (Execute(tx, """
@@ -403,6 +406,42 @@ public sealed class EnterpriseDirectory(Store store)
         Record(tx, org, actor, "session_revoke", id);
         return true;
     });
+
+    /// <summary>Unexpired leases, newest first; revoked ones stay listed until they expire.</summary>
+    public List<SessionLease> ListSessions(string org, string actor, int limit, int offset) =>
+        store.EnterpriseTransaction(tx =>
+        {
+            RequireAdmin(tx, org, actor);
+            return Sessions(tx, "AND l.org = @p3", limit, offset, org);
+        });
+
+    /// <summary>Every organization's unexpired leases for the deployment console.</summary>
+    public List<SessionLease> ListAllSessions(int limit) =>
+        store.EnterpriseTransaction(tx => Sessions(tx, "", limit, 0));
+
+    public void RevokeSessionAsDeploymentAdmin(string id) => store.EnterpriseTransaction(tx =>
+    {
+        string org = Query(tx, "UPDATE enterprise_session_leases SET revoked = TRUE WHERE id = @p0 RETURNING org",
+            r => r.GetString(0), id).SingleOrDefault() ?? throw Missing();
+        Record(tx, org, "deployment-admin", "session_revoke", id);
+        return true;
+    });
+
+    private static List<SessionLease> Sessions(DbTransaction tx, string filter, int limit, int offset, params object[] extra) =>
+        Query(tx, $"""
+            SELECT l.id, o.name, COALESCE(u.email, l.actor), l.device, COALESCE(d.name, ''), l.permissions,
+                   l.issued, l.expires, l.revoked
+            FROM enterprise_session_leases l
+            JOIN enterprise_organizations o ON o.id = l.org
+            LEFT JOIN account_users u ON u.id = l.actor
+            LEFT JOIN account_devices d ON d.device_id = l.device AND d.host_key = l.host_key
+            WHERE l.expires > @p0 {filter}
+            ORDER BY l.issued DESC, l.id
+            LIMIT @p1 OFFSET @p2
+            """, r => new SessionLease(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4),
+                (r.GetInt32(5) & (int)GrantPermission.Input) != 0 ? "control" : "view", r.GetInt64(6), r.GetInt64(7),
+                r.GetBoolean(8)),
+            [(long)Protocol.NowSeconds(), limit, offset, .. extra]);
 
     internal void PruneSessionLeases() => store.EnterpriseTransaction(tx =>
         Execute(tx, "DELETE FROM enterprise_session_leases WHERE expires <= @p0", (long)Protocol.NowSeconds()));

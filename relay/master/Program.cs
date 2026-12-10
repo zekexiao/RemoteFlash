@@ -80,6 +80,7 @@ internal static class Program
             };
             master.Audit.UseStore(store);
             master.LoadBindings();
+            master.LoadForwarderDrains();
 
             if (config.ForgetId.Length > 0)
             {

@@ -12,7 +12,7 @@ const lists = {
   account: { query: '', plan: '', status: '', sort: 'created', page: 0, size: 12 },
   audit: { query: '', kind: '', page: 0, size: 20 },
 };
-const fresh = () => ({ key: '', tab: 'overview', status: null, accounts: null, stats: null, audit: null,
+const fresh = () => ({ key: '', tab: 'overview', status: null, accounts: null, stats: null, audit: null, sessions: null,
   modalUser: null, onlineIds: new Set(), busy: new Set(), timer: null, tick: 0 });
 let state = fresh();
 
@@ -178,6 +178,7 @@ function setTab(name, force) {
       loadAccounts();
     }
   }
+  if (name === 'relay') loadSessions();
   if (name === 'audit' && !state.audit) {
     $('auditRows').innerHTML = emptyRow(5, '加载中…');
     loadAudit();
@@ -204,12 +205,16 @@ const loadStats = () => accountsOn() &&
 const loadAccounts = () => accountsOn() &&
   load('/v1/admin/users', accounts => { state.accounts = accounts; renderAccounts(); },
     { rows: 'accountRows', prefix: '读取账号失败：' });
+const sessionsOn = () => !!(state.status && state.status.enterpriseSessions);
+const loadSessions = () => sessionsOn() &&
+  load('/api/sessions', data => { state.sessions = data.sessions || []; renderSessions(); }, { rows: 'sessionRows' });
 const loadAudit = () =>
   load('/api/audit?limit=500', data => { state.audit = data.events || []; renderAudit(); }, { rows: 'auditRows' });
 
 async function refreshAll() {
   if (!await loadStatus()) return;
   if (accountsOn()) await Promise.all([loadStats(), loadAccounts()]);
+  if (state.tab === 'relay') await loadSessions();
   if (state.tab === 'audit') await loadAudit();
 }
 
@@ -218,6 +223,7 @@ function startRefresh() {
   state.tick = 0;
   state.timer = setInterval(async () => {
     if (document.hidden || !await loadStatus(true)) return;
+    if (state.tab === 'relay') await loadSessions();
     if (++state.tick % 2) return;
     if (accountsOn() && (state.tab === 'overview' || state.tab === 'accounts')) {
       await loadStats();
@@ -260,26 +266,63 @@ function hostRow(host) {
     <td class="actions">${button('解除绑定', { action: 'forget-id', id: host.id })}</td></tr>`;
 }
 
+function forwarderRow(f) {
+  const status = f.draining ? pill('排空中', 'warn') : f.healthy ? pill('正常', 'ok') : pill('心跳超时', 'bad');
+  const load = f.loadReported ? String(f.load) : `${f.load} <span class="muted" title="旧版转发服务未上报连接数，按最近分配估算">估算</span>`;
+  const toggle = f.draining
+    ? button('启用', { action: 'forwarder-enable', endpoint: f.endpoint, busy: 'fwd-' + f.endpoint })
+    : button('排空', { action: 'forwarder-drain', endpoint: f.endpoint, busy: 'fwd-' + f.endpoint });
+  return `<tr><td class="mono">${esc(f.endpoint)}</td><td>${f.region ? esc(f.region) : '<span class="muted">—</span>'}</td>
+    <td>${status}</td><td>${load}</td><td>${ago(f.lastSeenSeconds)}</td><td class="actions">${toggle}</td></tr>`;
+}
+
+const clock = s => new Date(s * 1000).toLocaleString();
+
+function renderSessions() {
+  const query = lists.relay.query.trim().toLowerCase();
+  const rows = (state.sessions || []).filter(s => matches(query, s.organization, s.email, s.device, s.deviceName, s.id));
+  tbody('sessionRows', rows.map(s => `<tr><td>${esc(s.organization)}</td><td>${esc(s.email)}</td>
+    <td><span class="mono">${esc(s.device)}</span> <span class="muted">${esc(s.deviceName)}</span></td>
+    <td>${pill(s.permission === 'control' ? '控制' : '查看', s.permission === 'control' ? 'account' : '')}</td>
+    <td>${s.issued ? clock(s.issued) : '—'}</td><td>${clock(s.expires)}</td>
+    <td>${s.revoked ? pill('已撤销', 'bad') : pill('活跃', 'ok')}</td>
+    <td class="actions">${s.revoked ? '' : button('撤销', { action: 'session-revoke', id: s.id, busy: 'session-' + s.id }, 'danger')}</td></tr>`),
+  8, query ? '没有匹配的会话' : '暂无活跃会话');
+  fill({ sessions: rows.filter(s => !s.revoked).length });
+}
+
+const checkNames = { database: '数据库', udp: 'UDP 发现循环', tcp: 'TCP 发现循环', sweeper: '过期清理循环' };
+
+function renderHealth(health) {
+  if (!health) return;
+  const failed = health.checks.filter(c => !c.ok).map(c => checkNames[c.name] || c.name);
+  tbody('healthRows', health.checks.map(c => `<tr><td>${esc(checkNames[c.name] || c.name)}</td>
+    <td>${c.ok ? pill('正常', 'ok') : pill(c.state === 'stalled' ? '停滞' : '异常', 'bad')}</td>
+    <td class="muted">${esc(c.detail || '—')}</td></tr>`), 3, '无检查项');
+  fill({ health: failed.length ? '异常：' + failed.join('、') : '正常' });
+}
+
 function renderStatus() {
   const data = state.status;
   const query = lists.relay.query.trim().toLowerCase();
   const counts = {
     uptime: duration(data.uptimeSeconds), pairs: data.pairs, bindings: data.bindings,
     hosts: data.hostsUdp.length + data.hostsTcp.length,
-    forwarders: data.forwardersUdp.length + data.forwardersTcp.length,
+    forwarders: data.forwardersUdp.concat(data.forwardersTcp).filter(f => f.healthy && !f.draining).length,
   };
   for (const kind of ['Udp', 'Tcp']) {
     const hosts = data['hosts' + kind].filter(h => matches(query, h.id, h.endpoint, h.key));
     const forwarders = data['forwarders' + kind];
     const label = kind.toUpperCase();
     tbody('hosts' + kind, hosts.map(hostRow), 6, query ? `没有匹配的 ${label} 主机` : `暂无 ${label} 主机`);
-    tbody('forwarders' + kind, forwarders.map(f =>
-      `<tr><td class="mono">${esc(f.endpoint)}</td><td>${ago(f.lastSeenSeconds)}</td></tr>`), 2, `暂无 ${label} 转发服务`);
+    tbody('forwarders' + kind, forwarders.map(forwarderRow), 6, `暂无 ${label} 转发服务`);
     counts['hosts' + kind] = hosts.length;
     counts['forwarders' + kind] = forwarders.length;
   }
   counts.relaySummary = `${counts.hostsUdp + counts.hostsTcp} 台主机 · ${counts.forwarders} 个转发服务`;
   $('createUserBtn').hidden = !data.createUsers;
+  $$('[data-sessions]').forEach(el => { el.hidden = !sessionsOn(); });
+  renderHealth(data.health);
   fill(counts);
   $$('[data-account]').forEach(el => { el.hidden = (el.dataset.account === 'off') === accountsOn(); });
   if (accountsOn()) renderStats();
@@ -438,6 +481,13 @@ const user = id => '/v1/admin/users/' + enc(id);
 const actions = {
   'forget-id': d => act({ ask: `解除设备 ${d.id} 的身份绑定？主机下次注册时会重新绑定当前公钥。`,
     path: '/api/forget-id', body: { id: d.id }, ok: '已解除 ' + d.id, after: () => loadStatus(true) }),
+  'forwarder-drain': d => act({ ask: `排空转发服务 ${d.endpoint}？现有会话继续转发，新连接不再分配到该节点。`,
+    path: '/api/forwarders/drain', body: { endpoint: d.endpoint, draining: true }, ok: '已排空 ' + d.endpoint,
+    busy: d.busy, after: () => loadStatus(true) }),
+  'forwarder-enable': d => act({ path: '/api/forwarders/drain', body: { endpoint: d.endpoint, draining: false },
+    ok: '已启用 ' + d.endpoint, busy: d.busy, after: () => loadStatus(true) }),
+  'session-revoke': d => act({ ask: '撤销该会话？租约不再续期，主机最迟 30 秒内断开。',
+    path: '/api/sessions/revoke', body: { id: d.id }, ok: '会话已撤销', busy: d.busy, after: loadSessions }),
   'user-detail': d => openUserModal(d.id),
   'create-user': () => openCreateUserModal(),
   'user-create-submit': () => {
@@ -475,7 +525,7 @@ const actions = {
 
 // ------------------------------------------------------------------- boot
 
-const renderers = { relay: () => state.status && renderStatus(), account: renderAccounts, audit: () => state.audit && renderAudit() };
+const renderers = { relay: () => { if (state.status) renderStatus(); if (state.sessions) renderSessions(); }, account: renderAccounts, audit: () => state.audit && renderAudit() };
 
 $('loginForm').addEventListener('submit', event => {
   event.preventDefault();

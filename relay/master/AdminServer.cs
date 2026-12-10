@@ -123,6 +123,8 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
         if (!publicListener)
         {
             Map("/", null, c => Asset(c, oidc is not null ? EnterprisePage : AdminPage, "text/html; charset=utf-8"));
+            // The deployment console stays reachable when "/" is the OIDC organization console.
+            Map("/deployment", null, c => Asset(c, AdminPage, "text/html; charset=utf-8"));
             Map("/admin.css", null, c => Asset(c, AdminCss, "text/css; charset=utf-8"));
             Map("/admin.js", null, c => Asset(c, AdminJs, "text/javascript; charset=utf-8"));
             Map("/api/status", null, c => Json(c, master.Status()), legacyAdmin: true);
@@ -130,7 +132,33 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
                 int.TryParse(c.Request.Query["limit"], out int limit) ? Math.Clamp(limit, 1, 500) : 100))),
                 legacyAdmin: true);
             Map("/api/forget-id", post, ForgetIdAsync, legacyAdmin: true);
+            Map("/api/forwarders/drain", post, ForwarderDrainAsync, legacyAdmin: true);
+            if (master.Organizations is EnterpriseDirectory leases)
+            {
+                Map("/api/sessions", get, c => Json(c, new SessionsResponse(leases.ListAllSessions(
+                    int.TryParse(c.Request.Query["limit"], out int limit) ? Math.Clamp(limit, 1, 500) : 200))),
+                    legacyAdmin: true);
+                Map("/api/sessions/revoke", post, async c =>
+                {
+                    using JsonDocument body = await ReadBodyAsync(c, limit: 4096).ConfigureAwait(false);
+                    string id = Field(body, "id");
+                    leases.RevokeSessionAsDeploymentAdmin(id);
+                    await AdminOk(c, "session-revoke " + id).ConfigureAwait(false);
+                }, legacyAdmin: true);
+            }
         }
+        // Load balancers and container health checks probe this. It reports
+        // 503 when the database or a core loop is down so the master gets
+        // restarted or alerted on instead of answering lookups half-dead.
+        Map("/healthz", get, c =>
+        {
+            HealthReport health = master.Health();
+            if (publicListener)
+            {
+                health = health with { Checks = health.Checks.Select(check => check with { Detail = "" }).ToList() };
+            }
+            return Json(c, health, health.Ok ? 200 : 503);
+        });
         if (_config.Enterprise && !publicListener)
         {
             if (master.Account is AccountService privateAccount)
@@ -186,7 +214,6 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
             return;
         }
 
-        Map("/healthz", get, c => Json(c, new HealthResponse(true, DateTimeOffset.UtcNow.ToUnixTimeSeconds())));
         if (_config.Enterprise && publicListener)
         {
             Map("/v1/signin/start", post, async c =>
@@ -461,6 +488,7 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
                     Field(body, "permission"));
                 await Ok(c).ConfigureAwait(false);
             });
+            Map(root + "/sessions", get, c => Json(c, orgs.ListSessions(Org(c), Actor(c), Limit(c), Offset(c))));
             Map(root + "/sessions/{sessionId}/revoke", post, c =>
             {
                 orgs.RevokeSession(Org(c), Actor(c), Route(c, "sessionId"));
@@ -595,6 +623,20 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
             return;
         }
         await AdminOk(context, "forget-id " + request.Id).ConfigureAwait(false);
+    }
+
+    private async Task ForwarderDrainAsync(HttpContext context)
+    {
+        using JsonDocument body = await ReadBodyAsync(context, limit: 4096).ConfigureAwait(false);
+        string endpoint = Field(body, "endpoint");
+        bool draining = body.RootElement.TryGetProperty("draining", out JsonElement value) &&
+            value.ValueKind == JsonValueKind.True;
+        if (!master.SetForwarderDraining(endpoint, draining))
+        {
+            await Text(context, 400, "bad request\n").ConfigureAwait(false);
+            return;
+        }
+        await AdminOk(context, (draining ? "forwarder-drain " : "forwarder-enable ") + endpoint).ConfigureAwait(false);
     }
 
     private async Task SignInPageAsync(HttpContext context, AccountService account, PasswordSignIn signin)
@@ -997,7 +1039,7 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
             string? IssuerKey,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Oidc);
     private sealed record OkResponse(bool Ok);
-    private sealed record HealthResponse(bool Ok, long Time);
+    private sealed record SessionsResponse(List<SessionLease> Sessions);
     private sealed record ErrorResponse(string Error, string Message);
     private sealed record AuditResponse(List<AuditEvent> Events);
     private sealed record SessionResponse(string Token, AccountPublicUser User);

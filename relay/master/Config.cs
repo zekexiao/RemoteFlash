@@ -27,6 +27,7 @@ public sealed class Config
     public string OidcSecret { get; private set; } = "";
     public string OidcAdminOrigin { get; private set; } = "";
     public string ForwarderSecret { get; set; } = "";
+    public RegionMap Regions { get; set; } = RegionMap.Empty;
     public string AccessKey { get; set; } = "";
     public string TokenSecret { get; set; } = "";
     public byte[] AccountPublicKey { get; set; } = [];
@@ -119,6 +120,9 @@ public sealed class Config
                     break;
                 case "forwarder-secret":
                     config.ForwarderSecret = value;
+                    break;
+                case "regions":
+                    config.Regions = RegionMap.Parse(value);
                     break;
                 case "access-key":
                     config.AccessKey = value;
@@ -368,6 +372,8 @@ public static class Usage
                                     enterprise DB connection: REMOTEFLASH_POSTGRES
           --port <n>                  UDP and TCP listen port (default 47810)
           --forwarder-secret <s>      shared secret for forwarder Hello authentication
+          --regions <name=cidr,...>   map host/client addresses to regions so lookups
+                                      prefer forwarders started with a matching --region
           --access-key <s>            deployment access key for Register/LookupId
           --token-secret <s>          HMAC secret for relay pairing tokens
                                       (defaults to --forwarder-secret)

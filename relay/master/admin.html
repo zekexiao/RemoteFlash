@@ -42,6 +42,7 @@
         <div class="card">可用转发服务<b data-stat="forwarders">—</b></div>
         <div class="card">累计配对<b data-stat="pairs">—</b></div>
         <div class="card">ID 绑定<b data-stat="bindings">—</b></div>
+        <div class="card">服务健康<b data-stat="health">—</b></div>
       </div>
       <div class="cards" data-account hidden>
         <div class="card">账号<b data-stat="users">—</b></div>
@@ -49,6 +50,8 @@
         <div class="card">设备共享<b data-stat="shares">—</b></div>
         <div class="card">在线账号设备<b data-stat="online">—</b></div>
       </div>
+      <div class="panel"><h2>健康检查</h2>
+        <table><thead><tr><th>检查项</th><th>状态</th><th>详情</th></tr></thead><tbody id="healthRows"></tbody></table></div>
       <div class="panel">
         <h2>说明</h2>
         <p class="muted">中继数据面只做发现和配对，不接触视频内容。账号页由 master 内置的账号控制面提供；管理密钥只保存在本机浏览器，不会写入日志。</p>
@@ -65,9 +68,11 @@
       <div class="panel"><h2>TCP 主机 <span class="count" data-stat="hostsTcp">0</span></h2>
         <table><thead><tr><th>设备 ID</th><th>来源</th><th>最近心跳</th><th>身份</th><th>权益</th><th></th></tr></thead><tbody id="hostsTcp"></tbody></table></div>
       <div class="panel"><h2>UDP 转发服务 <span class="count" data-stat="forwardersUdp">0</span></h2>
-        <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="forwardersUdp"></tbody></table></div>
+        <table><thead><tr><th>地址</th><th>区域</th><th>状态</th><th>活跃连接</th><th>最近心跳</th><th class="right">操作</th></tr></thead><tbody id="forwardersUdp"></tbody></table></div>
       <div class="panel"><h2>TCP 转发服务 <span class="count" data-stat="forwardersTcp">0</span></h2>
-        <table><thead><tr><th>地址</th><th>最近心跳</th></tr></thead><tbody id="forwardersTcp"></tbody></table></div>
+        <table><thead><tr><th>地址</th><th>区域</th><th>状态</th><th>活跃连接</th><th>最近心跳</th><th class="right">操作</th></tr></thead><tbody id="forwardersTcp"></tbody></table></div>
+      <div class="panel" data-sessions hidden><h2>活跃会话 <span class="count" data-stat="sessions">0</span></h2>
+        <table><thead><tr><th>组织</th><th>用户</th><th>设备</th><th>权限</th><th>开始</th><th>租约到期</th><th>状态</th><th class="right">操作</th></tr></thead><tbody id="sessionRows"></tbody></table></div>
     </section>
 
     <section id="view-accounts" class="view" role="tabpanel" hidden>

@@ -34,7 +34,18 @@ public sealed class ForwarderStatus
 {
     public string Endpoint { get; set; } = "";
     public long LastSeenSeconds { get; set; }
+    public string Region { get; set; } = "";
+    /// <summary>Active relay pairings: reported by the forwarder, or recent assignments for older forwarders.</summary>
+    public int Load { get; set; }
+    public bool LoadReported { get; set; }
+    public bool Healthy { get; set; }
+    public bool Draining { get; set; }
+    public ulong Assigned { get; set; }
 }
+
+public sealed record HealthCheck(string Name, bool Ok, string State, string Detail);
+
+public sealed record HealthReport(bool Ok, long Time, List<HealthCheck> Checks);
 
 public sealed class StatusResponse
 {
@@ -45,14 +56,21 @@ public sealed class StatusResponse
     public List<HostStatus> HostsTcp { get; set; } = [];
     public List<ForwarderStatus> ForwardersUdp { get; set; } = [];
     public List<ForwarderStatus> ForwardersTcp { get; set; } = [];
+    public List<string> DrainingForwarders { get; set; } = [];
     public bool AccountConfigured { get; set; }
     public bool CreateUsers { get; set; }
+    public bool EnterpriseSessions { get; set; }
+    public HealthReport? Health { get; set; }
 }
 
 public sealed class Master
 {
     public const long RegistrationTtlMs = 35_000;
     public const long ForwarderTtlMs = 20_000;
+    /// <summary>Two missed 5 s hellos take a forwarder out of scheduling before it expires.</summary>
+    public const long ForwarderHealthyMs = 12_000;
+    public const long RecentAssignmentMs = 90_000;
+    public const long SweeperStallMs = 15_000;
     public const int MaxRegistrations = 4096;
     public const int MaxControlPerIp = 60;
     public const long ControlWindowMs = 1000;
@@ -69,10 +87,48 @@ public sealed class Master
     }
 
     private sealed record Registration(ControlPeer Peer, long LastSeenMs, byte[] HostKey, RegisterAuth Auth);
-    private sealed record Forwarder(IPEndPoint Endpoint, long LastSeenMs, TcpPeer? Tcp);
+    private sealed class Forwarder(IPEndPoint endpoint)
+    {
+        private readonly Queue<long> _recent = new();
+        private int _sinceReport;
+
+        public IPEndPoint Endpoint { get; } = endpoint;
+        public TcpPeer? Tcp { get; set; }
+        public long LastSeenMs { get; set; }
+        public string Region { get; set; } = "";
+        public int? ReportedPairs { get; private set; }
+        public ulong Assigned { get; private set; }
+
+        public void Report(int? pairs)
+        {
+            ReportedPairs = pairs;
+            _sinceReport = 0;
+        }
+
+        public void NoteAssigned(long nowMs)
+        {
+            Assigned++;
+            _sinceReport++;
+            _recent.Enqueue(nowMs);
+        }
+
+        /// <summary>
+        /// The last reported pairings plus the ones assigned since that report;
+        /// forwarders without the hello extension count recent assignments.
+        /// </summary>
+        public int Load(long nowMs)
+        {
+            while (_recent.Count > 0 && nowMs - _recent.Peek() > RecentAssignmentMs)
+            {
+                _recent.Dequeue();
+            }
+            return ReportedPairs is int pairs ? pairs + _sinceReport : _recent.Count;
+        }
+    }
 
     private readonly Config _config;
     private readonly object _mu = new();
+    private readonly object _drainMu = new();
     private readonly Dictionary<string, Registration> _hostsUdp = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Registration> _hostsTcp = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Forwarder> _fwdUdp = new(StringComparer.Ordinal);
@@ -81,6 +137,7 @@ public sealed class Master
     private readonly Dictionary<string, IpWindow> _controlByIp = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ulong> _requestProofs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<TcpPeer, byte> _tcpPeers = new();
+    private readonly HashSet<string> _drainingForwarders = new(StringComparer.Ordinal);
     private int _nextFwdUdp;
     private int _nextFwdTcp;
     private ulong _pairs;
@@ -91,6 +148,10 @@ public sealed class Master
     private TcpListener? _tcpListener;
     private CancellationTokenSource? _shutdown;
     private Task? _sweeper;
+    private Task? _udpLoop;
+    private Task? _tcpLoop;
+    private long _lastSweepMs;
+    private string? _databaseError;
 
     public Master(Config config)
     {
@@ -126,6 +187,52 @@ public sealed class Master
         }
     }
 
+    public void LoadForwarderDrains()
+    {
+        if (Store is null)
+        {
+            return;
+        }
+        HashSet<string> drains = Store.LoadForwarderDrains();
+        lock (_mu)
+        {
+            _drainingForwarders.UnionWith(drains);
+        }
+    }
+
+    /// <summary>
+    /// A draining forwarder keeps relaying its current sessions but gets no new
+    /// pairings. The flag outlives restarts of the forwarder and the master.
+    /// Returns false when the endpoint is not an IPv4 host:port.
+    /// </summary>
+    public bool SetForwarderDraining(string endpoint, bool draining)
+    {
+        if (!IPEndPoint.TryParse(endpoint, out IPEndPoint? parsed) ||
+            parsed.AddressFamily != AddressFamily.InterNetwork || parsed.Port == 0)
+        {
+            return false;
+        }
+        string key = parsed.ToString();
+        // Serialized so the stored flag and the scheduler always end in the same state.
+        lock (_drainMu)
+        {
+            Store?.SetForwarderDrain(key, draining);
+            lock (_mu)
+            {
+                if (draining)
+                {
+                    _drainingForwarders.Add(key);
+                }
+                else
+                {
+                    _drainingForwarders.Remove(key);
+                }
+            }
+        }
+        Log.Info(draining ? "forwarder draining" : "forwarder enabled", ("endpoint", key));
+        return true;
+    }
+
     public bool ForgetId(string id)
     {
         lock (_mu)
@@ -155,7 +262,7 @@ public sealed class Master
         }
         _udpSocket = udpSocket;
         Log.Info($"remoteflash_master listening on UDP {_config.Port} (discovery only)");
-        _ = Task.Run(() => RunUdpAsync(udpSocket, _shutdown.Token), CancellationToken.None);
+        _udpLoop = Task.Run(() => RunUdpAsync(udpSocket, _shutdown.Token), CancellationToken.None);
 
         int probePort = _config.Port + 2;
         if (probePort <= 65535)
@@ -182,7 +289,7 @@ public sealed class Master
             listener.Start();
             _tcpListener = listener;
             Log.Info($"remoteflash_master listening on TCP {_config.Port} (registration/lookup)");
-            _ = Task.Run(() => RunTcpAsync(listener, _shutdown.Token), CancellationToken.None);
+            _tcpLoop = Task.Run(() => RunTcpAsync(listener, _shutdown.Token), CancellationToken.None);
         }
         catch (SocketException error)
         {
@@ -190,6 +297,7 @@ public sealed class Master
                 ("port", _config.Port), ("error", error.Message));
         }
 
+        Interlocked.Exchange(ref _lastSweepMs, Environment.TickCount64);
         _sweeper = Task.Run(() => RunSweeperAsync(_shutdown.Token), CancellationToken.None);
         return Task.CompletedTask;
     }
@@ -285,21 +393,31 @@ public sealed class Master
     }
 
     /// <summary>
-    /// Round-robins over a sorted snapshot so every forwarder sees the same
-    /// share of pairings regardless of dictionary iteration order. Callers hold
+    /// Region- and load-aware choice among forwarders with a recent hello that
+    /// are not draining (see <see cref="ForwarderScheduler"/>). Callers hold
     /// <see cref="_mu"/>.
     /// </summary>
-    private static Forwarder? PickForwarderLocked(Dictionary<string, Forwarder> forwarders, ref int next)
+    private Forwarder? PickForwarderLocked(Dictionary<string, Forwarder> forwarders, ref int next,
+        string hostRegion, string clientRegion)
     {
-        if (forwarders.Count == 0)
+        long nowMs = Environment.TickCount64;
+        List<Forwarder> nodes = [];
+        List<ForwarderCandidate> candidates = [];
+        foreach (var (key, node) in forwarders)
+        {
+            if (nowMs - node.LastSeenMs <= ForwarderHealthyMs && !_drainingForwarders.Contains(key))
+            {
+                nodes.Add(node);
+                candidates.Add(new ForwarderCandidate(key, node.Region, node.Load(nowMs)));
+            }
+        }
+        int index = ForwarderScheduler.Pick(candidates, hostRegion, clientRegion, ref next);
+        if (index < 0)
         {
             return null;
         }
-        List<string> keys = forwarders.Keys.ToList();
-        keys.Sort(StringComparer.Ordinal);
-        Forwarder forwarder = forwarders[keys[next % keys.Count]];
-        next++;
-        return forwarder;
+        nodes[index].NoteAssigned(nowMs);
+        return nodes[index];
     }
 
     private bool RememberRequest(ReadOnlySpan<byte> message, ulong expires)
@@ -687,9 +805,11 @@ public sealed class Master
             }
             else
             {
+                string hostRegion = _config.Regions.Resolve((host.Peer.RemoteEndPoint as IPEndPoint)?.Address);
+                string clientRegion = _config.Regions.Resolve((from.RemoteEndPoint as IPEndPoint)?.Address);
                 forwarder = tcp
-                    ? PickForwarderLocked(_fwdTcp, ref _nextFwdTcp)
-                    : PickForwarderLocked(_fwdUdp, ref _nextFwdUdp);
+                    ? PickForwarderLocked(_fwdTcp, ref _nextFwdTcp, hostRegion, clientRegion)
+                    : PickForwarderLocked(_fwdUdp, ref _nextFwdUdp, hostRegion, clientRegion);
                 status = forwarder is null ? ReplyStatus.NoForwarder : ReplyStatus.Ok;
                 if (forwarder is not null)
                 {
@@ -772,11 +892,17 @@ public sealed class Master
         }
         string key = endpoint!.ToString();
         var forwarders = from.Tcp is null ? _fwdUdp : _fwdTcp;
+        bool extended = Protocol.TryReadForwarderHelloExt(data, _config.ForwarderSecret, out ushort pairs,
+            out string region);
         bool existed;
         lock (_mu)
         {
-            existed = forwarders.ContainsKey(key);
-            forwarders[key] = new Forwarder(endpoint, Environment.TickCount64, from.Tcp);
+            existed = forwarders.TryGetValue(key, out Forwarder? forwarder);
+            forwarder ??= forwarders[key] = new Forwarder(endpoint);
+            forwarder.Tcp = from.Tcp;
+            forwarder.LastSeenMs = Environment.TickCount64;
+            forwarder.Region = extended ? region : "";
+            forwarder.Report(extended ? pairs : null);
             if (!existed && from.Tcp is not null)
             {
                 Log.Info("tcp forwarder joined", ("endpoint", key));
@@ -959,18 +1085,79 @@ public sealed class Master
         {
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
-                Sweep();
-                if (Account is not null && Environment.TickCount64 - lastPruneMs >= 60_000)
+                // One failed pass (typically the database) must not end the
+                // loop: that would leave registrations and leases unswept
+                // while the process still looks alive.
+                try
                 {
-                    lastPruneMs = Environment.TickCount64;
-                    Account.Prune();
-                    Organizations?.PruneSessionLeases();
+                    Sweep();
+                    Interlocked.Exchange(ref _lastSweepMs, Environment.TickCount64);
+                    if (!CheckDatabase())
+                    {
+                        continue;
+                    }
+                    if (Account is not null && Environment.TickCount64 - lastPruneMs >= 60_000)
+                    {
+                        lastPruneMs = Environment.TickCount64;
+                        Account.Prune();
+                        Organizations?.PruneSessionLeases();
+                    }
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    Log.Warn("maintenance pass failed", ("error", error.Message));
                 }
             }
         }
         catch (OperationCanceledException)
         {
         }
+    }
+
+    /// <summary>Probes the database (reconnecting if needed) and logs state changes.</summary>
+    private bool CheckDatabase()
+    {
+        if (Store is null)
+        {
+            return true;
+        }
+        string? error = Store.CheckHealth();
+        string? previous = Interlocked.Exchange(ref _databaseError, error);
+        if (error is not null && previous is null)
+        {
+            Log.Error("database unavailable", ("error", error));
+        }
+        else if (error is null && previous is not null)
+        {
+            Log.Info("database available again");
+        }
+        return error is null;
+    }
+
+    public HealthReport Health()
+    {
+        long nowMs = Environment.TickCount64;
+        List<HealthCheck> checks = [];
+        if (Store is not null)
+        {
+            CheckDatabase();
+            string? error = Volatile.Read(ref _databaseError);
+            checks.Add(new HealthCheck("database", error is null, error is null ? "ok" : "unavailable", error ?? ""));
+        }
+        checks.Add(Loop("udp", _udpLoop));
+        checks.Add(Loop("tcp", _tcpLoop));
+        HealthCheck sweeper = Loop("sweeper", _sweeper);
+        long sinceSweep = nowMs - Interlocked.Read(ref _lastSweepMs);
+        if (sweeper.Ok && sinceSweep > SweeperStallMs)
+        {
+            sweeper = new HealthCheck("sweeper", false, "stalled", $"last pass {sinceSweep / 1000} s ago");
+        }
+        checks.Add(sweeper);
+        return new HealthReport(checks.All(check => check.Ok), DateTimeOffset.UtcNow.ToUnixTimeSeconds(), checks);
+
+        static HealthCheck Loop(string name, Task? task) => task is { IsCompleted: false }
+            ? new HealthCheck(name, true, "ok", "")
+            : new HealthCheck(name, false, "stopped", task?.Exception?.GetBaseException().Message ?? "not running");
     }
 
     private void Sweep()
@@ -1053,9 +1240,10 @@ public sealed class Master
     public StatusResponse Status()
     {
         long nowMs = Environment.TickCount64;
+        StatusResponse status;
         lock (_mu)
         {
-            return new StatusResponse
+            status = new StatusResponse
             {
                 UptimeSeconds = (nowMs - _startedMs) / 1000,
                 Pairs = _pairs,
@@ -1066,8 +1254,12 @@ public sealed class Master
                 HostsTcp = HostStatuses(_hostsTcp, nowMs),
                 ForwardersUdp = ForwarderStatuses(_fwdUdp, nowMs),
                 ForwardersTcp = ForwarderStatuses(_fwdTcp, nowMs),
+                DrainingForwarders = _drainingForwarders.Order(StringComparer.Ordinal).ToList(),
+                EnterpriseSessions = Organizations is not null,
             };
         }
+        status.Health = Health();
+        return status;
     }
 
     private static List<HostStatus> HostStatuses(Dictionary<string, Registration> hosts, long nowMs) =>
@@ -1082,12 +1274,18 @@ public sealed class Master
                 MaxBitrateMbps = entry.Value.Auth.MaxBitrate,
             }).ToList();
 
-    private static List<ForwarderStatus> ForwarderStatuses(Dictionary<string, Forwarder> forwarders, long nowMs) =>
+    private List<ForwarderStatus> ForwarderStatuses(Dictionary<string, Forwarder> forwarders, long nowMs) =>
         forwarders.OrderBy(entry => entry.Key, StringComparer.Ordinal)
             .Select(entry => new ForwarderStatus
             {
                 Endpoint = entry.Value.Endpoint.ToString(),
                 LastSeenSeconds = (nowMs - entry.Value.LastSeenMs) / 1000,
+                Region = entry.Value.Region,
+                Load = entry.Value.Load(nowMs),
+                LoadReported = entry.Value.ReportedPairs is not null,
+                Healthy = nowMs - entry.Value.LastSeenMs <= ForwarderHealthyMs,
+                Draining = _drainingForwarders.Contains(entry.Key),
+                Assigned = entry.Value.Assigned,
             }).ToList();
 }
 

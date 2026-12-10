@@ -23,6 +23,13 @@ master 负责 UDP/TCP 发现与配对、设备 ID 绑定、审计、管理控制
 - 导入账号并不会自动加入组织。部署管理员可用 `X-Admin-Key` 向 `POST /admin/v1/orgs/{orgId}/members/import` 提交现有账号的 `member` ID 与经过核验的 OIDC `subject`；旧密码会话在首次启用 OIDC 时失效。
 - 在专用测试数据库上设置 `REMOTEFLASH_TEST_POSTGRES`，运行 CTest 的 `enterprise_admission_e2e` 与 `relay_master_unit`。另用不同数据库或 schema 设置 `REMOTEFLASH_TEST_POSTGRES_OIDC`，运行 `enterprise_oidc_e2e`（需要 OpenSSL 及本地端口 47826）和 Linux 的 `enterprise_session_grant_e2e`（另需 Xvfb 和 xauth）。
 
+## 多转发服务调度
+
+- 单个 master 管理多台 forwarder，不做多 master 高可用。forwarder 每 5 秒向 master 发送 Hello，并在原 51 字节报文后追加带 HMAC 的扩展字段（版本、活跃配对数、区域）；旧 master 只读前 51 字节，旧 forwarder 不带扩展时按最近 90 秒分配数估算负载。
+- forwarder 用 `--region NAME`（字母、数字、`.`、`_`、`-`，最长 32 字节）声明区域；master 用 `--regions sh=10.0.0.0/8,bj=192.168.0.0/16` 把主机和客户端的来源地址映射到区域（最长前缀优先）。查找时只在 12 秒内有心跳且未排空的节点中选择：与主机、客户端区域都匹配的优先，其次负载最低，并列时轮询。
+- 控制台“中继”页列出每个节点的区域、状态、活跃连接和心跳，“排空”后已有会话继续转发、新配对不再分配，排空状态写入数据库并在重启后保留；Enterprise 模式下同页列出所有组织的活跃会话租约，可一键撤销。管理接口为 `POST /api/forwarders/drain`（`{"endpoint":"ip:port","draining":true}`）、`GET /api/sessions` 和 `POST /api/sessions/revoke`；组织管理员可用 `GET /admin/v1/orgs/{orgId}/sessions`。OIDC 模式下部署控制台在私网 `/deployment`。
+- `/healthz` 检查数据库（PostgreSQL 断线会自动重连并重新取得部署锁）、UDP/TCP 发现循环和过期清理循环，任一失败返回 `503` 及失败项，供负载均衡和容器健康检查使用。
+
 ## 数据
 
 - 一个 SQLite 文件保存设备 ID 绑定、账号数据和审计事件（默认沿用 `--state-file` 路径，可用 `--db` 指定）。它是单写者，不要让多个 master 进程同时写同一个数据库。

@@ -79,6 +79,10 @@ if(Python3_Interpreter_FOUND AND TARGET remoteflash_master AND TARGET remoteflas
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/relay_tcp_e2e.py
             $<TARGET_FILE_DIR:remoteflash_forwarder>)
   set_tests_properties(relay_tcp_e2e PROPERTIES RESOURCE_LOCK relay_ports TIMEOUT 60)
+  add_test(NAME forwarder_scheduling_e2e
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/forwarder_scheduling_e2e.py
+            $<TARGET_FILE_DIR:remoteflash_forwarder>)
+  set_tests_properties(forwarder_scheduling_e2e PROPERTIES TIMEOUT 60)
   add_test(NAME account_e2e
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/account_e2e.py
             $<TARGET_FILE_DIR:remoteflash_forwarder>)
@@ -124,7 +128,7 @@ if(DOTNET_EXECUTABLE)
                   ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
   if(REMOTEFLASH_DOTNET_RUNTIMES MATCHES "\\[([^]]+)[/\\\\]shared[/\\\\]")
     set(REMOTEFLASH_DOTNET_ROOT "${CMAKE_MATCH_1}")
-    foreach(_test relay_tcp_e2e account_e2e enterprise_admission_e2e enterprise_oidc_e2e enterprise_session_grant_e2e relay_access_key_e2e admin_e2e relay_host_unavailable)
+    foreach(_test relay_tcp_e2e forwarder_scheduling_e2e account_e2e enterprise_admission_e2e enterprise_oidc_e2e enterprise_session_grant_e2e relay_access_key_e2e admin_e2e relay_host_unavailable)
       if(TEST ${_test})
         set_tests_properties(${_test} PROPERTIES
           ENVIRONMENT "DOTNET_ROOT=${REMOTEFLASH_DOTNET_ROOT}")
