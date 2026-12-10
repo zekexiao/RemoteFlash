@@ -8,7 +8,18 @@ master 负责 UDP/TCP 发现与配对、设备 ID 绑定、审计、管理控制
 - `--admin-addr` 不是回环地址时必须提供 `--admin-key`；生产环境把控制台留在 `127.0.0.1`，经 SSH 隧道或带认证的反向代理访问。管理密钥默认只放会话存储，勾选“记住此浏览器”才写 `localStorage`。
 - Legacy 账号接口与控制台共用 `--admin-addr`：`/v1/meta`（无鉴权能力发现）、`/v1/signup`、`/v1/login`、`/v1/enrollments`、`/v1/claim`、`/v1/devices`（含 `/ticket`、`/share`、`/refresh`，拥有者可用 `DELETE /v1/devices/{id}` 解除登记并释放名额）、`/v1/addressbook`、`/v1/me`、`/v1/logout`，管理接口为 `/v1/admin/*` 和 `/api/*`。生产环境放在 HTTPS 反向代理后面并对注册和登录限速；数据面不调用这些接口。
 - 登录失败按邮箱和来源地址限流，封禁期间返回 `429` 和 `Retry-After`。
-- Docker 镜像内的 `remoteflash_master` 是启动 `dotnet /app/remoteflash_master.dll` 的包装脚本；生产部署用仓库根目录的 [Compose](../../docker-compose.yml)。
+- Docker 镜像内的 `remoteflash_master` 是启动 `dotnet /app/remoteflash_master.dll` 的包装脚本；Legacy 部署用仓库根目录的 [Compose](../../docker-compose.yml)。
+
+## Enterprise Compose 快速启动
+
+从仓库根目录复制 [环境示例](../../.env.enterprise.example) 到 `$HOME/.remoteflash-enterprise.env`，设置稳定的部署 ID、客户端可达的 IPv4 和三个不同的随机密钥，然后启动：
+
+```sh
+docker compose --env-file "$HOME/.remoteflash-enterprise.env" -f docker-compose.enterprise.yml up -d --build
+curl --fail --retry 10 --retry-connrefused http://127.0.0.1:8080/healthz
+```
+
+[模板](../../docker-compose.enterprise.yml) 启动一个 Master、两个 Forwarder 和 PostgreSQL。登录服务器回环的 `http://127.0.0.1:8081` 确认两个转发地址已登记并创建首个账号；只把 `127.0.0.1:8080` 的客户 API 放到 HTTPS 反向代理后面。防火墙、增加 Forwarder 和备份见[部署指南](../../docs/build-and-deploy.md#enterprise-部署一个-master多个-forwarder)。
 
 ## Enterprise 接入测试
 

@@ -28,6 +28,28 @@ docker compose -f docker-compose.forward.yml up -d --build
 
 备份绑定卷（仅存 ID 和主机公钥）及密钥文件；重启不会保留在线状态或配对。需移除绑定时停止服务，以相同状态卷离线运行 `remoteflash_forwarder --standalone --state-file /data/device-bindings --forget-id 123456789`。控制端已保存的指纹不会因此删除。旧 keyed 集群切换时，应另开端口并逐台注册、独立核对公钥指纹，不得直接共享 master 的 SQLite 文件；旧账号票据不能转换为 Forward 访问密钥。
 
+### Enterprise 部署（一个 Master，多个 Forwarder）
+
+在装有 Docker Compose v2 的服务器上，从仓库根目录运行。此模板从当前源码构建一个 Master、两个 Forwarder 所用的中继镜像，并启动专用 PostgreSQL；不要扩容 Master。
+
+```sh
+umask 077
+cp .env.enterprise.example "$HOME/.remoteflash-enterprise.env"
+# 编辑此文件：设置部署 ID、实际 IPv4，以及三个独立的随机值（各运行一次 openssl rand -hex 32）。
+docker compose --env-file "$HOME/.remoteflash-enterprise.env" -f docker-compose.enterprise.yml config --quiet
+docker compose --env-file "$HOME/.remoteflash-enterprise.env" -f docker-compose.enterprise.yml up -d --build
+curl --fail --retry 10 --retry-connrefused http://127.0.0.1:8080/healthz
+```
+
+`REMOTEFLASH_PUBLIC_IP` 必须是控制端和共享主机都能访问的 IPv4；仅本机验证时保留 `127.0.0.1`。对客户端放行 Master 的 47810/TCP+UDP、47812/UDP（NAT 探测）及 Forwarder 的 47811/TCP+UDP、47813/TCP+UDP。此模板与 Legacy 或独立 Forward 的默认端口有冲突，请勿在同一服务器上用默认配置同时启动。
+
+- **客户 API：**服务器回环 `127.0.0.1:8080`。在服务器上用 HTTPS 反向代理公开此端口（例如将 `https://relay.example.com` 转发到 `http://127.0.0.1:8080`），不要代理管理端口。客户端选「企业服务」，中继地址填 `relay.example.com:47810`，账号服务使用 `https://relay.example.com`。
+- **控制台：**服务器回环 `http://127.0.0.1:8081`，远程管理可用 `ssh -L 8081:127.0.0.1:8081 user@relay.example.com`。用 `REMOTEFLASH_ADMIN_KEY` 登录，确认 Forwarder 列表中出现 `<IPv4>:47811` 和 `<IPv4>:47813`（每个节点各有 UDP 和 TCP 登记），再在「账号」页创建首个账号；首个账号成为组织管理员。默认是密码登录，无需 IdP。
+- **增加 Forwarder：**复制模板中的 `forwarder2` 服务并改名，把 `--advertise-port` 和两条端口映射的主机侧端口都改为同一个未占用的端口（例如 47814），容器侧保持 47811。放行该端口的 TCP 和 UDP，再次运行 `up -d --build`。
+- **保留数据：**备份 `postgres-data`（数据库）、`master-data`（签名密钥）和环境文件，保持部署 ID 不变。停止时不要用 `down -v`，它会删除数据卷。
+
+更多接入、OIDC 和迁移说明见 [Master README](../relay/master/README.md#enterprise-接入测试)。
+
 ### 既有 master + worker 部署
 
 在装有 Docker Compose 的服务器上，从仓库根目录执行。将示例地址换成控制端和共享主机都能访问的公网 IPv4 地址，并输入此部署专用的高强度随机密钥。保留该密钥供后续部署使用。
