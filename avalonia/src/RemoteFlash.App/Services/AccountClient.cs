@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Numerics;
 using System.Text;
@@ -29,6 +30,13 @@ public sealed record AccountLogin(string Token, string Email, string Plan);
 public sealed record AccountDevice(string DeviceId, string Name, bool Owner, string Permission, string? Plan);
 
 public sealed record AccountTicket(byte[] Bytes, long ExpiresAt);
+
+internal sealed record ManagedSessionGrant(byte[] Bytes, ulong ExpiresAt, TimeSpan Lifetime)
+{
+    private readonly long _receivedAt = Stopwatch.GetTimestamp();
+
+    internal TimeSpan Remaining => Lifetime - Stopwatch.GetElapsedTime(_receivedAt);
+}
 
 internal enum EnterpriseFailure
 {
@@ -330,7 +338,7 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
             .ToList() ?? [];
     }
 
-    internal async Task<AccountTicket> SessionGrantAsync(string server, string token, string deviceId,
+    internal async Task<ManagedSessionGrant> SessionGrantAsync(string server, string token, string deviceId,
         byte[] controller, string sessionId)
     {
         var body = JsonSerializer.Serialize(new GrantRequest(Convert.ToBase64String(controller), sessionId),
@@ -349,7 +357,11 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
         }
         if (bytes.Length != 271 || !bytes.AsSpan(0, 5).SequenceEqual("RFSG\u0006"u8))
             throw new AccountException(Strings.MissingSessionTicket);
-        return new AccountTicket(bytes, BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(151)));
+        var issuedAt = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(143));
+        var expiresAt = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(151));
+        if (expiresAt <= issuedAt || expiresAt - issuedAt > 30)
+            throw new AccountException(Strings.InvalidSessionTicket);
+        return new ManagedSessionGrant(bytes, expiresAt, TimeSpan.FromSeconds(expiresAt - issuedAt));
     }
 
     internal async Task<AccountTicket> TicketAsync(

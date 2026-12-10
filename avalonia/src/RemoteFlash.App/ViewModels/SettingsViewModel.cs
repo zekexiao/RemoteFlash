@@ -771,7 +771,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                     : Main.Settings.AccountDeploymentId != DeploymentId
                         ? EnterpriseFailure.SignInRequired : EnterpriseFailure.None;
 
-    internal async Task<(AccountTicket? Grant, EnterpriseFailure Failure)> GetManagedGrantAsync(
+    internal async Task<(ManagedSessionGrant? Grant, EnterpriseFailure Failure)> GetManagedGrantAsync(
         string deviceId, byte[] controller, string sessionId)
     {
         var server = AccountServer;

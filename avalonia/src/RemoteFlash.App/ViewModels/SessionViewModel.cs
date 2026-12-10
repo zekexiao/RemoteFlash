@@ -61,7 +61,7 @@ public sealed partial class SessionViewModel : ObservableObject
     internal EnterpriseAttempt? ManagedAttempt { get; private set; }
     internal EnterpriseFailure ManagedFailure { get; set; }
     private byte[]? _managedController;
-    private AccountTicket? _managedGrant;
+    private ManagedSessionGrant? _managedGrant;
     private bool _renewingManagedGrant;
 
     internal async Task RenewManagedLeaseAsync()
@@ -69,7 +69,7 @@ public sealed partial class SessionViewModel : ObservableObject
         if (_renewingManagedGrant || !SessionConnected || _closing || _managedController is not { } controller ||
             _managedGrant is not { } grant || _activeProfile is not { ServerMode: ServerMode.Enterprise } profile ||
             profile.DeploymentId != Main.Preferences.DeploymentId ||
-            grant.ExpiresAt - DateTimeOffset.UtcNow.ToUnixTimeSeconds() > 23)
+            grant.Remaining > TimeSpan.FromSeconds(23))
             return;
         _renewingManagedGrant = true;
         try
@@ -572,7 +572,7 @@ public sealed partial class SessionViewModel : ObservableObject
         Status = Strings.Starting;
         byte[]? accountTicket = null;
         byte[]? managedController = null;
-        AccountTicket? managedGrant = null;
+        ManagedSessionGrant? managedGrant = null;
         var grantFailure = EnterpriseFailure.RequestFailed;
         if (serverMode == ServerMode.Enterprise ||
             serverMode == ServerMode.Legacy && Main.Preferences.AccountSignedIn && target.IsDeviceId)
@@ -739,7 +739,7 @@ public sealed partial class SessionViewModel : ObservableObject
         if (!InSession || _closing)
             return;
 
-        if (_managedGrant is { } grant && grant.ExpiresAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+        if (_managedGrant is { } grant && grant.Remaining <= TimeSpan.Zero)
         {
             ShowManagedFailure(EnterpriseFailure.LeaseEnded);
             _ = CloseSessionAsync(true);

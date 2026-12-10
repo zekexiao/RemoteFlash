@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -156,6 +157,22 @@ public sealed class AccountClientTests
     {
         var error = new AccountException(Strings.AccountServerTimedOut, code: "server_unreachable");
         Assert.Equal(EnterpriseFailure.ServerUnavailable, EnterpriseErrors.Classify(error, renewing: true));
+    }
+
+    [Fact]
+    public async Task EnterpriseGrantLifetimeDoesNotDependOnClientWallClock()
+    {
+        var issuedAt = (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 30;
+        var grantBytes = new byte[271];
+        "RFSG\u0006"u8.CopyTo(grantBytes);
+        BinaryPrimitives.WriteUInt64LittleEndian(grantBytes.AsSpan(143), issuedAt);
+        BinaryPrimitives.WriteUInt64LittleEndian(grantBytes.AsSpan(151), issuedAt + 30);
+        var (grant, _) = await ExchangeAsync(
+            (api, url, _) => api.SessionGrantAsync(url, "test token", "123456789", new byte[32], ""),
+            "/v2/devices/123456789/session-grants", $$"""{"grant":"{{Convert.ToBase64String(grantBytes)}}"}""", 201);
+
+        Assert.True(grant.ExpiresAt <= (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        Assert.InRange(grant.Remaining, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
     }
 
     private static async Task<(T Result, string Body)> ExchangeAsync<T>(
