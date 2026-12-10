@@ -434,7 +434,7 @@ public sealed class EnterpriseDirectory(Store store)
             FROM enterprise_session_leases l
             JOIN enterprise_organizations o ON o.id = l.org
             LEFT JOIN account_users u ON u.id = l.actor
-            LEFT JOIN account_devices d ON d.device_id = l.device
+            LEFT JOIN account_devices d ON d.device_id = l.device AND d.host_key = l.host_key
             WHERE l.expires > @p0 {filter}
             ORDER BY l.issued DESC, l.id
             LIMIT @p1 OFFSET @p2
