@@ -107,10 +107,16 @@
                HorizontalAlignment="Right" VerticalAlignment="Bottom" MaxWidth="280" Margin="16">
           <views:ConnectionStatusView DataContext="{Binding Sharing.LocalConnectionStatus}" />
         </Panel>
-        <Panel Grid.Row="1" IsVisible="{Binding RemoteSession.ShowConnectionStatus}" IsHitTestVisible="False"
+        <StackPanel Grid.Row="1" IsVisible="{Binding RemoteSession.ShowConnectionStatus}"
                HorizontalAlignment="Left" VerticalAlignment="Bottom" MaxWidth="280" Margin="16">
-          <views:ConnectionStatusView DataContext="{Binding RemoteSession.RemoteConnectionStatus}" />
-        </Panel>
+          <views:ConnectionStatusView DataContext="{Binding RemoteSession.RemoteConnectionStatus}" IsHitTestVisible="False" />
+          <StackPanel IsVisible="{Binding IsDevicesTab}" Orientation="Horizontal" Spacing="6">
+            <Button IsVisible="{Binding ShowEnterpriseSettings}" Command="{Binding OpenEnterpriseSettingsCommand}"
+                    Content="{x:Static loc:Strings.OpenEnterpriseSettings}" Classes="sm" />
+            <Button IsVisible="{Binding ShowEnterpriseRetry}" Command="{Binding RetryEnterpriseConnectionCommand}"
+                    Content="{x:Static loc:Strings.RetryConnection}" Classes="sm" />
+          </StackPanel>
+        </StackPanel>
       </Grid>
     </Border>
 

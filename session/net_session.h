@@ -212,6 +212,8 @@ private:
     uint64_t udpPairedAtUs = 0;
     bool udpLookupMiss = false;
     bool tcpLookupMiss = false;
+    bool udpNoForwarder = false;
+    bool tcpNoForwarder = false;
     bool tcpRaceTriggered = false;
     uint64_t tcpLookupNextUs = 0;
     bool udpPathDead = false;
@@ -474,7 +476,7 @@ private:
     void pumpPointerMove(Candidate& c);
 
     // --- Relay discovery, pairing, punching, TCP plane (net_relay.cpp) -----
-    bool decodeLookup(const uint8_t* buf, size_t n, LookupAnswer& out, bool& lookupMiss);
+    bool decodeLookup(const uint8_t* buf, size_t n, LookupAnswer& out, bool& lookupMiss, bool& noForwarder);
     bool handleRelayDatagram(const Endpoint& from, const uint8_t* buf, size_t n);
     void handleUdpLookupReply(const LookupAnswer& answer);
     Candidate* latestUdpCandidate(bool Candidate::* role);

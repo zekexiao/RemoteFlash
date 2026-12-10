@@ -132,8 +132,6 @@
         </Border>
       </StackPanel>
 
-      <!-- Identity. Signing in is optional: it syncs the device list, it is not
-           part of connecting. -->
       <StackPanel Spacing="8" IsVisible="{Binding ShowAccountSection}">
         <TextBlock Text="{x:Static loc:Strings.Account}" Classes="grp" />
         <Border Classes="card">
@@ -163,7 +161,9 @@
             <Border Classes="listrow" IsVisible="{Binding !AccountSignedIn}">
               <StackPanel Spacing="12">
                 <TextBlock Text="{x:Static loc:Strings.AccountDeviceSyncHelp}"
-                           Classes="muted" TextWrapping="Wrap" />
+                           IsVisible="{Binding !IsEnterprise}" Classes="muted" TextWrapping="Wrap" />
+                <TextBlock Text="{x:Static loc:Strings.EnterpriseSignInRequired}"
+                           IsVisible="{Binding IsEnterprise}" Classes="muted" TextWrapping="Wrap" />
                 <TextBlock Text="{Binding AccountServerDisplay}" Classes="muted" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,12,*" IsVisible="{Binding !UseBrowserSignIn}">
                   <StackPanel Grid.Column="0" Spacing="6">
@@ -230,6 +230,8 @@
               <ComboBoxItem Content="{x:Static loc:Strings.ConnectionModeEnterprise}" />
             </ComboBox>
             <TextBlock IsVisible="{Binding UseServer}" Text="{Binding CapabilityText}" Classes="secondary" TextWrapping="Wrap" />
+            <Button IsVisible="{Binding IsEnterprise}" Content="{x:Static loc:Strings.CheckEnterpriseServer}"
+                    Command="{Binding RefreshCapabilitiesCommand}" />
 
             <StackPanel Spacing="6">
               <TextBlock Text="{x:Static loc:Strings.RelayConnectionStringHelp}" Classes="section" />
@@ -245,6 +247,11 @@
             <StackPanel Spacing="6" IsVisible="{Binding UseServer}">
               <TextBlock Text="{x:Static loc:Strings.RelayAddress}" Classes="section" />
               <TextBox Text="{Binding RelayAddress}" PlaceholderText="relay.example.com" />
+            </StackPanel>
+            <StackPanel Spacing="6" IsVisible="{Binding IsEnterprise}">
+              <TextBlock Text="{x:Static loc:Strings.EnterpriseSignInAddress}" Classes="section" />
+              <TextBox Text="{Binding EnterpriseAccountOrigin}" PlaceholderText="https://enterprise.example.com" />
+              <TextBlock Text="{x:Static loc:Strings.EnterpriseSignInAddressHelp}" Classes="muted" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel Spacing="6" IsVisible="{Binding ShowRelayKey}">
               <TextBlock Text="{x:Static loc:Strings.RelayAccessKeyHelp}" Classes="section" />

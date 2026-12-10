@@ -1516,7 +1516,21 @@
   <data name="ConnectionModeEnterprise" xml:space="preserve"><value>企业服务</value></data>
   <data name="ForwardAccessKeyRequired" xml:space="preserve"><value>中继服务需要服务器访问密钥。</value></data>
   <data name="ForwardAccessKeyRejected" xml:space="preserve"><value>中继服务拒绝了访问密钥。请检查密钥后重试。</value></data>
-  <data name="EnterpriseSignInRequired" xml:space="preserve"><value>连接前请登录当前企业服务器。</value></data>
+  <data name="EnterpriseSignInRequired" xml:space="preserve"><value>请先登录企业服务，再连接设备。</value></data>
+  <data name="EnterpriseSignInExpired" xml:space="preserve"><value>企业服务登录已过期，请重新登录后再连接。</value></data>
+  <data name="EnterprisePermissionDenied" xml:space="preserve"><value>你的账号无权访问此设备或企业服务，请联系管理员。</value></data>
+  <data name="EnterpriseLeaseEnded" xml:space="preserve"><value>本次连接的授权已过期或被撤销。请重试；如果仍无法连接，请联系管理员。</value></data>
+  <data name="EnterpriseServerUnavailable" xml:space="preserve"><value>企业服务器暂不可用。请检查网络或服务器地址后重试。</value></data>
+  <data name="EnterpriseRendezvousUnavailable" xml:space="preserve"><value>企业服务器未响应连接请求。请检查网络后重试。</value></data>
+  <data name="EnterpriseWaitingForNode" xml:space="preserve"><value>正在等待可用的中继节点</value></data>
+  <data name="EnterpriseNoNode" xml:space="preserve"><value>企业服务暂时没有可用的中继节点，请稍后重试。</value></data>
+  <data name="EnterpriseSetupRequired" xml:space="preserve"><value>连接前，请在设置中检查企业服务地址。</value></data>
+  <data name="EnterpriseServerReady" xml:space="preserve"><value>企业服务器连接正常。</value></data>
+  <data name="CheckEnterpriseServer" xml:space="preserve"><value>检查企业服务器</value></data>
+  <data name="EnterpriseSignInAddress" xml:space="preserve"><value>企业服务登录地址（可选）</value></data>
+  <data name="EnterpriseSignInAddressHelp" xml:space="preserve"><value>留空时使用中继地址的主机名。如果管理员提供了单独的 HTTPS 登录地址，请在此填写。</value></data>
+  <data name="OpenEnterpriseSettings" xml:space="preserve"><value>打开设置</value></data>
+  <data name="RetryConnection" xml:space="preserve"><value>重试</value></data>
   <data name="EnterpriseEnrollmentRequired" xml:space="preserve"><value>共享前请在当前企业服务中登记此主机。</value></data>
   <data name="VerifyForwardHostFingerprint" xml:space="preserve"><value>请通过可信渠道与主机核对指纹。服务器访问密钥无法证明主机身份。</value></data>
   <data name="ServerProfileMismatch" xml:space="preserve"><value>服务器与所选部署不匹配，或不支持此模式。</value></data>

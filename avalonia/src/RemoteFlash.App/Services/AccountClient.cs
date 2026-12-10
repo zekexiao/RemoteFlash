@@ -30,6 +30,41 @@ public sealed record AccountDevice(string DeviceId, string Name, bool Owner, str
 
 public sealed record AccountTicket(byte[] Bytes, long ExpiresAt);
 
+internal enum EnterpriseFailure
+{
+    None,
+    SignInRequired,
+    SignInExpired,
+    PermissionDenied,
+    LeaseEnded,
+    ServerUnavailable,
+    SetupRequired,
+    RequestFailed,
+}
+
+internal static class EnterpriseErrors
+{
+    internal static EnterpriseFailure Classify(AccountException error, bool renewing = false) => error switch
+    {
+        { Status: 401 } => EnterpriseFailure.SignInExpired,
+        { Status: 403 } when renewing => EnterpriseFailure.LeaseEnded,
+        { Status: 403 } => EnterpriseFailure.PermissionDenied,
+        { Status: >= 500 and <= 599 } or { Code: "server_unreachable" } => EnterpriseFailure.ServerUnavailable,
+        _ => EnterpriseFailure.RequestFailed,
+    };
+
+    internal static string Describe(EnterpriseFailure failure) => failure switch
+    {
+        EnterpriseFailure.SignInRequired => Strings.EnterpriseSignInRequired,
+        EnterpriseFailure.SignInExpired => Strings.EnterpriseSignInExpired,
+        EnterpriseFailure.PermissionDenied => Strings.EnterprisePermissionDenied,
+        EnterpriseFailure.LeaseEnded => Strings.EnterpriseLeaseEnded,
+        EnterpriseFailure.ServerUnavailable => Strings.EnterpriseServerUnavailable,
+        EnterpriseFailure.SetupRequired => Strings.EnterpriseSetupRequired,
+        _ => Strings.CannotGetSessionTicket,
+    };
+}
+
 public sealed record AccountEnrollment(string Code, int ExpiresIn);
 
 public sealed record AccountClaim(string DeviceId, byte[] Cert, string RefreshToken, string Plan, long CertExpiresAt);
@@ -95,16 +130,16 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
         HttpResponseMessage response;
         try
         {
-            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            response = await http.SendAsync(request, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new AccountException(Strings.AccountServerTimedOut);
+            throw new AccountException(Strings.AccountServerTimedOut, code: "server_unreachable");
         }
         catch (HttpRequestException)
         {
-            throw new AccountException(Strings.CouldNotConnectToTheAccountServer);
+            throw new AccountException(Strings.CouldNotConnectToTheAccountServer, code: "server_unreachable");
         }
 
         using (response)
@@ -300,9 +335,18 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
     {
         var body = JsonSerializer.Serialize(new GrantRequest(Convert.ToBase64String(controller), sessionId),
             AccountJson.Default.GrantRequest);
-        var response = await RequestAsync(AccountJson.Default.GrantResponse, server, HttpMethod.Post,
+        var text = await RequestAsync(server, HttpMethod.Post,
             $"/v2/devices/{Uri.EscapeDataString(deviceId)}/session-grants", body, token).ConfigureAwait(false);
-        byte[] bytes = Convert.FromBase64String(response.Grant ?? "");
+        var response = ReadResponse(text, AccountJson.Default.GrantResponse, requireObject: false);
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(response.Grant ?? "");
+        }
+        catch (FormatException)
+        {
+            throw new AccountException(Strings.InvalidSessionTicket);
+        }
         if (bytes.Length != 271 || !bytes.AsSpan(0, 5).SequenceEqual("RFSG\u0006"u8))
             throw new AccountException(Strings.MissingSessionTicket);
         return new AccountTicket(bytes, BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(151)));

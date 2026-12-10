@@ -58,7 +58,8 @@ enum ConnectStage : int {
     kConnectActivating = 5,   // SessionOpen sent, waiting for the host to accept
     kConnectActive = 6,
     kConnectFailed = 7,
-    kConnectHostUnavailable = 8  // the master has no registration on the available transports
+    kConnectHostUnavailable = 8,  // the master has no registration on the available transports
+    kConnectNoForwarder = 9
 };
 
 // Counters are summed by the worker threads and drained by the UI once a second.

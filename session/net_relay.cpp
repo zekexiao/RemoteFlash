@@ -90,11 +90,13 @@ void StreamClient::NetSession::pumpRendezvous(uint64_t now) {
 
 // Shared LookupReply validation. Keeping the zero-key rejection and the
 // TOFU pin decision in one place prevents UDP/TCP policy drift.
-bool StreamClient::NetSession::decodeLookup(const uint8_t* buf, size_t n, LookupAnswer& out, bool& lookupMiss) {
+bool StreamClient::NetSession::decodeLookup(const uint8_t* buf, size_t n, LookupAnswer& out, bool& lookupMiss,
+                                            bool& noForwarder) {
     remoteflash::relay::LookupReplyView reply;
     if (!remoteflash::relay::readLookupReply(buf, n, reply))
         return false;
     lookupMiss = reply.status == remoteflash::relay::Status::NotFound;
+    noForwarder = managed() && reply.status == remoteflash::relay::Status::NoForwarder;
     if (reply.status == remoteflash::relay::Status::Unauthorized) {
         remoteflash::log::error(
             "client: master rejected the relay credential for id %s; check the relay key or sign in again\n",
@@ -198,7 +200,7 @@ bool StreamClient::NetSession::handleRelayDatagram(const Endpoint& from, const u
         const auto type = static_cast<remoteflash::relay::Type>(buf[4]);
         if (type == remoteflash::relay::Type::LookupReply) {
             LookupAnswer answer;
-            if (decodeLookup(buf, n, answer, udpLookupMiss))
+            if (decodeLookup(buf, n, answer, udpLookupMiss, udpNoForwarder))
                 handleUdpLookupReply(answer);
         } else if (type == remoteflash::relay::Type::PeerInfo && !client.forceRelay_ && client.idMode_) {
             if (forwardTofu() && (!udpLookupHostKey || hostKeyPending))
@@ -227,7 +229,7 @@ bool StreamClient::NetSession::handleRelayDatagram(const Endpoint& from, const u
 
 void StreamClient::NetSession::handleMasterTcpRecord(const uint8_t* rec, size_t n) {
     LookupAnswer answer;
-    if (!decodeLookup(rec, n, answer, tcpLookupMiss))
+    if (!decodeLookup(rec, n, answer, tcpLookupMiss, tcpNoForwarder))
         return;
     startTcpCandidate(answer);
 }

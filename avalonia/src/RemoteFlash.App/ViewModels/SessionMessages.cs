@@ -9,6 +9,7 @@ internal static class SessionMessages
     {
         ConnectStage.Resolving => Strings.ResolvingAddress,
         ConnectStage.Rendezvous => Strings.QueryingRelay,
+        ConnectStage.NoForwarder => Strings.EnterpriseWaitingForNode,
         ConnectStage.Probing => Strings.ConnectingToHost,
         ConnectStage.Handshaking => Strings.AuthenticatingHandshake,
         ConnectStage.Activating => Strings.ActivatingSession,
@@ -18,9 +19,11 @@ internal static class SessionMessages
 
     // Name the leg that stalled: an unreachable relay must not be reported as
     // "the host did not answer".
-    internal static string DescribeTimeout(int stage) => (ConnectStage)stage switch
+    internal static string DescribeTimeout(int stage, bool enterprise = false) => (ConnectStage)stage switch
     {
         ConnectStage.Resolving => Strings.ResolveTimeout,
+        ConnectStage.Rendezvous when enterprise => Strings.EnterpriseRendezvousUnavailable,
+        ConnectStage.NoForwarder => Strings.EnterpriseNoNode,
         ConnectStage.Rendezvous => Strings.RelayTimeout,
         ConnectStage.Probing => Strings.HostProbeTimeout,
         ConnectStage.Handshaking => Strings.HandshakeTimeout,

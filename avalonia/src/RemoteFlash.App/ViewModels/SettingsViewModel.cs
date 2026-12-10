@@ -199,6 +199,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _accountHostBusy;
     [ObservableProperty] private string _relayProbeText = "";
     [ObservableProperty] private bool _relayProbeBusy;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CapabilityText))]
+    private string _enterpriseCheckError = "";
+    private EnterpriseFailure _enterpriseCheckFailure;
 
     [ObservableProperty] private ServerMode _connectionMode = ServerMode.DirectIp;
     [ObservableProperty] private string _enterpriseAccountOrigin = "";
@@ -272,10 +275,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool ShowAccountDevices => ShowAccountSection && AccountSignedIn;
     public bool ShowForceRelay => Main.Sharing.CanShareHost && RelayEnabled;
 
-    public string CapabilityText => !RelayEnabled
+    public string CapabilityText => IsEnterprise && (!RelayEnabled || AccountServer.Length == 0)
+        ? Strings.EnterpriseSetupRequired
+        : !RelayEnabled
         ? Strings.NoRelayConfiguredLocalDirectIPOnly
         : ConnectionMode == ServerMode.Forward ? Strings.ForwardAccessKeyRequired
+        : IsEnterprise && EnterpriseCheckError.Length > 0 ? EnterpriseCheckError
         : IsEnterprise && _capabilities is not null && DeploymentId.Length == 0 ? Strings.ServerProfileMismatch
+        : IsEnterprise && DeploymentId.Length > 0 ? Strings.EnterpriseServerReady
         : _capabilities is null
             ? Strings.CheckingServerCapabilities
             : _capabilities.Account
@@ -318,6 +325,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         ++_capabilityQuery;
         _capabilities = null;
+        _enterpriseCheckFailure = EnterpriseFailure.None;
+        EnterpriseCheckError = "";
         OnPropertyChanged(nameof(Relay));
         OnPropertyChanged(nameof(AccountServer));
         OnPropertyChanged(nameof(AccountServerDisplay));
@@ -386,6 +395,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     internal void StopAccountRefresh() => _accountTimer.Stop();
 
+    [RelayCommand]
     private async Task RefreshCapabilitiesAsync()
     {
         var version = ++_capabilityQuery;
@@ -393,22 +403,37 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (version != _capabilityQuery)
             return;
         var server = AccountServer;
-        ApplyCapabilities(null);
+        if (!IsEnterprise)
+            ApplyCapabilities(null);
+        _enterpriseCheckFailure = EnterpriseFailure.None;
+        EnterpriseCheckError = "";
         if (!RelayEnabled || server.Length == 0)
             return;
 
         MasterCapabilities? capabilities = null;
+        string checkError = "";
+        var failure = EnterpriseFailure.None;
         try
         {
             capabilities = await _account.MetaAsync(server);
         }
-        catch (Exception)
+        catch (AccountException error)
         {
-            // Keep both credential inputs for masters without /v1/meta.
+            failure = EnterpriseErrors.Classify(error);
+            checkError = failure == EnterpriseFailure.ServerUnavailable
+                ? Strings.EnterpriseServerUnavailable : error.Message;
+        }
+        catch (InvalidOperationException)
+        {
+            checkError = Strings.ServerProfileMismatch;
         }
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            if (version == _capabilityQuery)
+            if (version != _capabilityQuery)
+                return;
+            _enterpriseCheckFailure = failure;
+            EnterpriseCheckError = checkError;
+            if (capabilities is not null || !IsEnterprise)
                 ApplyCapabilities(capabilities);
         });
     }
@@ -732,22 +757,42 @@ public sealed partial class SettingsViewModel : ObservableObject
         _tickets.TryGetValue(deviceId, out var cached) && cached.Bytes.Length > 0 &&
         cached.ExpiresAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + marginSeconds;
 
-    internal async Task<AccountTicket?> GetManagedGrantAsync(string deviceId, byte[] controller, string sessionId)
+    internal EnterpriseFailure EnterpriseConnectionFailure =>
+        !IsEnterprise || !RelayEnabled || AccountServer.Length == 0
+            ? EnterpriseFailure.SetupRequired
+            : DeploymentId.Length == 0 && _enterpriseCheckFailure == EnterpriseFailure.ServerUnavailable
+                ? EnterpriseFailure.ServerUnavailable
+            : DeploymentId.Length == 0 && (_capabilities is not null || EnterpriseCheckError.Length > 0)
+                ? EnterpriseFailure.SetupRequired
+            : !AccountSignedIn || _accountToken.Length == 0
+                ? EnterpriseFailure.SignInRequired
+                : DeploymentId.Length == 0
+                    ? EnterpriseFailure.SetupRequired
+                    : Main.Settings.AccountDeploymentId != DeploymentId
+                        ? EnterpriseFailure.SignInRequired : EnterpriseFailure.None;
+
+    internal async Task<(AccountTicket? Grant, EnterpriseFailure Failure)> GetManagedGrantAsync(
+        string deviceId, byte[] controller, string sessionId)
     {
         var server = AccountServer;
         var deployment = DeploymentId;
         var principal = _accountToken;
-        if (!IsEnterprise || !AccountSignedIn || principal.Length == 0 || deployment.Length == 0 ||
-            Main.Settings.AccountDeploymentId != deployment)
-            return null;
+        if (EnterpriseConnectionFailure is var readiness && readiness != EnterpriseFailure.None)
+            return (null, readiness);
+        bool IsCurrent() => server == AccountServer && deployment == DeploymentId && principal == _accountToken;
         try
         {
             var grant = await _account.SessionGrantAsync(server, principal, deviceId, controller, sessionId);
-            return server == AccountServer && deployment == DeploymentId && principal == _accountToken ? grant : null;
+            return IsCurrent() ? (grant, EnterpriseFailure.None) : (null, EnterpriseFailure.SetupRequired);
         }
-        catch (Exception)
+        catch (AccountException error)
         {
-            return null;
+            if (!IsCurrent())
+                return (null, EnterpriseFailure.SetupRequired);
+            var failure = EnterpriseErrors.Classify(error, renewing: sessionId.Length > 0);
+            if (failure == EnterpriseFailure.SignInExpired)
+                await HandleAccountAuthFailureAsync(error);
+            return (null, failure);
         }
     }
 
@@ -856,6 +901,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     // must not go through here.
     private async Task HandleAccountAuthFailureAsync(AccountException error)
     {
+        if (IsEnterprise)
+        {
+            var failure = EnterpriseErrors.Classify(error);
+            AccountStatus = failure == EnterpriseFailure.RequestFailed ? error.Message : EnterpriseErrors.Describe(failure);
+            if (failure != EnterpriseFailure.SignInExpired)
+                return;
+            ClearAccountCredentials();
+            AccountSignedIn = false;
+            Main.DeviceList.AccountDevices.Clear();
+            Main.Settings.AccountServerAddress = "";
+            SaveSettings();
+            await EndAccountSessionAsync(AccountStatus, failure: failure);
+            return;
+        }
         AccountStatus = error.Message;
         if (!error.IsAuthorizationFailure)
             return;
@@ -873,13 +932,17 @@ public sealed partial class SettingsViewModel : ObservableObject
         _lastTicketDevice = "";
     }
 
-    private Task EndAccountSessionAsync(string error, string? deviceId = null)
+    private Task EndAccountSessionAsync(string error, string? deviceId = null,
+        EnterpriseFailure failure = EnterpriseFailure.None)
     {
         var sessions = Main.Sessions.Where(session => session.UsesAccountTicket &&
             (deviceId is null || string.Equals(session.ActiveProfile?.DeviceId, deviceId, StringComparison.Ordinal)))
             .ToList();
         foreach (var session in sessions)
+        {
+            session.ManagedFailure = failure;
             session.Error = error;
+        }
         return Task.WhenAll(sessions.Select(session => session.CloseSessionAsync(true)));
     }
 
@@ -915,17 +978,24 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (AccountBusy)
             return;
-        if (IsEnterprise && DeploymentId.Length == 0)
-        {
-            AccountStatus = Strings.ServerProfileMismatch;
-            return;
-        }
         var origin = AccountServer;
-        var deployment = DeploymentId;
+        var mode = ConnectionMode;
         AccountBusy = true;
         AccountStatus = pending;
         try
         {
+            if (IsEnterprise && DeploymentId.Length == 0)
+            {
+                await RefreshCapabilitiesAsync();
+                if (origin != AccountServer || mode != ConnectionMode)
+                    return;
+                if (DeploymentId.Length == 0)
+                {
+                    AccountStatus = EnterpriseCheckError.Length > 0 ? EnterpriseCheckError : Strings.EnterpriseSetupRequired;
+                    return;
+                }
+            }
+            var deployment = DeploymentId;
             var login = await authenticate();
             if (origin != AccountServer || deployment != DeploymentId)
                 return;
@@ -941,7 +1011,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (AccountException error)
         {
-            AccountStatus = error.Message;
+            AccountStatus = IsEnterprise && EnterpriseErrors.Classify(error) == EnterpriseFailure.ServerUnavailable
+                ? Strings.EnterpriseServerUnavailable : error.Message;
         }
         finally
         {

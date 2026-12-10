@@ -131,6 +131,33 @@ public sealed class AccountClientTests
         Assert.Equal(AccountApi.ErrorMessage(code, message, 503), error.Message);
     }
 
+    [Theory]
+    [InlineData(401, """{"error":"unauthorized","message":"请先登录"}""", "", "sign-in")]
+    [InlineData(403, """{"error":"forbidden","message":"No organization access"}""", "", "permission")]
+    [InlineData(403, """{"error":"forbidden","message":"No organization access"}""", "existing session", "lease")]
+    [InlineData(503, "Service Unavailable", "", "server")]
+    public async Task EnterpriseGrantsClassifyMasterResponses(int status, string body, string renewal, string expected)
+    {
+        var error = await Assert.ThrowsAsync<AccountException>(() =>
+            ExchangeAsync((api, url, _) => api.SessionGrantAsync(url, "test token", "123456789", new byte[32], renewal),
+                "/v2/devices/123456789/session-grants", body, status));
+        var failure = EnterpriseErrors.Classify(error, renewing: renewal.Length > 0);
+        Assert.Equal(expected switch
+        {
+            "sign-in" => Strings.EnterpriseSignInExpired,
+            "permission" => Strings.EnterprisePermissionDenied,
+            "lease" => Strings.EnterpriseLeaseEnded,
+            _ => Strings.EnterpriseServerUnavailable,
+        }, EnterpriseErrors.Describe(failure));
+    }
+
+    [Fact]
+    public void EnterpriseTransportFailureDoesNotLookLikeAnExpiredSignInOrLease()
+    {
+        var error = new AccountException(Strings.AccountServerTimedOut, code: "server_unreachable");
+        Assert.Equal(EnterpriseFailure.ServerUnavailable, EnterpriseErrors.Classify(error, renewing: true));
+    }
+
     private static async Task<(T Result, string Body)> ExchangeAsync<T>(
         Func<AccountApi, string, CancellationToken, Task<T>> send, string path, string response, int status = 200)
     {
