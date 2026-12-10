@@ -12,9 +12,13 @@ master 负责 UDP/TCP 发现与配对、设备 ID 绑定、审计、管理控制
 
 ## Enterprise Compose 快速启动
 
-从仓库根目录复制 [环境示例](../../.env.enterprise.example) 到 `$HOME/.remoteflash-enterprise.env`，设置稳定的部署 ID、客户端可达的 IPv4 和三个不同的随机密钥，然后启动：
+从仓库根目录运行，使用 [环境示例](../../.env.enterprise.example)：
 
 ```sh
+umask 077
+cp .env.enterprise.example "$HOME/.remoteflash-enterprise.env"
+chmod 600 "$HOME/.remoteflash-enterprise.env"
+# 编辑此文件：设置稳定的部署 ID、客户端可达的 IPv4 和三个不同的随机密钥。
 docker compose --env-file "$HOME/.remoteflash-enterprise.env" -f docker-compose.enterprise.yml up -d --build
 curl --fail --retry 10 --retry-connrefused http://127.0.0.1:8080/healthz
 ```
