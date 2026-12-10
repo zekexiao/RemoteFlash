@@ -1521,6 +1521,7 @@
   <data name="EnterprisePermissionDenied" xml:space="preserve"><value>你的账号无权访问此设备或企业服务，请联系管理员。</value></data>
   <data name="EnterpriseLeaseEnded" xml:space="preserve"><value>本次连接的授权已过期或被撤销。请重试；如果仍无法连接，请联系管理员。</value></data>
   <data name="EnterpriseServerUnavailable" xml:space="preserve"><value>企业服务器暂不可用。请检查网络或服务器地址后重试。</value></data>
+  <data name="AccountServerInvalidResponse" xml:space="preserve"><value>无法读取账号服务器的响应，请重试。</value></data>
   <data name="EnterpriseRendezvousUnavailable" xml:space="preserve"><value>企业服务器未响应连接请求。请检查网络后重试。</value></data>
   <data name="EnterpriseWaitingForNode" xml:space="preserve"><value>正在等待可用的中继节点</value></data>
   <data name="EnterpriseNoNode" xml:space="preserve"><value>企业服务暂时没有可用的中继节点，请稍后重试。</value></data>

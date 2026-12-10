@@ -175,8 +175,19 @@ public sealed class AccountClientTests
         Assert.InRange(grant.Remaining, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
     }
 
+    [Fact]
+    public async Task EnterpriseGrantWithUnknownResponseCharsetReportsAnInvalidResponse()
+    {
+        var error = await Assert.ThrowsAsync<AccountException>(() =>
+            ExchangeAsync((api, url, _) => api.SessionGrantAsync(url, "test token", "123456789", new byte[32], ""),
+                "/v2/devices/123456789/session-grants", """{"grant":"invalid"}""", 201,
+                "application/json; charset=not-an-encoding"));
+        Assert.Equal(EnterpriseFailure.ServerUnavailable, EnterpriseErrors.Classify(error));
+    }
+
     private static async Task<(T Result, string Body)> ExchangeAsync<T>(
-        Func<AccountApi, string, CancellationToken, Task<T>> send, string path, string response, int status = 200)
+        Func<AccountApi, string, CancellationToken, Task<T>> send, string path, string response, int status = 200,
+        string contentType = "application/json")
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -197,7 +208,7 @@ public sealed class AccountClientTests
             Assert.Equal(length, await reader.ReadBlockAsync(body, ct));
 
         await stream.WriteAsync(Encoding.UTF8.GetBytes(
-            $"HTTP/1.1 {status} Result\r\nContent-Length: {Encoding.UTF8.GetByteCount(response)}\r\n\r\n{response}"), ct);
+            $"HTTP/1.1 {status} Result\r\nContent-Type: {contentType}\r\nContent-Length: {Encoding.UTF8.GetByteCount(response)}\r\n\r\n{response}"), ct);
         return (await result, new string(body));
     }
 }

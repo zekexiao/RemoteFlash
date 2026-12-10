@@ -1521,6 +1521,7 @@ RTT {3} ms · {4} · quality {5}/1000 · loss {6:F1}%
   <data name="EnterprisePermissionDenied" xml:space="preserve"><value>Your account doesn't have access to this device or enterprise service. Contact your administrator.</value></data>
   <data name="EnterpriseLeaseEnded" xml:space="preserve"><value>Permission for this connection has expired or been revoked. Try connecting again. If it still fails, contact your administrator.</value></data>
   <data name="EnterpriseServerUnavailable" xml:space="preserve"><value>The enterprise server is unavailable. Check your network or server address, then try again.</value></data>
+  <data name="AccountServerInvalidResponse" xml:space="preserve"><value>The account server sent a response the app could not read. Try again.</value></data>
   <data name="EnterpriseRendezvousUnavailable" xml:space="preserve"><value>The enterprise server did not answer the connection request. Check your network, then try again.</value></data>
   <data name="EnterpriseWaitingForNode" xml:space="preserve"><value>Waiting for an available relay node</value></data>
   <data name="EnterpriseNoNode" xml:space="preserve"><value>No enterprise relay node is available right now. Try again in a moment.</value></data>

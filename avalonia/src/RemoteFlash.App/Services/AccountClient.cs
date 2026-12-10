@@ -57,7 +57,8 @@ internal static class EnterpriseErrors
         { Status: 401 } => EnterpriseFailure.SignInExpired,
         { Status: 403 } when renewing => EnterpriseFailure.LeaseEnded,
         { Status: 403 } => EnterpriseFailure.PermissionDenied,
-        { Status: >= 500 and <= 599 } or { Code: "server_unreachable" } => EnterpriseFailure.ServerUnavailable,
+        { Status: >= 500 and <= 599 } or { Code: "server_unreachable" or "invalid_response" } =>
+            EnterpriseFailure.ServerUnavailable,
         _ => EnterpriseFailure.RequestFailed,
     };
 
@@ -152,7 +153,15 @@ internal sealed partial class AccountApi(Func<HttpProxyOptions> getProxy)
 
         using (response)
         {
-            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            string text;
+            try
+            {
+                text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException)
+            {
+                throw new AccountException(Strings.AccountServerInvalidResponse, (int)response.StatusCode, "invalid_response");
+            }
             if ((int)response.StatusCode is < 200 or >= 300)
             {
                 var error = ReadResponse(text, AccountJson.Default.ErrorResponse, requireObject: false);
