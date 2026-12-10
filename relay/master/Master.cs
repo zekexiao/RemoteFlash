@@ -1145,10 +1145,7 @@ public sealed class Master
             checks.Add(new HealthCheck("database", error is null, error is null ? "ok" : "unavailable", error ?? ""));
         }
         checks.Add(Loop("udp", _udpLoop));
-        if (_tcpListener is not null)
-        {
-            checks.Add(Loop("tcp", _tcpLoop));
-        }
+        checks.Add(Loop("tcp", _tcpLoop));
         HealthCheck sweeper = Loop("sweeper", _sweeper);
         long sinceSweep = nowMs - Interlocked.Read(ref _lastSweepMs);
         if (sweeper.Ok && sinceSweep > SweeperStallMs)
