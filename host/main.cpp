@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -238,8 +239,12 @@ struct HostPipeline {
     uint64_t lastEncoderReinitUs = 0;
     bool hadClient = false;
     uint32_t nextFrameId = 0;
-    std::optional<uint32_t> lastSentId;
-    uint64_t lastSendUs = 0, lastHealUs = 0, lastCaptureUs = 0, nextSendUs = 0;
+    // Written by the sender thread, read by the capture loop for the lost-tail
+    // heal heuristic. lastSentFrame stores the frame id + 1 so 0 can mean
+    // "nothing sent yet".
+    std::atomic<uint32_t> lastSentFrame{0};
+    std::atomic<uint64_t> lastSendUsAtomic{0};
+    uint64_t lastHealUs = 0, lastCaptureUs = 0;
     const EncoderCaps encoderCaps;
     const int hostMaxFps;
     const uint64_t maxBitrate;
@@ -254,8 +259,34 @@ struct HostPipeline {
     uint64_t encoderBitrate = 0;
     int encoderFps = 0;
 
-    uint64_t statFrames = 0, statBytes = 0, statEncodeUs = 0, statSendFailures = 0, statConvertUs = 0, statDrops = 0,
-             statStartUs = nowUs();
+    uint64_t statFrames = 0, statBytes = 0, statConvertUs = 0, statDrops = 0, statStartUs = nowUs();
+    // Cross-thread counters: the sender thread adds, the capture loop reads
+    // and resets once a second.
+    std::atomic<uint64_t> statEncodeUs{0};
+    std::atomic<uint64_t> statSendFailures{0};
+
+    // Encoded frames handed to the sender thread, which paces the fragments
+    // onto the wire. Pacing used to run inline in drainEncoder: serializing
+    // one frame takes bits/(1.25 x bitrate), longer than the frame interval
+    // at high frame rates, so the capture loop spent most of its time asleep
+    // in the pacer instead of capturing - capping throughput far below what
+    // the encoder and the link can do.
+    struct PendingFrame {
+        FrameInfo info;
+        std::vector<uint8_t> data;
+        std::vector<VideoTarget> targets;
+        uint16_t fecGroupSize = 0;
+        uint64_t paceRate = 0;
+    };
+    static constexpr size_t kMaxPendingVideoFrames = 64;
+    std::mutex sendM;
+    std::condition_variable sendCv;
+    std::deque<PendingFrame> sendQueue;
+    std::atomic<bool> sendStop{false};
+    std::thread sender;
+    // Set once a full send queue forces a frame drop: subsequent deltas are
+    // useless until a key frame restarts the chain.
+    bool dropUntilKey = false;
 
     static AdaptiveConfig makeAdaptiveConfig(uint64_t maxBitrate, int maxFps) {
         AdaptiveConfig adaptiveCfg;
@@ -287,6 +318,7 @@ struct HostPipeline {
 
     void run() {
         std::vector<VideoTarget> targets;
+        sender = std::thread([this] { senderRun(); });
         while (g_shared.run) {
             if (!snapshotSessions(targets))
                 continue;
@@ -298,6 +330,25 @@ struct HostPipeline {
             captureAndSubmit();
             drainEncoder(targets);
             printStats();
+        }
+        sendStop.store(true);
+        sendCv.notify_one();
+        sender.join();
+    }
+
+    void senderRun() {
+        uint64_t nextSendUs = 0;
+        for (;;) {
+            PendingFrame pf;
+            {
+                std::unique_lock lk(sendM);
+                sendCv.wait(lk, [&] { return sendStop.load(std::memory_order_relaxed) || !sendQueue.empty(); });
+                if (sendStop.load(std::memory_order_relaxed) || sendQueue.empty())
+                    return;
+                pf = std::move(sendQueue.front());
+                sendQueue.pop_front();
+            }
+            transmitFrame(pf, nextSendUs);
         }
     }
 
@@ -317,9 +368,11 @@ struct HostPipeline {
                 pendingKey |= std::exchange(state.keyRequested, false);
                 // Heal a lost tail frame: the screen went static, yet a Hello
                 // sent after our last frame says some client never got it.
-                if (lastSentId && now - lastHealUs > 500'000) {
+                const uint32_t sentPlusOne = lastSentFrame.load(std::memory_order_relaxed);
+                if (sentPlusOne && now - lastHealUs > 500'000) {
+                    const uint64_t sentUs = lastSendUsAtomic.load(std::memory_order_relaxed);
                     for (const auto& t : targets) {
-                        if (t.lastFrameId != lastSentId && t.lastHelloUs > lastSendUs + 50'000) {
+                        if (t.lastFrameId != sentPlusOne - 1 && t.lastHelloUs > sentUs + 50'000) {
                             pendingKey = true;
                             lastHealUs = now;
                             break;
@@ -559,27 +612,72 @@ struct HostPipeline {
         return true;
     }
 
+    // Capture-loop side of frame emission: assign the frame id, keep the
+    // retransmit copy, account the bytes and hand the frame to the sender
+    // thread. Never blocks on pacing, so capture/encode stay the only work
+    // priced into the frame interval.
     void sendPacket(std::span<const uint8_t> data, bool key, uint64_t captureTsUs,
                     const std::vector<VideoTarget>& targets) {
         const uint32_t id = nextFrameId++;
         const FrameInfo info{id, key ? FrameType::Key : FrameType::Delta, encoderCfg.codec, captureTsUs};
+        // A dropped delta invalidates every delta after it, so once the sender
+        // falls a full queue behind there is no point transmitting anything
+        // until a key frame restarts the chain.
+        if (dropUntilKey && !key) {
+            ++statDrops;
+            return;
+        }
+        {
+            std::lock_guard lk(sendM);
+            if (sendQueue.size() >= kMaxPendingVideoFrames) {
+                dropUntilKey = true;
+                ++statDrops;
+                std::lock_guard slk(state.m);
+                state.keyRequested = true;
+                return;
+            }
+        }
+        dropUntilKey = false;
         store.push(info, data);
-        // Pace the fragments over the frame interval instead of bursting
-        // the whole frame into the socket at once: bursts overflow the
-        // queues of anything slower than a LAN switch.
-        const uint64_t paceRate = std::max(targetBitrate, encoderBitrate) * 5 / 4;  // 25% headroom
+        ++statFrames;
+        statBytes += data.size();
+        const uint8_t sentCodecBit = encoderCfg.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
+        for (const auto& t : targets) {
+            if (t.media.codecCaps != 0 && !(t.media.codecCaps & sentCodecBit))
+                continue;
+            if (auto it = sessionAdapt.find(t.sessionId); it != sessionAdapt.end())
+                it->second.hostBytesSinceFeedback += data.size();
+        }
+        PendingFrame pf;
+        pf.info = info;
+        pf.data.assign(data.begin(), data.end());
+        pf.targets = targets;
+        pf.fecGroupSize = fecGroupSize;
+        pf.paceRate = std::max(targetBitrate, encoderBitrate) * 5 / 4;  // 25% headroom
+        {
+            std::lock_guard lk(sendM);
+            sendQueue.push_back(std::move(pf));
+        }
+        sendCv.notify_one();
+    }
+
+    // Sender-thread side: pace the fragments over the frame interval instead
+    // of bursting the whole frame into the socket at once - bursts overflow
+    // the queues of anything slower than a LAN switch.
+    void transmitFrame(PendingFrame& pf, uint64_t& nextSendUs) {
         std::atomic<uint64_t> templateSeq{0};
         packetizeFrame(
-            info, data, session, templateSeq,
+            pf.info, pf.data, session, templateSeq,
             [&](std::span<const uint8_t> d) {
                 uint8_t plainBuf[kMaxDatagram];
                 if (d.size() > sizeof(plainBuf))
                     return;
                 std::memcpy(plainBuf, d.data(), d.size());
-                const uint64_t intervalUs = static_cast<uint64_t>(d.size() + kAeadTagSize) * 8 * 1'000'000 / paceRate;
-                const uint8_t codecBit = encoderCfg.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
+                const uint64_t intervalUs =
+                    static_cast<uint64_t>(d.size() + kAeadTagSize) * 8 * 1'000'000 / pf.paceRate;
+                const uint8_t codecBit = pf.info.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
                 waitUntilUs(nextSendUs);
-                for (const auto& t : targets) {
+                for (const auto& t : pf.targets) {
                     if (t.media.codecCaps != 0 && !(t.media.codecCaps & codecBit))
                         continue;
                     const uint64_t seq = t.videoSeq->fetch_add(1, std::memory_order_relaxed);
@@ -600,19 +698,11 @@ struct HostPipeline {
                 }
                 nextSendUs = std::max<uint64_t>(nowUs(), nextSendUs) + intervalUs;
             },
-            fecGroupSize);
-        lastSentId = id;
-        lastSendUs = nowUs();
-        ++statFrames;
-        statBytes += data.size();
-        const uint8_t sentCodecBit = encoderCfg.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
-        for (const auto& t : targets) {
-            if (t.media.codecCaps != 0 && !(t.media.codecCaps & sentCodecBit))
-                continue;
-            if (auto it = sessionAdapt.find(t.sessionId); it != sessionAdapt.end())
-                it->second.hostBytesSinceFeedback += data.size();
-        }
-        statEncodeUs += lastSendUs - captureTsUs;
+            pf.fecGroupSize);
+        lastSentFrame.store(pf.info.frameId + 1, std::memory_order_relaxed);
+        const uint64_t doneUs = nowUs();
+        lastSendUsAtomic.store(doneUs, std::memory_order_relaxed);
+        statEncodeUs.fetch_add(doneUs - pf.info.captureTsUs, std::memory_order_relaxed);
     }
 
     void captureAndSubmit() {
@@ -677,6 +767,8 @@ struct HostPipeline {
 
     void printStats() {
         if (const uint64_t now = nowUs(); now - statStartUs >= 1'000'000) {
+            const uint64_t encodeUs = statEncodeUs.exchange(0, std::memory_order_relaxed);
+            const uint64_t sendFailures = statSendFailures.exchange(0, std::memory_order_relaxed);
             if (statFrames) {
                 const double secs = static_cast<double>(now - statStartUs) / 1e6;
                 remoteflash::log::info(
@@ -685,15 +777,15 @@ struct HostPipeline {
                     static_cast<double>(statFrames) / secs, static_cast<double>(statBytes) * 8 / 1e6 / secs,
                     static_cast<double>(targetBitrate) / 1e6, targetFps,
                     static_cast<double>(statConvertUs) / 1000.0 / static_cast<double>(statFrames),
-                    static_cast<double>(statEncodeUs) / 1000.0 / static_cast<double>(statFrames),
-                    static_cast<unsigned long long>(statSendFailures), static_cast<unsigned long long>(statDrops),
+                    static_cast<double>(encodeUs) / 1000.0 / static_cast<double>(statFrames),
+                    static_cast<unsigned long long>(sendFailures), static_cast<unsigned long long>(statDrops),
                     static_cast<unsigned long long>(store.retransmits.exchange(0)),
                     static_cast<unsigned long long>(store.nacksUnknownFrame.exchange(0)),
                     static_cast<unsigned long long>(g_inpMoves.exchange(0)),
                     static_cast<unsigned long long>(g_inpButtons.exchange(0)),
                     static_cast<unsigned long long>(g_inpKeys.exchange(0)));
             }
-            statFrames = statBytes = statEncodeUs = statConvertUs = statDrops = 0;
+            statFrames = statBytes = statConvertUs = statDrops = 0;
             statStartUs = now;
         }
     }

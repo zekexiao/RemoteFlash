@@ -49,11 +49,12 @@ public:
     // Thread-safe fire-and-forget send. May drop under congestion.
     void send(const Endpoint& to, std::span<const uint8_t> data);
 
-    // Video/bulk datagrams: same as send(), but refused once the queued video
-    // backlog exceeds kMaxQueuedVideoBytes. Only the media thread produces
-    // from outside the loop, so video is the one stream that can outrun the
-    // flush; control records are produced on the loop thread itself and
-    // therefore cannot grow the queue without bound.
+    // Video/bulk datagrams: sent directly on the socket from the calling
+    // thread (the kernel serializes concurrent access; libuv only reads), so
+    // unlike send() no copy, lock or loop wakeup is paid per datagram. A full
+    // kernel buffer fails the non-blocking send, which is the same congestion
+    // drop the queued try_send produced. Falls back to the queue if the
+    // socket handle is not published yet.
     void sendVideo(const Endpoint& to, std::span<const uint8_t> data);
 
     // ~640 ms of 50 Mbps video: far beyond what a healthy session keeps
@@ -85,7 +86,8 @@ public:
 
     std::thread thread_;
     std::atomic<bool> stopping_{false};
-    void* async_ = nullptr;  // uv_async_t*, valid until close() returns
+    void* async_ = nullptr;            // uv_async_t*, valid until close() returns
+    std::atomic<intptr_t> directFd_{-1};  // raw socket, published by the loop thread for direct video sends
 
     std::mutex sendMutex_;
     std::deque<QueuedSend> sendQueue_;         // written by any thread, drained by the loop

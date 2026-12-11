@@ -2,6 +2,13 @@
 
 #include <uv.h>
 
+#ifdef _WIN32
+using socklen_type = int;
+#else
+#include <sys/socket.h>
+using socklen_type = socklen_t;
+#endif
+
 #include <future>
 
 #include "remoteflash/log.h"
@@ -76,6 +83,7 @@ void onAsync(uv_async_t* async) {
     if (!st->self->stopping_.load())
         return;
     // Shutdown: close every handle; uv_run returns once all are closed.
+    st->self->directFd_.store(-1, std::memory_order_release);
     uv_udp_recv_stop(st->udp);
     uv_close(reinterpret_cast<uv_handle_t*>(st->udp), nullptr);
     uv_close(reinterpret_cast<uv_handle_t*>(st->async), nullptr);
@@ -142,6 +150,15 @@ bool UvSocket::open(uint16_t bindPort, ReceiveCallback cb, int bufferBytes) {
             uv_udp_recv_start(&udp, onAlloc, onRecv);
             uv_timer_start(&timer, onTimer, housekeepingMs_, housekeepingMs_);
             async_ = &async;  // published only while the handle is guaranteed alive
+            // Publish the raw socket for direct video sends: the kernel
+            // serializes concurrent sendto/recvfrom on one UDP socket, and
+            // libuv only ever reads, so the media thread can transmit without
+            // the copy-and-wake round trip through this loop.
+            uv_os_fd_t osfd{};
+            if (uv_fileno(reinterpret_cast<uv_handle_t*>(&udp), &osfd) == 0)
+                // uv_os_fd_t is a HANDLE on Windows and an int elsewhere; a
+                // plain value-cast covers both.
+                directFd_.store((intptr_t)osfd, std::memory_order_release);
         }
         bound.set_value(ok);
         if (ok) {
@@ -182,6 +199,21 @@ void UvSocket::send(const Endpoint& to, std::span<const uint8_t> data) {
 }
 
 void UvSocket::sendVideo(const Endpoint& to, std::span<const uint8_t> data) {
+    // Fast path: transmit straight from the calling thread. UDP sockets are
+    // thread-safe for concurrent send/recv at the OS level and libuv only
+    // reads from this one, so skipping the queue is safe. The media thread
+    // paces itself, which means the queue it would feed is empty in practice
+    // - yet every datagram still paid a heap copy, a lock, a wakeup and a
+    // loop-thread round trip. The socket is non-blocking, so a full kernel
+    // buffer fails the sendto: the same congestion drop try_send produced.
+    const intptr_t fd = directFd_.load(std::memory_order_acquire);
+    if (fd >= 0) {
+        const sockaddr_in a = toSockaddr(to);
+        ::sendto(static_cast<decltype(::socket(0, 0, 0))>(fd), reinterpret_cast<const char*>(data.data()),
+                 static_cast<int>(data.size()), 0, reinterpret_cast<const sockaddr*>(&a),
+                 static_cast<socklen_type>(sizeof(a)));
+        return;
+    }
     {
         std::lock_guard lk(sendMutex_);
         if (queuedVideoBytes_ + data.size() > kMaxQueuedVideoBytes) {
