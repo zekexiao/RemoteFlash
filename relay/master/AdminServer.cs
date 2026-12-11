@@ -510,12 +510,19 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
 
         void MapLegacyAdmin(AccountService account)
         {
-            Map("/v1/admin/users", null, Admin(c => c.Request.Method switch
+            Map("/v1/admin/users", null, c =>
             {
-                "GET" => Json(c, account.AdminSnapshot()),
-                "POST" when _config.Enterprise && oidc is null => CreateEnterpriseUserAsync(c, account),
-                _ => NotFound(c),
-            }));
+                bool postEnabled = _config.Enterprise && oidc is null;
+                bool get = HttpMethods.IsGet(c.Request.Method);
+                bool post = HttpMethods.IsPost(c.Request.Method);
+                if (!get && !(post && postEnabled))
+                {
+                    return Json(c, new ErrorResponse("method_not_allowed", "请求方法不支持"), 405);
+                }
+                return Admin(inner => get
+                    ? Json(inner, account.AdminSnapshot())
+                    : CreateEnterpriseUserAsync(inner, account))(c);
+            });
             Map("/v1/admin/stats", get, Admin(c => Json(c, account.Stats())));
             Map("/v1/admin/users/{userId}/{action?}", post, Admin(c => SetUserAsync(c, account)), hideOtherMethods: true);
             Map("/v1/admin/devices/{deviceId}", delete, Admin(c =>
