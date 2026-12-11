@@ -97,7 +97,7 @@ size_t buildParityFragment(std::span<uint8_t> out, const FrameInfo& info, uint32
 }  // namespace
 
 bool packetizeFrame(const FrameInfo& info, std::span<const uint8_t> data, uint16_t session, std::atomic<uint64_t>& seq,
-                    const std::function<void(std::span<const uint8_t>)>& send, uint16_t fecGroupSize) {
+                    const std::function<void(std::span<uint8_t>)>& send, uint16_t fecGroupSize) {
     if (data.empty() || data.size() > kMaxFrameSize)
         return false;
     const size_t fragCount = (data.size() + kMaxVideoPayload - 1) / kMaxVideoPayload;

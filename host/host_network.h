@@ -48,6 +48,8 @@ inline bool sendVideoDatagram(const VideoSink& sink, UvSocket& sock, std::span<c
     return false;
 }
 
+using SharedEncodedFrame = std::shared_ptr<const std::vector<uint8_t>>;
+
 // The last few encoded frames, kept so NACKed fragments can be retransmitted.
 struct SendStore {
     std::atomic<uint64_t> retransmits{0};
@@ -56,21 +58,25 @@ struct SendStore {
         FrameInfo info;
         uint32_t frameSize = 0;
         uint16_t fragCount = 0;
-        std::vector<uint8_t> data;
+        SharedEncodedFrame data;
     };
 
     std::mutex m;
     std::deque<Frame> frames;
 
-    void push(const FrameInfo& info, std::span<const uint8_t> data) {
-        std::lock_guard lk(m);
-        auto& f = frames.emplace_back();
-        f.info = info;
-        f.frameSize = static_cast<uint32_t>(data.size());
-        f.fragCount = static_cast<uint16_t>((data.size() + kMaxVideoPayload - 1) / kMaxVideoPayload);
-        f.data.assign(data.begin(), data.end());
-        while (frames.size() > 64)
-            frames.pop_front();
+    SharedEncodedFrame push(const FrameInfo& info, std::span<const uint8_t> data) {
+        auto owned = std::make_shared<std::vector<uint8_t>>(data.begin(), data.end());
+        {
+            std::lock_guard lk(m);
+            auto& f = frames.emplace_back();
+            f.info = info;
+            f.frameSize = static_cast<uint32_t>(data.size());
+            f.fragCount = static_cast<uint16_t>((data.size() + kMaxVideoPayload - 1) / kMaxVideoPayload);
+            f.data = owned;
+            while (frames.size() > 64)
+                frames.pop_front();
+        }
+        return owned;
     }
 
     // Retransmits every missing fragment once for one client. `nackedAtUs` is
@@ -98,7 +104,8 @@ struct SendStore {
                 if (lastAt != 0 && now - lastAt < 5'000)
                     continue;
                 lastAt = now;
-                const size_t n = buildFragment(buf, f.info, f.frameSize, i, f.fragCount, session, seq++, f.data);
+                const size_t n = buildFragment(buf, f.info, f.frameSize, i, f.fragCount, session, seq++,
+                                               {f.data->data(), f.data->size()});
                 uint8_t encrypted[kMaxDatagram];
                 const size_t encryptedLen = n ? encryptDatagram(encrypted, {buf, n}, key) : 0;
                 if (encryptedLen) {

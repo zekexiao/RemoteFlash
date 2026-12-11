@@ -273,7 +273,7 @@ struct HostPipeline {
     // the encoder and the link can do.
     struct PendingFrame {
         FrameInfo info;
-        std::vector<uint8_t> data;
+        SharedEncodedFrame data;
         std::vector<VideoTarget> targets;
         uint16_t fecGroupSize = 0;
         uint64_t paceRate = 0;
@@ -638,7 +638,7 @@ struct HostPipeline {
             }
         }
         dropUntilKey = false;
-        store.push(info, data);
+        SharedEncodedFrame encoded = store.push(info, data);
         ++statFrames;
         statBytes += data.size();
         const uint8_t sentCodecBit = encoderCfg.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
@@ -650,7 +650,7 @@ struct HostPipeline {
         }
         PendingFrame pf;
         pf.info = info;
-        pf.data.assign(data.begin(), data.end());
+        pf.data = std::move(encoded);
         pf.targets = targets;
         pf.fecGroupSize = fecGroupSize;
         pf.paceRate = std::max(targetBitrate, encoderBitrate) * 5 / 4;  // 25% headroom
@@ -667,12 +667,8 @@ struct HostPipeline {
     void transmitFrame(PendingFrame& pf, uint64_t& nextSendUs) {
         std::atomic<uint64_t> templateSeq{0};
         packetizeFrame(
-            pf.info, pf.data, session, templateSeq,
-            [&](std::span<const uint8_t> d) {
-                uint8_t plainBuf[kMaxDatagram];
-                if (d.size() > sizeof(plainBuf))
-                    return;
-                std::memcpy(plainBuf, d.data(), d.size());
+            pf.info, {pf.data->data(), pf.data->size()}, session, templateSeq,
+            [&](std::span<uint8_t> d) {
                 const uint64_t intervalUs =
                     static_cast<uint64_t>(d.size() + kAeadTagSize) * 8 * 1'000'000 / pf.paceRate;
                 const uint8_t codecBit = pf.info.codec == Codec::Hevc ? kCodecCapHevc : kCodecCapH264;
@@ -681,9 +677,9 @@ struct HostPipeline {
                     if (t.media.codecCaps != 0 && !(t.media.codecCaps & codecBit))
                         continue;
                     const uint64_t seq = t.videoSeq->fetch_add(1, std::memory_order_relaxed);
-                    rewritePacketSeq({plainBuf, d.size()}, seq);
+                    rewritePacketSeq(d, seq);
                     uint8_t encrypted[kMaxDatagram];
-                    const size_t encryptedLen = encryptDatagram(encrypted, {plainBuf, d.size()}, t.txKey);
+                    const size_t encryptedLen = encryptDatagram(encrypted, d, t.txKey);
                     if (!encryptedLen) {
                         ++statSendFailures;
                         continue;

@@ -186,8 +186,8 @@ public:
         const uint64_t full = fragCount == 64 ? ~0ull : ((1ull << fragCount) - 1);
         if ((inc.mask & full) != full)
             return std::nullopt;
-        std::vector<uint8_t> out(
-            inc.buf.begin(), inc.buf.begin() + static_cast<size_t>(fragCount - 1) * kReliableFragPayload + inc.lastLen);
+        inc.buf.resize(static_cast<size_t>(fragCount - 1) * kReliableFragPayload + inc.lastLen);
+        std::vector<uint8_t> out = std::move(inc.buf);
         incoming_.erase(messageId);
         doneMasks_[messageId] = full;
         doneOrder_.push_back(messageId);
