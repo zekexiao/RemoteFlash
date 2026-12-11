@@ -7,6 +7,18 @@ const $ = id => document.getElementById(id);
 const $$ = (selector, root = document) => root.querySelectorAll(selector);
 const enc = encodeURIComponent;
 
+document.addEventListener('alpine:init', () => {
+  Alpine.data('loginPanel', () => ({
+    keyVisible: false,
+    get keyInputType() { return this.keyVisible ? 'text' : 'password'; },
+    get keyToggleLabel() { return this.keyVisible ? '隐藏' : '显示'; },
+    toggleKey() {
+      this.keyVisible = !this.keyVisible;
+      $('adminKey').focus();
+    },
+  }));
+});
+
 const lists = {
   relay: { query: '' },
   account: { query: '', plan: '', status: '', sort: 'created', page: 0, size: 12 },
@@ -134,7 +146,10 @@ function showLogin(message, focus = true) {
 
 async function connect(key, auto) {
   state.key = key || '';
-  $('loginBtn').disabled = true;
+  const button = $('loginBtn'), label = $('loginBtnLabel');
+  button.disabled = true;
+  button.classList.add('loading');
+  label.textContent = '连接中…';
   $('loginError').textContent = '';
   try {
     state.status = await api('/api/status');
@@ -147,7 +162,9 @@ async function connect(key, auto) {
     showLogin(error.status === 401 ? (auto ? '管理密钥已失效，请重新输入' : '管理密钥无效')
       : '无法连接 master：' + error.message);
   } finally {
-    $('loginBtn').disabled = false;
+    button.disabled = false;
+    button.classList.remove('loading');
+    label.textContent = '连接';
   }
 }
 
@@ -533,16 +550,22 @@ $('loginForm').addEventListener('submit', event => {
   persistKey(key, $('rememberKey').checked);
   connect(key, false);
 });
+const updateCapsHint = event => {
+  $('capsHint').hidden = !(event.getModifierState && event.getModifierState('CapsLock'));
+};
+$('adminKey').addEventListener('keydown', updateCapsHint);
+$('adminKey').addEventListener('keyup', updateCapsHint);
+$('adminKey').addEventListener('blur', () => { $('capsHint').hidden = true; });
 $('logoutBtn').addEventListener('click', logout);
 $('refreshBtn').addEventListener('click', async ({ currentTarget: btn }) => {
   btn.disabled = true;
-  btn.textContent = '刷新中…';
+  $('refreshLabel').textContent = '刷新中…';
   try {
     await refreshAll();
     toast('已刷新');
   } finally {
     btn.disabled = false;
-    btn.textContent = '刷新';
+    $('refreshLabel').textContent = '刷新';
   }
 });
 document.addEventListener('input', event => {

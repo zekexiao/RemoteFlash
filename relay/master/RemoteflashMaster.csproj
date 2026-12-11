@@ -29,6 +29,7 @@
     <EmbeddedResource Include="admin.html" LogicalName="admin.html" />
     <EmbeddedResource Include="admin.css" LogicalName="admin.css" />
     <EmbeddedResource Include="admin.js" LogicalName="admin.js" />
+    <EmbeddedResource Include="vendor/alpine-csp-3.17.5.min.js" LogicalName="alpine-csp.js" />
     <EmbeddedResource Include="enterprise.html" LogicalName="enterprise.html" />
     <EmbeddedResource Include="enterprise.js" LogicalName="enterprise.js" />
   </ItemGroup>

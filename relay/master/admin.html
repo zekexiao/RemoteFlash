@@ -8,27 +8,50 @@
 </head>
 <body>
 <div id="login" class="login">
-  <form id="loginForm" class="login-card" autocomplete="off">
-    <div class="mark">rf</div>
-    <h1>remoteflash 控制台</h1>
-    <p class="muted">输入 master 的管理密钥。密钥只保存在当前浏览器；回环地址未设置密钥时可留空。</p>
-    <label class="field"><span>管理密钥</span><input id="adminKey" type="password" autocomplete="current-password" placeholder="--admin-key"></label>
-    <label class="check"><input id="rememberKey" type="checkbox"><span>记住此浏览器</span></label>
-    <button id="loginBtn" class="btn primary block" type="submit">连接</button>
-    <div id="loginError" class="bad" role="alert"></div>
-  </form>
+  <div class="login-frame">
+    <section class="login-intro" aria-label="产品说明">
+      <div class="brand"><span class="mark">rf</span><span>remoteflash</span></div>
+      <h2>远程中继，集中掌控。</h2>
+    </section>
+
+    <form id="loginForm" class="login-card" autocomplete="off" x-data="loginPanel">
+      <div class="login-card-head">
+        <span class="mark large">rf</span>
+        <div>
+          <h1>remoteflash 控制台</h1>
+          <p class="muted">输入 master 的管理密钥继续</p>
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="adminKey">管理密钥</label>
+        <div class="password-wrap">
+          <input id="adminKey" type="password" x-bind:type="keyInputType" autocomplete="current-password" placeholder="--admin-key">
+          <button id="toggleKey" class="input-action" type="button" aria-label="显示或隐藏管理密钥" x-on:click="toggleKey" x-text="keyToggleLabel">显示</button>
+        </div>
+      </div>
+      <div id="capsHint" class="input-hint" hidden>大写锁定已开启</div>
+      <label class="check"><input id="rememberKey" type="checkbox"><span>记住此浏览器</span></label>
+      <button id="loginBtn" class="btn primary block" type="submit">
+        <span class="spinner" aria-hidden="true"></span><span id="loginBtnLabel">连接</span>
+      </button>
+      <div id="loginError" class="bad" role="alert"></div>
+    </form>
+  </div>
 </div>
 
 <div id="shell" hidden>
   <header class="topbar">
-    <span class="mark">rf</span><h1>remoteflash 控制台</h1>
+    <div class="brand-lockup">
+      <span class="mark">rf</span>
+      <div class="title-block"><h1>remoteflash 控制台</h1><span>master administration</span></div>
+    </div>
     <span id="connState" class="conn">已连接</span>
-    <button id="refreshBtn" class="btn ghost" type="button">刷新</button>
+    <button id="refreshBtn" class="btn ghost" type="button"><span id="refreshLabel">刷新</span></button>
     <button id="logoutBtn" class="btn ghost" type="button">退出</button>
   </header>
 
   <main class="page">
-    <nav class="tabs" role="tablist">
+    <nav class="tabs" role="tablist" aria-label="控制台导航">
       <button class="tab active" data-tab="overview" role="tab" aria-selected="true">概览</button>
       <button class="tab" data-tab="relay" role="tab" aria-selected="false">中继</button>
       <button class="tab" data-tab="accounts" role="tab" aria-selected="false">账号</button>
@@ -52,10 +75,6 @@
       </div>
       <div class="panel"><h2>健康检查</h2>
         <table><thead><tr><th>检查项</th><th>状态</th><th>详情</th></tr></thead><tbody id="healthRows"></tbody></table></div>
-      <div class="panel">
-        <h2>说明</h2>
-        <p class="muted">中继数据面只做发现和配对，不接触视频内容。账号页由 master 内置的账号控制面提供；管理密钥只保存在本机浏览器，不会写入日志。</p>
-      </div>
     </section>
 
     <section id="view-relay" class="view" role="tabpanel" hidden>
@@ -141,5 +160,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="/admin.js"></script>
+<script src="/alpine-csp.js" defer></script>
 </body>
 </html>

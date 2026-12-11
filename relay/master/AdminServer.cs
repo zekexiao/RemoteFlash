@@ -18,6 +18,7 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
     private static readonly byte[] AdminPage = LoadResource("admin.html");
     private static readonly byte[] AdminCss = LoadResource("admin.css");
     private static readonly byte[] AdminJs = LoadResource("admin.js");
+    private static readonly byte[] AlpineJs = LoadResource("alpine-csp.js");
     private static readonly byte[] EnterprisePage = LoadResource("enterprise.html");
     private static readonly byte[] EnterpriseJs = LoadResource("enterprise.js");
     private const string AdminSessionCookie = "__Host-rf-admin";
@@ -127,6 +128,7 @@ public sealed class AdminServer(Master master, bool publicListener = false, Oidc
             Map("/deployment", null, c => Asset(c, AdminPage, "text/html; charset=utf-8"));
             Map("/admin.css", null, c => Asset(c, AdminCss, "text/css; charset=utf-8"));
             Map("/admin.js", null, c => Asset(c, AdminJs, "text/javascript; charset=utf-8"));
+            Map("/alpine-csp.js", null, c => Asset(c, AlpineJs, "text/javascript; charset=utf-8"));
             Map("/api/status", null, c => Json(c, master.Status()), legacyAdmin: true);
             Map("/api/audit", get, c => Json(c, new AuditResponse(master.Audit.Recent(
                 int.TryParse(c.Request.Query["limit"], out int limit) ? Math.Clamp(limit, 1, 500) : 100))),
